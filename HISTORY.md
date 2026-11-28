@@ -2,6 +2,7 @@
 
 ## 未发布
 
+<<<<<<< HEAD
 - 扩展 Windows `nmr desktop`：支持 `install` / `uninstall` / `status` / `icon`
   子命令和 `icon` / `context-menu` / `path` 功能开关；桌面启动入口改为带
   多尺寸吉祥物图标的 `.lnk` 快捷方式，并清理旧版 `.cmd`；
@@ -17,6 +18,10 @@
 - 安装信息记录在 `~/.NoteManager/desktop/install.json`，卸载只删除
   NoteManager 创建的快捷方式、注册表项和 PATH 条目；
 - `nmr view` 新增 `--temp`，可强制对工程内文件使用临时单文件页渲染；
+=======
+- 修复 reST `::` 字面块中被当作 Mermaid `code-block` 解析的问题；字面块内容
+  现在原样保留，不再进入 Mermaid 渲染；
+>>>>>>> a73fe83 (修复rst裸文本中的mermaid语法也会被渲染)
 - 源文件有未保存修改时，其他应用触发的构建完成事件不再自动刷新当前页面，
   避免无关笔记的外部修改弹出“离开页面”提示；
 - 修复 Markdown 围栏中无参数的 `gantt`（以及 `stateDiagram-v2`、`pie` 等）
