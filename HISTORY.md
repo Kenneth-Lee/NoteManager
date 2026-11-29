@@ -2,6 +2,21 @@
 
 ## 未发布
 
+- 扩展 Windows `nmr desktop`：支持 `install` / `uninstall` / `status` / `icon`
+  子命令和 `icon` / `context-menu` / `path` 功能开关；桌面启动入口改为带
+  多尺寸吉祥物图标的 `.lnk` 快捷方式，并清理旧版 `.cmd`；
+- 新增 `.md` / `.rst` / `.txt` 的资源管理器右键菜单：单个「在 NoteManager
+  中打开」项，工程内文件跳工程页，工程外文件临时渲染；Windows 11 中位于
+  「显示更多选项」；使用 `*\shell` 顶层动词 + `AppliesTo` 扩展名过滤，
+  避免级联父项在无默认关联的文件上不出现；打开时优先复用主页面，不主动
+  新开浏览器标签；
+- 修复项目首页/控制台等没有侧栏搜索框的页面不绑定 SSE 的问题，`nmr view`
+  和右键菜单现在可以复用这些已打开页面，不再只能新开标签页；
+- `path` 功能只在 `nmr` 不在 PATH 中时，把启动器目录加入当前用户 PATH，
+  使用注册表 + `WM_SETTINGCHANGE` 广播，不修改系统级 PATH；
+- 安装信息记录在 `~/.NoteManager/desktop/install.json`，卸载只删除
+  NoteManager 创建的快捷方式、注册表项和 PATH 条目；
+- `nmr view` 新增 `--temp`，可强制对工程内文件使用临时单文件页渲染；
 - 修复 Markdown 围栏中无参数的 `gantt`（以及 `stateDiagram-v2`、`pie` 等）
   未被识别为 Mermaid、最终按普通代码块渲染的问题；
 

@@ -1655,6 +1655,7 @@ a.nm-g-node { cursor: pointer; }
 """
 
 _DEFAULT_JS = """\
+__NM_CLIENT_BOOTSTRAP__
 /* Reveal a directory node in the sidebar tree from the overview graph. */
 window.nmRevealSidebarDir = function(id) {
     var el = document.getElementById(id);
@@ -2027,7 +2028,6 @@ window.nmRevealSidebarDir = function(id) {
             }
         });
     });
-    __NM_CLIENT_BOOTSTRAP__
     (function() {
         var evtSource = window.NM_EVENT_SOURCE;
         if (!evtSource) return;
@@ -2053,11 +2053,6 @@ window.nmRevealSidebarDir = function(id) {
                 showSearchResults(query, false);
             }).catch(showIndexLoadError);
             window.focus();
-        });
-        evtSource.addEventListener('cli_view', function(e) {
-            var data = JSON.parse(e.data);
-            if (!data || !data.url) return;
-            window.location.href = data.url;
         });
         evtSource.addEventListener('build_complete', function(e) {
             // A page that is creating/deleting a note is about to navigate to a

@@ -75,7 +75,12 @@ def _startup_ports(
     return resolved_port, resolved_web
 
 
-def _ensure_daemon(port: int | None = None, web_port: int | None = None) -> bool:
+def _ensure_daemon(
+    port: int | None = None,
+    web_port: int | None = None,
+    *,
+    timeout_seconds: float | None = None,
+) -> bool:
     """Make sure daemon is running and finished restoring projects. Start if needed."""
     if not is_daemon_running():
         start_port, start_web_port = _startup_ports(port, web_port)
@@ -85,7 +90,11 @@ def _ensure_daemon(port: int | None = None, web_port: int | None = None) -> bool
             return False
 
     # PID 存在不等于已恢复完监控目录；须等 status.startup_complete（见 daemon.handle_command）。
-    for step in range(DAEMON_ENSURE_WAIT_STEPS):
+    if timeout_seconds is None:
+        steps = DAEMON_ENSURE_WAIT_STEPS
+    else:
+        steps = max(1, int(timeout_seconds / 0.5))
+    for step in range(steps):
         time.sleep(0.5)
         if is_daemon_running() and _daemon_responded_startup_complete():
             return True
@@ -209,41 +218,11 @@ def cmd_launch(args):
     webbrowser.open(url)
 
 
-def _windows_desktop_dir() -> Path:
-    if os.name == "nt":
-        try:
-            import ctypes
-
-            buf = ctypes.create_unicode_buffer(260)
-            # CSIDL_DESKTOPDIRECTORY = 0x0010; handles OneDrive redirects.
-            ctypes.windll.shell32.SHGetFolderPathW(None, 0x0010, None, 0, buf)
-            if buf.value:
-                return Path(buf.value)
-        except Exception:
-            pass
-    return Path.home() / "Desktop"
-
-
 def cmd_desktop(args):
-    """Create a Windows desktop launcher for the Web UI."""
-    if os.name != "nt":
-        print("desktop 命令目前仅支持 Windows。")
-        return
-    desktop = _windows_desktop_dir()
-    desktop.mkdir(parents=True, exist_ok=True)
-    launcher = desktop / "NoteManager.cmd"
-    content = (
-        "@echo off\n"
-        f"\"{sys.executable}\" -m notemanager.cli launch\n"
-        "if errorlevel 1 pause\n"
-    )
-    try:
-        launcher.write_text(content, encoding="utf-8")
-    except OSError as e:
-        print(f"创建桌面启动入口失败: {e}")
-        sys.exit(1)
-    print(f"已创建桌面启动入口: {launcher}")
-    print("双击后会启动 daemon 并打开浏览器。")
+    """Install/uninstall Windows desktop integration."""
+    from notemanager.desktop import run as run_desktop
+
+    sys.exit(run_desktop(args))
 
 
 def cmd_stop(args):
@@ -983,6 +962,8 @@ def cmd_view(args):
     src = str(Path(args.file).expanduser().resolve())
     port = _get_daemon_port()
     payload = {"cmd": "view", "file": src}
+    if getattr(args, "temp", False):
+        payload["temp"] = True
     if getattr(args, "target", None):
         payload["target"] = args.target
     if getattr(args, "new", None) is not None:
@@ -1129,7 +1110,45 @@ def main():
                          help="先停止当前 daemon，再用相同端口启动新实例")
     subparsers.add_parser("stop", help="停止后台 daemon")
     subparsers.add_parser("launch", help="启动 daemon 并打开 Web UI")
-    subparsers.add_parser("desktop", help="在 Windows 桌面创建启动入口")
+    desktop_p = subparsers.add_parser(
+        "desktop",
+        help="安装/卸载 Windows 桌面集成（图标、右键菜单、用户 PATH）",
+    )
+    desktop_sub = desktop_p.add_subparsers(dest="desktop_action")
+
+    desktop_install_p = desktop_sub.add_parser(
+        "install", help="安装桌面集成功能（默认全部）"
+    )
+    desktop_install_p.add_argument(
+        "--features",
+        default="all",
+        metavar="LIST",
+        help="要安装的功能：all、icon、context-menu、path，可逗号分隔",
+    )
+    desktop_install_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
+    desktop_install_p.add_argument("--force", action="store_true", help="覆盖同名的非 NoteManager 项")
+
+    desktop_uninstall_p = desktop_sub.add_parser(
+        "uninstall", help="卸载桌面集成功能（默认全部）"
+    )
+    desktop_uninstall_p.add_argument(
+        "--features",
+        default="all",
+        metavar="LIST",
+        help="要卸载的功能：all、icon、context-menu、path，可逗号分隔",
+    )
+    desktop_uninstall_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
+    desktop_uninstall_p.add_argument("--yes", "-y", action="store_true", help="不询问，直接卸载")
+    desktop_uninstall_p.add_argument("--force", action="store_true", help="删除同名的非 NoteManager 项")
+
+    desktop_status_p = desktop_sub.add_parser("status", help="查看桌面集成安装状态")
+    desktop_status_p.add_argument("--json", action="store_true", help="以 JSON 输出")
+
+    desktop_icon_p = desktop_sub.add_parser("icon", help="导出多尺寸吉祥物图标")
+    desktop_icon_p.add_argument(
+        "--output", "-o", default="notemanager.ico", help="输出路径（默认当前目录 notemanager.ico）"
+    )
+
     status_p = subparsers.add_parser("status", help="查看 daemon、项目与 Web 页面状态")
     status_p.add_argument("--json", action="store_true", help="以 JSON 输出完整状态")
 
@@ -1189,6 +1208,11 @@ def main():
     searche_p.add_argument("--project", "-p", help="指定工程 (编号或目录名)")
     view_p = subparsers.add_parser("view", help="在 Web UI 查看指定 md/rst/txt 文件")
     view_p.add_argument("file", help="要查看的 md/rst/txt 文件路径")
+    view_p.add_argument(
+        "--temp",
+        action="store_true",
+        help="即使文件属于已监控工程，也强制使用临时单文件页渲染",
+    )
     view_target = view_p.add_mutually_exclusive_group()
     view_target.add_argument("--id", dest="target", help="发送到指定页面 id（可用唯一前缀）")
     view_target.add_argument(
@@ -1219,6 +1243,19 @@ def main():
     main_p = subparsers.add_parser("main", help="查看或设置主页面（view/search 默认目标）")
     main_p.add_argument("client", nargs="?", default="",
                         help="页面 id（可用唯一前缀）；省略则查看当前主页面")
+
+    # Hidden entry point used by Explorer context-menu verbs.  Handling it
+    # before argparse keeps it out of the user-facing help.
+    if (
+        len(sys.argv) >= 4
+        and sys.argv[1] == "desktop"
+        and sys.argv[2] == "invoke"
+        and sys.argv[3] in {"open", "temp"}
+    ):
+        from notemanager.desktop import invoke as invoke_desktop
+
+        path = sys.argv[4] if len(sys.argv) > 4 else ""
+        sys.exit(invoke_desktop(sys.argv[3], path))
 
     args = parser.parse_args()
     commands = {

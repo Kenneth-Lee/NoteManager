@@ -50,4 +50,5 @@ include = ["notemanager*"]
 # renderer/assets 下的 js/css/字体是 Web UI 的运行时资源，
 # 不配置 package-data 它们不会进 wheel，安装后 Web UI 会坏
 [tool.setuptools.package-data]
+"notemanager" = ["assets/*.ico"]
 "notemanager.renderer" = ["assets/**/*"]

@@ -92,6 +92,8 @@ def test_bootstrap_closes_stream_on_pagehide():
     assert "pagehide" in CLIENT_BOOTSTRAP_JS
     assert "openEventStream" in CLIENT_BOOTSTRAP_JS
     assert "closeEventStream" in CLIENT_BOOTSTRAP_JS
+    assert "cli_view" in CLIENT_BOOTSTRAP_JS
+    assert "handleCliView" in CLIENT_BOOTSTRAP_JS
 
 
 def test_asset_version_is_stable_across_renders():

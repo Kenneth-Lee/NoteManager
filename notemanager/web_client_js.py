@@ -115,6 +115,16 @@ CLIENT_BOOTSTRAP_JS = r"""
         } catch (err) {}
     }
 
+    function handleCliView(e) {
+        var data;
+        try {
+            data = JSON.parse(e.data || '{}');
+        } catch (err) {
+            return;
+        }
+        if (data && data.url) window.location.href = data.url;
+    }
+
     function openEventStream() {
         closeEventStream();
         try {
@@ -126,7 +136,10 @@ CLIENT_BOOTSTRAP_JS = r"""
             es = null;
         }
         window.NM_EVENT_SOURCE = es;
-        if (es) es.addEventListener('init', handleInit);
+        if (es) {
+            es.addEventListener('init', handleInit);
+            es.addEventListener('cli_view', handleCliView);
+        }
     }
 
     function closeEventStream() {

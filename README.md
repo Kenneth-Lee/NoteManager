@@ -147,11 +147,42 @@ nmr main [页面id]           # 查看/设置主页面（view/search 的默认�
 nmr start --restart/-r      # 重启 daemon；端口按 config.json / CLI 参数解析
 nmr --version               # 显示 NoteManager 版本
 nmr launch                  # 启动 daemon 并打开 Web UI
-nmr desktop                 # Windows：在桌面创建 NoteManager 启动入口
+nmr desktop                 # 兼容旧用法：安装桌面图标（等同 install --features icon）
 nmr stop                    # 停止 daemon
 nmr view <文件>             # 临时渲染一个文件
 nmr check <文件>            # 检查一个文件有没有语法错误
 ```
+
+### Windows 桌面集成（desktop）
+
+`nmr desktop` 现在按功能安装/卸载，全部只影响当前用户，不需要管理员权限：
+
+```bash
+nmr desktop install                         # 安装图标 + 右键菜单 + 用户 PATH（默认 all）
+nmr desktop install --features icon          # 只安装桌面快捷方式
+nmr desktop install --features icon,context-menu
+nmr desktop status                           # 查看安装状态
+nmr desktop status --json                    # 机器可读状态
+nmr desktop uninstall --yes                  # 卸载全部
+nmr desktop icon -o notemanager.ico          # 只导出吉祥物图标
+```
+
+- `icon`：在桌面创建带吉祥物图标的 `NoteManager.lnk`；旧版 `NoteManager.cmd` 会被清理。
+  图标是 16–256 像素的多尺寸 ICO，猫形吉祥物正在笔记本上写字。
+- `context-menu`：为 `.md` / `.rst` / `.txt` 增加一个资源管理器右键菜单：
+  - 「在 NoteManager 中打开」：自动判断——工程内文件跳工程页，工程外文件
+    临时渲染到 `/temp`；
+  - 优先复用当前 NoteManager 主页面，不主动新开浏览器标签；只有没有可用
+    页面时才打开浏览器；
+  - Windows 11 请在「显示更多选项」中查看；该方式不改变文件默认打开程序。
+- `path`：仅当 `nmr` 不在 PATH 中时，把启动器目录加入**当前用户** PATH；
+  不修改系统级 PATH，也不使用会截断 PATH 的 `setx`。已经打开的终端需要重开。
+
+安装信息记录在 `~/.NoteManager/desktop/install.json`，卸载只删除 NoteManager
+创建的项目；`--dry-run` 可以预览操作。`nmr desktop` 不带子命令时仍保留旧行为，
+只安装桌面图标。`nmr desktop install --features ...` 支持 `all`、`icon`、
+`context-menu`、`path`，可用逗号分隔。实现细节和注册表结构见
+[docs/desktop-integration.md](docs/desktop-integration.md)。
 
 ### 控制面板
 
@@ -200,6 +231,8 @@ nmr view <文件路径.md|.rst|.txt>
 - 若文件属于已管理项目：跳转到该文件对应的项目 HTML 页面
 - 若文件未纳入管理：临时渲染单文件页面（`/temp/...`）并跳转显示
 - 默认只影响**主页面**；用 `--id <页面id>` 指定其他页面，或 `--new` 新开一个页面
+- 加 `--temp` 可强制临时渲染，即使文件属于已监控工程；右键菜单的
+  「临时渲染（不加入工程）」就是使用这个选项
 
 ### 多页面与主页面
 

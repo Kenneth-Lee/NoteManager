@@ -1754,16 +1754,19 @@ class NoteManagerDaemon:
 
         target_url = ""
         message = ""
+        force_temp = bool(cmd.get("temp"))
         # If file belongs to a managed project, jump to that project HTML directly.
-        for idx, d in enumerate(dirs):
-            root = Path(d)
-            try:
-                rel = source.relative_to(root)
-            except ValueError:
-                continue
-            target_url = f"/p/{idx}/{rel.with_suffix('.html').as_posix()}"
-            message = f"已跳转: {target_url}"
-            break
+        # ``temp`` forces the standalone /temp page even for managed files.
+        if not force_temp:
+            for idx, d in enumerate(dirs):
+                root = Path(d)
+                try:
+                    rel = source.relative_to(root)
+                except ValueError:
+                    continue
+                target_url = f"/p/{idx}/{rel.with_suffix('.html').as_posix()}"
+                message = f"已跳转: {target_url}"
+                break
         if not target_url:
             target_url = self._render_temp_view(source)
             message = f"已临时渲染: {target_url}"
@@ -1786,6 +1789,13 @@ class NoteManagerDaemon:
                         "error": f"找不到已连接的页面: {raw_target}",
                         "clients": clients,
                     }
+            elif cmd.get("prefer_active"):
+                # Explorer/context-menu opens should navigate the tab the user
+                # was last looking at, not necessarily the main page.
+                target = (
+                    max(clients, key=lambda c: c["last_active"])["id"]
+                    if clients else None
+                )
             else:
                 target = self._main_id if (
                     self._main_id and broadcaster.get_client(self._main_id) is not None
