@@ -950,3 +950,30 @@ window.addEventListener('load', function () {
     assert result["afterDefine"][0] == "FIRST", result
     assert result["afterDefine"][1] == "SECOND ", result
     assert result.get("afterClear") == "ml ", result
+
+
+def test_vim_join_lines_does_not_add_space_between_cjk(tmp_path):
+    ui = _make_project(tmp_path, "中文\n中文\nabc\ndef\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setCursor({line: 0, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'J', 'user');
+      var chinese = cm.getLine(0);
+      cm.setCursor({line: 1, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'J', 'user');
+      var ascii = cm.getLine(1);
+      document.title = JSON.stringify({chinese: chinese, ascii: ascii});
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["chinese"] == "中文中文", result
+    assert result["ascii"] == "abc def", result

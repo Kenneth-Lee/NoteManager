@@ -1011,6 +1011,43 @@
         CodeMirror.Vim.__nmBasicSettings = true;
       }
       applyVimSettings(cm);
+      if (CodeMirror.Vim.defineAction) {
+        CodeMirror.Vim.defineAction('joinLines', function (editor, args, vim) {
+          args = args || {};
+          var startLine;
+          var endLine;
+          if (vim && vim.visualMode && editor.listSelections().length) {
+            var selection = editor.listSelections()[0];
+            startLine = Math.min(selection.anchor.line, selection.head.line);
+            endLine = Math.max(selection.anchor.line, selection.head.line);
+          } else {
+            startLine = editor.getCursor().line;
+            var repeat = Math.max(parseInt(args.repeat, 10) || 2, 2);
+            endLine = Math.min(editor.lastLine(), startLine + repeat - 1);
+          }
+          if (endLine <= startLine) return;
+          var from = {line: startLine, ch: 0};
+          var to = {line: endLine, ch: editor.getLine(endLine).length};
+          var original = editor.getRange(from, to);
+          var firstBreak = original.indexOf('\n');
+          var joined = original.replace(/\n[ \t]*/g, function (match, offset, whole) {
+            var before = whole.charAt(offset - 1);
+            var after = whole.charAt(offset + match.length);
+            if (args.keepSpaces || isCjkChar(before) || isCjkChar(after)) return '';
+            return ' ';
+          });
+          editor.replaceRange(joined, from, to);
+          if (firstBreak >= 0) {
+            var firstLine = original.slice(0, firstBreak);
+            var nextStart = firstBreak;
+            while (nextStart < original.length && /[ \t]/.test(original.charAt(nextStart + 1))) nextStart++;
+            var afterBreak = original.charAt(nextStart + 1);
+            var separator = (args.keepSpaces || isCjkChar(firstLine.slice(-1)) || isCjkChar(afterBreak)) ? '' : ' ';
+            editor.setCursor({line: startLine, ch: firstLine.length + separator.length});
+          }
+          if (vim && vim.visualMode) CodeMirror.Vim.exitVisualMode(editor, false);
+        });
+      }
 
       var vimRuler = document.createElement('div');
       vimRuler.id = 'nm-vim-ruler';
