@@ -1054,9 +1054,19 @@
       vimRuler.className = 'nm-vim-ruler';
       vimRuler.hidden = true;
       document.body.appendChild(vimRuler);
+      function sourceEditorFocused() {
+        var active = document.activeElement;
+        if (!active || !sourcePanel) return false;
+        return sourcePanel.contains(active) ||
+          !!(active.closest && active.closest('.CodeMirror'));
+      }
       function updateVimRuler() {
         if (!vimRuler) return;
-        var visible = window.__nmVimEnabled && sourcePanelVisible();
+        // In split view the source pane remains visible while the user reads
+        // the rendered pane; only show the ruler while the editor is focused.
+        var split = document.body.classList.contains('nm-split');
+        var visible = sourcePanelVisible() &&
+          (!split || sourceEditorFocused());
         vimRuler.hidden = !visible;
         if (!visible) return;
         var cursor = cm.getCursor();
@@ -1065,6 +1075,10 @@
       }
       cm.on('cursorActivity', updateVimRuler);
       cm.on('change', updateVimRuler);
+      cm.on('focus', updateVimRuler);
+      cm.on('blur', updateVimRuler);
+      document.addEventListener('focusin', updateVimRuler);
+      document.addEventListener('focusout', updateVimRuler);
       document.addEventListener('nm-layout-change', updateVimRuler);
       document.addEventListener('click', function () {
         setTimeout(updateVimRuler, 0);
@@ -1092,7 +1106,7 @@
         cm.getInputField().addEventListener('keydown', function (event) {
           if (!(event.ctrlKey && !event.altKey && !event.metaKey) ||
               String(event.key).toLowerCase() !== 'j') return;
-          if (!cm.state.vim || !cm.state.vim.insertMode) return;
+          if (cm.state.vim && !cm.state.vim.insertMode) return;
           if (expandRstTitleUnderline()) {
             event.preventDefault();
             event.stopImmediatePropagation();
@@ -1159,7 +1173,8 @@
       }
       var expandingAbbrev = false;
       cm.on('change', function (editor, change) {
-        if (expandingAbbrev || !editor.state.vim || !editor.state.vim.insertMode) return;
+        if (expandingAbbrev) return;
+        if (editor.state.vim && !editor.state.vim.insertMode) return;
         if (!change || !change.origin || change.origin.indexOf('+input') !== 0) return;
         var cursor = editor.getCursor();
         var line = editor.getLine(cursor.line).slice(0, cursor.ch);
@@ -1181,6 +1196,131 @@
             displayAbbreviation(abbreviations[match[1]]));
         } finally {
           expandingAbbrev = false;
+        }
+      });
+
+      function formatCurrentOrSelection() {
+        var cursor = cm.getCursor();
+        var selected = cm.getSelection();
+        var from;
+        var to;
+        if (selected) {
+          var ranges = cm.listSelections();
+          from = ranges[0].anchor;
+          to = ranges[0].head;
+          if (from.line > to.line || (from.line === to.line && from.ch > to.ch)) {
+            var swap = from; from = to; to = swap;
+          }
+        } else {
+          from = {line: cursor.line, ch: 0};
+          to = {line: cursor.line, ch: cm.getLine(cursor.line).length};
+        }
+        var text = cm.getRange(from, to);
+        var formatted = formatVimText(text, vimSettings.tw);
+        if (formatted === text) {
+          setStatus('格式化: 当前选区包含结构或无需折行', true);
+          return;
+        }
+        cm.replaceRange(formatted, from, to);
+        cm.focus();
+        setStatus('已按 tw=' + vimSettings.tw + ' 格式化');
+      }
+
+      function openEditorSettings() {
+        var overlay = document.createElement('div');
+        overlay.className = 'nm-note-overlay';
+        var abbrText = Object.keys(abbreviations).sort().map(function (k) {
+          return k + ' ' + displayAbbreviation(abbreviations[k]);
+        }).join('\n');
+        overlay.innerHTML =
+          '<div class="nm-note-dialog nm-vim-settings-dialog" role="dialog" aria-label="编辑设置">' +
+            '<div class="nm-note-head"><h2>编辑设置</h2>' +
+              '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+            '<div class="nm-vim-settings-fields">' +
+              '<label>gq 宽度 tw <input id="nm-vim-tw" type="number" min="10" value="' + vimSettings.tw + '"></label>' +
+              '<label>缩进宽度 sw <input id="nm-vim-sw" type="number" min="1" value="' + vimSettings.sw + '"></label>' +
+              '<label><input id="nm-vim-ai" type="checkbox"' + (vimSettings.ai ? ' checked' : '') + '> 智能缩进 ai</label>' +
+            '</div>' +
+            '<div class="nm-vim-settings-abbr"><label>文本缩写（每行：缩写 全文；&lt;CR&gt; 表示换行）</label>' +
+              '<textarea id="nm-vim-abbr-input" rows="6" spellcheck="false"></textarea></div>' +
+            '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">取消</button>' +
+              '<button type="button" class="nm-note-primary" id="nm-vim-settings-save">保存</button></div>' +
+          '</div>';
+        document.body.appendChild(overlay);
+        document.body.classList.add('nm-note-open');
+        overlay.querySelector('#nm-vim-abbr-input').value = abbrText;
+        function close() {
+          if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+          document.body.classList.remove('nm-note-open');
+        }
+        overlay.querySelector('.nm-note-close').addEventListener('click', close);
+        overlay.querySelector('.nm-note-cancel').addEventListener('click', close);
+        overlay.addEventListener('mousedown', function (event) {
+          if (event.target === overlay) close();
+        });
+        overlay.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') close();
+        });
+        overlay.querySelector('#nm-vim-settings-save').addEventListener('click', function () {
+          var tw = parseInt(overlay.querySelector('#nm-vim-tw').value, 10);
+          var sw = parseInt(overlay.querySelector('#nm-vim-sw').value, 10);
+          if (!(tw >= 10) || !(sw >= 1)) {
+            setStatus('设置值无效', true);
+            return;
+          }
+          vimSettings.tw = tw;
+          vimSettings.sw = sw;
+          vimSettings.ai = overlay.querySelector('#nm-vim-ai').checked;
+          applyVimSettings(cm);
+          var next = {};
+          overlay.querySelector('#nm-vim-abbr-input').value.split('\n').forEach(function (line) {
+            line = line.trim();
+            if (!line) return;
+            var m = line.match(/^(\S+)\s+(.*)$/);
+            if (m && m[2].trim()) next[m[1]] = decodeAbbreviation(m[2].trim());
+          });
+          abbreviations = next;
+          persistVimSettings();
+          persistAbbreviations();
+          close();
+          setStatus('编辑设置已保存');
+        });
+        overlay.querySelector('#nm-vim-tw').focus();
+        overlay.querySelector('#nm-vim-tw').select();
+      }
+
+      function addEditorActionButton(id, text, title, handler) {
+        if (document.getElementById(id)) return;
+        var toolbar = document.querySelector('.nm-source-toolbar');
+        var anchor = document.getElementById('nm-source-save');
+        if (!toolbar || !anchor) return;
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.id = id;
+        button.className = 'nm-source-secondary';
+        button.textContent = text;
+        button.title = title;
+        button.style.cssText = NM_NEW_STYLE;
+        anchor.insertAdjacentElement('afterend', button);
+        button.addEventListener('click', handler);
+      }
+      addEditorActionButton('nm-source-format', '格式化选区',
+        '按 tw 格式化当前选区或当前行（Ctrl/⌘+Alt+G）', formatCurrentOrSelection);
+      addEditorActionButton('nm-source-settings', '编辑设置',
+        '设置 tw/sw/ai 和文本缩写（Ctrl/⌘+Alt+,）', openEditorSettings);
+      document.addEventListener('keydown', function (event) {
+        if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) return;
+        var target = event.target;
+        var inEditor = target && target.closest && target.closest('.CodeMirror');
+        if (target && !inEditor && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || '')) return;
+        if (!sourcePanelVisible() || !window.__nmCM) return;
+        if (document.querySelector('.nm-note-overlay:not([hidden])')) return;
+        if (event.code === 'KeyG') {
+          event.preventDefault();
+          formatCurrentOrSelection();
+        } else if (event.code === 'Comma') {
+          event.preventDefault();
+          openEditorSettings();
         }
       });
 

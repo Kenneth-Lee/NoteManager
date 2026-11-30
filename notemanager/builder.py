@@ -1245,6 +1245,13 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
                 color: #d7dae0; font: 12px 'SFMono-Regular', Consolas, monospace;
                 box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 .nm-vim-ruler[hidden] { display: none !important; }
+.nm-vim-settings-dialog { width: min(620px, calc(100vw - 32px)); }
+.nm-vim-settings-fields { display: grid; gap: 8px; margin: 12px 0; }
+.nm-vim-settings-fields label { display: flex; align-items: center; gap: 8px; }
+.nm-vim-settings-fields input[type="number"] { width: 90px; }
+.nm-vim-settings-abbr { display: grid; gap: 6px; margin: 12px 0; }
+.nm-vim-settings-abbr textarea { width: 100%; box-sizing: border-box; resize: vertical;
+  font: 12px 'SFMono-Regular', Consolas, monospace; }
 .nm-vim-search { position: fixed; top: 76px; right: 28px; z-index: 1200; display: flex;
                  align-items: center; gap: 4px; padding: 6px 8px; background: #fff;
                  border: 1px solid #cfd8dc; border-radius: 5px; box-shadow: 0 4px 18px rgba(0,0,0,.18); }

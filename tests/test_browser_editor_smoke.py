@@ -977,3 +977,132 @@ window.addEventListener('load', function () {
     )
     assert result["chinese"] == "中文中文", result
     assert result["ascii"] == "abc def", result
+
+
+def test_vim_ruler_hides_on_render_tab(tmp_path):
+    ui = _make_project(tmp_path, "# Ruler\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var ruler = document.getElementById('nm-vim-ruler');
+      var visibleOnSource = !!(ruler && !ruler.hidden);
+      document.querySelector('.nm-tab[data-tab="render"]').click();
+      setTimeout(function () {
+        document.title = JSON.stringify({
+          visibleOnSource: visibleOnSource,
+          hiddenOnRender: !!(ruler && ruler.hidden)
+        });
+      }, 250);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["visibleOnSource"] is True, result
+    assert result["hiddenOnRender"] is True, result
+
+
+def test_normal_mode_reuses_ruler_rst_ctrl_j_and_format(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "Title\n=\n\n" + "中" * 100 + "\n",
+        ext=".rst",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      out.rulerVisible = !document.getElementById('nm-vim-ruler').hidden;
+      cm.setCursor({line: 1, ch: 1});
+      cm.getInputField().dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true, cancelable: true
+      }));
+      out.underline = cm.getLine(1);
+      cm.setSelection({line: 3, ch: 0}, {line: 3, ch: cm.getLine(3).length});
+      document.getElementById('nm-source-format').click();
+      out.formattedLines = cm.lineCount();
+      out.hasSettings = !!document.getElementById('nm-source-settings');
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["rulerVisible"] is True, result
+    assert result["underline"] == "=====", result
+    assert result["formattedLines"] > 4, result
+    assert result["hasSettings"] is True, result
+
+
+def test_normal_mode_settings_and_abbreviation(tmp_path):
+    ui = _make_project(tmp_path, "# Settings\n\n\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'Comma', key: ',', ctrlKey: true, altKey: true, bubbles: true
+      }));
+      var hotkeyOpened = !!document.querySelector('.nm-vim-settings-dialog');
+      var hotkeyOverlay = document.querySelector('.nm-vim-settings-dialog');
+      if (hotkeyOverlay) hotkeyOverlay.querySelector('.nm-note-cancel').click();
+      document.getElementById('nm-source-settings').click();
+      var overlay = document.querySelector('.nm-vim-settings-dialog');
+      var out = {hotkeyOpened: hotkeyOpened};
+      try {
+        overlay.querySelector('#nm-vim-tw').value = '12';
+        overlay.querySelector('#nm-vim-abbr-input').value = 'zz 第一行<CR>第二行';
+        overlay.querySelector('#nm-vim-settings-save').click();
+        out.saved = JSON.parse(localStorage.getItem('nm-vim-settings') || '{}').tw;
+        cm.setCursor({line: 2, ch: 0});
+        cm.replaceRange('zz ', {line: 2, ch: 0}, {line: 2, ch: 0}, '+input');
+        out.lines = cm.getValue().split(String.fromCharCode(10)).slice(2, 5);
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["hotkeyOpened"] is True, result
+    assert result["saved"] == 12, result
+    assert result["lines"][0] == "第一行", result
+    assert result["lines"][1] == "第二行 ", result
+
+
+def test_render_page_up_down_scrolls_panel(tmp_path):
+    ui = _make_project(tmp_path, "# Page\n\n" + "\n\n".join("段落" * 80 for _ in range(30)))
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var panel = document.getElementById('nm-panel-render');
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'PageDown', code: 'PageDown', bubbles: true, cancelable: true
+    }));
+    var down = panel.scrollTop;
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'PageUp', code: 'PageUp', bubbles: true, cancelable: true
+    }));
+    document.title = JSON.stringify({down: down, up: panel.scrollTop});
+  }, 900);
+});
+</script>""",
+    )
+    assert result["down"] > 0, result
+    assert result["up"] < result["down"], result

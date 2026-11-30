@@ -215,6 +215,13 @@
     }
     if (uiBlocked()) return;
     if (searchBox && !searchBox.hidden) return;
+    if (!event.ctrlKey && !event.metaKey && !event.altKey &&
+        (key === 'PageDown' || key === 'PageUp')) {
+      event.preventDefault();
+      scrollBy(key === 'PageDown' ? pageHeight() : -pageHeight());
+      pendingG = 0;
+      return;
+    }
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
       if (key === '2' || key === 'c') {
         event.preventDefault();
