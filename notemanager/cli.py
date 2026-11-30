@@ -209,12 +209,16 @@ def cmd_start(args):
 
 def cmd_launch(args):
     """Start the daemon if needed and open its Web UI."""
+    was_running = bool(is_daemon_running())
     if not _ensure_daemon():
         print("错误: 无法启动 Daemon")
         sys.exit(1)
     port = get_daemon_web_port() or DEFAULT_WEB_PORT
     url = f"http://localhost:{port}"
-    print(f"Web UI: {url}")
+    # run_background() already prints the URL when it starts a new daemon.
+    # Only print here when we attached to an existing daemon.
+    if was_running:
+        print(f"Web UI: {url}")
     webbrowser.open(url)
 
 

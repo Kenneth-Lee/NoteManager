@@ -1236,6 +1236,11 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .nm-note-dialog.nm-table-dialog { max-width: min(1100px, 96vw); width: min(1100px, 96vw); }
 .nm-note-dialog.nm-vim-help { max-width: 620px; }
 .nm-vim-find { background: #ffe082; color: #000; border-radius: 2px; }
+.nm-vim-ruler { position: fixed; right: 78px; bottom: 18px; z-index: 80; pointer-events: none;
+                padding: 4px 9px; border-radius: 4px; background: rgba(40,44,52,.92);
+                color: #d7dae0; font: 12px 'SFMono-Regular', Consolas, monospace;
+                box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+.nm-vim-ruler[hidden] { display: none !important; }
 .nm-vim-search { position: fixed; top: 76px; right: 28px; z-index: 1200; display: flex;
                  align-items: center; gap: 4px; padding: 6px 8px; background: #fff;
                  border: 1px solid #cfd8dc; border-radius: 5px; box-shadow: 0 4px 18px rgba(0,0,0,.18); }
@@ -1719,6 +1724,14 @@ window.nmRevealSidebarDir = function(id) {
     var sidebarResults = document.getElementById('nm-sidebar-search-results');
     var sidebarViewTocBtn = document.getElementById('nm-sidebar-view-toc');
     var sidebarViewResultsBtn = document.getElementById('nm-sidebar-view-results');
+    var SIDEBAR_VIEW_KEY = 'nm-sidebar-view';
+    var savedSidebarView = 'toc';
+    try {
+        var storedSidebarView = sessionStorage.getItem(SIDEBAR_VIEW_KEY);
+        if (storedSidebarView === 'results' || storedSidebarView === 'toc') {
+            savedSidebarView = storedSidebarView;
+        }
+    } catch (e) {}
 
     var searchData = null;
     var searchDataPrefix = null;
@@ -1752,7 +1765,11 @@ window.nmRevealSidebarDir = function(id) {
         }
     }
 
-    function setSidebarView(view) {
+    function setSidebarView(view, remember) {
+        if (remember) {
+            savedSidebarView = view === 'results' ? 'results' : 'toc';
+            try { sessionStorage.setItem(SIDEBAR_VIEW_KEY, savedSidebarView); } catch (e) {}
+        }
         if (view === 'results') {
             if (sidebarToc) sidebarToc.style.display = 'none';
             if (sidebarResults) sidebarResults.style.display = 'block';
@@ -1888,7 +1905,7 @@ window.nmRevealSidebarDir = function(id) {
         }
         var html = renderResults(q, results);
         if (sidebarResults) sidebarResults.innerHTML = html;
-        setSidebarView('results');
+        setSidebarView('results', true);
         restoreSearchScrollAndSelection(q);
     }
 
@@ -2001,18 +2018,20 @@ window.nmRevealSidebarDir = function(id) {
         var q = params.get('q');
         if (q) {
             searchInput.value = q;
-            loadIndex().then(function() {
-                showSearchResults(q, false);
-            }).catch(showIndexLoadError);
+            if (savedSidebarView !== 'toc') {
+                loadIndex().then(function() {
+                    showSearchResults(q, false);
+                }).catch(showIndexLoadError);
+            }
         }
     })();
 
     // Sidebar view switches: keep search results and TOC independent.
     if (sidebarViewTocBtn) {
-        sidebarViewTocBtn.addEventListener('click', function() { setSidebarView('toc'); });
+        sidebarViewTocBtn.addEventListener('click', function() { setSidebarView('toc', true); });
     }
     if (sidebarViewResultsBtn) {
-        sidebarViewResultsBtn.addEventListener('click', function() { setSidebarView('results'); });
+        sidebarViewResultsBtn.addEventListener('click', function() { setSidebarView('results', true); });
     }
     document.addEventListener('keydown', function(event) {
         if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) return;
@@ -2021,13 +2040,13 @@ window.nmRevealSidebarDir = function(id) {
                 (target.closest && target.closest('.CodeMirror')))) return;
         if (event.code === 'KeyD') {
             event.preventDefault();
-            setSidebarView('toc');
+            setSidebarView('toc', true);
         } else if (event.code === 'KeyF') {
             event.preventDefault();
-            setSidebarView('results');
+            setSidebarView('results', true);
         }
     });
-    setSidebarView('toc');
+    setSidebarView(savedSidebarView === 'results' ? 'results' : 'toc');
     window.nmRunSearch = function(query) {
         if (!searchInput) return false;
         var q = String(query || '').trim();
@@ -2150,6 +2169,11 @@ window.nmRevealSidebarDir = function(id) {
             layoutChanged();
             if (on) {
                 setTimeout(function () {
+                    if (window.__nmCM && typeof window.__nmCM.refresh === 'function') {
+                        window.__nmCM.refresh();
+                    }
+                }, 60);
+                setTimeout(function () {
                     if (window.__nmCM && typeof window.__nmCM.focus === 'function') {
                         window.__nmCM.focus();
                     } else if (sourcePanel && typeof sourcePanel.focus === 'function') {
@@ -2227,6 +2251,18 @@ window.nmRevealSidebarDir = function(id) {
         // 源码侧真正滚动的容器是 #nm-panel-source 面板（CodeMirror 为
         // height:auto 全高展开，自身不产生滚动），所有同步以面板像素为准。
         var sourcePanel = document.getElementById('nm-panel-source');
+        function sourceScroller() {
+            var cm = window.__nmCM;
+            return cm && cm.getScrollerElement ? cm.getScrollerElement() : sourcePanel;
+        }
+        function sourceTop() {
+            var el = sourceScroller();
+            return el ? el.scrollTop : 0;
+        }
+        function setSourceTop(value) {
+            var el = sourceScroller();
+            if (el) el.scrollTop = Math.max(0, value);
+        }
         function buildSyncAnchors() {
             syncAnchorsDirty = false;
             syncAnchors = [];
@@ -2238,8 +2274,10 @@ window.nmRevealSidebarDir = function(id) {
             var rTop = renderPanel.getBoundingClientRect().top;
             /* src = 源码面板内容坐标系里标题行的像素位置；dst = 渲染面板滚动像素。
                两端钉住 0/max，滚动条首尾精确对齐，标题锚点精确、其间线性插值。 */
+            var srcScroller = sourceScroller();
             var cmBase = cm.getWrapperElement().getBoundingClientRect().top
-                - sourcePanel.getBoundingClientRect().top + sourcePanel.scrollTop;
+                - sourcePanel.getBoundingClientRect().top +
+                (srcScroller ? srcScroller.scrollTop : 0);
             var pts = [{ src: 0, dst: 0 }];
             var lastLine = Math.max(0, cm.lineCount() - 1);
             keys.forEach(function (id) {
@@ -2250,7 +2288,11 @@ window.nmRevealSidebarDir = function(id) {
                 var px = cmBase + cm.heightAtLine(Math.max(0, Math.min(map[id] - 1, lastLine)), 'local');
                 pts.push({ src: px, dst: y });
             });
-            var maxSrc = Math.max(0, sourcePanel.scrollHeight - sourcePanel.clientHeight);
+            var maxSrc = Math.max(
+                0,
+                (srcScroller ? srcScroller.scrollHeight : sourcePanel.scrollHeight) -
+                (srcScroller ? srcScroller.clientHeight : sourcePanel.clientHeight)
+            );
             var maxDst = Math.max(0, renderPanel.scrollHeight - renderPanel.clientHeight);
             pts.push({ src: maxSrc, dst: maxDst });
             pts.sort(function (a, b) { return a.src - b.src; });
@@ -2305,13 +2347,13 @@ window.nmRevealSidebarDir = function(id) {
             if (syncAnchors.length < 2) return;
             var target = interpDstToSrc(renderPanel.scrollTop);
             syncLockUntil = Date.now() + 120;
-            sourcePanel.scrollTop = Math.max(0, target);
+            setSourceTop(target);
         }
         function syncRenderFromSource() {
             if (!sourcePanel) return;
             ensureSyncAnchors();
             if (syncAnchors.length < 2) return;
-            var target = interpSrcToDst(sourcePanel.scrollTop);
+            var target = interpSrcToDst(sourceTop());
             syncLockUntil = Date.now() + 120;
             renderPanel.scrollTop = Math.max(0, target);
         }
@@ -2319,8 +2361,8 @@ window.nmRevealSidebarDir = function(id) {
             if (syncCmHooked || !window.__nmCM) return;
             syncCmHooked = true;
             var cm = window.__nmCM;
-            /* CM 是全高展开的，滚动发生在其外层面板；同时监听 CM 自身滚动
-               以防未来改成受限高度模式。 */
+            /* 源文件编辑器现在可能有自己的滚动容器（CodeMirror），也可能
+               由外层面板滚动；两个容器都监听，真正坐标以 sourceScroller() 为准。 */
             sourcePanel.addEventListener('scroll', function () {
                 if (Date.now() < syncLockUntil) return;
                 if (!syncReady()) return;
@@ -2340,6 +2382,26 @@ window.nmRevealSidebarDir = function(id) {
                 syncSourceFromRender();
             }, { passive: true });
         }
+        function restoreSplitScroll() {
+            var raw = null;
+            try { raw = sessionStorage.getItem('nm-split-restore'); } catch (e) {}
+            if (!raw) return;
+            var data;
+            try { data = JSON.parse(raw); } catch (e) { return; }
+            try { sessionStorage.removeItem('nm-split-restore'); } catch (e) {}
+            if (!data || !data.ts || Date.now() - data.ts > 15000) return;
+            setSourceTop(data.sourceScroll || 0);
+            markAnchorsDirty();
+            setTimeout(function () {
+                ensureSyncAnchors();
+                if (syncEnabled && syncReady()) {
+                    syncRenderFromSource();
+                } else if (renderPanel) {
+                    renderPanel.scrollTop = Math.max(0, data.renderScroll || 0);
+                }
+            }, 120);
+        }
+
         function refreshSyncBtn() {
             if (!syncBtn) return;
             var show = body.classList.contains('nm-split') && !!window.__nmCM;
@@ -2361,11 +2423,76 @@ window.nmRevealSidebarDir = function(id) {
                 hookCM();
                 markAnchorsDirty();
                 refreshSyncBtn();
+                restoreSplitScroll();
                 clearInterval(syncCmPoll);
             } else if (++syncCmPollCount > 40) {
                 clearInterval(syncCmPoll);
             }
         }, 500);
+        function renderLineAtTop() {
+            var map = getHeadingMap();
+            var keys = Object.keys(map);
+            if (!keys.length || !renderPanel) return 1;
+            var top = renderPanel.scrollTop + 24;
+            var bestLine = 1;
+            var bestY = -Infinity;
+            keys.forEach(function (id) {
+                var el = document.getElementById(id);
+                if (!el) return;
+                var y = el.getBoundingClientRect().top -
+                    renderPanel.getBoundingClientRect().top + renderPanel.scrollTop;
+                if (y <= top && y >= bestY) {
+                    bestY = y;
+                    bestLine = parseInt(map[id], 10) || 1;
+                }
+            });
+            return bestLine;
+        }
+        function sourceLineAtTop() {
+            var cm = window.__nmCM;
+            if (!cm || !cm.lineAtHeight) return 1;
+            return cm.lineAtHeight(sourceTop(), 'local') + 1;
+        }
+        function renderAnchorForSourceLine(line) {
+            var map = getHeadingMap();
+            var keys = Object.keys(map);
+            var bestId = null;
+            var bestLine = 0;
+            keys.forEach(function (id) {
+                var n = parseInt(map[id], 10) || 0;
+                if (n <= line && n >= bestLine) {
+                    bestLine = n;
+                    bestId = id;
+                }
+            });
+            return bestId;
+        }
+        document.addEventListener('click', function (event) {
+            var tab = event.target && event.target.closest && event.target.closest('.nm-tab');
+            if (!tab) return;
+            var name = tab.getAttribute('data-tab');
+            if (name === 'source') {
+                var line = renderLineAtTop();
+                setTimeout(function () {
+                    var cm = window.__nmCM;
+                    if (!cm) return;
+                    var line0 = Math.max(0, line - 1);
+                    cm.setCursor({line: line0, ch: 0});
+                    cm.scrollIntoView({line: line0, ch: 0}, 0);
+                }, 0);
+            } else if (name === 'render') {
+                var sourceLine = sourceLineAtTop();
+                var anchor = renderAnchorForSourceLine(sourceLine);
+                setTimeout(function () {
+                    var el = anchor ? document.getElementById(anchor) : null;
+                    if (!el || !renderPanel) return;
+                    var y = el.getBoundingClientRect().top -
+                        renderPanel.getBoundingClientRect().top + renderPanel.scrollTop;
+                    renderPanel.scrollTop = Math.max(0, y - 16);
+                }, 0);
+            }
+        }, true);
+
         window.addEventListener('resize', markAnchorsDirty);
         window.addEventListener('load', markAnchorsDirty, true);
         document.addEventListener('nm-layout-change', function () {

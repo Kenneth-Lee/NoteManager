@@ -612,6 +612,7 @@ window.addEventListener('load', function () {
       code: 'KeyF', key: 'f', ctrlKey: true, altKey: true, bubbles: true
     }));
     var resultsActive = results.classList.contains('active');
+    var resultsStored = sessionStorage.getItem('nm-sidebar-view');
     document.dispatchEvent(new KeyboardEvent('keydown', {
       code: 'KeyD', key: 'd', ctrlKey: true, altKey: true, bubbles: true
     }));
@@ -623,7 +624,9 @@ window.addEventListener('load', function () {
         tocLabel: toc.textContent,
         resultsLabel: results.textContent,
         searchHelp: (document.getElementById('nm-search-help') || {}).textContent || '',
-        help: (document.querySelector('.nm-help-overlay') || {}).textContent || ''
+        help: (document.querySelector('.nm-help-overlay') || {}).textContent || '',
+        resultsStored: resultsStored,
+        tocStored: sessionStorage.getItem('nm-sidebar-view')
       });
     }, 150);
   }, 800);
@@ -632,6 +635,8 @@ window.addEventListener('load', function () {
     )
     assert result["resultsActive"] is True
     assert result["tocActive"] is True
+    assert result["resultsStored"] == "results"
+    assert result["tocStored"] == "toc"
     assert result["tocLabel"].strip() == "目录"
     assert result["resultsLabel"].strip() == "搜索结果"
     assert "Ctrl/⌘+Alt+D" not in result["searchHelp"]
@@ -728,3 +733,220 @@ window.addEventListener('load', function () {
     assert result["d"] is True
     assert result["f"] is True
     assert result["s"] is True
+
+
+def test_render_reading_keys_work_without_source_vim(tmp_path):
+    body = "\n\n".join("paragraph %d" % i for i in range(150))
+    ui = _make_project(tmp_path, "# Always\n\n" + body + "\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var panel = document.getElementById('nm-panel-render');
+    panel.scrollTop = 0;
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'j', bubbles: true, cancelable: true
+    }));
+    var afterJ = panel.scrollTop;
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: '/', bubbles: true, cancelable: true
+    }));
+    var box = document.querySelector('.nm-vim-search');
+    document.title = JSON.stringify({
+      afterJ: afterJ,
+      search: !!(box && !box.hidden)
+    });
+  }, 800);
+});
+</script>""",
+    )
+    assert result["afterJ"] > 0, result
+    assert result["search"] is True
+
+
+def test_split_scroll_sync_uses_codemirror_scroller(tmp_path):
+    body = "\n\n".join("## Section %d\n\nbody %d" % (i, i) for i in range(80))
+    ui = _make_project(tmp_path, "# Split\n\n" + body + "\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.getElementById('nm-split-btn').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      var scroller = cm.getScrollerElement();
+      var render = document.getElementById('nm-panel-render');
+      cm.refresh();
+      scroller.scrollTop = scroller.scrollHeight;
+      scroller.dispatchEvent(new Event('scroll'));
+      setTimeout(function () {
+        document.title = JSON.stringify({
+          sourceScroll: scroller.scrollTop,
+          renderScroll: render.scrollTop,
+          sh: scroller.scrollHeight,
+          ch: scroller.clientHeight,
+          cmLines: window.__nmCM.lineCount(),
+          split: document.body.classList.contains('nm-split')
+        });
+      }, 350);
+    }, 700);
+  }, 800);
+});
+</script>""",
+    )
+    assert result["sourceScroll"] > 0, result
+    assert result["renderScroll"] > 0, result
+
+
+def test_vim_tw_and_gq_wrap_chinese_by_character(tmp_path):
+    source = "# GQ\n\n" + "中" * 45 + "。\n"
+    ui = _make_project(tmp_path, source)
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    CodeMirror.Vim.handleEx(cm, 'set tw=20');
+    CodeMirror.Vim.handleEx(cm, 'set tw?');
+    var twStatus = document.getElementById('nm-source-status').textContent;
+    cm.setCursor({line: 2, ch: 0});
+    CodeMirror.Vim.handleKey(cm, 'v', 'user');
+    CodeMirror.Vim.handleKey(cm, '$', 'user');
+    CodeMirror.Vim.handleKey(cm, 'g', 'user');
+    CodeMirror.Vim.handleKey(cm, 'q', 'user');
+    var lines = cm.getValue().split('\\n');
+    var paragraph = lines.slice(2).filter(function (line) { return line.trim(); });
+    document.title = JSON.stringify({
+      tw: JSON.parse(localStorage.getItem('nm-vim-settings') || '{}').tw,
+      twStatus: twStatus,
+      lines: paragraph,
+      maxLen: Math.max.apply(null, paragraph.map(function (line) { return line.length; }))
+    });
+  }, 900);
+});
+</script>""",
+    )
+    assert result["tw"] == 20, result
+    assert "tw=20" in result["twStatus"], result
+    assert result["maxLen"] <= 10, result
+    assert len(result["lines"]) >= 2, result
+
+
+def test_switching_tabs_preserves_render_source_position(tmp_path):
+    body = "\n\n".join(
+        "## Section %d\n\n%s" % (i, "正文" * 80) for i in range(40)
+    )
+    ui = _make_project(tmp_path, "# Tabs\n\n" + body + "\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var render = document.getElementById('nm-panel-render');
+    var headings = render.querySelectorAll('h2');
+    var target = headings[Math.floor(headings.length / 2)];
+    render.scrollTop = target.getBoundingClientRect().top -
+      render.getBoundingClientRect().top + render.scrollTop - 10;
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var sourceScroll = window.__nmCM.getScrollerElement().scrollTop;
+      document.querySelector('.nm-tab[data-tab="render"]').click();
+      setTimeout(function () {
+        document.title = JSON.stringify({
+          sourceScroll: sourceScroll,
+          renderScroll: render.scrollTop
+        });
+      }, 200);
+    }, 500);
+  }, 800);
+});
+</script>""",
+    )
+    assert result["sourceScroll"] > 0, result
+    assert result["renderScroll"] > 0, result
+
+
+def test_rst_ctrl_j_ruler_and_vim_abbreviation(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "Title\n=\n\n\nbody\n",
+        ext=".rst",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        cm.setCursor({line: 1, ch: 1});
+        CodeMirror.Vim.handleKey(cm, 'i', 'user');
+        var input = cm.getInputField();
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true, cancelable: true
+        }));
+        out.underline = cm.getLine(1);
+        var rulerEl = document.getElementById('nm-vim-ruler');
+        out.ruler = rulerEl ? rulerEl.textContent : '';
+        out.rulerHidden = rulerEl ? rulerEl.hidden : null;
+        out.vimEnabled = window.__nmVimEnabled;
+        out.sourceDisplay = getComputedStyle(document.getElementById('nm-panel-source')).display;
+        out.sourceActive = document.getElementById('nm-panel-source').classList.contains('active');
+        CodeMirror.Vim.handleEx(cm, 'ab teh the');
+        cm.setCursor({line: 3, ch: 0});
+        cm.replaceRange('teh ', {line: 3, ch: 0}, {line: 3, ch: 0}, '+input');
+        out.abbrev = cm.getLine(3);
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["underline"] == "=====", result
+    assert "行" in result["ruler"] and "列" in result["ruler"], result
+    assert result["abbrev"].startswith("the "), result
+
+
+def test_vim_abbreviation_multiline_and_clear_all(tmp_path):
+    ui = _make_project(tmp_path, "# Ab\n\n\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        CodeMirror.Vim.handleEx(cm, 'ab ml FIRST<CR>SECOND');
+        cm.setCursor({line: 2, ch: 0});
+        CodeMirror.Vim.handleKey(cm, 'i', 'user');
+        cm.replaceRange('ml ', {line: 2, ch: 0}, {line: 2, ch: 0}, '+input');
+        out.afterDefine = cm.getValue().split(String.fromCharCode(10)).slice(2, 5);
+        out.lines = cm.lineCount();
+        CodeMirror.Vim.handleEx(cm, 'una');
+        var last = cm.lineCount() - 1;
+        cm.setCursor({line: last, ch: 0});
+        cm.replaceRange('ml ', {line: last, ch: 0}, {line: last, ch: 0}, '+input');
+        out.afterClear = cm.getLine(last);
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["afterDefine"][0] == "FIRST", result
+    assert result["afterDefine"][1] == "SECOND ", result
+    assert result.get("afterClear") == "ml ", result

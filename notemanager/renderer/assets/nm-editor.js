@@ -174,6 +174,7 @@
       try {
         document.dispatchEvent(new CustomEvent('nm-vim-pref', {detail: {on: on}}));
       } catch (e) {}
+      if (typeof updateVimRuler === 'function') updateVimRuler();
       if (on) {
         try { setStatus('Vim 模式：:help 查看命令'); } catch (e) {}
       }
@@ -331,6 +332,17 @@
 
     function saveSource(options) {
       options = options || {};
+      if (!options.stay && document.body.classList.contains('nm-split')) {
+        try {
+          var srcScroller = cm.getScrollerElement && cm.getScrollerElement();
+          var renderEl = document.getElementById('nm-panel-render');
+          sessionStorage.setItem('nm-split-restore', JSON.stringify({
+            sourceScroll: srcScroller ? srcScroller.scrollTop : 0,
+            renderScroll: renderEl ? renderEl.scrollTop : 0,
+            ts: Date.now()
+          }));
+        } catch (e) {}
+      }
       if (options.stay) window.__nmSuppressBuildReload = true;
       setStatus('保存中…');
       fetch('/api/save_source', {
@@ -376,6 +388,7 @@
         })
         .catch(function (err) {
           window.__nmSuppressBuildReload = false;
+          try { sessionStorage.removeItem('nm-split-restore'); } catch (e) {}
           setStatus(err && err.message ? err.message : '网络错误', true);
         });
     }
@@ -875,6 +888,332 @@
         };
         CodeMirror.Vim.__nmScopedEx = true;
       }
+      var VIM_SETTINGS_KEY = 'nm-vim-settings';
+      var vimSettings = {tw: 80, sw: 4, ai: true};
+      try {
+        var savedVimSettings = JSON.parse(localStorage.getItem(VIM_SETTINGS_KEY) || '{}');
+        if (savedVimSettings && typeof savedVimSettings === 'object') {
+          if (savedVimSettings.tw) vimSettings.tw = parseInt(savedVimSettings.tw, 10) || 80;
+          if (savedVimSettings.sw) vimSettings.sw = parseInt(savedVimSettings.sw, 10) || 4;
+          if (typeof savedVimSettings.ai === 'boolean') vimSettings.ai = savedVimSettings.ai;
+        }
+      } catch (e) {}
+      function persistVimSettings() {
+        try { localStorage.setItem(VIM_SETTINGS_KEY, JSON.stringify(vimSettings)); } catch (e) {}
+      }
+      function applyVimSettings(editor) {
+        if (!editor) return;
+        editor.setOption('indentUnit', vimSettings.sw);
+        editor.setOption('tabSize', vimSettings.sw);
+        editor.setOption('smartIndent', !!vimSettings.ai);
+      }
+      function isCjkChar(ch) {
+        return !!ch && /[\u3400-\u9fff\uf900-\ufaff]/.test(ch);
+      }
+      function charDisplayWidth(ch) {
+        if (!ch) return 0;
+        var code = ch.codePointAt(0);
+        // Vim textwidth counts display cells: CJK/fullwidth characters are 2.
+        if (code >= 0x1100 && (
+            code <= 0x115f || code === 0x2329 || code === 0x232a ||
+            (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f) ||
+            (code >= 0xac00 && code <= 0xd7a3) ||
+            (code >= 0xf900 && code <= 0xfaff) ||
+            (code >= 0xfe10 && code <= 0xfe19) ||
+            (code >= 0xfe30 && code <= 0xfe6f) ||
+            (code >= 0xff00 && code <= 0xff60) ||
+            (code >= 0xffe0 && code <= 0xffe6) ||
+            (code >= 0x1f300 && code <= 0x1faff)
+        )) return 2;
+        return 1;
+      }
+      function displayWidth(text) {
+        var width = 0;
+        for (var i = 0; i < text.length; i++) {
+          width += charDisplayWidth(text.charAt(i));
+        }
+        return width;
+      }
+      function joinParagraphLines(lines) {
+        var out = '';
+        for (var i = 0; i < lines.length; i++) {
+          var line = lines[i].trim();
+          if (!line) continue;
+          if (!out) {
+            out = line;
+          } else if (isCjkChar(out.slice(-1)) || isCjkChar(line.charAt(0))) {
+            out += line;
+          } else {
+            out += ' ' + line;
+          }
+        }
+        return out;
+      }
+      function formatVimText(text, width) {
+        var lines = String(text || '').split('\n');
+        // Do not silently corrupt structured markup: headings, lists,
+        // tables, code fences, reST directives/fields.
+        for (var i = 0; i < lines.length; i++) {
+          var t = lines[i].trim();
+          if (/^(```|~~~|\||#|[-*+]\s|\d+\.\s|>|\.\.\s|:[A-Za-z])/.test(t)) return text;
+        }
+        var out = [];
+        var paragraph = [];
+        function flush() {
+          if (!paragraph.length) return;
+          var indent = (paragraph[0].match(/^\s*/) || [''])[0];
+          var joined = joinParagraphLines(paragraph);
+          var tokens = joined.match(/[A-Za-z0-9_]+|[\u3400-\u9fff\uf900-\ufaff]|[^\sA-Za-z0-9_\u3400-\u9fff\uf900-\ufaff]+/g) || [];
+          var line = indent;
+          var prev = '';
+          tokens.forEach(function (token) {
+            var needsSpace = line.trim() && prev && /[A-Za-z0-9_]$/.test(prev) && /^[A-Za-z0-9_]/.test(token);
+            var candidate = line + (needsSpace ? ' ' : '') + token;
+            if (displayWidth(candidate) > width && line.trim()) {
+              out.push(line.replace(/\s+$/, ''));
+              line = indent + token;
+            } else {
+              line = candidate;
+            }
+            prev = token.slice(-1);
+          });
+          if (line.trim()) out.push(line.replace(/\s+$/, ''));
+          paragraph = [];
+        }
+        lines.forEach(function (raw) {
+          if (!raw.trim()) {
+            flush();
+            out.push('');
+          } else {
+            paragraph.push(raw);
+          }
+        });
+        flush();
+        return out.join('\n');
+      }
+      if (!CodeMirror.Vim.__nmBasicSettings) {
+        CodeMirror.Vim.defineOperator('nmFormatText', function (cm, args, ranges) {
+          if (!ranges || !ranges.length) return cm.getCursor();
+          var from = ranges[0].anchor;
+          var to = ranges[0].head;
+          var text = cm.getRange(from, to);
+          var formatted = formatVimText(text, vimSettings.tw);
+          if (formatted === text) {
+            setStatus('gq: 选区包含结构或无需折行', true);
+            return from;
+          }
+          cm.replaceRange(formatted, from, to);
+          setStatus('gq: 已按 tw=' + vimSettings.tw + ' 折行');
+          return from;
+        });
+        CodeMirror.Vim.mapCommand('gq', 'operator', 'nmFormatText', {}, {context: 'normal'});
+        CodeMirror.Vim.mapCommand('gq', 'operator', 'nmFormatText', {}, {context: 'visual'});
+        CodeMirror.Vim.__nmBasicSettings = true;
+      }
+      applyVimSettings(cm);
+
+      var vimRuler = document.createElement('div');
+      vimRuler.id = 'nm-vim-ruler';
+      vimRuler.className = 'nm-vim-ruler';
+      vimRuler.hidden = true;
+      document.body.appendChild(vimRuler);
+      function updateVimRuler() {
+        if (!vimRuler) return;
+        var visible = window.__nmVimEnabled && sourcePanelVisible();
+        vimRuler.hidden = !visible;
+        if (!visible) return;
+        var cursor = cm.getCursor();
+        vimRuler.textContent = '行 ' + (cursor.line + 1) + '，列 ' + (cursor.ch + 1) +
+          ' / ' + cm.lineCount() + ' 行';
+      }
+      cm.on('cursorActivity', updateVimRuler);
+      cm.on('change', updateVimRuler);
+      document.addEventListener('nm-layout-change', updateVimRuler);
+      document.addEventListener('click', function () {
+        setTimeout(updateVimRuler, 0);
+      }, true);
+      updateVimRuler();
+
+      function expandRstTitleUnderline() {
+        if (ext !== '.rst') return false;
+        var cursor = cm.getCursor();
+        if (cursor.line <= 0) return false;
+        var line = cm.getLine(cursor.line) || '';
+        var previous = (cm.getLine(cursor.line - 1) || '').replace(/\s+$/, '');
+        var match = line.match(/^(\s*)([=\-~^*"'`#<>])\2*$/);
+        if (!match || !previous.trim() || /^[=\-~^*"'`#<>]+$/.test(previous.trim())) {
+          return false;
+        }
+        var width = displayWidth(previous.trim());
+        var replacement = match[1] + match[2].repeat(width);
+        cm.replaceRange(replacement, {line: cursor.line, ch: 0},
+          {line: cursor.line, ch: line.length});
+        cm.setCursor({line: cursor.line, ch: replacement.length});
+        return true;
+      }
+      if (ext === '.rst') {
+        cm.getInputField().addEventListener('keydown', function (event) {
+          if (!(event.ctrlKey && !event.altKey && !event.metaKey) ||
+              String(event.key).toLowerCase() !== 'j') return;
+          if (!cm.state.vim || !cm.state.vim.insertMode) return;
+          if (expandRstTitleUnderline()) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        }, true);
+      }
+
+      var ABBREV_KEY = 'nm-vim-abbrevs';
+      var abbreviations = {};
+      try {
+        var savedAbbrevs = JSON.parse(localStorage.getItem(ABBREV_KEY) || '{}');
+        if (savedAbbrevs && typeof savedAbbrevs === 'object') abbreviations = savedAbbrevs;
+      } catch (e) {}
+      function persistAbbreviations() {
+        try { localStorage.setItem(ABBREV_KEY, JSON.stringify(abbreviations)); } catch (e) {}
+      }
+      function displayAbbreviation(rhs) {
+        return String(rhs).replace(/\n/g, '↵');
+      }
+      function decodeAbbreviation(rhs) {
+        return String(rhs)
+          .replace(/<CR>/gi, '\n')
+          .replace(/<Enter>/gi, '\n')
+          .replace(/<NL>/gi, '\n')
+          .replace(/\\n/g, '\n');
+      }
+      function listAbbreviations() {
+        var keys = Object.keys(abbreviations).sort();
+        setStatus(keys.length
+          ? 'ab: ' + keys.map(function (k) {
+              return k + ' → ' + displayAbbreviation(abbreviations[k]);
+            }).join('; ')
+          : '没有缩写');
+      }
+      if (!CodeMirror.Vim.__nmAbbrevHooked) {
+        CodeMirror.Vim.defineEx('abbreviate', 'ab', function (cm, params) {
+          var args = (params && params.args) || [];
+          if (!args.length) { listAbbreviations(); return; }
+          var lhs = String(args[0]);
+          var rhs = args.slice(1).join(' ');
+          if (!rhs) {
+            setStatus('ab ' + lhs + ' → ' +
+              (abbreviations[lhs] ? displayAbbreviation(abbreviations[lhs]) : '未定义'));
+            return;
+          }
+          rhs = decodeAbbreviation(rhs);
+          abbreviations[lhs] = rhs;
+          persistAbbreviations();
+          setStatus('ab ' + lhs + ' → ' + displayAbbreviation(rhs));
+        });
+        CodeMirror.Vim.defineEx('unabbreviate', 'una', function (cm, params) {
+          var args = (params && params.args) || [];
+          if (!args.length) {
+            abbreviations = {};
+            persistAbbreviations();
+            setStatus('已清除所有 Vim 缩写');
+            return;
+          }
+          delete abbreviations[args[0]];
+          persistAbbreviations();
+          setStatus('已删除缩写 ' + args[0]);
+        });
+        CodeMirror.Vim.__nmAbbrevHooked = true;
+      }
+      var expandingAbbrev = false;
+      cm.on('change', function (editor, change) {
+        if (expandingAbbrev || !editor.state.vim || !editor.state.vim.insertMode) return;
+        if (!change || !change.origin || change.origin.indexOf('+input') !== 0) return;
+        var cursor = editor.getCursor();
+        var line = editor.getLine(cursor.line).slice(0, cursor.ch);
+        var match = line.match(/(\S+)([ \t,.;:!?])$/);
+        if (!match || !abbreviations[match[1]]) return;
+        var end = cursor;
+        var start = {line: cursor.line, ch: cursor.ch - match[0].length};
+        var replacement = abbreviations[match[1]] + match[2];
+        expandingAbbrev = true;
+        try {
+          editor.replaceRange(replacement, start, end, '+nm-abbrev');
+          var parts = replacement.split('\n');
+          var endLine = start.line + parts.length - 1;
+          var endCh = parts.length === 1
+            ? start.ch + replacement.length
+            : parts[parts.length - 1].length;
+          editor.setCursor({line: endLine, ch: endCh});
+          setStatus('ab: ' + match[1] + ' → ' +
+            displayAbbreviation(abbreviations[match[1]]));
+        } finally {
+          expandingAbbrev = false;
+        }
+      });
+
+      // CodeMirror Vim's built-in :set doesn't expose custom values through
+      // getOption when a callback is used.  Keep a small, explicit :set for
+      // the editing options we actually support.
+      CodeMirror.Vim.defineEx('set', 'set', function (cm, params) {
+        var args = (params && params.args) || [];
+        if (!args.length) {
+          setStatus('tw=' + vimSettings.tw + ' sw=' + vimSettings.sw +
+            ' ' + (vimSettings.ai ? 'ai' : 'noai'));
+          return;
+        }
+        args.forEach(function (arg) {
+          var name = String(arg);
+          var value;
+          var eq = name.indexOf('=');
+          if (eq >= 0) {
+            value = name.slice(eq + 1);
+            name = name.slice(0, eq);
+          }
+          var getValue = false;
+          if (name.charAt(name.length - 1) === '?') {
+            name = name.slice(0, -1);
+            getValue = true;
+          }
+          var negated = false;
+          if (value === undefined && name.indexOf('no') === 0) {
+            negated = true;
+            name = name.slice(2);
+          }
+          if (name === 'textwidth') name = 'tw';
+          if (name === 'shiftwidth') name = 'sw';
+          if (name === 'autoindent') name = 'ai';
+          if (name === 'tw' || name === 'sw' || name === 'ai') {
+            if (getValue) {
+              setStatus(name + '=' + (name === 'ai' ? String(vimSettings.ai) : vimSettings[name]));
+              return;
+            }
+            if (value === undefined && !negated && name === 'ai') value = true;
+            if (name === 'ai') {
+              vimSettings.ai = negated ? false : !!value;
+              cm.setOption('smartIndent', vimSettings.ai);
+            } else {
+              var n = parseInt(value, 10);
+              if (isNaN(n) || (name === 'tw' && n < 10) || (name === 'sw' && n < 1)) {
+                setStatus('无效设置: ' + arg, true);
+                return;
+              }
+              vimSettings[name] = n;
+              if (name === 'sw') {
+                cm.setOption('indentUnit', n);
+                cm.setOption('tabSize', n);
+              }
+            }
+            persistVimSettings();
+            return;
+          }
+          if (CodeMirror.Vim.getOption && CodeMirror.Vim.setOption) {
+            var old = CodeMirror.Vim.getOption(name, cm);
+            if (getValue || value === undefined) {
+              if (old instanceof Error) setStatus(old.message, true);
+              else setStatus('  ' + name + '=' + old);
+            } else {
+              var result = CodeMirror.Vim.setOption(name, value, cm);
+              if (result instanceof Error) setStatus(result.message, true);
+            }
+          }
+        });
+      });
       CodeMirror.commands.save = function (cm) {
         if (cm && cm.__nmMermaidEditor) {
           cm.__nmMermaidEditor.apply();
@@ -935,6 +1274,13 @@
           '<tr><td><code>:external</code> / <code>:ext</code></td><td>在外部编辑器中打开当前源文件</td></tr>' +
           '<tr><td><code>:split</code></td><td>切换分屏</td></tr>' +
           '<tr><td><code>:sync</code></td><td>切换分屏同步滚动</td></tr>' +
+          '<tr><td><code>:set tw=80</code> / <code>:set tw?</code></td><td>设置/查看 gq 折行宽度</td></tr>' +
+          '<tr><td><code>:set sw=2</code></td><td>设置缩进宽度</td></tr>' +
+          '<tr><td><code>:set ai</code> / <code>:set noai</code></td><td>开关智能缩进</td></tr>' +
+          '<tr><td><code>gq</code></td><td>格式化选中文本（按 tw 折行；中文可逐字断行，但按显示列计数）</td></tr>' +
+          '<tr><td><code>:ab 缩写 全文</code> / <code>:una 缩写</code></td><td>定义/删除插入模式缩写；全文可用 <code>&lt;CR&gt;</code> 表示换行</td></tr>' +
+          '<tr><td><code>:una</code></td><td>清除全部插入模式缩写</td></tr>' +
+          '<tr><td><code>Ctrl-J</code></td><td>在 reST 标题下输入一个装饰字符后，扩展为与标题等宽</td></tr>' +
           '<tr><td><code>:help</code> / <code>:vimhelp</code></td><td>显示本帮助</td></tr>' +
           '</tbody></table>' +
           '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">关闭</button></div>' +

@@ -197,7 +197,9 @@
   }
 
   document.addEventListener('keydown', function (event) {
-    if (!enabled || !renderVisible() || isTypingTarget(event.target)) return;
+    // Reading navigation is always available on the render page.  The source
+    // Vim preference only controls editor-specific Extras such as Ctrl-U/B.
+    if (!renderVisible() || isTypingTarget(event.target)) return;
     if (event.altKey || event.metaKey) return;
     var key = event.key;
 
@@ -262,6 +264,7 @@
       }
     }
     if (event.ctrlKey) {
+      if (!enabled) return;
       if (key === 'u' || key === 'b') {
         event.preventDefault();
         scrollBy(-pageHeight());
