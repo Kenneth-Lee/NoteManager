@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- reST `:ref:`label`` 未指定显示文字时，使用目标章节标题，而不是显示 label id；
 - Vim 模式增加 reST 标题装饰线 `Ctrl-J` 扩展、`:ab`/`:una` 插入缩写
   （支持 `<CR>` 换行，`:una` 无参数清空全部）和源文件行列标尺（ruler）；
 - Vim 编辑器增加`:set tw=`、`:set sw=`、`:set ai/noai` 基础设置，并支持

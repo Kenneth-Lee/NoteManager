@@ -22,7 +22,7 @@ from notemanager.indexer import (
     extract_dtags_from_sources,
     extract_rst_index_directives,
 )
-from notemanager.ref_resolver import extract_labels, resolve_references
+from notemanager.ref_resolver import extract_label_titles, extract_labels, resolve_references
 from notemanager.renderer.export_template import (
     wrap_export_index_html,
     wrap_export_note_html,
@@ -123,6 +123,7 @@ def _write_export_pages(
     ref_labels, ref_candidates = extract_labels(
         project_root, files, with_candidates=True
     )
+    label_titles = extract_label_titles(project_root, files)
     rst_index_dirs = extract_rst_index_directives(files)
     dtags_extracted = extract_dtags_from_sources(files)
 
@@ -138,7 +139,7 @@ def _write_export_pages(
         r_out = {**r, "dtags": merged}
         html_rel = fi.rel_path.with_suffix(".html")
         body = resolve_references(
-            r_out["body"], str(html_rel), ref_labels, ref_candidates,
+            r_out["body"], str(html_rel), ref_labels, ref_candidates, label_titles,
         )
         full = wrap_export_note_html(
             body,

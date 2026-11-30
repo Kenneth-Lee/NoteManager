@@ -13,16 +13,21 @@ def _ref_role(role, rawtext, text, lineno, inliner, options=None, content=None):
     options = options or {}
     content = content or []
 
-    # Parse "Title <label>" or just "label"
+    # Parse "Title <label>" or just "label".  With no title, Sphinx shows
+    # the target section title; mark it so the post-resolver can substitute it.
     if "<" in text and text.endswith(">"):
         title = text[:text.index("<")].strip()
         label = text[text.index("<") + 1:text.index(">")].strip()
+        explicit_title = True
     else:
         title = text
         label = text
+        explicit_title = False
 
     node = nodes.reference(rawtext, title, refuri=f"#ref-{label}")
     node["data-ref-label"] = label
+    if not explicit_title:
+        node["classes"].append("nm-ref-auto-title")
     return [node], []
 
 

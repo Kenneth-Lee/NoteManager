@@ -58,11 +58,52 @@ def extract_labels(
     return labels
 
 
+def _is_adornment(line: str) -> bool:
+    s = line.strip()
+    if len(s) < 2:
+        return False
+    return not s[0].isalnum() and len(set(s)) == 1
+
+
+def extract_label_titles(project_root: str | Path, files: list[FileInfo]) -> dict[str, str]:
+    """Extract the section title immediately following each RST label.
+
+    ``:ref:`label``` without an explicit title displays this title, matching
+    Sphinx behaviour.  The title is the line immediately above the next
+    reST section adornment.
+    """
+    titles: dict[str, str] = {}
+    for fi in files:
+        if fi.ext != ".rst":
+            continue
+        try:
+            content = fi.path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        lines = content.splitlines()
+        for match in LABEL_PATTERN.finditer(content):
+            label = match.group(1).strip()
+            line_no = content.count("\n", 0, match.start())
+            for j in range(line_no + 1, min(len(lines), line_no + 24)):
+                if not lines[j].strip():
+                    continue
+                if _is_adornment(lines[j]):
+                    continue
+                if j + 1 < len(lines) and _is_adornment(lines[j + 1]):
+                    titles[label] = lines[j].strip()
+                    break
+                # A label may be immediately before a paragraph rather than
+                # a section; don't scan indefinitely through unrelated text.
+                break
+    return titles
+
+
 def resolve_references(
     html: str,
     current_html_path: str,
     ref_labels: dict[str, str],
     ref_candidates: dict[str, list[str]] | None = None,
+    label_titles: dict[str, str] | None = None,
 ) -> str:
     """Resolve :ref: and :doc: cross-references in rendered HTML.
 
@@ -74,7 +115,9 @@ def resolve_references(
     Returns:
         HTML with resolved cross-references.
     """
-    html = _resolve_ref_links(html, current_html_path, ref_labels, ref_candidates)
+    html = _resolve_ref_links(
+        html, current_html_path, ref_labels, ref_candidates, label_titles
+    )
     html = _resolve_doc_links(html, current_html_path)
     return html
 
@@ -84,6 +127,7 @@ def _resolve_ref_links(
     current_html_path: str,
     ref_labels: dict[str, str],
     ref_candidates: dict[str, list[str]] | None = None,
+    label_titles: dict[str, str] | None = None,
 ) -> str:
     """Resolve #ref-label placeholders to actual href links."""
     def replace_ref(match):
@@ -114,6 +158,8 @@ def _resolve_ref_links(
             return rel + (("#" + anchor) if anchor else "")
 
         rel_path = rel_target(target)
+        default_title = "nm-ref-auto-title" in full_tag
+        replacement = full_tag
         if len(choices) > 1:
             payload = []
             for choice in choices:
@@ -123,11 +169,20 @@ def _resolve_ref_links(
                     "label": Path(path).with_suffix("").name,
                 })
             attr = html_escape(json.dumps(payload, ensure_ascii=False), quote=True)
-            return full_tag.replace(
+            replacement = full_tag.replace(
                 f'href="#ref-{label}"',
                 f'href="{rel_path}" data-nm-ref-candidates="{attr}"',
             )
-        return full_tag.replace(f'href="#ref-{label}"', f'href="{rel_path}"')
+        else:
+            replacement = full_tag.replace(f'href="#ref-{label}"', f'href="{rel_path}"')
+        if default_title and label_titles and label_titles.get(label):
+            replacement = re.sub(
+                r">[^<]*</a>$",
+                ">" + html_escape(label_titles[label]) + "</a>",
+                replacement,
+                count=1,
+            )
+        return replacement
 
     # Match <a ... href="#ref-LABEL">TEXT</a>
     return re.sub(

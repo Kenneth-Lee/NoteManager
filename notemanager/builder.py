@@ -18,7 +18,7 @@ from notemanager.renderer.rst_renderer import render_rst, _rst_clean_title_text
 from notemanager.renderer.md_renderer import render_md, _md_collect_headings
 from notemanager.renderer.txt_renderer import render_txt
 from notemanager.renderer.template import wrap_html
-from notemanager.ref_resolver import extract_labels, resolve_references
+from notemanager.ref_resolver import extract_label_titles, extract_labels, resolve_references
 from notemanager.index_body import extract_render_panel_inner_html
 from notemanager.indexer import (
     build_index,
@@ -149,6 +149,7 @@ def full_build(
     ref_labels, ref_candidates = extract_labels(
         project_root, files, with_candidates=True
     )
+    label_titles = extract_label_titles(project_root, files)
 
     # Extract .. index:: directives from RST sources
     rst_index_dirs = extract_rst_index_directives(files)
@@ -171,7 +172,8 @@ def full_build(
             all_dtags[key] = merged
         r_out = {**r, "dtags": merged}
         doc = _write_html(
-            html_dir, fi, r_out, ref_labels, ui_plugin, ref_candidates
+            html_dir, fi, r_out, ref_labels, ui_plugin, ref_candidates,
+            label_titles,
         )
         documents.append(doc)
         k = j + 1
@@ -296,6 +298,7 @@ def update_file(
     ref_labels, ref_candidates = extract_labels(
         project_root, files, with_candidates=True
     )
+    label_titles = extract_label_titles(project_root, files)
 
     # Re-extract .. index:: directives
     rst_index_dirs = extract_rst_index_directives(files)
@@ -310,7 +313,8 @@ def update_file(
 
     # Write this file's HTML
     _write_html(
-        html_dir, fi, rendered, ref_labels, ui_plugin, ref_candidates
+        html_dir, fi, rendered, ref_labels, ui_plugin, ref_candidates,
+        label_titles,
     )
 
     # Rebuild full index
@@ -458,14 +462,14 @@ def _render_file(fi: FileInfo) -> dict:
 
 
 def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
-                ref_candidates=None):
+                ref_candidates=None, label_titles=None):
     """Resolve references and write a single HTML file."""
     html_rel = fi.rel_path.with_suffix(".html")
     html_path = html_dir / html_rel
     html_path.parent.mkdir(parents=True, exist_ok=True)
 
     body = resolve_references(
-        rendered["body"], str(html_rel), ref_labels, ref_candidates
+        rendered["body"], str(html_rel), ref_labels, ref_candidates, label_titles
     )
     full_html = wrap_html(
         body,
