@@ -1020,7 +1020,7 @@ def _generate_landing_page(html_dir, documents, ui_plugin=None, overview_data=No
     (html_dir / "index.html").write_text(full_html, encoding="utf-8")
 
 
-def _render_tree(node, depth, parent_path=""):
+def _render_tree(node, depth, parent_path="", interactive=True):
     """Recursively render a directory tree as nested HTML.
 
     Directory <details> elements get stable ids so the overview graph can
@@ -1038,14 +1038,18 @@ def _render_tree(node, depth, parent_path=""):
                 f'<li class="nm-dir" data-nm-dir="{html_escape(child_path, quote=True)}">'
                 f'<details id="{html_escape(dir_id, quote=True)}">'
             )
+            add_btn = ""
+            if interactive:
+                add_btn = (
+                    f'<button type="button" class="nm-tree-add" '
+                    f'data-nm-add-dir="{html_escape(child_path, quote=True)}" '
+                    f'title="在此目录新建笔记" aria-label="在 {html_escape(name, quote=True)} 新建笔记">+</button>'
+                )
             parts.append(
                 f'<summary><span class="nm-dir-label">{html_escape(name)}</span>'
-                f'<button type="button" class="nm-tree-add" '
-                f'data-nm-add-dir="{html_escape(child_path, quote=True)}" '
-                f'title="在此目录新建笔记" aria-label="在 {html_escape(name, quote=True)} 新建笔记">+</button>'
-                f'</summary>'
+                f'{add_btn}</summary>'
             )
-            parts.append(_render_tree(value, depth + 1, child_path))
+            parts.append(_render_tree(value, depth + 1, child_path, interactive))
             parts.append('</details></li>')
         else:
             # File node
@@ -1055,10 +1059,10 @@ def _render_tree(node, depth, parent_path=""):
             source = value.get("source_path") or ""
             source_attr = (
                 f' data-nm-source="{html_escape(str(source), quote=True)}"'
-                if source else ""
+                if source and interactive else ""
             )
             delete_btn = ""
-            if source:
+            if source and interactive:
                 delete_btn = (
                     f'<button type="button" class="nm-file-del" '
                     f'data-nm-delete-source="{html_escape(str(source), quote=True)}" '

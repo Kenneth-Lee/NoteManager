@@ -99,7 +99,7 @@ def _build_landing_tree(documents: list[dict]) -> str:
         for part in parts[:-1]:
             node = node.setdefault(part, {})
         node[parts[-1]] = doc
-    return _render_tree(tree, 0)
+    return _render_tree(tree, 0, interactive=False)
 
 
 def _write_export_pages(
@@ -183,6 +183,18 @@ def _write_export_pages(
     static_dir = html_dir / "_static"
     p("  写入导出静态资源…")
     _copy_export_static(static_dir)
+    # file:// pages cannot fetch() a sibling JSON file in mobile browsers.
+    # Emit the index as an external script so search also works from a zip
+    # extracted to local storage (loading script src is allowed).
+    search_json = (index_dir / "search_index.json").read_text(encoding="utf-8")
+    (static_dir / "export-search.js").write_text(
+        "window.NM_EXPORT_SEARCH_INDEX=" + search_json + ";\n",
+        encoding="utf-8",
+    )
+    try:
+        (index_dir / "search_index.json").unlink()
+    except OSError:
+        pass
     p("  同步工程内图片等资源…")
     _copy_project_assets(project_root, html_dir)
 

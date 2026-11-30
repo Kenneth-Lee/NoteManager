@@ -58,6 +58,29 @@ def extract_labels(
     return labels
 
 
+_RST_ROLE_RE = re.compile(r":([A-Za-z0-9_-]+):`([^`]*)`")
+
+
+def _plain_rst_inline(text: str) -> str:
+    """Return the visible text of a simple RST inline title.
+
+    A section title may be written as ``:index:`ftrace```; Sphinx uses the
+    visible argument (``ftrace``) as the title, not the role markup.
+    """
+    def role_text(match: re.Match[str]) -> str:
+        body = match.group(2).strip()
+        if "<" in body and body.endswith(">"):
+            body = body[:body.rindex("<")].strip() or body[body.rindex("<") + 1:-1].strip()
+        return body
+
+    text = _RST_ROLE_RE.sub(role_text, text)
+    text = re.sub(r"``([^`]+)``", r"\1", text)
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"\*([^*]+)\*", r"\1", text)
+    return text.strip()
+
+
 def _is_adornment(line: str) -> bool:
     s = line.strip()
     if len(s) < 2:
@@ -90,7 +113,7 @@ def extract_label_titles(project_root: str | Path, files: list[FileInfo]) -> dic
                 if _is_adornment(lines[j]):
                     continue
                 if j + 1 < len(lines) and _is_adornment(lines[j + 1]):
-                    titles[label] = lines[j].strip()
+                    titles[label] = _plain_rst_inline(lines[j].strip())
                     break
                 # A label may be immediately before a paragraph rather than
                 # a section; don't scan indefinitely through unrelated text.

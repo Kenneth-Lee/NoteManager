@@ -45,6 +45,7 @@ def wrap_export_index_html(title: str, tree_html: str) -> str:
   </section>
 </main>
 <script>window.NM_PREFIX="";</script>
+<script src="_static/export-search.js"></script>
 <script src="_static/export.js"></script>
 </body>
 </html>

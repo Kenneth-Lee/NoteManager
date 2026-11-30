@@ -36,6 +36,10 @@
 
   function loadIndex() {
     if (searchData) return Promise.resolve(searchData);
+    if (window.NM_EXPORT_SEARCH_INDEX) {
+      searchData = window.NM_EXPORT_SEARCH_INDEX || { documents: [] };
+      return Promise.resolve(searchData);
+    }
     return fetch(prefix + "_index/search_index.json")
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
@@ -304,10 +308,22 @@
     var token = ++grepRun.token;
     if (grepCancel) grepCancel.hidden = false;
 
-    var allPaths = uniquePathsFromDocs((searchData && searchData.documents) || []);
-    var candidates = mappedFilteredPaths && mappedFilteredPaths.length
-      ? allPaths.filter(function (p) { return mappedFilteredPaths.indexOf(p) >= 0; })
-      : allPaths;
+    var docs = (searchData && searchData.documents) || [];
+    var textsByPath = {};
+    for (var i = 0; i < docs.length; i++) {
+      var doc = docs[i];
+      if (doc.type !== "grep") continue;
+      var path = htmlPath(doc.path);
+      if (!path) continue;
+      if (!textsByPath[path]) textsByPath[path] = [];
+      textsByPath[path].push(doc.text || "");
+    }
+    var candidates = Object.keys(textsByPath);
+    if (mappedFilteredPaths && mappedFilteredPaths.length) {
+      candidates = candidates.filter(function (p) {
+        return mappedFilteredPaths.indexOf(p) >= 0;
+      });
+    }
     var total = candidates.length;
     var results = [];
     var scanned = 0;
@@ -318,48 +334,31 @@
       return [];
     }
 
-    for (var i = 0; i < candidates.length; i++) {
+    for (var j = 0; j < candidates.length; j++) {
       if (token !== grepRun.token) {
         setGrepStatus("grep 已中止");
         if (grepCancel) grepCancel.hidden = true;
         return { cancelled: true, results: results };
       }
-      var p = candidates[i];
-      grepRun.aborter = new AbortController();
-      try {
-        var res = await fetch(p, { signal: grepRun.aborter.signal });
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        var fullHtml = await res.text();
-        var firstRe = buildRegex(grepTerms[0].query);
-        var info = extractRenderMatchInfo(fullHtml, firstRe);
-        var txt = info.text;
-        var ok = true;
-        for (var j = 0; j < grepTerms.length; j++) {
-          if (!buildRegex(grepTerms[j].query).test(txt)) {
-            ok = false;
-            break;
-          }
+      var pagePath = candidates[j];
+      var txt = textsByPath[pagePath].join("\n");
+      var ok = true;
+      for (var k = 0; k < grepTerms.length; k++) {
+        if (!buildRegex(grepTerms[k].query).test(txt)) {
+          ok = false;
+          break;
         }
-        if (ok) {
-          var first = grepTerms[0].query;
-          var hitIdx = info.matchIndex >= 0 ? info.matchIndex : 0;
-          var target = p + (info.anchor ? "#" + encodeURIComponent(info.anchor) : "");
-          results.push({
-            type: "grep",
-            title: p.split("/").pop().replace(/\.html$/i, ""),
-            path: target,
-            snippet: snippetAround(txt, hitIdx, String(first).length || 1),
-            text: "",
-          });
-        }
-      } catch (e) {
-        if (token !== grepRun.token) {
-          setGrepStatus("grep 已中止");
-          if (grepCancel) grepCancel.hidden = true;
-          return { cancelled: true, results: results };
-        }
-      } finally {
-        grepRun.aborter = null;
+      }
+      if (ok) {
+        var first = grepTerms[0].query;
+        var hitIdx = txt.search(buildRegex(first));
+        results.push({
+          type: "grep",
+          title: pagePath.split("/").pop().replace(/\.html$/i, ""),
+          path: pagePath,
+          snippet: snippetAround(txt, Math.max(0, hitIdx), String(first).length || 1),
+          text: "",
+        });
       }
       scanned += 1;
       setGrepStatus("grep 扫描中: " + scanned + "/" + total);
