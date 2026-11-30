@@ -17,6 +17,8 @@
 - 安装信息记录在 `~/.NoteManager/desktop/install.json`，卸载只删除
   NoteManager 创建的快捷方式、注册表项和 PATH 条目；
 - `nmr view` 新增 `--temp`，可强制对工程内文件使用临时单文件页渲染；
+- 源文件有未保存修改时，其他应用触发的构建完成事件不再自动刷新当前页面，
+  避免无关笔记的外部修改弹出“离开页面”提示；
 - 修复 Markdown 围栏中无参数的 `gantt`（以及 `stateDiagram-v2`、`pie` 等）
   未被识别为 Mermaid、最终按普通代码块渲染的问题；
 
