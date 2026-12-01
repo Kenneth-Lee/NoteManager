@@ -18,7 +18,12 @@ from notemanager.renderer.rst_renderer import render_rst, _rst_clean_title_text
 from notemanager.renderer.md_renderer import render_md, _md_collect_headings
 from notemanager.renderer.txt_renderer import render_txt
 from notemanager.renderer.template import wrap_html
-from notemanager.ref_resolver import extract_label_titles, extract_labels, resolve_references
+from notemanager.ref_resolver import (
+    collect_ref_targets,
+    extract_label_titles,
+    extract_labels,
+    resolve_references,
+)
 from notemanager.index_body import extract_render_panel_inner_html
 from notemanager.indexer import (
     build_index,
@@ -158,6 +163,20 @@ def full_build(
     # 文档标签：以源码抽取为准（含 Markdown #标签、reST :dtag:），并与渲染结果合并；
     # 避免仅依赖 render_md 返回值时，旧安装或未同步代码导致 rebuild 后 dtag 索引为空。
     dtags_extracted = extract_dtags_from_sources(files)
+    ref_target_documents = [
+        {
+            "path": str(fi.rel_path.with_suffix(".html")),
+            "source_path": str(fi.rel_path),
+            "body": rendered[fi.rel_path].get("body", ""),
+        }
+        for fi in files
+    ]
+    ref_targets = collect_ref_targets(
+        ref_target_documents,
+        rst_index_dirs=rst_index_dirs,
+        rst_title_index_roles=rst_title_index_roles,
+        dtags_per_doc=dtags_extracted,
+    )
 
     # Second pass: resolve references and write HTML
     documents = []
@@ -173,7 +192,7 @@ def full_build(
         r_out = {**r, "dtags": merged}
         doc = _write_html(
             html_dir, fi, r_out, ref_labels, ui_plugin, ref_candidates,
-            label_titles,
+            label_titles, ref_targets,
         )
         documents.append(doc)
         k = j + 1
@@ -311,11 +330,61 @@ def update_file(
     merged = _merge_dtag_lists(dtags_per_doc.get(str(rel_path)), rendered.get("dtags"))
     rendered = {**rendered, "dtags": merged}
 
+    old_ref_targets = _collect_ref_targets_from_search_index(index_dir)
+    if old_ref_targets is None:
+        old_ref_targets = _collect_ref_targets_from_html(
+            html_dir,
+            files,
+            rst_index_dirs=None,
+            rst_title_index_roles=None,
+            dtags_per_doc=None,
+        )
+
+    ref_target_documents = []
+    for f in files:
+        target_path = html_dir / f.rel_path.with_suffix(".html")
+        if f.rel_path == rel_path:
+            body = rendered.get("body", "")
+        elif target_path.exists():
+            try:
+                body = target_path.read_text(encoding="utf-8")
+            except OSError:
+                body = ""
+        else:
+            body = ""
+        ref_target_documents.append({
+            "path": str(f.rel_path.with_suffix(".html")),
+            "source_path": str(f.rel_path),
+            "body": body,
+        })
+    ref_targets = collect_ref_targets(
+        ref_target_documents,
+        rst_index_dirs=rst_index_dirs,
+        rst_title_index_roles=rst_title_index_roles,
+        dtags_per_doc=dtags_per_doc,
+    )
+
     # Write this file's HTML
     _write_html(
         html_dir, fi, rendered, ref_labels, ui_plugin, ref_candidates,
-        label_titles,
+        label_titles, ref_targets,
     )
+
+    # A free-ref target may have been added, removed or renamed by this
+    # update.  Existing pages that contain :ref: keep their old static links
+    # unless they are re-rendered against the new target map.
+    if _ref_targets_changed(old_ref_targets, ref_targets):
+        for f in files:
+            if f.rel_path == rel_path or not _source_has_ref(f):
+                continue
+            r = _render_file(f)
+            r_out = {**r}
+            merged = _merge_dtag_lists(dtags_per_doc.get(str(f.rel_path)), r.get("dtags"))
+            r_out["dtags"] = merged
+            _write_html(
+                html_dir, f, r_out, ref_labels, ui_plugin, ref_candidates,
+                label_titles, ref_targets,
+            )
 
     # Rebuild full index
     documents = []
@@ -462,14 +531,16 @@ def _render_file(fi: FileInfo) -> dict:
 
 
 def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
-                ref_candidates=None, label_titles=None):
+                ref_candidates=None, label_titles=None, ref_targets=None,
+                keyword_fallback=True):
     """Resolve references and write a single HTML file."""
     html_rel = fi.rel_path.with_suffix(".html")
     html_path = html_dir / html_rel
     html_path.parent.mkdir(parents=True, exist_ok=True)
 
     body = resolve_references(
-        rendered["body"], str(html_rel), ref_labels, ref_candidates, label_titles
+        rendered["body"], str(html_rel), ref_labels, ref_candidates,
+        label_titles, ref_targets, keyword_fallback,
     )
     full_html = wrap_html(
         body,
@@ -506,6 +577,94 @@ def _build_dtag_index(all_dtags: dict) -> dict:
         for tag in tags:
             index.setdefault(tag, []).append(html_path)
     return index
+
+
+def _collect_ref_targets_from_search_index(index_dir: Path):
+    """Read the previous search index as the old free-ref target map."""
+    index_path = index_dir / "search_index.json"
+    if not index_path.exists():
+        return None
+    try:
+        data = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    targets = {
+        kind: {} for kind in ("chapter", "index", "dtag", "fname")
+    }
+    for doc in data.get("documents", []):
+        kind = str(doc.get("type") or "")
+        if kind not in targets:
+            continue
+        title = str(doc.get("title") or "").strip()
+        path = str(doc.get("path") or "").strip()
+        key = " ".join(title.split()).casefold()
+        if not key or not path:
+            continue
+        bucket = targets[kind].setdefault(key, [])
+        item = {"title": title, "path": path}
+        if not any(entry["path"] == path for entry in bucket):
+            bucket.append(item)
+    return targets
+
+
+def _collect_ref_targets_from_html(
+    html_dir: Path,
+    files,
+    *,
+    rst_index_dirs=None,
+    rst_title_index_roles=None,
+    dtags_per_doc=None,
+):
+    """Collect free-ref targets from already-written pages (incremental update)."""
+    documents = []
+    for fi in files:
+        html_path = html_dir / fi.rel_path.with_suffix(".html")
+        if not html_path.exists():
+            continue
+        try:
+            body = html_path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        documents.append({
+            "path": str(fi.rel_path.with_suffix(".html")),
+            "source_path": str(fi.rel_path),
+            "body": body,
+        })
+    return collect_ref_targets(
+        documents,
+        rst_index_dirs=rst_index_dirs,
+        rst_title_index_roles=rst_title_index_roles,
+        dtags_per_doc=dtags_per_doc,
+    )
+
+
+def _ref_targets_changed(old, new) -> bool:
+    """Return True when a free-ref target was added, removed or changed."""
+    kinds = set(old.keys()) | set(new.keys())
+    for kind in kinds:
+        old_bucket = old.get(kind, {}) if isinstance(old, dict) else {}
+        new_bucket = new.get(kind, {}) if isinstance(new, dict) else {}
+        if set(old_bucket.keys()) != set(new_bucket.keys()):
+            return True
+        for key in old_bucket.keys() & new_bucket.keys():
+            old_values = sorted(
+                (item.get("title", ""), item.get("path", ""))
+                for item in old_bucket[key]
+            )
+            new_values = sorted(
+                (item.get("title", ""), item.get("path", ""))
+                for item in new_bucket[key]
+            )
+            if old_values != new_values:
+                return True
+    return False
+
+
+def _source_has_ref(fi) -> bool:
+    try:
+        return ":ref:`" in fi.path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def _rst_line_is_adornment(line: str) -> str | None:

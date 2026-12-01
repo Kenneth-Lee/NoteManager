@@ -21,8 +21,14 @@ from notemanager.indexer import (
     build_index,
     extract_dtags_from_sources,
     extract_rst_index_directives,
+    extract_rst_title_index_roles,
 )
-from notemanager.ref_resolver import extract_label_titles, extract_labels, resolve_references
+from notemanager.ref_resolver import (
+    collect_ref_targets,
+    extract_label_titles,
+    extract_labels,
+    resolve_references,
+)
 from notemanager.renderer.export_template import (
     wrap_export_index_html,
     wrap_export_note_html,
@@ -125,7 +131,21 @@ def _write_export_pages(
     )
     label_titles = extract_label_titles(project_root, files)
     rst_index_dirs = extract_rst_index_directives(files)
+    rst_title_index_roles = extract_rst_title_index_roles(files)
     dtags_extracted = extract_dtags_from_sources(files)
+    ref_targets = collect_ref_targets(
+        [
+            {
+                "path": str(fi.rel_path.with_suffix(".html")),
+                "source_path": str(fi.rel_path),
+                "body": rendered[fi.rel_path].get("body", ""),
+            }
+            for fi in files
+        ],
+        rst_index_dirs=rst_index_dirs,
+        rst_title_index_roles=rst_title_index_roles,
+        dtags_per_doc=dtags_extracted,
+    )
 
     documents: list[dict] = []
     all_dtags: dict[str, list[str]] = {}
@@ -140,6 +160,7 @@ def _write_export_pages(
         html_rel = fi.rel_path.with_suffix(".html")
         body = resolve_references(
             r_out["body"], str(html_rel), ref_labels, ref_candidates, label_titles,
+            ref_targets, False,
         )
         full = wrap_export_note_html(
             body,

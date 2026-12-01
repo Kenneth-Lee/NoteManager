@@ -1106,3 +1106,30 @@ window.addEventListener('load', function () {
     )
     assert result["down"] > 0, result
     assert result["up"] < result["down"], result
+
+
+def test_diagnostics_panel_supports_reading_tab_keys(tmp_path):
+    ui = _make_project(tmp_path, "# Tabs\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    document.querySelector('.nm-tab[data-tab="warnings"]').click();
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: '1', code: 'Digit1', bubbles: true, cancelable: true
+    }));
+    out.one = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
+    document.querySelector('.nm-tab[data-tab="warnings"]').click();
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: '2', code: 'Digit2', bubbles: true, cancelable: true
+    }));
+    out.two = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
+    document.title = JSON.stringify(out);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["one"] == "render", result
+    assert result["two"] == "source", result

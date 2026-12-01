@@ -4,6 +4,7 @@
 
   var VIM_LS = 'nm-editor-vim';
   var panel = document.getElementById('nm-panel-render');
+  var warningsPanel = document.getElementById('nm-panel-warnings');
   if (!panel) return;
   var enabled = false;
   try { enabled = window.localStorage.getItem(VIM_LS) === '1'; } catch (e) {}
@@ -17,7 +18,13 @@
   function renderVisible() {
     if (!panel) return false;
     if (document.body.classList.contains('nm-split')) return true;
-    return panel.classList.contains('active');
+    return panel.classList.contains('active') ||
+      !!(warningsPanel && warningsPanel.classList.contains('active'));
+  }
+
+  function currentPanel() {
+    return warningsPanel && warningsPanel.classList.contains('active')
+      ? warningsPanel : panel;
   }
 
   function isTypingTarget(target) {
@@ -50,18 +57,19 @@
   }
 
   function scrollBy(delta) {
-    panel.scrollTop = Math.max(0, Math.min(panel.scrollHeight, panel.scrollTop + delta));
+    var target = currentPanel();
+    target.scrollTop = Math.max(0, Math.min(target.scrollHeight, target.scrollTop + delta));
   }
 
   function pageHeight() {
-    return Math.max(80, panel.clientHeight * 0.85);
+    return Math.max(80, currentPanel().clientHeight * 0.85);
   }
 
   function collectMatches(query) {
     var needle = String(query || '').toLowerCase();
     var matches = [];
     if (!needle) return matches;
-    var walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT, {
+    var walker = document.createTreeWalker(currentPanel(), NodeFilter.SHOW_TEXT, {
       acceptNode: function (node) {
         var parent = node.parentNode;
         if (!parent) return NodeFilter.FILTER_REJECT;
@@ -98,10 +106,11 @@
       selection.addRange(range);
     }
     var rect = range.getBoundingClientRect();
-    var panelRect = panel.getBoundingClientRect();
+    var target = currentPanel();
+    var panelRect = target.getBoundingClientRect();
     if (rect.top < panelRect.top + 8 || rect.bottom > panelRect.bottom - 8) {
-      panel.scrollTop += rect.top - panelRect.top - panel.clientHeight / 2;
-      panel.scrollTop = Math.max(0, Math.min(panel.scrollHeight, panel.scrollTop));
+      target.scrollTop += rect.top - panelRect.top - target.clientHeight / 2;
+      target.scrollTop = Math.max(0, Math.min(target.scrollHeight, target.scrollTop));
     }
     currentMatch = {node: match.node, index: match.index};
     return true;
@@ -188,7 +197,7 @@
     if (!searchBox) return;
     searchBox.hidden = true;
     if (!keepSelection) clearSelection();
-    if (document.activeElement === searchInput) panel.focus();
+    if (document.activeElement === searchInput) currentPanel().focus();
   }
 
   function setEnabled(value) {
@@ -223,6 +232,12 @@
       return;
     }
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (key === '1') {
+        event.preventDefault();
+        clickTab('render');
+        pendingG = 0;
+        return;
+      }
       if (key === '2' || key === 'c') {
         event.preventDefault();
         clickTab('source');
@@ -299,13 +314,14 @@
       pendingG = 0;
     } else if (key === 'G') {
       event.preventDefault();
-      panel.scrollTop = panel.scrollHeight;
+      var endPanel = currentPanel();
+      endPanel.scrollTop = endPanel.scrollHeight;
       pendingG = 0;
     } else if (key === 'g') {
       event.preventDefault();
       if (pendingG) {
         pendingG = 0;
-        panel.scrollTop = 0;
+        currentPanel().scrollTop = 0;
       } else {
         pendingG = Date.now();
         setTimeout(function () {

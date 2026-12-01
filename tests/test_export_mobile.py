@@ -25,7 +25,7 @@ def _make_export(tmp_path: Path) -> tuple[Path, Path]:
         encoding="utf-8",
     )
     (root / "b.rst").write_text(
-        "Second\n======\n\nAnother note.\n",
+        "Second\n======\n\nAnother note.\n\nSee :ref:`ftrace`.\n",
         encoding="utf-8",
     )
     out = tmp_path / "out.html.zip"
@@ -42,12 +42,14 @@ def test_export_tree_has_no_interactive_buttons_and_embeds_search(tmp_path):
         names = set(zf.namelist())
         index = zf.read("index.html").decode("utf-8")
         search = zf.read("_static/export-search.js").decode("utf-8")
+        note = zf.read("b.html").decode("utf-8")
     assert "nm-tree-add" not in index
     assert "nm-file-del" not in index
     assert "_static/export-search.js" in index
     assert "_index/search_index.json" not in names
     assert "NM_EXPORT_SEARCH_INDEX" in search
     assert "ftrace" in search
+    assert 'href="a.html#ftrace">ftrace</a>' in note
 
 
 @pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")

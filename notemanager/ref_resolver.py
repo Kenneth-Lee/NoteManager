@@ -5,7 +5,7 @@ links in rendered HTML.
 """
 
 import json
-from html import escape as html_escape
+from html import escape as html_escape, unescape as html_unescape
 import re
 from pathlib import Path
 
@@ -81,6 +81,161 @@ def _plain_rst_inline(text: str) -> str:
     return text.strip()
 
 
+_REF_SECTION_HEADING_RE = re.compile(
+    r'<section[^>]*\bid="([^"]+)"[^>]*>.*?<h(\d+)>(.*?)</h\2>',
+    re.DOTALL,
+)
+_REF_DIRECT_HEADING_RE = re.compile(
+    r'<h(\d+)\s[^>]*\bid="([^"]+)"[^>]*>(.*?)</h\1>',
+    re.DOTALL,
+)
+_REF_DOC_TITLE_RE = re.compile(
+    r'<main[^>]*\bid="([^"]+)"[^>]*>.*?<h1[^>]*\bclass="[^"]*\btitle\b[^"]*"[^>]*>(.*?)</h1>',
+    re.DOTALL,
+)
+_REF_INDEX_TERM_RE = re.compile(r'<span class="index-term"([^>]*)>([^<]*)</span>')
+_REF_DTAG_RE = re.compile(r'<span class="dtag"([^>]*)>([^<]+)</span>')
+_REF_TAG_RE = re.compile(r"<[^>]+>")
+_REF_TARGET_KINDS = ("chapter", "index", "dtag", "fname")
+
+
+def _normalize_ref_key(text: str) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def _normalize_heading_title(text: str) -> str:
+    text = html_unescape(_REF_TAG_RE.sub("", str(text or ""))).strip()
+    return re.sub(r"^\d+(?:\.\d+)*\.\s*", "", text).strip()
+
+
+def _add_ref_target(targets: dict, kind: str, title: str, path: str) -> None:
+    title = str(title or "").strip()
+    key = _normalize_ref_key(title)
+    if not title or not key or not path:
+        return
+    bucket = targets.setdefault(kind, {}).setdefault(key, [])
+    target = {"title": title, "path": path}
+    if not any(item["path"] == path for item in bucket):
+        bucket.append(target)
+
+
+def collect_ref_targets(
+    documents: list[dict],
+    *,
+    rst_index_dirs: dict[str, list[str]] | None = None,
+    rst_title_index_roles: dict[str, list[str]] | None = None,
+    dtags_per_doc: dict[str, list[str]] | None = None,
+) -> dict[str, dict[str, list[dict]]]:
+    """Collect free-reference targets from rendered documents.
+
+    ``documents`` items need ``path`` and ``body`` (and optionally
+    ``source_path``).  The result maps kind -> normalized key -> targets.
+    ``path`` includes the HTML anchor, e.g. ``lxc.html#lxc``.
+    """
+    from notemanager.index_body import extract_render_panel_inner_html
+
+    targets: dict[str, dict[str, list[dict]]] = {
+        kind: {} for kind in _REF_TARGET_KINDS
+    }
+    for doc in documents:
+        html_path = str(doc.get("path") or "")
+        if not html_path:
+            continue
+        body = str(doc.get("body") or "")
+        if 'id="nm-panel-render"' in body:
+            body = extract_render_panel_inner_html(body)
+        seen_ids: set[str] = set()
+        m = _REF_DOC_TITLE_RE.search(body)
+        if m:
+            title = _normalize_heading_title(m.group(2))
+            if title:
+                seen_ids.add(m.group(1))
+                _add_ref_target(targets, "chapter", title, f"{html_path}#{m.group(1)}")
+        for match in _REF_SECTION_HEADING_RE.finditer(body):
+            section_id, _level, raw_title = match.group(1), match.group(2), match.group(3)
+            title = _normalize_heading_title(raw_title)
+            if not title or section_id in seen_ids:
+                continue
+            seen_ids.add(section_id)
+            _add_ref_target(targets, "chapter", title, f"{html_path}#{section_id}")
+        for match in _REF_DIRECT_HEADING_RE.finditer(body):
+            _level, heading_id, raw_title = match.group(1), match.group(2), match.group(3)
+            title = _normalize_heading_title(raw_title)
+            if not title or heading_id in seen_ids:
+                continue
+            seen_ids.add(heading_id)
+            _add_ref_target(targets, "chapter", title, f"{html_path}#{heading_id}")
+
+        for match in _REF_INDEX_TERM_RE.finditer(body):
+            attrs, raw_term = match.group(1) or "", match.group(2) or ""
+            term = raw_term.strip()
+            if not term:
+                continue
+            id_m = re.search(r'\bid="([^"]+)"', attrs)
+            anchor = id_m.group(1) if id_m else ""
+            target = f"{html_path}#{anchor}" if anchor else html_path
+            _add_ref_target(targets, "index", term, target)
+        for match in _REF_DTAG_RE.finditer(body):
+            attrs, raw_tags = match.group(1) or "", match.group(2) or ""
+            id_m = re.search(r'\bid="([^"]+)"', attrs)
+            anchor = id_m.group(1) if id_m else ""
+            target = f"{html_path}#{anchor}" if anchor else html_path
+            for tag in raw_tags.split(","):
+                _add_ref_target(targets, "dtag", tag.strip(), target)
+
+    for source_path, terms in (rst_index_dirs or {}).items():
+        html_path = str(Path(source_path).with_suffix(".html"))
+        for term in terms:
+            _add_ref_target(targets, "index", str(term), html_path)
+    for source_path, terms in (rst_title_index_roles or {}).items():
+        html_path = str(Path(source_path).with_suffix(".html"))
+        for term in terms:
+            _add_ref_target(targets, "index", str(term), html_path)
+    for source_path, tags in (dtags_per_doc or {}).items():
+        html_path = str(Path(source_path).with_suffix(".html"))
+        for tag in tags:
+            _add_ref_target(targets, "dtag", str(tag), html_path)
+    for doc in documents:
+        html_path = str(doc.get("path") or "")
+        if not html_path:
+            continue
+        stem = Path(str(doc.get("source_path") or html_path)).stem
+        _add_ref_target(targets, "fname", stem, html_path)
+    return targets
+
+
+def _free_ref_candidates(
+    label: str,
+    ref_targets: dict[str, dict[str, list[dict]]] | None,
+) -> tuple[str | None, list[dict]]:
+    if not ref_targets:
+        return None, []
+    raw = str(label or "").strip()
+    kind = None
+    query = raw
+    if ":" in raw:
+        prefix, rest = raw.split(":", 1)
+        prefix = prefix.strip().lower()
+        if prefix in _REF_TARGET_KINDS or prefix == "label":
+            kind = prefix
+            query = rest.strip()
+    if not query:
+        return None, []
+    if kind == "label":
+        # ``label:`` is an explicit-label form and was handled by the caller.
+        # Do not silently reinterpret a missing label as a free title search.
+        return None, []
+    key = _normalize_ref_key(query)
+    if kind and kind in ref_targets:
+        candidates = ref_targets.get(kind, {}).get(key) or []
+        return (kind, list(candidates)) if candidates else (None, [])
+    for candidate_kind in _REF_TARGET_KINDS:
+        candidates = ref_targets.get(candidate_kind, {}).get(key) or []
+        if candidates:
+            return candidate_kind, list(candidates)
+    return None, []
+
+
 def _is_adornment(line: str) -> bool:
     s = line.strip()
     if len(s) < 2:
@@ -127,6 +282,8 @@ def resolve_references(
     ref_labels: dict[str, str],
     ref_candidates: dict[str, list[str]] | None = None,
     label_titles: dict[str, str] | None = None,
+    ref_targets: dict[str, dict[str, list[dict]]] | None = None,
+    keyword_fallback: bool = True,
 ) -> str:
     """Resolve :ref: and :doc: cross-references in rendered HTML.
 
@@ -139,7 +296,8 @@ def resolve_references(
         HTML with resolved cross-references.
     """
     html = _resolve_ref_links(
-        html, current_html_path, ref_labels, ref_candidates, label_titles
+        html, current_html_path, ref_labels, ref_candidates, label_titles,
+        ref_targets,
     )
     html = _resolve_doc_links(html, current_html_path)
     return html
@@ -151,61 +309,99 @@ def _resolve_ref_links(
     ref_labels: dict[str, str],
     ref_candidates: dict[str, list[str]] | None = None,
     label_titles: dict[str, str] | None = None,
+    ref_targets: dict[str, dict[str, list[dict]]] | None = None,
+    keyword_fallback: bool = True,
 ) -> str:
     """Resolve #ref-label placeholders to actual href links."""
     def replace_ref(match):
         full_tag = match.group(0)
-        label = match.group(1)
-
-        if label.startswith(("dtag:", "index:")):
-            # Keyword indexes are resolved in the browser against
-            # _index/search_index.json.  Keep the link text and mark it so
-            # nm-refs.js can present the matching documents.
-            # A second class attribute would invalidate the rendered HTML;
-            # data attributes are enough for the click handler.
-            attr = html_escape(label)
-            return full_tag.replace(
-                f'href="#ref-{label}"',
-                f'href="#" data-nm-keyword-ref="{attr}"',
-            )
-
-        choices = list((ref_candidates or {}).get(label) or [])
-        target = (choices[-1] if choices else ref_labels.get(label))
-        if not target:
-            # Label not found, remove the placeholder link, keep text
-            return match.group(2)  # just the link text
+        raw_label = match.group(1)
+        label = raw_label.strip()
+        auto_title = "nm-ref-auto-title" in full_tag
 
         def rel_target(value: str) -> str:
             target_path, _, anchor = value.partition("#")
             rel = _relative_path(current_html_path, target_path)
             return rel + (("#" + anchor) if anchor else "")
 
-        rel_path = rel_target(target)
-        default_title = "nm-ref-auto-title" in full_tag
-        replacement = full_tag
-        if len(choices) > 1:
-            payload = []
+        def replace_text(tag: str, text: str) -> str:
+            return re.sub(r">[^<]*</a>$", ">" + html_escape(text) + "</a>", tag, count=1)
+
+        def link_targets(candidates: list[dict], display_fallback: str) -> str:
+            if not candidates:
+                return match.group(2)
+            first = candidates[0]
+            rel_path = rel_target(first.get("path", ""))
+            if len(candidates) == 1:
+                replacement = full_tag.replace(
+                    f'href="#ref-{raw_label}"', f'href="{rel_path}"'
+                )
+            else:
+                payload = []
+                for candidate in candidates:
+                    payload.append({
+                        "path": rel_target(candidate.get("path", "")),
+                        "label": candidate.get("title") or Path(
+                            candidate.get("path", "")
+                        ).with_suffix("").name,
+                    })
+                attr = html_escape(
+                    json.dumps(payload, ensure_ascii=False), quote=True
+                )
+                replacement = full_tag.replace(
+                    f'href="#ref-{raw_label}"',
+                    f'href="{rel_path}" data-nm-ref-candidates="{attr}"',
+                )
+            if auto_title:
+                title = first.get("title") or display_fallback
+                replacement = replace_text(replacement, title)
+            return replacement
+
+        # 1. Explicit label always wins, including labels that happen to
+        # contain a colon (for example a hand-written ``label:foo``).
+        explicit_choices = list((ref_candidates or {}).get(label) or [])
+        explicit_target = (
+            explicit_choices[-1] if explicit_choices else ref_labels.get(label)
+        )
+        if explicit_target:
+            choices = explicit_choices or [explicit_target]
+            candidates = []
             for choice in choices:
-                path, _, anchor = choice.partition("#")
-                payload.append({
-                    "path": rel_target(choice),
-                    "label": Path(path).with_suffix("").name,
-                })
-            attr = html_escape(json.dumps(payload, ensure_ascii=False), quote=True)
-            replacement = full_tag.replace(
-                f'href="#ref-{label}"',
-                f'href="{rel_path}" data-nm-ref-candidates="{attr}"',
+                title = label_titles.get(label) if label_titles else None
+                if not title and len(choices) > 1:
+                    title = Path(choice.partition("#")[0]).with_suffix("").name
+                candidates.append({"path": choice, "title": title or label})
+            return link_targets(candidates, label)
+
+        # 2. Explicit ``label:`` prefix.
+        if label.lower().startswith("label:"):
+            real_label = label.split(":", 1)[1].strip()
+            choices = list((ref_candidates or {}).get(real_label) or [])
+            target = choices[-1] if choices else ref_labels.get(real_label)
+            if target:
+                candidates = []
+                for choice in (choices or [target]):
+                    title = label_titles.get(real_label) if label_titles else None
+                    candidates.append({"path": choice, "title": title or real_label})
+                return link_targets(candidates, real_label)
+
+        # 3. Typed/free targets collected from rendered headings, index
+        # entries, dtags and file names.
+        kind, free_candidates = _free_ref_candidates(label, ref_targets)
+        if kind and free_candidates:
+            return link_targets(free_candidates, label)
+
+        # 4. Keep the existing browser-side keyword fallback for dtag/index.
+        if keyword_fallback and label.startswith(("dtag:", "index:")):
+            attr = html_escape(label)
+            return full_tag.replace(
+                f'href="#ref-{raw_label}"',
+                f'href="#" data-nm-keyword-ref="{attr}"',
             )
-        else:
-            replacement = full_tag.replace(f'href="#ref-{label}"', f'href="{rel_path}"')
-        if default_title and label_titles and label_titles.get(label):
-            replacement = re.sub(
-                r">[^<]*</a>$",
-                ">" + html_escape(label_titles[label]) + "</a>",
-                replacement,
-                count=1,
-            )
-        return replacement
+
+        # Label and free target not found: remove the placeholder link,
+        # keeping the visible text.
+        return match.group(2)
 
     # Match <a ... href="#ref-LABEL">TEXT</a>
     return re.sub(
