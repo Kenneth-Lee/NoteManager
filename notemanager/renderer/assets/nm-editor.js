@@ -153,7 +153,7 @@
     var cm = CodeMirror.fromTextArea(ta, {
       lineNumbers: true,
       mode: modeName,
-      theme: 'dracula',
+      theme: 'afternoon',
       indentUnit: 4,
       lineWrapping: true,
     });
@@ -889,13 +889,16 @@
         CodeMirror.Vim.__nmScopedEx = true;
       }
       var VIM_SETTINGS_KEY = 'nm-vim-settings';
-      var vimSettings = {tw: 80, sw: 4, ai: true};
+      var vimSettings = {tw: 80, sw: 4, ai: true, colorscheme: 'afternoon'};
       try {
         var savedVimSettings = JSON.parse(localStorage.getItem(VIM_SETTINGS_KEY) || '{}');
         if (savedVimSettings && typeof savedVimSettings === 'object') {
           if (savedVimSettings.tw) vimSettings.tw = parseInt(savedVimSettings.tw, 10) || 80;
           if (savedVimSettings.sw) vimSettings.sw = parseInt(savedVimSettings.sw, 10) || 4;
           if (typeof savedVimSettings.ai === 'boolean') vimSettings.ai = savedVimSettings.ai;
+          if (['morning', 'afternoon', 'evening'].indexOf(savedVimSettings.colorscheme) >= 0) {
+            vimSettings.colorscheme = savedVimSettings.colorscheme;
+          }
         }
       } catch (e) {}
       function persistVimSettings() {
@@ -906,6 +909,7 @@
         editor.setOption('indentUnit', vimSettings.sw);
         editor.setOption('tabSize', vimSettings.sw);
         editor.setOption('smartIndent', !!vimSettings.ai);
+        editor.setOption('theme', vimSettings.colorscheme);
       }
       function isCjkChar(ch) {
         return !!ch && /[\u3400-\u9fff\uf900-\ufaff]/.test(ch);
@@ -1373,6 +1377,11 @@
             '<div class="nm-note-head"><h2>编辑设置</h2>' +
               '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
             '<div class="nm-vim-settings-fields">' +
+              '<label>配色 <select id="nm-vim-colorscheme">' +
+                '<option value="morning">morning（明亮）</option>' +
+                '<option value="afternoon">afternoon（一般）</option>' +
+                '<option value="evening">evening（深色）</option>' +
+              '</select></label>' +
               '<label>gq 宽度 tw <input id="nm-vim-tw" type="number" min="10" value="' + vimSettings.tw + '"></label>' +
               '<label>缩进宽度 sw <input id="nm-vim-sw" type="number" min="1" value="' + vimSettings.sw + '"></label>' +
               '<label><input id="nm-vim-ai" type="checkbox"' + (vimSettings.ai ? ' checked' : '') + '> 智能缩进 ai</label>' +
@@ -1385,6 +1394,7 @@
         document.body.appendChild(overlay);
         document.body.classList.add('nm-note-open');
         overlay.querySelector('#nm-vim-abbr-input').value = abbrText;
+        overlay.querySelector('#nm-vim-colorscheme').value = vimSettings.colorscheme;
         function close() {
           if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
           document.body.classList.remove('nm-note-open');
@@ -1407,6 +1417,7 @@
           vimSettings.tw = tw;
           vimSettings.sw = sw;
           vimSettings.ai = overlay.querySelector('#nm-vim-ai').checked;
+          vimSettings.colorscheme = overlay.querySelector('#nm-vim-colorscheme').value;
           applyVimSettings(cm);
           var next = {};
           overlay.querySelector('#nm-vim-abbr-input').value.split('\n').forEach(function (line) {
@@ -1424,6 +1435,141 @@
         overlay.querySelector('#nm-vim-tw').focus();
         overlay.querySelector('#nm-vim-tw').select();
       }
+
+      var VIM_EX_COMMANDS = [
+        'abbreviate', 'colorscheme', 'delete', 'editobject', 'external',
+        'formula', 'global', 'help', 'img', 'import', 'map', 'math',
+        'mermaid', 'mv', 'new', 'nmap', 'nohlsearch', 'object', 'paste',
+        'q', 'quit', 'redo', 'ref', 'registers', 'rename', 'set',
+        'setglobal', 'setlocal', 'sort', 'split', 'substitute', 'sync',
+        'table', 'una', 'unabbreviate', 'undo', 'unmap', 'vglobal',
+        'vimhelp', 'vmap', 'w', 'write', 'wq', 'x', 'yank'
+      ];
+      var VIM_EX_OPTIONS = ['tw', 'textwidth', 'sw', 'shiftwidth', 'ai', 'autoindent'];
+      var VIM_COLORSCHEMES = ['morning', 'afternoon', 'evening'];
+      var vimCompletionPopup = null;
+
+      function closeVimCompletion() {
+        if (vimCompletionPopup && vimCompletionPopup.parentNode) {
+          vimCompletionPopup.parentNode.removeChild(vimCompletionPopup);
+        }
+        vimCompletionPopup = null;
+      }
+
+      function commonCompletionPrefix(values) {
+        if (!values.length) return '';
+        var prefix = values[0];
+        for (var i = 1; i < values.length; i++) {
+          while (prefix && values[i].indexOf(prefix) !== 0) {
+            prefix = prefix.slice(0, -1);
+          }
+        }
+        return prefix;
+      }
+
+      function showVimCompletion(input, matches, base, appendSpace) {
+        closeVimCompletion();
+        if (!matches.length) return;
+        vimCompletionPopup = document.createElement('div');
+        vimCompletionPopup.className = 'nm-vim-completion';
+        matches.forEach(function (value) {
+          var item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'nm-vim-completion-item';
+          item.textContent = value;
+          item.addEventListener('mousedown', function (event) {
+            event.preventDefault();
+          });
+          item.addEventListener('click', function () {
+            applyVimCompletion(input, base + value + (appendSpace ? ' ' : ''));
+            closeVimCompletion();
+          });
+          vimCompletionPopup.appendChild(item);
+        });
+        document.body.appendChild(vimCompletionPopup);
+        var rect = input.getBoundingClientRect();
+        vimCompletionPopup.style.left = Math.max(8, rect.left) + 'px';
+        vimCompletionPopup.style.top = (rect.bottom + 3) + 'px';
+      }
+
+      function applyVimCompletion(input, value) {
+        input.value = value;
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.focus();
+        input.setSelectionRange(value.length, value.length);
+      }
+
+      function completeVimExInput(input) {
+        var value = input.value || '';
+        var base = '';
+        var prefix = '';
+        var matches = [];
+        var appendSpace = true;
+        var setMatch = value.match(/^(\s*set(?:local|global)?\s+)(\S*)$/);
+        var colorMatch = value.match(/^(\s*(?:colo(?:rscheme)?)\s+)(\S*)$/);
+        if (setMatch) {
+          base = setMatch[1];
+          prefix = setMatch[2];
+          matches = VIM_EX_OPTIONS.filter(function (name) {
+            return name.indexOf(prefix) === 0;
+          });
+        } else if (colorMatch) {
+          base = colorMatch[1];
+          prefix = colorMatch[2];
+          matches = VIM_COLORSCHEMES.filter(function (name) {
+            return name.indexOf(prefix) === 0;
+          });
+        } else {
+          if (!value || /\s/.test(value) || value.charAt(0) === "'") {
+            closeVimCompletion();
+            return;
+          }
+          prefix = value;
+          matches = VIM_EX_COMMANDS.filter(function (name) {
+            return name.indexOf(prefix) === 0;
+          });
+        }
+        if (!matches.length) {
+          closeVimCompletion();
+          return;
+        }
+        matches.sort();
+        var common = commonCompletionPrefix(matches);
+        if (common.length > prefix.length) {
+          applyVimCompletion(input, base + common);
+        }
+        if (matches.length === 1) {
+          applyVimCompletion(input, base + matches[0] + (appendSpace ? ' ' : ''));
+          closeVimCompletion();
+          return;
+        }
+        showVimCompletion(input, matches, base, appendSpace);
+      }
+
+      document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        var input = event.target;
+        if (!input || input.tagName !== 'INPUT' || !input.closest ||
+            !input.closest('.CodeMirror-dialog')) return;
+        var dialogText = input.parentNode ? String(input.parentNode.textContent || '').trim() : '';
+        if (dialogText.charAt(0) !== ':') return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        completeVimExInput(input);
+      }, true);
+      document.addEventListener('mousedown', function (event) {
+        if (vimCompletionPopup && !vimCompletionPopup.contains(event.target)) closeVimCompletion();
+      }, true);
+      document.addEventListener('focusin', function (event) {
+        if (!vimCompletionPopup) return;
+        var target = event.target;
+        if (vimCompletionPopup.contains(target)) return;
+        if (target && target.closest && target.closest('.CodeMirror-dialog')) return;
+        closeVimCompletion();
+      }, true);
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') closeVimCompletion();
+      }, true);
 
       function addEditorActionButton(id, text, title, handler) {
         if (document.getElementById(id)) return;
@@ -1458,6 +1604,27 @@
           event.preventDefault();
           openEditorSettings();
         }
+      });
+
+      function applyEditorColorscheme(name) {
+        name = String(name || '').trim().toLowerCase();
+        if (['morning', 'afternoon', 'evening'].indexOf(name) < 0) {
+          setStatus('未知配色: ' + name, true);
+          return false;
+        }
+        vimSettings.colorscheme = name;
+        applyVimSettings(cm);
+        persistVimSettings();
+        setStatus('配色: ' + name);
+        return true;
+      }
+      CodeMirror.Vim.defineEx('colorscheme', 'colo', function (cm, params) {
+        var args = (params && params.args) || [];
+        if (!args.length) {
+          setStatus('配色: ' + vimSettings.colorscheme);
+          return;
+        }
+        applyEditorColorscheme(args[0]);
       });
 
       // CodeMirror Vim's built-in :set doesn't expose custom values through
@@ -1590,6 +1757,7 @@
           '<tr><td><code>:set tw=80</code> / <code>:set tw?</code></td><td>设置/查看 gq 折行宽度</td></tr>' +
           '<tr><td><code>:set sw=2</code></td><td>设置缩进宽度</td></tr>' +
           '<tr><td><code>:set ai</code> / <code>:set noai</code></td><td>开关智能缩进</td></tr>' +
+          '<tr><td><code>:colorscheme morning|afternoon|evening</code></td><td>切换源文件编辑器配色</td></tr>' +
           '<tr><td><code>gq</code></td><td>格式化选中文本（按 tw 折行；中文可逐字断行，但按显示列计数）</td></tr>' +
           '<tr><td><code>:ab 缩写 全文</code> / <code>:una 缩写</code></td><td>定义/删除插入模式缩写；全文可用 <code>&lt;CR&gt;</code> 表示换行</td></tr>' +
           '<tr><td><code>:una</code></td><td>清除全部插入模式缩写</td></tr>' +
@@ -1597,7 +1765,7 @@
           '<tr><td><code>zo</code> / <code>zc</code> / <code>za</code></td><td>打开/关闭/切换当前折叠</td></tr>' +
           '<tr><td><code>zM</code> / <code>zR</code></td><td>折叠/打开全部 marker 折叠</td></tr>' +
           '<tr><td><code>Ctrl-J</code></td><td>在 reST 标题下输入一个装饰字符后，扩展为与标题等宽</td></tr>' +
-          '<tr><td><code>:help</code> / <code>:vimhelp</code></td><td>显示本帮助</td></tr>' +
+          '<tr><td><code>:help</code> / <code>:vimhelp</code></td><td>显示本帮助；命令模式支持 Tab 补全</td></tr>' +
           '</tbody></table>' +
           '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">关闭</button></div>' +
           '</div>';

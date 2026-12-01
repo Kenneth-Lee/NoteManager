@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 源文件编辑器增加 morning / afternoon / evening 三种配色，可在编辑设置或
+  `:colorscheme` 中切换；Vim `:` 命令模式增加 Tab 补全；
 - Vim 编辑器支持手工 `zf{motion}` 折叠和 `{{{1` / `}}}` marker 折叠，
   提供 `zo`/`zc`/`za`/`zM`/`zR` 操作；
 - `:ref:` 支持固定 label、章节标题、索引词、文档标签和文件名的分层自由引用；

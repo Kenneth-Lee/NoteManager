@@ -13,6 +13,8 @@
   `PageUp`/`PageDown` 翻页；
 - 普通编辑模式复用行列标尺、`tw/sw/ai`、文本缩写、reST `Ctrl-J` 和
   「格式化选区」（`Ctrl/⌘+Alt+G`）；`Ctrl/⌘+Alt+,` 打开编辑设置；
+- 源文件编辑器支持 `morning` / `afternoon` / `evening` 三种配色；
+  Vim 命令模式支持 Tab 补全，`:colorscheme` 可切换配色；
 - Vim 支持 `zf{motion}` 手工折叠和 `{{{1` / `}}}` marker 折叠，使用
   `zo`/`zc`/`za`/`zM`/`zR` 操作；Vim `J` 合并两行时，连接处有中文则不插入空格；Vim 编辑器支持基础设置：`:set tw=80`、`:set sw=2`、`:set ai` / `:set noai`；
   可视模式选中文本后 `gq` 按 `tw` 折行，中文允许在字间断行，但宽度按 Vim 显示列计算（一个汉字两列）；支持 `:ab`/`:una` 缩写（`<CR>` 表示换行，`:una` 无参数清除全部）和 reST 标题下 `Ctrl-J` 扩展装饰线，Vim 模式源文件底部显示行列标尺；

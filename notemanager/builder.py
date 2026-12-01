@@ -1411,6 +1411,79 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .nm-fold-marker { cursor: pointer; color: #9aa5b1; background: #2c313a; border-radius: 3px;
                    padding: 0 4px; font-size: 11px; user-select: none; }
 .nm-fold-marker:hover { color: #fff; background: #3b4252; }
+
+/* Source editor color schemes.  The theme option adds cm-s-<name> to the
+   CodeMirror wrapper; the toolbar stays neutral so all three remain usable. */
+.cm-s-morning.CodeMirror { background: #fbfaf7; color: #2f3337; }
+.cm-s-morning .CodeMirror-gutters { background: #f1efe7; border-right: 1px solid #ddd8c9; }
+.cm-s-morning .CodeMirror-linenumber { color: #8a857a; }
+.cm-s-morning .CodeMirror-cursor { border-left-color: #333; }
+.cm-s-morning .CodeMirror-selected { background: #dbe9ff; }
+.cm-s-morning .cm-keyword { color: #7b3fa0; }
+.cm-s-morning .cm-atom { color: #b35c00; }
+.cm-s-morning .cm-number { color: #1a6f8a; }
+.cm-s-morning .cm-string, .cm-s-morning .cm-string-2 { color: #2f7a3f; }
+.cm-s-morning .cm-comment { color: #8a8a7a; }
+.cm-s-morning .cm-variable, .cm-s-morning .cm-variable-2 { color: #305f9b; }
+.cm-s-morning .cm-def { color: #7a4b00; }
+.cm-s-morning .cm-meta, .cm-s-morning .cm-qualifier { color: #7a4b00; }
+.cm-s-morning .cm-operator { color: #555; }
+.cm-s-morning .cm-tag { color: #b33; }
+.cm-s-morning .cm-link, .cm-s-morning .cm-url { color: #1a6f8a; }
+.cm-s-morning .cm-builtin { color: #0f6b6b; }
+.cm-s-morning .cm-error { color: #c00; }
+.cm-s-morning .nm-fold-marker { color: #5d6875; background: #e7e3d8; }
+.cm-s-morning .nm-fold-marker:hover { color: #fff; background: #7b8794; }
+
+.cm-s-afternoon.CodeMirror { background: #f3f0e8; color: #35342f; }
+.cm-s-afternoon .CodeMirror-gutters { background: #e9e5da; border-right: 1px solid #d4cec0; }
+.cm-s-afternoon .CodeMirror-linenumber { color: #7d786d; }
+.cm-s-afternoon .CodeMirror-cursor { border-left-color: #35342f; }
+.cm-s-afternoon .CodeMirror-selected { background: #e0e9f3; }
+.cm-s-afternoon .cm-keyword { color: #70408f; }
+.cm-s-afternoon .cm-atom { color: #9c5200; }
+.cm-s-afternoon .cm-number { color: #17647c; }
+.cm-s-afternoon .cm-string, .cm-s-afternoon .cm-string-2 { color: #2c6e3a; }
+.cm-s-afternoon .cm-comment { color: #7d7a70; }
+.cm-s-afternoon .cm-variable, .cm-s-afternoon .cm-variable-2 { color: #2b558a; }
+.cm-s-afternoon .cm-def { color: #704500; }
+.cm-s-afternoon .cm-meta, .cm-s-afternoon .cm-qualifier { color: #704500; }
+.cm-s-afternoon .cm-operator { color: #4d4b45; }
+.cm-s-afternoon .cm-tag { color: #a33; }
+.cm-s-afternoon .cm-link, .cm-s-afternoon .cm-url { color: #17647c; }
+.cm-s-afternoon .cm-builtin { color: #0d6262; }
+.cm-s-afternoon .cm-error { color: #b00; }
+.cm-s-afternoon .nm-fold-marker { color: #5f5a50; background: #ded7c8; }
+.cm-s-afternoon .nm-fold-marker:hover { color: #fff; background: #6f675c; }
+
+.cm-s-evening.CodeMirror { background: #282c34; color: #d7dae0; }
+.cm-s-evening .CodeMirror-gutters { background: #20242b; border-right: 1px solid #3a404b; }
+.cm-s-evening .CodeMirror-linenumber { color: #7f8794; }
+.cm-s-evening .CodeMirror-cursor { border-left-color: #f0f2f5; }
+.cm-s-evening .CodeMirror-selected { background: #3b4352; }
+.cm-s-evening .cm-keyword { color: #c792ea; }
+.cm-s-evening .cm-atom { color: #f78c6c; }
+.cm-s-evening .cm-number { color: #f78c6c; }
+.cm-s-evening .cm-string, .cm-s-evening .cm-string-2 { color: #c3e88d; }
+.cm-s-evening .cm-comment { color: #7d8799; }
+.cm-s-evening .cm-variable, .cm-s-evening .cm-variable-2 { color: #82aaff; }
+.cm-s-evening .cm-def { color: #ffcb6b; }
+.cm-s-evening .cm-meta, .cm-s-evening .cm-qualifier { color: #ffcb6b; }
+.cm-s-evening .cm-operator { color: #89ddff; }
+.cm-s-evening .cm-tag { color: #ff6b6b; }
+.cm-s-evening .cm-link, .cm-s-evening .cm-url { color: #89ddff; }
+.cm-s-evening .cm-builtin { color: #89ddff; }
+.cm-s-evening .cm-error { color: #ff6b6b; }
+.cm-s-evening .nm-fold-marker { color: #b7c0cd; background: #3b4252; }
+.cm-s-evening .nm-fold-marker:hover { color: #fff; background: #4c566a; }
+.nm-vim-completion { position: fixed; z-index: 300; min-width: 180px; max-height: 240px;
+                     overflow: auto; padding: 4px; border: 1px solid #c9c9c9;
+                     border-radius: 5px; background: #fff; color: #333;
+                     box-shadow: 0 4px 16px rgba(0,0,0,.2); font: 12px monospace; }
+.nm-vim-completion-item { display: block; width: 100%; border: 0; background: transparent;
+                          text-align: left; padding: 4px 7px; cursor: pointer; color: inherit;
+                          font: inherit; border-radius: 3px; }
+.nm-vim-completion-item:hover, .nm-vim-completion-item:focus { background: #e8f0fe; }
 .nm-vim-settings-dialog { width: min(620px, calc(100vw - 32px)); }
 .nm-vim-settings-fields { display: grid; gap: 8px; margin: 12px 0; }
 .nm-vim-settings-fields label { display: flex; align-items: center; gap: 8px; }

@@ -1238,3 +1238,81 @@ window.addEventListener('load', function () {
 </script>""",
     )
     assert result["marks"] >= 1, result
+
+
+def test_editor_colorscheme_setting_and_command(tmp_path):
+    ui = _make_project(tmp_path, "# Theme\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        out.initial = cm.getWrapperElement().className.indexOf('cm-s-afternoon') >= 0;
+        document.getElementById('nm-source-settings').click();
+        var overlay = document.querySelector('.nm-vim-settings-dialog');
+        overlay.querySelector('#nm-vim-colorscheme').value = 'morning';
+        overlay.querySelector('#nm-vim-settings-save').click();
+        out.morning = cm.getWrapperElement().className.indexOf('cm-s-morning') >= 0;
+        out.saved = JSON.parse(localStorage.getItem('nm-vim-settings') || '{}').colorscheme;
+        CodeMirror.Vim.handleEx(cm, 'colorscheme evening');
+        out.evening = cm.getWrapperElement().className.indexOf('cm-s-evening') >= 0;
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["initial"] is True, result
+    assert result["morning"] is True, result
+    assert result["saved"] == "morning", result
+    assert result.get("evening") is True, result
+
+
+def test_vim_ex_command_completion(tmp_path):
+    ui = _make_project(tmp_path, "# Cmd\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.focus();
+      CodeMirror.Vim.handleKey(cm, ':', 'user');
+      var input = document.querySelector('.CodeMirror-dialog input');
+      input.value = 'col';
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      input.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+        bubbles: true, cancelable: true
+      }));
+      var out = {
+        completed: input.value,
+        popup: !!document.querySelector('.nm-vim-completion')
+      };
+      input.value = 'se';
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      input.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+        bubbles: true, cancelable: true
+      }));
+      out.common = input.value;
+      out.choices = document.querySelectorAll('.nm-vim-completion-item').length;
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["completed"] == "colorscheme ", result
+    assert result["common"] == "set", result
+    assert result["choices"] >= 3, result
