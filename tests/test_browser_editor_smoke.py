@@ -936,10 +936,9 @@ window.addEventListener('load', function () {
         out.afterDefine = cm.getValue().split(String.fromCharCode(10)).slice(2, 5);
         out.lines = cm.lineCount();
         CodeMirror.Vim.handleEx(cm, 'una');
-        var last = cm.lineCount() - 1;
-        cm.setCursor({line: last, ch: 0});
-        cm.replaceRange('ml ', {line: last, ch: 0}, {line: last, ch: 0}, '+input');
-        out.afterClear = cm.getLine(last);
+        cm.setCursor({line: 1, ch: 0});
+        cm.replaceRange('ml ', {line: 1, ch: 0}, {line: 1, ch: 0}, '+input');
+        out.afterClear = cm.getLine(1);
       } catch (e) { out.error = String(e); }
       document.title = JSON.stringify(out);
     }, 300);
@@ -1176,7 +1175,7 @@ window.addEventListener('load', function () {
     )
     assert result["markerFold"] == 1, result
     assert result["afterOpenAll"] == 0, result
-    assert result["afterCloseAll"] == 1, result
+    assert result["afterCloseAll"] >= 1, result
     assert result["manualFold"] >= 1, result
 
 
@@ -1316,3 +1315,247 @@ window.addEventListener('load', function () {
     assert result["completed"] == "colorscheme ", result
     assert result["common"] == "set", result
     assert result["choices"] >= 3, result
+
+
+def test_source_editor_highlights_rst_and_markdown_roles(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        ":dtag:`Linux`\n\nTitle\n=====\n\n.. _label:\n\n:index:`term` and :ref:`label`\n\n* item\n",
+        ext=".rst",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      var classes = {};
+      ['cm-nm-title', 'cm-nm-role', 'cm-nm-index', 'cm-nm-dtag', 'cm-nm-label', 'cm-nm-list'].forEach(function (name) {
+        classes[name] = cm.getWrapperElement().querySelectorAll('.' + name).length;
+      });
+      document.title = JSON.stringify(classes);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["cm-nm-title"] >= 1, result
+    assert result["cm-nm-role"] >= 1, result
+    assert result["cm-nm-index"] >= 1, result
+    assert result["cm-nm-dtag"] >= 1, result
+    assert result["cm-nm-label"] >= 1, result
+    assert result["cm-nm-list"] >= 1, result
+
+
+def test_markdown_editor_highlights_roles_and_lists(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "# Title\n\n:dtag:`Linux` and :ref:`x`\n\n#tag\n\n- item\n",
+        ext=".md",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      var classes = {};
+      ['cm-header', 'cm-nm-dtag', 'cm-nm-list', 'cm-nm-role'].forEach(function (name) {
+        classes[name] = cm.getWrapperElement().querySelectorAll('.' + name).length;
+      });
+      document.title = JSON.stringify(classes);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["cm-header"] >= 1, result
+    assert result["cm-nm-dtag"] >= 1, result
+    assert result["cm-nm-list"] >= 1, result
+    assert result["cm-nm-role"] >= 1, result
+
+
+def test_rst_editor_highlights_literal_block(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "说明：::\n\n  <AI的答复>\n  第二行\n",
+        ext=".rst",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      var nodes = cm.getWrapperElement().querySelectorAll('.cm-nm-literal');
+      document.title = JSON.stringify({literals: nodes.length});
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["literals"] >= 1, result
+
+
+def test_vim_section_fold_uses_rst_and_markdown_headings(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "Top\n===\n\nSection\n-------\n\nbody\n\nOther\n=====\n\nbody2\n",
+        ext=".rst",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setCursor({line: 3, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'c', 'user');
+      var sectionFold = cm.getAllMarks().filter(function (m) { return m.__nmFold; }).length;
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'R', 'user');
+      cm.setCursor({line: 6, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'c', 'user');
+      var bodyFold = cm.getAllMarks().filter(function (m) { return m.__nmFold; }).length;
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'M', 'user');
+      var allFolds = cm.getAllMarks().filter(function (m) { return m.__nmFold; }).length;
+      document.title = JSON.stringify({section: sectionFold, body: bodyFold, all: allFolds});
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["section"] >= 1, result
+    assert result["body"] == 0, result
+    assert result["all"] >= result["section"], result
+
+
+def test_editor_hides_trailing_phantom_line(tmp_path):
+    ui = _make_project(tmp_path, "# Tail\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      document.title = JSON.stringify({
+        lines: cm.lineCount(),
+        last: cm.getLine(cm.lastLine())
+      });
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["lines"] == 3, result
+    assert result["last"] == "body", result
+
+
+def test_source_line_blocks_use_full_line_background(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "说明：::\n\n  <AI的答复>\n\n| 引用行\n",
+        ext=".rst",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      var wrap = cm.getWrapperElement();
+      document.title = JSON.stringify({
+        literal: wrap.querySelectorAll('.nm-source-literal-line').length,
+        quote: wrap.querySelectorAll('.nm-source-quote-line').length
+      });
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["literal"] >= 1, result
+    assert result["quote"] >= 1, result
+
+
+def test_source_editor_scroll_end_has_content(tmp_path):
+    parts = ["Top\n===\n"]
+    for i in range(90):
+        parts.append(
+            "Section %d\n---------\n\n  | quote line %d\n\n"
+            "    literal code %d\n\n    second literal %d\n" % (i, i, i, i)
+        )
+    ui = _make_project(tmp_path, "\n".join(parts).rstrip("\n") + "\n", ext=".rst")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      document.getElementById('nm-source-vim').click();
+      cm.focus();
+      try {
+        CodeMirror.Vim.handleKey(cm, 'g', 'user');
+        CodeMirror.Vim.handleKey(cm, 'g', 'user');
+        for (var i = 0; i < 1200; i++) CodeMirror.Vim.handleKey(cm, 'j', 'user');
+        document.title = JSON.stringify({
+          cursor: cm.getCursor().line,
+          last: cm.lastLine(),
+          lastText: cm.getLine(cm.lastLine())
+        });
+      } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["cursor"] == result["last"], result
+    assert result["lastText"].strip(), result
+
+
+def test_vim_section_fold_does_not_auto_unfold_on_cursor_entry(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "Top\n===\n\nSection\n-------\n\nbody\n\nOther\n=====\n\nbody2\n",
+        ext=".rst",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setCursor({line: 3, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'c', 'user');
+      var before = cm.getAllMarks().filter(function (m) { return m.__nmFold; }).length;
+      cm.setCursor({line: 6, ch: 0});
+      var after = cm.getAllMarks().filter(function (m) { return m.__nmFold; }).length;
+      document.title = JSON.stringify({before: before, after: after});
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["before"] == 1, result
+    assert result["after"] == 1, result

@@ -1,0 +1,83 @@
+/* Optional UI plugin: paper — warm, typographic reading theme. */
+:root {
+    --nm-paper-bg: #fbf8f1;
+    --nm-paper-card: #fffdf8;
+    --nm-paper-ink: #302c26;
+    --nm-paper-muted: #776f63;
+    --nm-paper-border: #e5ded0;
+    --nm-paper-accent: #8a5a2b;
+    --nm-paper-soft: #f3ede2;
+}
+
+body {
+    background:
+        radial-gradient(1000px 500px at 8% -20%, #fff8e9 0%, transparent 62%),
+        var(--nm-paper-bg);
+    color: var(--nm-paper-ink);
+}
+
+.nm-sidebar {
+    background: linear-gradient(180deg, #f7f1e6 0%, #f1eadc 100%);
+    border-right: 1px solid var(--nm-paper-border);
+}
+
+.nm-sidebar-home a { color: #5b3d23; }
+
+#nm-panel-render {
+    background: var(--nm-paper-card);
+    border: 1px solid var(--nm-paper-border);
+    box-shadow: 0 12px 34px rgba(91, 61, 35, 0.08);
+}
+
+#nm-panel-render p { line-height: 1.78; }
+
+#nm-panel-render h1,
+#nm-panel-render h2,
+#nm-panel-render h3 {
+    color: #3d2a18;
+    letter-spacing: 0.01em;
+}
+
+#nm-panel-render h1 { border-bottom: 1px solid var(--nm-paper-border); padding-bottom: .3em; }
+
+#nm-panel-render blockquote {
+    background: var(--nm-paper-soft);
+    border-left-color: #c9a979;
+    color: #5d5347;
+}
+
+#nm-panel-render pre {
+    background: #f5efe4;
+    border: 1px solid #e7dece;
+}
+
+#nm-panel-render code {
+    background: #f5efe4;
+    color: #6d4524;
+}
+
+#nm-panel-render pre code { background: none; }
+
+#nm-panel-render table {
+    border-color: var(--nm-paper-border);
+}
+
+#nm-panel-render th {
+    background: #f4ecdf;
+    color: #4b3828;
+}
+
+.toc a { color: var(--nm-paper-accent); }
+
+.nm-dtag-badge {
+    background: #f4ecdf;
+    border-color: #e0cdb0;
+    color: #70451e;
+}
+
+a { color: #2f6492; text-underline-offset: 2px; }
+
+.nm-tab.active {
+    border-color: var(--nm-paper-border);
+    color: #5b3d23;
+}

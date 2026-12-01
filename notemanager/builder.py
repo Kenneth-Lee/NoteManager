@@ -8,7 +8,7 @@ import json
 import logging
 import datetime
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape as html_escape
 from pathlib import Path
 
@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 class UiPluginBundle:
     css_files: list[str]
     js_files: list[str]
+    custom_css_files: list[Path] = field(default_factory=list)
 
 
 def _load_ui_plugin_bundle(project_root: Path) -> UiPluginBundle:
@@ -69,11 +70,40 @@ def _load_ui_plugin_bundle(project_root: Path) -> UiPluginBundle:
     if data.get("enabled", True) is False:
         return UiPluginBundle(css_files=[], js_files=[])
 
-    plugin = str(data.get("plugin", "")).strip().lower()
-    if plugin == "modern":
-        return UiPluginBundle(css_files=["notemanager-theme-modern.css"], js_files=[])
+    plugin = str(
+        data.get("render_theme") or data.get("theme") or data.get("plugin") or ""
+    ).strip().lower()
+    builtin = {
+        "modern": "notemanager-theme-modern.css",
+        "paper": "notemanager-theme-paper.css",
+    }
+    css_files: list[str] = []
+    if plugin in builtin:
+        css_files.append(builtin[plugin])
 
-    return UiPluginBundle(css_files=[], js_files=[])
+    custom = data.get("custom_css", data.get("css", []))
+    if isinstance(custom, str):
+        custom = [custom]
+    if not isinstance(custom, list):
+        custom = []
+    custom_files: list[Path] = []
+    for item in custom:
+        path = (project_root / str(item)).resolve()
+        try:
+            path.relative_to(project_root)
+        except ValueError:
+            logger.warning("忽略工程外的自定义 CSS: %s", path)
+            continue
+        if path.is_file() and path.suffix.lower() == ".css":
+            custom_files.append(path)
+            if path.name not in css_files:
+                css_files.append(path.name)
+        else:
+            logger.warning("自定义 CSS 不存在或不是 .css 文件: %s", path)
+
+    return UiPluginBundle(
+        css_files=css_files, js_files=[], custom_css_files=custom_files
+    )
 
 
 def _merge_dtag_lists(
@@ -230,6 +260,7 @@ def full_build(
     # Copy static assets
     p("  写入 _static（notemanager.js / css 等）…")
     _copy_static_assets(static_dir)
+    _copy_ui_plugin_assets(static_dir, ui_plugin)
 
     # Copy project assets (images, etc.) to html directory
     _copy_project_assets(project_root, html_dir)
@@ -296,6 +327,7 @@ def update_file(
     static_dir.mkdir(parents=True, exist_ok=True)
     if refresh_static_assets:
         _copy_static_assets(static_dir)
+    _copy_ui_plugin_assets(static_dir, ui_plugin)
     if refresh_project_assets:
         _copy_project_assets(project_root, html_dir)
 
@@ -898,6 +930,16 @@ def _document_list_title(fi: FileInfo, full_page_html: str) -> str:
     return stem
 
 
+def _copy_ui_plugin_assets(static_dir: Path, ui_plugin: UiPluginBundle) -> None:
+    """Copy project-local custom CSS next to the generated assets."""
+    for css in ui_plugin.custom_css_files:
+        try:
+            import shutil
+            shutil.copy2(css, static_dir / css.name)
+        except OSError as exc:
+            logger.warning("复制自定义 CSS 失败: %s: %s", css, exc)
+
+
 def _copy_static_assets(static_dir):
     """Copy CSS and JS assets to the static directory."""
     (static_dir / "notemanager.css").write_text(_DEFAULT_CSS, encoding="utf-8")
@@ -1316,6 +1358,51 @@ pre code { background: none; padding: 0; }
 .admonition-title { font-weight: bold; margin-bottom: 4px; }
 img { max-width: 100%; }
 
+/* Reading page rhythm.  Keep list markers aligned with the surrounding
+   heading margin instead of letting the browser default float them left. */
+#nm-panel-source .CodeMirror-scroll { overflow-x: hidden; }
+.nm-source-panel .CodeMirror-gutters { z-index: 5; }
+#nm-panel-render p { margin: .72em 0; }
+#nm-panel-render ul, #nm-panel-render ol {
+    margin: .55em 0 .95em .45em; padding-left: 1.55em;
+}
+#nm-panel-render li { margin: .32em 0; }
+#nm-panel-render li > p { margin: .12em 0; }
+#nm-panel-render li > ul, #nm-panel-render li > ol {
+    margin: .2em 0 .35em 1.15em;
+}
+#nm-panel-render h1, #nm-panel-render h2, #nm-panel-render h3 {
+    line-height: 1.3;
+}
+#nm-panel-render h2 { margin-top: 1.35em; }
+#nm-panel-render h3 { margin-top: 1.1em; }
+#nm-panel-render pre.mermaid {
+    background: transparent; border: 0; padding: 0; margin: 1.15em 0;
+    overflow-x: auto; text-align: center;
+}
+#nm-panel-render pre.mermaid { min-height: 0; height: auto; }
+#nm-panel-render pre.mermaid svg {
+    display: block; max-width: 100%; height: auto !important;
+    max-height: none; margin: 0 auto;
+}
+#nm-panel-render .mermaid { background: transparent; }
+#nm-panel-render .mermaid svg { background: transparent; }
+#nm-panel-render blockquote {
+    margin: .8em 0; padding: .25em 0 .25em 1em;
+    border-left: 3px solid #d5dde5; color: #555;
+}
+#nm-panel-render pre.literal-block {
+    display: block; width: fit-content; max-width: 100%; box-sizing: border-box;
+    background: #f7f7f5; border: 1px solid #e3e3de; border-radius: 6px;
+    padding: 10px 13px; margin: .85em 0; line-height: 1.5;
+}
+#nm-panel-render .line-block {
+    display: block; width: fit-content; max-width: 100%; box-sizing: border-box;
+    margin: .6em 0 .8em; padding: .35em 0 .35em .9em;
+    border-left: 3px solid #eadfca; background: #fffaf0; color: #5a5144;
+}
+#nm-panel-render .line-block .line { margin: .1em 0; }
+
 /* Directory tree */
 .nm-tree {
     list-style: none;
@@ -1408,6 +1495,9 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
                 color: #d7dae0; font: 12px 'SFMono-Regular', Consolas, monospace;
                 box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 .nm-vim-ruler[hidden] { display: none !important; }
+.nm-source-literal-line, .nm-source-quote-line { z-index: 0; }
+.CodeMirror-cursors { z-index: 3; }
+.nm-source-literal-line, .nm-source-quote-line { border-radius: 0; }
 .nm-fold-marker { cursor: pointer; color: #9aa5b1; background: #2c313a; border-radius: 3px;
                    padding: 0 4px; font-size: 11px; user-select: none; }
 .nm-fold-marker:hover { color: #fff; background: #3b4252; }
@@ -1434,6 +1524,20 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .cm-s-morning .cm-error { color: #c00; }
 .cm-s-morning .nm-fold-marker { color: #5d6875; background: #e7e3d8; }
 .cm-s-morning .nm-fold-marker:hover { color: #fff; background: #7b8794; }
+.cm-s-morning .cm-nm-title { color: #6f3e00; font-weight: 700; }
+.cm-s-morning .cm-nm-adornment { color: #a49b8c; }
+.cm-s-morning .cm-nm-role { color: #7b3fa0; font-weight: 600; }
+.cm-s-morning .cm-nm-index { color: #0f6b6b; font-weight: 600; }
+.cm-s-morning .cm-nm-dtag { color: #b35c00; font-weight: 600; }
+.cm-s-morning .cm-nm-label, .cm-s-morning .cm-nm-directive { color: #2f6f9f; }
+.cm-s-morning .cm-nm-list { color: #b35c00; font-weight: 600; }
+.cm-s-morning .cm-nm-field { color: #6d7f3d; }
+.cm-s-morning .cm-nm-math { color: #9c3f68; }
+.cm-s-morning .cm-nm-literal { color: #3d3a33; background: transparent; }
+.cm-s-morning .cm-nm-quote { color: #3f5b72; background: transparent; }
+.cm-s-morning .nm-source-literal-line { background: #f0ede5 !important; box-shadow: inset 2px 0 #c6bda9; }
+.cm-s-morning .nm-source-quote-line { background: #eef4f8 !important; box-shadow: inset 2px 0 #b9d2e2; }
+.cm-s-morning .cm-header { color: #6f3e00; font-weight: 700; }
 
 .cm-s-afternoon.CodeMirror { background: #f3f0e8; color: #35342f; }
 .cm-s-afternoon .CodeMirror-gutters { background: #e9e5da; border-right: 1px solid #d4cec0; }
@@ -1455,6 +1559,20 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .cm-s-afternoon .cm-error { color: #b00; }
 .cm-s-afternoon .nm-fold-marker { color: #5f5a50; background: #ded7c8; }
 .cm-s-afternoon .nm-fold-marker:hover { color: #fff; background: #6f675c; }
+.cm-s-afternoon .cm-nm-title { color: #634000; font-weight: 700; }
+.cm-s-afternoon .cm-nm-adornment { color: #9a9283; }
+.cm-s-afternoon .cm-nm-role { color: #70408f; font-weight: 600; }
+.cm-s-afternoon .cm-nm-index { color: #0d6262; font-weight: 600; }
+.cm-s-afternoon .cm-nm-dtag { color: #9c5200; font-weight: 600; }
+.cm-s-afternoon .cm-nm-label, .cm-s-afternoon .cm-nm-directive { color: #2f6287; }
+.cm-s-afternoon .cm-nm-list { color: #9c5200; font-weight: 600; }
+.cm-s-afternoon .cm-nm-field { color: #65743a; }
+.cm-s-afternoon .cm-nm-math { color: #8e3b60; }
+.cm-s-afternoon .cm-nm-literal { color: #3b3933; background: transparent; }
+.cm-s-afternoon .cm-nm-quote { color: #3d566b; background: transparent; }
+.cm-s-afternoon .nm-source-literal-line { background: #e9e4d8 !important; box-shadow: inset 2px 0 #c5bca8; }
+.cm-s-afternoon .nm-source-quote-line { background: #eaf1f5 !important; box-shadow: inset 2px 0 #b5cddd; }
+.cm-s-afternoon .cm-header { color: #634000; font-weight: 700; }
 
 .cm-s-evening.CodeMirror { background: #282c34; color: #d7dae0; }
 .cm-s-evening .CodeMirror-gutters { background: #20242b; border-right: 1px solid #3a404b; }
@@ -1476,6 +1594,20 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .cm-s-evening .cm-error { color: #ff6b6b; }
 .cm-s-evening .nm-fold-marker { color: #b7c0cd; background: #3b4252; }
 .cm-s-evening .nm-fold-marker:hover { color: #fff; background: #4c566a; }
+.cm-s-evening .cm-nm-title { color: #ffcb6b; font-weight: 700; }
+.cm-s-evening .cm-nm-adornment { color: #6f7b8c; }
+.cm-s-evening .cm-nm-role { color: #c792ea; font-weight: 600; }
+.cm-s-evening .cm-nm-index { color: #89ddff; font-weight: 600; }
+.cm-s-evening .cm-nm-dtag { color: #f78c6c; font-weight: 600; }
+.cm-s-evening .cm-nm-label, .cm-s-evening .cm-nm-directive { color: #82aaff; }
+.cm-s-evening .cm-nm-list { color: #f78c6c; font-weight: 600; }
+.cm-s-evening .cm-nm-field { color: #c3e88d; }
+.cm-s-evening .cm-nm-math { color: #ff9cac; }
+.cm-s-evening .cm-nm-literal { color: #d7dae0; background: transparent; }
+.cm-s-evening .cm-nm-quote { color: #a9c7dd; background: transparent; }
+.cm-s-evening .nm-source-literal-line { background: #20242b !important; box-shadow: inset 2px 0 #4d5664; }
+.cm-s-evening .nm-source-quote-line { background: #263442 !important; box-shadow: inset 2px 0 #4f7891; }
+.cm-s-evening .cm-header { color: #ffcb6b; font-weight: 700; }
 .nm-vim-completion { position: fixed; z-index: 300; min-width: 180px; max-height: 240px;
                      overflow: auto; padding: 4px; border: 1px solid #c9c9c9;
                      border-radius: 5px; background: #fff; color: #333;

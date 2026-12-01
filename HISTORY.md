@@ -2,6 +2,16 @@
 
 ## 未发布
 
+- 章节折叠只从标题行触发，光标经过折叠区域不会自动展开；
+- 修复 reST literal block 中 `<AI的答复>` 等文本被浏览器当作 HTML 标签而消失；
+  引用块/代码框按内容宽度显示并保持块级换行；
+- 源文件编辑器隐藏文件末尾由换行符产生的伪空行，`G` 不再跳到独立空白页；
+- Vim 折叠增加 RST/Markdown 章节标题折叠；`zc`/`zM` 可折叠章节或 marker；
+- reST/Markdown 源文件编辑器增强语法高亮：标题、dtag、index、ref、标签、
+  指令和列表标记使用独立颜色；
+- 渲染页增加 classic / modern / paper 三种内置主题，并支持 `.nmrui.json`
+  的 `custom_css` 追加项目自定义样式；
+- 改进正文列表缩进、行距和 Mermaid 容器留白；
 - 源文件编辑器增加 morning / afternoon / evening 三种配色，可在编辑设置或
   `:colorscheme` 中切换；Vim `:` 命令模式增加 Tab 补全；
 - Vim 编辑器支持手工 `zf{motion}` 折叠和 `{{{1` / `}}}` marker 折叠，

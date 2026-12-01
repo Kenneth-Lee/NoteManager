@@ -144,12 +144,153 @@
     var preCode = document.querySelector('#nm-panel-source pre');
     if (preCode) preCode.style.display = 'none';
 
+    // CodeMirror materializes a trailing empty line for a final newline.
+    // Hide that editor-only phantom line; add the newline back on save.
+    var editorInitial = initial.replace(/\r?\n$/, '');
     var ta = document.createElement('textarea');
-    ta.value = initial;
+    ta.value = editorInitial;
     mount.appendChild(ta);
 
     var ext = (cfg.source_ext || '').toLowerCase();
-    var modeName = ext === '.md' ? 'markdown' : null;
+
+    function nmRstAdornment(text) {
+      var t = String(text || '').trim();
+      if (t.length < 2) return false;
+      var ch = t.charAt(0);
+      if (!/[=\-~^*"'`#<>+:]/.test(ch)) return false;
+      for (var i = 1; i < t.length; i++) {
+        if (t.charAt(i) !== ch) return false;
+      }
+      return true;
+    }
+
+    function nmRstMode() {
+      return {
+        startState: function () {
+          return {inLiteral: false, literalIndent: 0, pendingLiteral: false};
+        },
+        copyState: function (state) {
+          return {
+            inLiteral: state.inLiteral,
+            literalIndent: state.literalIndent,
+            pendingLiteral: state.pendingLiteral
+          };
+        },
+        token: function (stream, state) {
+          if (stream.sol()) {
+            var line = stream.string || '';
+            if (state.inLiteral) {
+              if (!line.trim()) {
+                stream.skipToEnd();
+                return null;
+              }
+              var indent = (line.match(/^\s*/) || [''])[0].length;
+              if (indent >= state.literalIndent) {
+                stream.skipToEnd();
+                return 'nm-literal';
+              }
+              state.inLiteral = false;
+            }
+            if (state.pendingLiteral) {
+              if (!line.trim()) {
+                stream.skipToEnd();
+                return null;
+              }
+              if (/^\s+\S/.test(line)) {
+                state.inLiteral = true;
+                state.pendingLiteral = false;
+                state.literalIndent = (line.match(/^\s*/) || [''])[0].length;
+                stream.skipToEnd();
+                return 'nm-literal';
+              }
+              state.pendingLiteral = false;
+            }
+            if (/::\s*$/.test(line)) {
+              state.pendingLiteral = true;
+            }
+            var next = stream.lookAhead(1) || '';
+            if (nmRstAdornment(line)) {
+              stream.skipToEnd();
+              return 'nm-adornment';
+            }
+            if (line.trim() && nmRstAdornment(next)) {
+              stream.skipToEnd();
+              return 'nm-title';
+            }
+            if (/^\s*\.\.\s+_[^:]+:/.test(line)) {
+              stream.skipToEnd();
+              return 'nm-label';
+            }
+            if (/^\s*\.\.\s+/.test(line)) {
+              stream.skipToEnd();
+              return 'nm-directive';
+            }
+            if (/^\s*:[A-Za-z0-9_-]+:/.test(line) && !/^:[A-Za-z0-9_-]+:`/.test(line)) {
+              stream.skipToEnd();
+              return 'nm-field';
+            }
+            if (/^\s*\|/.test(line)) {
+              stream.skipToEnd();
+              return 'nm-quote';
+            }
+            if (/^\s*(?:[-+*]|\d+\.)\s+/.test(line)) {
+              stream.match(/^\s*(?:[-+*]|\d+\.)\s+/);
+              return 'nm-list';
+            }
+          }
+          if (stream.eatSpace()) return null;
+
+          var role = stream.match(/^:[A-Za-z0-9_-]+:`[^`]*`/);
+          if (role) {
+            if (/^:index:/.test(role[0])) return 'nm-index';
+            if (/^:dtag:/.test(role[0])) return 'nm-dtag';
+            if (/^:math:/.test(role[0])) return 'nm-math';
+            return 'nm-role';
+          }
+          if (stream.match(/^``[^`]+``/)) return 'string';
+          if (stream.match(/^\*\*[^*]+\*\*/)) return 'strong';
+          if (stream.match(/^\*[^*]+\*/)) return 'em';
+          stream.next();
+          return null;
+        }
+      };
+    }
+
+    function nmMdMode(config) {
+      var md = CodeMirror.getMode(config, 'markdown');
+      return {
+        startState: function () { return {md: CodeMirror.startState(md)}; },
+        copyState: function (state) { return {md: CodeMirror.copyState(md, state.md)}; },
+        token: function (stream, state) {
+          if (stream.sol() && /^\s*(?:[-+*]|\d+\.)\s+/.test(stream.string)) {
+            stream.match(/^\s*(?:[-+*]|\d+\.)\s+/);
+            return 'nm-list';
+          }
+          var role = stream.match(/^:[A-Za-z0-9_-]+:`[^`]*`/);
+          if (role) {
+            if (/^:index:/.test(role[0])) return 'nm-index';
+            if (/^:dtag:/.test(role[0])) return 'nm-dtag';
+            if (/^:math:/.test(role[0])) return 'nm-math';
+            return 'nm-role';
+          }
+          var before = stream.string.charAt(stream.pos - 1);
+          if ((stream.sol() || !before || /\s/.test(before)) &&
+              stream.match(/^#[^\s#][\w\u4e00-\u9fff/+.-]*/)) {
+            return 'nm-dtag';
+          }
+          return md.token(stream, state.md);
+        }
+      };
+    }
+
+    if (CodeMirror.defineMode) {
+      try {
+        if (!CodeMirror.modes['nm-rst']) CodeMirror.defineMode('nm-rst', nmRstMode);
+        if (!CodeMirror.modes['nm-md']) CodeMirror.defineMode('nm-md', nmMdMode);
+      } catch (e) {}
+    }
+
+    var modeName = ext === '.md' ? 'nm-md' : (ext === '.rst' ? 'nm-rst' : null);
     var cm = CodeMirror.fromTextArea(ta, {
       lineNumbers: true,
       mode: modeName,
@@ -187,8 +328,81 @@
     }
 
     window.__nmCM = cm;
-    window.__nmInitialSource = initial;
+    window.__nmInitialSource = editorInitial;
     window.__nmDirty = false;
+
+    var decoratedLiteralLines = [];
+    var decoratedQuoteLines = [];
+    var sourceDecorateTimer = null;
+    function clearSourceBlockLines() {
+      decoratedLiteralLines.forEach(function (handle) {
+        cm.removeLineClass(handle, 'background', 'nm-source-literal-line');
+      });
+      decoratedQuoteLines.forEach(function (handle) {
+        cm.removeLineClass(handle, 'background', 'nm-source-quote-line');
+      });
+      decoratedLiteralLines = [];
+      decoratedQuoteLines = [];
+    }
+    function updateSourceBlockLines() {
+      if (!cm || (ext !== '.rst' && ext !== '.md')) return;
+      var literal = [];
+      var quote = [];
+      if (ext === '.rst') {
+        var pending = false;
+        var inLiteral = false;
+        var literalIndent = 0;
+        for (var i = 0; i < cm.lineCount(); i++) {
+          var text = cm.getLine(i) || '';
+          if (inLiteral) {
+            if (!text.trim()) { literal.push(i); continue; }
+            var indent = (text.match(/^\s*/) || [''])[0].length;
+            if (indent >= literalIndent) { literal.push(i); continue; }
+            inLiteral = false;
+          }
+          if (pending) {
+            if (!text.trim()) continue;
+            if (/^\s+\S/.test(text)) {
+              inLiteral = true;
+              literalIndent = (text.match(/^\s*/) || [''])[0].length;
+              literal.push(i);
+              pending = false;
+              continue;
+            }
+            pending = false;
+          }
+          if (/::\s*$/.test(text)) pending = true;
+          if (/^\s*\|/.test(text)) quote.push(i);
+        }
+      } else {
+        var fence = null;
+        for (var j = 0; j < cm.lineCount(); j++) {
+          var lineText = cm.getLine(j) || '';
+          var fenceMatch = /^\s*(```|~~~)/.test(lineText);
+          if (fenceMatch) {
+            literal.push(j);
+            fence = fence ? null : (lineText.match(/^\s*(```|~~~)/) || ['', '```'])[1];
+            continue;
+          }
+          if (fence) { literal.push(j); continue; }
+          if (/^\s*>/.test(lineText)) quote.push(j);
+        }
+      }
+      clearSourceBlockLines();
+      decoratedLiteralLines = [];
+      decoratedQuoteLines = [];
+      literal.forEach(function (line) {
+        decoratedLiteralLines.push(cm.addLineClass(line, 'background', 'nm-source-literal-line'));
+      });
+      quote.forEach(function (line) {
+        decoratedQuoteLines.push(cm.addLineClass(line, 'background', 'nm-source-quote-line'));
+      });
+    }
+    updateSourceBlockLines();
+    cm.on('changes', function () {
+      clearTimeout(sourceDecorateTimer);
+      sourceDecorateTimer = setTimeout(updateSourceBlockLines, 120);
+    });
 
     function recomputeDirty() {
       window.__nmDirty = cm.getValue() !== window.__nmInitialSource;
@@ -351,7 +565,7 @@
         body: JSON.stringify({
           project: project,
           source_rel_path: cfg.source_rel,
-          content: cm.getValue(),
+          content: cm.getValue() + (initial.endsWith('\n') ? '\n' : ''),
         }),
       })
         .then(function (r) {
@@ -1204,9 +1418,13 @@
       });
 
       function foldMarkAtCursor(editor) {
-        var marks = editor.findMarksAt(editor.getCursor());
-        for (var i = 0; i < marks.length; i++) {
-          if (marks[i].__nmFold) return marks[i];
+        var cursor = editor.getCursor();
+        var positions = [cursor, {line: cursor.line + 1, ch: 0}];
+        for (var p = 0; p < positions.length; p++) {
+          var marks = editor.findMarksAt(positions[p]);
+          for (var i = 0; i < marks.length; i++) {
+            if (marks[i].__nmFold) return marks[i];
+          }
         }
         return null;
       }
@@ -1230,7 +1448,7 @@
         var mark = editor.markText(
           {line: startLine, ch: 0},
           {line: endLine, ch: editor.getLine(endLine).length},
-          {collapsed: true, replacedWith: widget, clearOnEnter: true}
+          {collapsed: true, replacedWith: widget}
         );
         mark.__nmFold = true;
         widget.addEventListener('mousedown', function (event) {
@@ -1255,6 +1473,77 @@
         return null;
       }
 
+      function rstAdornmentOrder(editor) {
+        var order = [];
+        for (var i = 0; i < editor.lastLine(); i++) {
+          var underline = editor.getLine(i + 1) || '';
+          if (!nmRstAdornment(underline)) continue;
+          var title = editor.getLine(i) || '';
+          if (!title.trim() || nmRstAdornment(title)) continue;
+          var ch = underline.trim().charAt(0);
+          if (order.indexOf(ch) < 0) order.push(ch);
+        }
+        return order;
+      }
+
+      function sectionLevelAt(editor, line) {
+        var text = editor.getLine(line) || '';
+        if (!text.trim()) return 0;
+        if (ext === '.md') {
+          var md = /^(#{1,6})\s+/.exec(text);
+          return md ? md[1].length : 0;
+        }
+        if (ext !== '.rst') return 0;
+        if (nmRstAdornment(text)) return 0;
+        var underline = editor.getLine(line + 1) || '';
+        if (!nmRstAdornment(underline)) return 0;
+        var order = rstAdornmentOrder(editor);
+        var level = order.indexOf(underline.trim().charAt(0)) + 1;
+        return level > 0 ? level : 0;
+      }
+
+      function sectionFoldRange(editor, line) {
+        var level = sectionLevelAt(editor, line);
+        if (!level) return null;
+        var end = editor.lastLine();
+        for (var i = line + 1; i <= editor.lastLine(); i++) {
+          var nextLevel = sectionLevelAt(editor, i);
+          if (nextLevel && nextLevel <= level) {
+            end = i - 1;
+            break;
+          }
+        }
+        if (end <= line) return null;
+        // Keep the section heading visible; fold only its body.
+        return {from: line + 1, to: end};
+      }
+
+      function closeSectionAtCursor(editor) {
+        // Keep section folding explicit: the cursor must be on the section
+        // heading, so nested levels can be selected unambiguously.
+        var range = sectionFoldRange(editor, editor.getCursor().line);
+        if (!range) return false;
+        foldRange(editor, range.from, range.to);
+        return true;
+      }
+
+      function closeAllSectionFolds(editor) {
+        editor.operation(function () {
+          var levels = [];
+          for (var i = 0; i <= editor.lastLine(); i++) {
+            var level = sectionLevelAt(editor, i);
+            if (level) levels.push({line: i, level: level});
+          }
+          if (!levels.length) return;
+          var minLevel = Math.min.apply(null, levels.map(function (x) { return x.level; }));
+          levels.forEach(function (item) {
+            if (item.level !== minLevel) return;
+            var range = sectionFoldRange(editor, item.line);
+            if (range) foldRange(editor, range.from, range.to);
+          });
+        });
+      }
+
       function openFoldAtCursor(editor) {
         var mark = foldMarkAtCursor(editor);
         if (mark) {
@@ -1268,7 +1557,7 @@
         if (foldMarkAtCursor(editor)) return false;
         var line = editor.getCursor().line;
         var range = markerFoldRange(editor, line);
-        if (!range) return false;
+        if (!range) return closeSectionAtCursor(editor);
         foldRange(editor, range.from, range.to);
         return true;
       }
@@ -1328,7 +1617,10 @@
         CodeMirror.Vim.defineAction('nmFoldOpen', openFoldAtCursor);
         CodeMirror.Vim.defineAction('nmFoldClose', closeFoldAtCursor);
         CodeMirror.Vim.defineAction('nmFoldToggle', toggleFoldAtCursor);
-        CodeMirror.Vim.defineAction('nmFoldCloseAll', closeAllMarkerFolds);
+        CodeMirror.Vim.defineAction('nmFoldCloseAll', function (editor) {
+          closeAllMarkerFolds(editor);
+          closeAllSectionFolds(editor);
+        });
         CodeMirror.Vim.defineAction('nmFoldOpenAll', openAllFolds);
         CodeMirror.Vim.mapCommand('zf', 'operator', 'nmFoldRange', {}, {context: 'normal'});
         CodeMirror.Vim.mapCommand('zf', 'action', 'nmFoldVisual', {}, {context: 'visual'});
@@ -1762,7 +2054,7 @@
           '<tr><td><code>:ab 缩写 全文</code> / <code>:una 缩写</code></td><td>定义/删除插入模式缩写；全文可用 <code>&lt;CR&gt;</code> 表示换行</td></tr>' +
           '<tr><td><code>:una</code></td><td>清除全部插入模式缩写</td></tr>' +
           '<tr><td><code>zf{motion}</code> / <code>zf</code></td><td>手工折叠范围（普通/可视模式）</td></tr>' +
-          '<tr><td><code>zo</code> / <code>zc</code> / <code>za</code></td><td>打开/关闭/切换当前折叠</td></tr>' +
+          '<tr><td><code>zo</code> / <code>zc</code> / <code>za</code></td><td>打开/关闭/切换当前折叠；章节折叠需把光标放在标题行</td></tr>' +
           '<tr><td><code>zM</code> / <code>zR</code></td><td>折叠/打开全部 marker 折叠</td></tr>' +
           '<tr><td><code>Ctrl-J</code></td><td>在 reST 标题下输入一个装饰字符后，扩展为与标题等宽</td></tr>' +
           '<tr><td><code>:help</code> / <code>:vimhelp</code></td><td>显示本帮助；命令模式支持 Tab 补全</td></tr>' +

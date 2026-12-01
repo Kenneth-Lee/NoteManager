@@ -526,6 +526,7 @@ def render_rst(content: str, source_path: str = "<string>") -> dict:
 
     # Post-processing pipeline
     body = _strip_system_messages(body)
+    body = _escape_literal_blocks(body)
     body = _strip_problematic_spans(body)
     html_before_heading_fix = body
     # docutils html5_polyglot uses <h1> for every section; fix before TOC/numbering
@@ -564,6 +565,11 @@ def render_rst(content: str, source_path: str = "<string>") -> dict:
         warnings.append(_rst_diagnostic_after_heading_repair(body))
 
     heading_lines = _build_heading_line_map(content, headings)
+
+    # The HTMLParser-based post-processors decode character references while
+    # walking the document, so escape literal blocks one final time.
+    body = _escape_literal_blocks(body)
+    body = _escape_line_block_tags(body)
 
     return {"body": body, "toc": toc_html, "warnings": warnings, "dtags": dtags,
             "heading_lines": heading_lines}
@@ -696,6 +702,59 @@ def _strip_dtags(html):
     # Clean up empty paragraphs left behind
     html = re.sub(r'<p>\s*</p>', "", html)
     return html
+
+
+_LITERAL_BLOCK_RE = re.compile(
+    r'(<pre class="literal-block"[^>]*>)(.*?)(</pre>)',
+    re.DOTALL,
+)
+_ENTITY_RE = re.compile(r"&(?!(?:#\d+|#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);)")
+
+
+def _escape_literal_blocks(html: str) -> str:
+    """Escape literal-block text before the browser parses it as HTML.
+
+    docutils' html5 writer leaves a literal block unchanged when it starts
+    with something that resembles a tag, so source such as ``<AI的答复>``
+    would otherwise disappear as an unknown HTML element.
+    """
+    def repl(match):
+        content = _ENTITY_RE.sub("&amp;", match.group(2))
+        content = content.replace("<", "&lt;").replace(">", "&gt;")
+        return match.group(1) + content + match.group(3)
+
+    return _LITERAL_BLOCK_RE.sub(repl, html)
+
+
+_LINE_BLOCK_RE = re.compile(
+    r'(<div class="line">)(.*?)(</div>)',
+    re.DOTALL,
+)
+_LINE_TAG_RE = re.compile(r'</?([^\s>/]+)(?:\s[^>]*)?>')
+_LINE_ALLOWED_TAGS = {
+    "a", "span", "code", "em", "strong", "b", "i", "u", "br",
+    "sup", "sub", "del", "ins", "mark",
+}
+
+
+def _escape_line_block_tags(html_text: str) -> str:
+    """Escape unknown raw tags inside RST line blocks.
+
+    Inline roles produce known tags (``a``/``span``/...), but source text such
+    as ``<我的意见>`` or ``<AI的答复>`` must remain visible text, not become
+    empty unknown elements in the browser.
+    """
+    def escape_content(match):
+        def replace_tag(tag_match):
+            name = tag_match.group(1).lower()
+            if name in _LINE_ALLOWED_TAGS:
+                return tag_match.group(0)
+            return html.escape(tag_match.group(0), quote=False)
+
+        content = _LINE_TAG_RE.sub(replace_tag, match.group(2))
+        return match.group(1) + content + match.group(3)
+
+    return _LINE_BLOCK_RE.sub(escape_content, html_text)
 
 
 def _normalize_literal_block_markers(html):
