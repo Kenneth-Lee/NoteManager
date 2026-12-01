@@ -1199,6 +1199,142 @@
         }
       });
 
+      function foldMarkAtCursor(editor) {
+        var marks = editor.findMarksAt(editor.getCursor());
+        for (var i = 0; i < marks.length; i++) {
+          if (marks[i].__nmFold) return marks[i];
+        }
+        return null;
+      }
+
+      function foldRange(editor, startLine, endLine) {
+        startLine = Math.max(0, Math.min(startLine, editor.lastLine()));
+        endLine = Math.max(startLine, Math.min(endLine, editor.lastLine()));
+        if (endLine <= startLine) return null;
+        for (var i = 0; i < editor.getAllMarks().length; i++) {
+          var existing = editor.getAllMarks()[i];
+          if (!existing.__nmFold) continue;
+          var found = existing.find();
+          if (found && found.from.line <= startLine && found.to.line >= endLine) {
+            return null;
+          }
+        }
+        var widget = document.createElement('span');
+        widget.className = 'nm-fold-marker';
+        widget.textContent = '…';
+        widget.title = '折叠 ' + (startLine + 1) + '–' + (endLine + 1) + ' 行';
+        var mark = editor.markText(
+          {line: startLine, ch: 0},
+          {line: endLine, ch: editor.getLine(endLine).length},
+          {collapsed: true, replacedWith: widget, clearOnEnter: true}
+        );
+        mark.__nmFold = true;
+        widget.addEventListener('mousedown', function (event) {
+          event.preventDefault();
+          mark.clear();
+        });
+        return mark;
+      }
+
+      function markerFoldRange(editor, line) {
+        var text = editor.getLine(line) || '';
+        if (text.indexOf('{{{') < 0) return null;
+        var depth = 0;
+        for (var i = line; i <= editor.lastLine(); i++) {
+          var current = editor.getLine(i) || '';
+          depth += (current.match(/{{{/g) || []).length;
+          depth -= (current.match(/}}}/g) || []).length;
+          if (i > line && depth <= 0) {
+            return {from: line, to: i};
+          }
+        }
+        return null;
+      }
+
+      function openFoldAtCursor(editor) {
+        var mark = foldMarkAtCursor(editor);
+        if (mark) {
+          mark.clear();
+          return true;
+        }
+        return false;
+      }
+
+      function closeFoldAtCursor(editor) {
+        if (foldMarkAtCursor(editor)) return false;
+        var line = editor.getCursor().line;
+        var range = markerFoldRange(editor, line);
+        if (!range) return false;
+        foldRange(editor, range.from, range.to);
+        return true;
+      }
+
+      function toggleFoldAtCursor(editor) {
+        if (openFoldAtCursor(editor)) return;
+        closeFoldAtCursor(editor);
+      }
+
+      function closeAllMarkerFolds(editor) {
+        editor.operation(function () {
+          var line = 0;
+          while (line <= editor.lastLine()) {
+            var range = markerFoldRange(editor, line);
+            if (range) {
+              foldRange(editor, range.from, range.to);
+              line = range.to + 1;
+            } else {
+              line++;
+            }
+          }
+        });
+      }
+
+      function openAllFolds(editor) {
+        editor.operation(function () {
+          editor.getAllMarks().slice().forEach(function (mark) {
+            if (mark.__nmFold) mark.clear();
+          });
+        });
+      }
+
+      if (CodeMirror.Vim.defineOperator && CodeMirror.Vim.mapCommand) {
+        CodeMirror.Vim.defineOperator('nmFoldRange', function (editor, args, ranges) {
+          if (!ranges || !ranges.length) return editor.getCursor();
+          var first = ranges[0].anchor;
+          var last = ranges[0].head;
+          if (first.line > last.line) {
+            var tmp = first; first = last; last = tmp;
+          }
+          foldRange(editor, first.line, last.line);
+          return first;
+        });
+        CodeMirror.Vim.defineAction('nmFoldVisual', function (editor, args, vim) {
+          var selections = editor.listSelections();
+          if (!selections.length) return;
+          var anchor = selections[0].anchor;
+          var head = selections[0].head;
+          if (anchor.line > head.line) {
+            var swap = anchor; anchor = head; head = swap;
+          }
+          foldRange(editor, anchor.line, head.line);
+          if (vim && vim.visualMode && CodeMirror.Vim.exitVisualMode) {
+            CodeMirror.Vim.exitVisualMode(editor, false);
+          }
+        });
+        CodeMirror.Vim.defineAction('nmFoldOpen', openFoldAtCursor);
+        CodeMirror.Vim.defineAction('nmFoldClose', closeFoldAtCursor);
+        CodeMirror.Vim.defineAction('nmFoldToggle', toggleFoldAtCursor);
+        CodeMirror.Vim.defineAction('nmFoldCloseAll', closeAllMarkerFolds);
+        CodeMirror.Vim.defineAction('nmFoldOpenAll', openAllFolds);
+        CodeMirror.Vim.mapCommand('zf', 'operator', 'nmFoldRange', {}, {context: 'normal'});
+        CodeMirror.Vim.mapCommand('zf', 'action', 'nmFoldVisual', {}, {context: 'visual'});
+        CodeMirror.Vim.mapCommand('zo', 'action', 'nmFoldOpen', {}, {context: 'normal'});
+        CodeMirror.Vim.mapCommand('zc', 'action', 'nmFoldClose', {}, {context: 'normal'});
+        CodeMirror.Vim.mapCommand('za', 'action', 'nmFoldToggle', {}, {context: 'normal'});
+        CodeMirror.Vim.mapCommand('zM', 'action', 'nmFoldCloseAll', {}, {context: 'normal'});
+        CodeMirror.Vim.mapCommand('zR', 'action', 'nmFoldOpenAll', {}, {context: 'normal'});
+      }
+
       function formatCurrentOrSelection() {
         var cursor = cm.getCursor();
         var selected = cm.getSelection();
@@ -1457,6 +1593,9 @@
           '<tr><td><code>gq</code></td><td>格式化选中文本（按 tw 折行；中文可逐字断行，但按显示列计数）</td></tr>' +
           '<tr><td><code>:ab 缩写 全文</code> / <code>:una 缩写</code></td><td>定义/删除插入模式缩写；全文可用 <code>&lt;CR&gt;</code> 表示换行</td></tr>' +
           '<tr><td><code>:una</code></td><td>清除全部插入模式缩写</td></tr>' +
+          '<tr><td><code>zf{motion}</code> / <code>zf</code></td><td>手工折叠范围（普通/可视模式）</td></tr>' +
+          '<tr><td><code>zo</code> / <code>zc</code> / <code>za</code></td><td>打开/关闭/切换当前折叠</td></tr>' +
+          '<tr><td><code>zM</code> / <code>zR</code></td><td>折叠/打开全部 marker 折叠</td></tr>' +
           '<tr><td><code>Ctrl-J</code></td><td>在 reST 标题下输入一个装饰字符后，扩展为与标题等宽</td></tr>' +
           '<tr><td><code>:help</code> / <code>:vimhelp</code></td><td>显示本帮助</td></tr>' +
           '</tbody></table>' +

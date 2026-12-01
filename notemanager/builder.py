@@ -1408,6 +1408,9 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
                 color: #d7dae0; font: 12px 'SFMono-Regular', Consolas, monospace;
                 box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 .nm-vim-ruler[hidden] { display: none !important; }
+.nm-fold-marker { cursor: pointer; color: #9aa5b1; background: #2c313a; border-radius: 3px;
+                   padding: 0 4px; font-size: 11px; user-select: none; }
+.nm-fold-marker:hover { color: #fff; background: #3b4252; }
 .nm-vim-settings-dialog { width: min(620px, calc(100vw - 32px)); }
 .nm-vim-settings-fields { display: grid; gap: 8px; margin: 12px 0; }
 .nm-vim-settings-fields label { display: flex; align-items: center; gap: 8px; }

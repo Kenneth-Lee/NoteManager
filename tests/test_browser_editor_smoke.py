@@ -1133,3 +1133,108 @@ window.addEventListener('load', function () {
     )
     assert result["one"] == "render", result
     assert result["two"] == "source", result
+
+
+def test_vim_fold_markers_and_zf(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "# Fold\n\nline\n{{{1\nhidden\n}}}\nafter\n",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      function foldCount() {
+        return cm.getAllMarks().filter(function (m) { return m.__nmFold; }).length;
+      }
+      var out = {};
+      cm.setCursor({line: 3, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'c', 'user');
+      out.markerFold = foldCount();
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'R', 'user');
+      out.afterOpenAll = foldCount();
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'M', 'user');
+      out.afterCloseAll = foldCount();
+      cm.setCursor({line: 2, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'f', 'user');
+      CodeMirror.Vim.handleKey(cm, 'G', 'user');
+      out.manualFold = foldCount();
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["markerFold"] == 1, result
+    assert result["afterOpenAll"] == 0, result
+    assert result["afterCloseAll"] == 1, result
+    assert result["manualFold"] >= 1, result
+
+
+
+
+def test_vim_fold_persists_after_short_delay(tmp_path):
+    ui = _make_project(tmp_path, "# Fold\n\nline\nmiddle\nend\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setCursor({line: 2, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'f', 'user');
+      CodeMirror.Vim.handleKey(cm, 'G', 'user');
+      setTimeout(function () {
+        var marks = cm.getAllMarks().filter(function (m) { return m.__nmFold; });
+        document.title = JSON.stringify({
+          marks: marks.length,
+          widget: !!document.querySelector('.nm-fold-marker')
+        });
+      }, 400);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["marks"] >= 1, result
+    assert result["widget"] is True, result
+
+
+def test_vim_visual_zf_folds_selection(tmp_path):
+    ui = _make_project(tmp_path, "# Fold\n\nline\nmiddle\nend\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setCursor({line: 2, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'V', 'user');
+      CodeMirror.Vim.handleKey(cm, 'j', 'user');
+      CodeMirror.Vim.handleKey(cm, 'z', 'user');
+      CodeMirror.Vim.handleKey(cm, 'f', 'user');
+      document.title = JSON.stringify({
+        marks: cm.getAllMarks().filter(function (m) { return m.__nmFold; }).length
+      });
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["marks"] >= 1, result
