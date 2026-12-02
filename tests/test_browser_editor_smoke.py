@@ -1810,3 +1810,40 @@ window.addEventListener('load', function () {
     assert result["outer"] == 1, result
     assert result["nested"] == 1, result
     assert result["hasSecond"] is True, result
+
+
+def test_sidebar_width_can_be_dragged_and_persisted(tmp_path):
+    ui = _make_project(tmp_path, "# Sidebar\n\nbody\n", ext=".md")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var resizer = document.getElementById('nm-sidebar-resizer');
+    var before = document.documentElement.style.getPropertyValue('--nm-sidebar-width');
+    resizer.dispatchEvent(new PointerEvent('pointerdown', {
+      button: 0, pointerId: 1, clientX: 280, bubbles: true, cancelable: true
+    }));
+    document.dispatchEvent(new PointerEvent('pointermove', {
+      pointerId: 1, clientX: 370, bubbles: true, cancelable: true
+    }));
+    document.dispatchEvent(new PointerEvent('pointerup', {
+      pointerId: 1, clientX: 370, bubbles: true, cancelable: true
+    }));
+    var after = document.documentElement.style.getPropertyValue('--nm-sidebar-width');
+    var margin = getComputedStyle(document.querySelector('.nm-main')).marginLeft;
+    document.title = JSON.stringify({
+      resizer: !!resizer,
+      before: before,
+      after: after,
+      margin: margin,
+      stored: localStorage.getItem('nm-sidebar-width')
+    });
+  }, 900);
+});
+</script>""",
+    )
+    assert result["resizer"] is True, result
+    assert result["after"] == "370px", result
+    assert result["margin"] == "370px", result
+    assert result["stored"] == "370", result

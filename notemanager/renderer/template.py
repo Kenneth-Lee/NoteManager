@@ -260,6 +260,16 @@ def wrap_html(body: str, title: str, html_rel_path: str,
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{_escape(title)}</title>
+<script>
+try {{
+  var nmSidebarW = parseInt(localStorage.getItem('nm-sidebar-width'), 10);
+  if (nmSidebarW >= 220) {{
+    var nmSidebarMax = Math.max(240, Math.min(600, window.innerWidth - 360));
+    nmSidebarW = Math.min(nmSidebarW, nmSidebarMax);
+    document.documentElement.style.setProperty('--nm-sidebar-width', nmSidebarW + 'px');
+  }}
+}} catch (e) {{}}
+</script>
 <link rel="stylesheet" href="{prefix}_static/notemanager.css?v={asset_version}">
 <link rel="stylesheet" href="{prefix}_static/preformatted.css">
 <link rel="stylesheet" href="{prefix}_static/katex.min.css">
@@ -268,9 +278,19 @@ def wrap_html(body: str, title: str, html_rel_path: str,
 <style>
 {_PYGMENTS_CSS}
 /* Sidebar */
-.nm-sidebar {{ position: fixed; top: 0; left: 0; width: 280px; height: 100vh;
+:root {{ --nm-sidebar-width: 280px; }}
+.nm-sidebar {{ position: fixed; top: 0; left: 0; width: var(--nm-sidebar-width); height: 100vh;
                background: #f8f9fa; border-right: 1px solid #e0e0e0; overflow-y: auto;
                z-index: 50; display: flex; flex-direction: column; }}
+.nm-sidebar-resizer {{ position: fixed; top: 0; left: calc(var(--nm-sidebar-width) - 4px);
+                      width: 9px; height: 100vh; z-index: 60; cursor: col-resize;
+                      touch-action: none; }}
+.nm-sidebar-resizer::after {{ content: ""; position: absolute; top: 0; bottom: 0; left: 4px;
+                             width: 1px; background: transparent; transition: background .12s ease; }}
+.nm-sidebar-resizer:hover::after, .nm-sidebar-resizer:focus::after,
+body.nm-sidebar-resizing .nm-sidebar-resizer::after {{ background: #64b5f6; }}
+.nm-sidebar-resizer:focus {{ outline: none; }}
+body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
 .nm-sidebar-crumbs {{ padding: 10px 14px 8px; border-bottom: 1px solid #e0e0e0; font-size: 12px;
                       display: flex; align-items: center; gap: 5px; row-gap: 4px;
                       flex-wrap: wrap; min-width: 0; }}
@@ -352,7 +372,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
 .toc a:hover {{ text-decoration: underline; }}
 .section-number {{ color: #666; margin-right: 0.5em; }}
 /* Main content area with tabs */
-.nm-main {{ margin-left: 280px; height: 100vh; display: flex; flex-direction: column; }}
+.nm-main {{ margin-left: var(--nm-sidebar-width); height: 100vh; display: flex; flex-direction: column; }}
 .nm-tabs {{ display: flex; align-items: center; justify-content: space-between;
            border-bottom: 1px solid #e0e0e0; background: #fafafa; padding: 0 20px; flex: 0 0 auto; }}
 .nm-tabs-left {{ display: flex; align-items: center; gap: 0; }}
@@ -409,7 +429,7 @@ body.nm-split #nm-panel-warnings {{ display: none !important; }}
 .nm-src-flash.fade {{ opacity: 0; }}
 #nm-editor-mount .CodeMirror .nm-flash-line {{ background: rgba(255,213,79,0.22); }}
 @media print {{
-  .nm-sidebar, .nm-tabs, #nm-backtop {{ display: none !important; }}
+  .nm-sidebar, .nm-sidebar-resizer, .nm-tabs, #nm-backtop {{ display: none !important; }}
   .nm-main {{ margin-left: 0; height: auto; }}
   .nm-tab-panels {{ overflow: visible; display: block; }}
   .nm-tab-panel {{ display: none !important; height: auto; overflow: visible; position: static; }}
@@ -590,6 +610,8 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 <div id="nm-sidebar-search-results" class="nm-sidebar-search-results"></div>
 {dtag_badges}
 </div>
+<div id="nm-sidebar-resizer" class="nm-sidebar-resizer" role="separator"
+     aria-orientation="vertical" aria-label="调整侧边栏宽度" tabindex="0"></div>
 <div class="nm-main">
 <div class="nm-tabs">
 <div class="nm-tabs-left">

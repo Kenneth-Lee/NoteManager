@@ -3020,6 +3020,86 @@ window.nmRevealSidebarDir = function(id) {
     });
 })();
 
+/* Resizable sidebar.  Width is global per browser and survives navigation. */
+(function initSidebarResizer() {
+    var resizer = document.getElementById('nm-sidebar-resizer');
+    if (!resizer) return;
+    var KEY = 'nm-sidebar-width';
+    var MIN = 220;
+    var MAX = 600;
+    var dragging = false;
+    function maxWidth() {
+        return Math.max(MIN, Math.min(MAX, window.innerWidth - 360));
+    }
+    function setWidth(width, persist) {
+        width = Math.round(Math.max(MIN, Math.min(maxWidth(), width)));
+        document.documentElement.style.setProperty('--nm-sidebar-width', width + 'px');
+        resizer.setAttribute('aria-valuenow', String(width));
+        resizer.setAttribute('aria-valuemin', String(MIN));
+        resizer.setAttribute('aria-valuemax', String(maxWidth()));
+        if (persist) {
+            try { localStorage.setItem(KEY, String(width)); } catch (e) {}
+        }
+        return width;
+    }
+    function readWidth() {
+        try {
+            var value = parseInt(localStorage.getItem(KEY), 10);
+            return isNaN(value) ? 280 : value;
+        } catch (e) {
+            return 280;
+        }
+    }
+    setWidth(readWidth(), false);
+    function stopDrag() {
+        if (!dragging) return;
+        dragging = false;
+        document.body.classList.remove('nm-sidebar-resizing');
+        var current = parseInt(
+            document.documentElement.style.getPropertyValue('--nm-sidebar-width'), 10
+        );
+        if (!isNaN(current)) {
+            try { localStorage.setItem(KEY, String(current)); } catch (e) {}
+        }
+    }
+    resizer.addEventListener('pointerdown', function (event) {
+        if (event.button !== 0) return;
+        dragging = true;
+        document.body.classList.add('nm-sidebar-resizing');
+        try { resizer.setPointerCapture(event.pointerId); } catch (e) {}
+        event.preventDefault();
+    });
+    document.addEventListener('pointermove', function (event) {
+        if (!dragging) return;
+        setWidth(event.clientX, false);
+        event.preventDefault();
+    });
+    document.addEventListener('pointerup', stopDrag);
+    document.addEventListener('pointercancel', stopDrag);
+    resizer.addEventListener('dblclick', function () {
+        setWidth(280, true);
+    });
+    resizer.addEventListener('keydown', function (event) {
+        var current = parseInt(
+            document.documentElement.style.getPropertyValue('--nm-sidebar-width'), 10
+        ) || 280;
+        var step = event.shiftKey ? 32 : 8;
+        var next = null;
+        if (event.key === 'ArrowLeft') next = current - step;
+        else if (event.key === 'ArrowRight') next = current + step;
+        else if (event.key === 'Home') next = 280;
+        if (next === null) return;
+        event.preventDefault();
+        setWidth(next, true);
+    });
+    window.addEventListener('resize', function () {
+        var current = parseInt(
+            document.documentElement.style.getPropertyValue('--nm-sidebar-width'), 10
+        );
+        if (!isNaN(current)) setWidth(current, false);
+    });
+})();
+
 """
 
 # 共用页面 id/EventSource 引导脚本：维护 window.name 中的 tab id，并上报活跃时间。
