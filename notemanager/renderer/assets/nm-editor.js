@@ -1209,19 +1209,549 @@
         flush();
         return out.join('\n');
       }
+      var GQ_KIND_LABELS = {
+        paragraph: '普通段落',
+        list: '列表',
+        quote: '引用',
+        'line-block': '行块',
+        literal: '裸文本',
+        table: '表格',
+        keep: '保持原样'
+      };
+
+      function gqSplitLines(text) {
+        return String(text || '').replace(/\r\n?/g, '\n').split('\n');
+      }
+
+      function gqJoinLines(lines) {
+        var out = '';
+        lines.forEach(function (line) {
+          line = String(line || '').trim();
+          if (!line) return;
+          if (!out) out = line;
+          else if (isCjkChar(out.slice(-1)) || isCjkChar(line.charAt(0))) out += line;
+          else out += ' ' + line;
+        });
+        return out;
+      }
+
+      function gqTokenize(text) {
+        return text.match(/[A-Za-z0-9_]+|[\u3400-\u9fff\uf900-\ufaff]|[^\sA-Za-z0-9_\u3400-\u9fff\uf900-\ufaff]+/g) || [];
+      }
+
+      function gqWrap(text, width, firstPrefix, restPrefix) {
+        var tokens = gqTokenize(String(text || '').trim());
+        if (!tokens.length) return [firstPrefix.replace(/\s+$/, '')];
+        var lines = [];
+        var line = firstPrefix;
+        var prev = '';
+        var has = false;
+        tokens.forEach(function (token) {
+          var needsSpace = has && prev && /[A-Za-z0-9_]$/.test(prev) &&
+            /^[A-Za-z0-9_]/.test(token);
+          var candidate = line + (needsSpace ? ' ' : '') + token;
+          if (has && displayWidth(candidate) > width) {
+            lines.push(line.replace(/\s+$/, ''));
+            line = restPrefix + token;
+            has = true;
+          } else {
+            line = candidate;
+            has = true;
+          }
+          prev = token.slice(-1);
+        });
+        if (has) lines.push(line.replace(/\s+$/, ''));
+        return lines.length ? lines : [firstPrefix.replace(/\s+$/, '')];
+      }
+
+      function gqFormatParagraph(text, width) {
+        var lines = gqSplitLines(text);
+        var out = [];
+        var group = [];
+        function flush() {
+          if (!group.length) return;
+          var indent = (group[0].match(/^\s*/) || [''])[0];
+          var wrapped = gqWrap(gqJoinLines(group), width, indent, indent);
+          wrapped.forEach(function (line) { out.push(line); });
+          group = [];
+        }
+        lines.forEach(function (line) {
+          if (!line.trim()) { flush(); out.push(''); }
+          else group.push(line);
+        });
+        flush();
+        return out.join('\n');
+      }
+
+      function gqListMarker(line) {
+        var match = /^(\s*)([-+*]|\d+\.)(\s+)(.*)$/.exec(line);
+        if (!match) return null;
+        return {
+          indent: match[1],
+          marker: match[2],
+          firstPrefix: match[1] + match[2] + ' ',
+          content: match[4]
+        };
+      }
+
+      function gqFormatList(text, width) {
+        var lines = gqSplitLines(text);
+        var out = [];
+        var item = null;
+        function flush() {
+          if (!item) return;
+          var joined = gqJoinLines(item.parts);
+          var restPrefix = ' '.repeat(displayWidth(item.firstPrefix));
+          var wrapped = gqWrap(joined, width, item.firstPrefix, restPrefix);
+          wrapped.forEach(function (line) { out.push(line); });
+          item = null;
+        }
+        lines.forEach(function (line) {
+          var marker = gqListMarker(line);
+          if (marker) {
+            flush();
+            item = {firstPrefix: marker.firstPrefix, parts: [marker.content]};
+          } else if (!line.trim()) {
+            flush();
+            out.push('');
+          } else if (item) {
+            item.parts.push(line);
+          } else {
+            // The selection starts with a continuation line; keep it stable
+            // rather than inventing a list marker.
+            out.push(line);
+          }
+        });
+        flush();
+        return out.join('\n');
+      }
+
+      function gqStripPrefixedLines(text, prefixRe) {
+        var lines = gqSplitLines(text);
+        var prefixes = [];
+        var contents = [];
+        for (var i = 0; i < lines.length; i++) {
+          var match = prefixRe.exec(lines[i]);
+          if (!match) {
+            if (!lines[i].trim()) {
+              prefixes.push('');
+              contents.push('');
+              continue;
+            }
+            // Quote/line-block continuation lines may be written without the
+            // prefix; normalize them under the prefix found on the first line.
+            prefixes.push('');
+            contents.push(lines[i].trim());
+            continue;
+          }
+          prefixes.push(match[1]);
+          contents.push(lines[i].slice(match[0].length));
+        }
+        return {prefix: prefixes[0] || '', contents: contents};
+      }
+
+      function gqFormatPrefixed(text, width, prefixRe) {
+        var parsed = gqStripPrefixedLines(text, prefixRe);
+        if (!parsed) return text;
+        var prefix = parsed.prefix;
+        var restPrefix = prefix;
+        var out = [];
+        var group = [];
+        function flush() {
+          if (!group.length) return;
+          gqWrap(gqJoinLines(group), width, prefix, restPrefix).forEach(function (line) {
+            out.push(line);
+          });
+          group = [];
+        }
+        parsed.contents.forEach(function (line) {
+          if (!line.trim()) { flush(); out.push(''); }
+          else group.push(line);
+        });
+        flush();
+        return out.join('\n');
+      }
+
+      function gqFormatLiteral(text, width) {
+        var lines = gqSplitLines(text);
+        var out = [];
+        var group = [];
+        var indent = '';
+        for (var i = 0; i < lines.length; i++) {
+          if (lines[i].trim()) { indent = (lines[i].match(/^\s*/) || [''])[0]; break; }
+        }
+        function flush() {
+          if (!group.length) return;
+          gqWrap(gqJoinLines(group), width, indent, indent).forEach(function (line) {
+            out.push(line);
+          });
+          group = [];
+        }
+        lines.forEach(function (line) {
+          if (!line.trim()) { flush(); out.push(''); }
+          else group.push(line);
+        });
+        flush();
+        return out.join('\n');
+      }
+
+      function gqSplitTableRow(line) {
+        var trimmed = String(line || '').trim();
+        if (trimmed.indexOf('|') < 0) return null;
+        var leading = trimmed.charAt(0) === '|';
+        var trailing = trimmed.charAt(trimmed.length - 1) === '|';
+        var body = trimmed;
+        if (leading) body = body.slice(1);
+        if (trailing) body = body.slice(0, -1);
+        return {
+          leading: leading,
+          trailing: trailing,
+          cells: body.split(/(?<!\\)\|/).map(function (cell) { return cell.trim(); })
+        };
+      }
+
+      function gqFormatRstTable(text, width) {
+        var lines = gqSplitLines(text);
+        var lead = 0, trail = 0;
+        while (lead < lines.length && !lines[lead].trim()) lead++;
+        while (trail < lines.length - lead && !lines[lines.length - 1 - trail].trim()) trail++;
+        lines = lines.slice(lead, lines.length - trail);
+        if (lines.length < 3) return null;
+        var borderRe = /^\s*\+(?:[-=]+\+)+\s*$/;
+        if (!borderRe.test(lines[0])) return null;
+        function splitBorder(line) {
+          var trimmed = line.trim();
+          return trimmed.slice(1, -1).split('+').map(function (part) { return part.length; });
+        }
+        function splitCells(line) {
+          var trimmed = line.trim();
+          if (!/^\|.*\|$/.test(trimmed)) return null;
+          return trimmed.slice(1, -1).split('|').map(function (cell) { return cell.trim(); });
+        }
+        var firstWidths = splitBorder(lines[0]);
+        var tableRows = [];
+        for (var i = 0; i < lines.length; i++) {
+          var line = lines[i];
+          if (!line.trim()) return null;
+          if (borderRe.test(line)) {
+            var lens = splitBorder(line);
+            if (lens.length !== firstWidths.length) return null;
+            tableRows.push({border: true, char: line.trim().indexOf('=') >= 0 ? '=' : '-', lens: lens});
+          } else {
+            var cells = splitCells(line);
+            if (!cells || cells.length !== firstWidths.length) return null;
+            tableRows.push({border: false, cells: cells});
+          }
+        }
+        if (!tableRows.some(function (row) { return row.border; })) return null;
+        var widths = firstWidths.map(function (len) { return Math.max(3, len); });
+        tableRows.forEach(function (row) {
+          if (row.border) return;
+          row.cells.forEach(function (cell, index) {
+            widths[index] = Math.max(widths[index], displayWidth(cell) + 2);
+          });
+        });
+        function padCell(cell, field) {
+          var gap = Math.max(0, field - displayWidth(cell));
+          return cell + ' '.repeat(gap);
+        }
+        return '\n'.repeat(lead) + tableRows.map(function (row) {
+          if (row.border) {
+            return '+' + widths.map(function (w) { return row.char.repeat(w); }).join('+') + '+';
+          }
+          return '| ' + row.cells.map(function (cell, index) {
+            return padCell(cell, widths[index] - 2);
+          }).join(' | ') + ' |';
+        }).join('\n') + '\n'.repeat(trail);
+      }
+
+      function gqFormatTable(text, width) {
+        var lines = gqSplitLines(text);
+        var lead = 0, trail = 0;
+        while (lead < lines.length && !lines[lead].trim()) lead++;
+        while (trail < lines.length - lead && !lines[lines.length - 1 - trail].trim()) trail++;
+        lines = lines.slice(lead, lines.length - trail);
+        if (lines.length < 2) return null;
+        var rows = lines.map(gqSplitTableRow);
+        for (var i = 0; i < rows.length; i++) if (!rows[i]) return null;
+        var columns = rows[0].cells.length;
+        if (columns < 1 || rows.some(function (row) { return row.cells.length !== columns; })) return null;
+        var delimiter = rows[1].cells;
+        var aligns = [];
+        for (var j = 0; j < columns; j++) {
+          if (!/^:?-{3,}:?$/.test(delimiter[j])) return null;
+          aligns.push(
+            delimiter[j].charAt(0) === ':' && delimiter[j].slice(-1) === ':' ? 'center' :
+            delimiter[j].charAt(0) === ':' ? 'left' :
+            delimiter[j].slice(-1) === ':' ? 'right' : 'left'
+          );
+        }
+        var widths = [];
+        for (var c = 0; c < columns; c++) {
+          var w = 3;
+          rows.forEach(function (row) { w = Math.max(w, displayWidth(row.cells[c])); });
+          widths.push(w);
+        }
+        function pad(value, widthValue, align) {
+          var gap = Math.max(0, widthValue - displayWidth(value));
+          if (align === 'right') return ' '.repeat(gap) + value;
+          if (align === 'center') {
+            var left = Math.floor(gap / 2);
+            return ' '.repeat(left) + value + ' '.repeat(gap - left);
+          }
+          return value + ' '.repeat(gap);
+        }
+        function renderRow(row) {
+          var cells = row.cells.map(function (cell, index) {
+            return pad(cell, widths[index], aligns[index]);
+          });
+          return (row.leading ? '| ' : '') + cells.join(' | ') + (row.trailing ? ' |' : '');
+        }
+        var out = rows.map(function (row, index) {
+          if (index === 1) {
+            return (row.leading ? '| ' : '') + delimiter.map(function (cell, index2) {
+              var w = widths[index2];
+              var left = aligns[index2] === 'left' || aligns[index2] === 'center' ? ':' : '-';
+              var right = aligns[index2] === 'right' || aligns[index2] === 'center' ? ':' : '-';
+              return left + '-'.repeat(Math.max(1, w - 2)) + right;
+            }).join(' | ') + (row.trailing ? ' |' : '');
+          }
+          return renderRow(row);
+        });
+        return '\n'.repeat(lead) + out.join('\n') + '\n'.repeat(trail);
+      }
+
+      function gqClassify(text) {
+        var lines = gqSplitLines(text);
+        var nonblank = lines.filter(function (line) { return line.trim(); });
+        if (!nonblank.length) return {kind: 'keep', candidates: ['keep']};
+        var first = nonblank[0];
+        if (nonblank.some(function (line) {
+              return /^\s*(```|~~~)/.test(line) || /^\s*\.\.\s+/.test(line) ||
+                /^\s*#{1,6}\s+/.test(line);
+            })) {
+          return {kind: 'keep', candidates: ['keep']};
+        }
+        if (ext === '.rst') {
+          for (var h = 0; h < lines.length - 1; h++) {
+            if (lines[h].trim() && nmRstAdornment(lines[h + 1])) {
+              return {kind: 'keep', candidates: ['keep']};
+            }
+          }
+        }
+        if (/^\s*>/.test(first)) {
+          return {kind: 'quote', candidates: ['quote']};
+        }
+        if (ext === '.rst' && /^\s*\|/.test(first)) {
+          return {kind: 'line-block', candidates: ['line-block']};
+        }
+        if (gqListMarker(first)) {
+          return {kind: 'list', candidates: ['list']};
+        }
+        if (ext === '.rst' && nonblank.some(function (line) {
+              return /^\s*\+(?:[-=]+\+)+\s*$/.test(line);
+            })) {
+          var rstTable = gqFormatRstTable(text, vimSettings.tw);
+          if (rstTable !== null) return {kind: 'table', candidates: ['table']};
+          return {kind: 'keep', candidates: ['keep']};
+        }
+        if (ext === '.md' && nonblank.some(function (line) { return line.indexOf('|') >= 0; })) {
+          var table = gqFormatTable(text, vimSettings.tw);
+          if (table !== null) return {kind: 'table', candidates: ['table']};
+          return {kind: 'paragraph', ambiguous: true,
+            candidates: ['table', 'paragraph', 'keep']};
+        }
+        if (nonblank.every(function (line) { return /^\s+\S/.test(line); })) {
+          return {kind: 'paragraph', ambiguous: true,
+            candidates: ['literal', 'paragraph', 'keep']};
+        }
+        return {kind: 'paragraph', candidates: ['paragraph']};
+      }
+
+      function gqFormatAs(text, kind, width) {
+        if (kind === 'keep') return text;
+        if (kind === 'list') return gqFormatList(text, width);
+        if (kind === 'quote') return gqFormatPrefixed(text, width, /^(\s*>\s?)/);
+        if (kind === 'line-block') return gqFormatPrefixed(text, width, /^(\s*\|\s?)/);
+        if (kind === 'literal') return gqFormatLiteral(text, width);
+        if (kind === 'table') {
+          var table = ext === '.rst' ? gqFormatRstTable(text, width) : gqFormatTable(text, width);
+          return table === null ? text : table;
+        }
+        return gqFormatParagraph(text, width);
+      }
+
+      function gqShowDialog(from, to, text, candidates) {
+        var overlay = document.createElement('div');
+        overlay.className = 'nm-note-overlay';
+        var labels = candidates.map(function (kind, index) {
+          return '<button type="button" class="nm-gq-choice" data-kind="' + kind +
+            '" data-index="' + index + '">' + (index + 1) + '. ' +
+            (GQ_KIND_LABELS[kind] || kind) + '</button>';
+        }).join('');
+        overlay.innerHTML =
+          '<div class="nm-note-dialog nm-gq-dialog" role="dialog" aria-label="选择格式化方式">' +
+            '<div class="nm-note-head"><h2>选择格式化方式</h2>' +
+              '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+            '<p class="nm-import-hint">源文本有歧义，请选择目标格式，或保持原样。</p>' +
+            '<div class="nm-gq-choices">' + labels + '</div>' +
+            '<div class="nm-gq-preview">' +
+              '<div><h3>原始</h3><pre class="nm-gq-original"></pre></div>' +
+              '<div><h3>格式化</h3><pre class="nm-gq-result"></pre></div>' +
+            '</div>' +
+            '<div class="nm-note-actions">' +
+              '<button type="button" class="nm-note-cancel">取消</button>' +
+              '<button type="button" class="nm-note-primary" id="nm-gq-apply" disabled>应用</button>' +
+            '</div>' +
+          '</div>';
+        document.body.appendChild(overlay);
+        document.body.classList.add('nm-note-open');
+        overlay.querySelector('.nm-gq-original').textContent = text;
+        overlay.querySelector('.nm-gq-result').textContent = text;
+        var selected = null;
+        var apply = overlay.querySelector('#nm-gq-apply');
+        overlay.querySelectorAll('.nm-gq-choice').forEach(function (button) {
+          button.addEventListener('click', function () {
+            selected = button.getAttribute('data-kind');
+            overlay.querySelectorAll('.nm-gq-choice').forEach(function (b) {
+              b.classList.toggle('active', b === button);
+            });
+            var result = gqFormatAs(text, selected, vimSettings.tw);
+            overlay.querySelector('.nm-gq-result').textContent = result;
+            apply.disabled = !selected;
+          });
+        });
+        function close() {
+          document.removeEventListener('keydown', onKey, true);
+          if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+          document.body.classList.remove('nm-note-open');
+          cm.focus();
+        }
+        function onKey(event) {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            close();
+            return;
+          }
+          if (event.key === 'Enter' && !apply.disabled) {
+            event.preventDefault();
+            apply.click();
+            return;
+          }
+          var index = parseInt(event.key, 10);
+          if (index >= 1 && index <= candidates.length) {
+            event.preventDefault();
+            var button = overlay.querySelector('.nm-gq-choice[data-index="' + (index - 1) + '"]');
+            if (button) button.click();
+          }
+        }
+        document.addEventListener('keydown', onKey, true);
+        overlay.querySelector('.nm-note-close').addEventListener('click', close);
+        overlay.querySelector('.nm-note-cancel').addEventListener('click', close);
+        overlay.addEventListener('mousedown', function (event) {
+          if (event.target === overlay) close();
+        });
+        apply.addEventListener('click', function () {
+          if (!selected) return close();
+          var result = gqFormatAs(text, selected, vimSettings.tw);
+          if (result !== text) {
+            cm.replaceRange(result, from, to);
+            setStatus('gq: 已格式化 ' + (GQ_KIND_LABELS[selected] || selected));
+          } else {
+            setStatus('gq: 无需修改');
+          }
+          close();
+        });
+        overlay.tabIndex = -1;
+        overlay.focus();
+      }
+
+      var gqAutoWrapping = false;
+
+      function autoWrapLine(cm, change) {
+        if (gqAutoWrapping || !change || !change.origin || change.origin.indexOf('+input') !== 0) return;
+        if (cm.state.vim && !cm.state.vim.insertMode) return;
+        var cursor = cm.getCursor();
+        var line = cm.getLine(cursor.line) || '';
+        if (cursor.ch < line.length || !line.trim()) return;
+        if (displayWidth(line) <= vimSettings.tw) return;
+        var trimmed = line.trim();
+        if (/^(#|```|~~~|\.\.\s|:[A-Za-z0-9_-]+:)/.test(trimmed)) return;
+        if (ext === '.md' && trimmed.indexOf('|') >= 0) return;
+        var info = gqClassify(line);
+        if (info.ambiguous || ['paragraph', 'list', 'quote', 'line-block'].indexOf(info.kind) < 0) return;
+        var formatted = gqFormatAs(line, info.kind, vimSettings.tw);
+        if (formatted === line || formatted.indexOf('\n') < 0) return;
+        gqAutoWrapping = true;
+        try {
+          cm.replaceRange(formatted, {line: cursor.line, ch: 0},
+            {line: cursor.line, ch: line.length});
+          var parts = formatted.split('\n');
+          cm.setCursor({
+            line: cursor.line + parts.length - 1,
+            ch: parts[parts.length - 1].length
+          });
+        } finally {
+          gqAutoWrapping = false;
+        }
+      }
+
+      function runGq(editor, from, to, forceDialog) {
+        var text = editor.getRange(from, to);
+        if (!text.trim()) {
+          setStatus('gq: 没有可格式化的内容', true);
+          return;
+        }
+        var info = gqClassify(text);
+        if (!forceDialog && info.kind === 'keep') {
+          setStatus('gq: 当前内容不适合自动格式化', true);
+          return;
+        }
+        var candidates = info.candidates.slice();
+        if (forceDialog) {
+          candidates = ['paragraph', 'list', 'quote', 'literal'];
+          if (ext === '.rst') candidates.push('line-block', 'table');
+          if (ext === '.md') candidates.push('table');
+        }
+        var previews = candidates.map(function (kind) {
+          return gqFormatAs(text, kind, vimSettings.tw);
+        });
+        var distinct = [];
+        previews.forEach(function (value) {
+          if (distinct.indexOf(value) < 0) distinct.push(value);
+        });
+        if (!forceDialog && distinct.length <= 1) {
+          var only = distinct.length ? distinct[0] : text;
+          if (only === text) {
+            setStatus('gq: 无需格式化', true);
+            return;
+          }
+          editor.replaceRange(only, from, to);
+          setStatus('gq: 已格式化 ' + (GQ_KIND_LABELS[info.kind] || info.kind));
+          return;
+        }
+        if (!forceDialog && !info.ambiguous) {
+          var formatted = gqFormatAs(text, info.kind, vimSettings.tw);
+          if (formatted === text) {
+            setStatus('gq: 无需格式化', true);
+            return;
+          }
+          editor.replaceRange(formatted, from, to);
+          setStatus('gq: 已格式化 ' + (GQ_KIND_LABELS[info.kind] || info.kind));
+          return;
+        }
+        gqShowDialog(from, to, text, candidates);
+      }
+
       if (!CodeMirror.Vim.__nmBasicSettings) {
         CodeMirror.Vim.defineOperator('nmFormatText', function (cm, args, ranges) {
           if (!ranges || !ranges.length) return cm.getCursor();
           var from = ranges[0].anchor;
           var to = ranges[0].head;
-          var text = cm.getRange(from, to);
-          var formatted = formatVimText(text, vimSettings.tw);
-          if (formatted === text) {
-            setStatus('gq: 选区包含结构或无需折行', true);
-            return from;
+          if (from.line > to.line || (from.line === to.line && from.ch > to.ch)) {
+            var swap = from; from = to; to = swap;
           }
-          cm.replaceRange(formatted, from, to);
-          setStatus('gq: 已按 tw=' + vimSettings.tw + ' 折行');
+          runGq(cm, from, to, false);
           return from;
         });
         CodeMirror.Vim.mapCommand('gq', 'operator', 'nmFormatText', {}, {context: 'normal'});
@@ -1631,7 +2161,11 @@
         CodeMirror.Vim.mapCommand('zR', 'action', 'nmFoldOpenAll', {}, {context: 'normal'});
       }
 
-      function formatCurrentOrSelection() {
+      cm.on('change', function (editor, change) {
+        autoWrapLine(editor, change);
+      });
+
+      function formatCurrentOrSelection(forceDialog) {
         var cursor = cm.getCursor();
         var selected = cm.getSelection();
         var from;
@@ -1647,15 +2181,8 @@
           from = {line: cursor.line, ch: 0};
           to = {line: cursor.line, ch: cm.getLine(cursor.line).length};
         }
-        var text = cm.getRange(from, to);
-        var formatted = formatVimText(text, vimSettings.tw);
-        if (formatted === text) {
-          setStatus('格式化: 当前选区包含结构或无需折行', true);
-          return;
-        }
-        cm.replaceRange(formatted, from, to);
+        runGq(cm, from, to, !!forceDialog);
         cm.focus();
-        setStatus('已按 tw=' + vimSettings.tw + ' 格式化');
       }
 
       function openEditorSettings() {
@@ -1879,11 +2406,13 @@
         button.addEventListener('click', handler);
       }
       addEditorActionButton('nm-source-format', '格式化选区',
-        '按 tw 格式化当前选区或当前行（Ctrl/⌘+Alt+G）', formatCurrentOrSelection);
+        '按 tw 格式化当前选区或当前行（Ctrl/⌘+Alt+G）', function () {
+          formatCurrentOrSelection(false);
+        });
       addEditorActionButton('nm-source-settings', '编辑设置',
         '设置 tw/sw/ai 和文本缩写（Ctrl/⌘+Alt+,）', openEditorSettings);
       document.addEventListener('keydown', function (event) {
-        if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) return;
+        if (!(event.ctrlKey || event.metaKey) || !event.altKey) return;
         var target = event.target;
         var inEditor = target && target.closest && target.closest('.CodeMirror');
         if (target && !inEditor && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || '')) return;
@@ -1891,8 +2420,8 @@
         if (document.querySelector('.nm-note-overlay:not([hidden])')) return;
         if (event.code === 'KeyG') {
           event.preventDefault();
-          formatCurrentOrSelection();
-        } else if (event.code === 'Comma') {
+          formatCurrentOrSelection(!!event.shiftKey);
+        } else if (event.code === 'Comma' && !event.shiftKey) {
           event.preventDefault();
           openEditorSettings();
         }
@@ -2050,7 +2579,7 @@
           '<tr><td><code>:set sw=2</code></td><td>设置缩进宽度</td></tr>' +
           '<tr><td><code>:set ai</code> / <code>:set noai</code></td><td>开关智能缩进</td></tr>' +
           '<tr><td><code>:colorscheme morning|afternoon|evening</code></td><td>切换源文件编辑器配色</td></tr>' +
-          '<tr><td><code>gq</code></td><td>格式化选中文本（按 tw 折行；中文可逐字断行，但按显示列计数）</td></tr>' +
+          '<tr><td><code>gq</code></td><td>格式化段落、列表、引用/行块、literal 或 Markdown/RST 表格；歧义时弹出并排预览选择框</td></tr>' +
           '<tr><td><code>:ab 缩写 全文</code> / <code>:una 缩写</code></td><td>定义/删除插入模式缩写；全文可用 <code>&lt;CR&gt;</code> 表示换行</td></tr>' +
           '<tr><td><code>:una</code></td><td>清除全部插入模式缩写</td></tr>' +
           '<tr><td><code>zf{motion}</code> / <code>zf</code></td><td>手工折叠范围（普通/可视模式）</td></tr>' +

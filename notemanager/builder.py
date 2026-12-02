@@ -1623,6 +1623,18 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .nm-vim-settings-abbr { display: grid; gap: 6px; margin: 12px 0; }
 .nm-vim-settings-abbr textarea { width: 100%; box-sizing: border-box; resize: vertical;
   font: 12px 'SFMono-Regular', Consolas, monospace; }
+.nm-note-dialog.nm-gq-dialog { width: min(1080px, calc(100vw - 32px)); max-height: 90vh; }
+.nm-gq-choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.nm-gq-choice { border: 1px solid #cfd8dc; background: #fff; color: #455a64;
+  border-radius: 5px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+.nm-gq-choice.active { border-color: #1565c0; background: #e3f2fd; color: #0d47a1; }
+.nm-gq-preview { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 180px; }
+.nm-gq-preview > div { min-width: 0; display: grid; grid-template-rows: auto 1fr; gap: 4px; }
+.nm-gq-preview h3 { margin: 0; color: #607d8b; font-size: 12px; font-weight: 600; }
+.nm-gq-preview pre { margin: 0; padding: 10px; min-height: 150px; max-height: 55vh;
+  overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid #dce3e8;
+  border-radius: 5px; background: #f7f9fa; color: #333; font: 12px/1.55 'SFMono-Regular', Consolas, monospace; }
+@media (max-width: 760px) { .nm-gq-preview { grid-template-columns: 1fr; } }
 .nm-vim-search { position: fixed; top: 76px; right: 28px; z-index: 1200; display: flex;
                  align-items: center; gap: 4px; padding: 6px 8px; background: #fff;
                  border: 1px solid #cfd8dc; border-radius: 5px; box-shadow: 0 4px 18px rgba(0,0,0,.18); }

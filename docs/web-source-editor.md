@@ -15,6 +15,9 @@
 - 源文件编辑器隐藏文件末尾换行产生的伪空行；
 - 普通编辑模式复用行列标尺、`tw/sw/ai`、文本缩写、reST `Ctrl-J` 和
   「格式化选区」（`Ctrl/⌘+Alt+G`）；`Ctrl/⌘+Alt+,` 打开编辑设置；
+- `gq` 支持段落、列表、引用/行块、literal block、Markdown pipe table 和简单 RST grid table；
+  只有候选结果不同才显示并排预览选择框，`Ctrl/⌘+Alt+Shift+G` 强制打开；对话框用 `1`/`2`/`3` 选择方案，Enter 应用，Esc 取消；
+- 输入超过 `tw` 时自动硬折行，代码、表格和 literal block 不自动重排；
 - 源文件编辑器支持 `morning` / `afternoon` / `evening` 三种配色；
   Vim 命令模式支持 Tab 补全，`:colorscheme` 可切换配色；
 - Vim 支持 `zf{motion}` 手工折叠、`{{{1` / `}}}` marker 折叠，以及按

@@ -1559,3 +1559,219 @@ window.addEventListener('load', function () {
     )
     assert result["before"] == 1, result
     assert result["after"] == 1, result
+
+
+def test_gq_formats_list_quote_and_markdown_table(tmp_path):
+    source = (
+        "# GQ\n\n"
+        "- " + "中文" * 60 + "\n\n"
+        "> " + "引用文字" * 50 + "\n\n"
+        "| A | 内容 |\n"
+        "|---|---|\n"
+        "| 1 | " + "中文" * 20 + " |\n"
+    )
+    ui = _make_project(tmp_path, source, ext=".md")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      var nl = String.fromCharCode(10);
+      try {
+        function gqLines(start, end) {
+          cm.setCursor({line: start, ch: 0});
+          CodeMirror.Vim.handleKey(cm, 'V', 'user');
+          for (var i = start; i < end; i++) CodeMirror.Vim.handleKey(cm, 'j', 'user');
+          CodeMirror.Vim.handleKey(cm, 'g', 'user');
+          CodeMirror.Vim.handleKey(cm, 'q', 'user');
+        }
+        gqLines(6, 8);
+        out.table = [cm.getLine(6), cm.getLine(7), cm.getLine(8)];
+        gqLines(6, 8);
+        out.table2 = [cm.getLine(6), cm.getLine(7), cm.getLine(8)];
+        gqLines(4, 4);
+        out.quote = cm.getLine(4) + nl + cm.getLine(5);
+        gqLines(2, 2);
+        out.list = cm.getLine(2) + nl + cm.getLine(3);
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["list"].startswith("- "), result
+    assert result["quote"].startswith("> "), result
+    assert result["table"][0].startswith("|") and result["table"][1].startswith("|"), result
+    assert result["table"] == result["table2"], result
+
+
+def test_gq_ambiguous_selection_dialog_and_preview(tmp_path):
+    ui = _make_project(tmp_path, "正文\n\n普通段落\n", ext=".rst")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setSelection({line: 2, ch: 0}, {line: 2, ch: cm.getLine(2).length});
+      cm.getInputField().dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'G', code: 'KeyG', ctrlKey: true, altKey: true, shiftKey: true,
+        bubbles: true, cancelable: true
+      }));
+      var dialog = document.querySelector('.nm-gq-dialog');
+      if (!dialog) {
+        document.title = JSON.stringify({dialog: false});
+        return;
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: '1', code: 'Digit1', keyCode: 49, which: 49,
+        bubbles: true, cancelable: true
+      }));
+      var preview = dialog.querySelector('.nm-gq-result').textContent;
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+        bubbles: true, cancelable: true
+      }));
+      document.title = JSON.stringify({
+        dialog: true,
+        preview: preview,
+        closed: !document.querySelector('.nm-gq-dialog')
+      });
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["dialog"] is True, result
+    assert result["preview"].strip(), result
+    assert result["closed"] is True, result
+
+
+def test_gq_force_choice_hotkey_opens_dialog(tmp_path):
+    ui = _make_project(tmp_path, "正文\n\n普通段落\n", ext=".rst")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setSelection({line: 2, ch: 0}, {line: 2, ch: cm.getLine(2).length});
+      cm.getInputField().dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'G', code: 'KeyG', ctrlKey: true, altKey: true, shiftKey: true,
+        bubbles: true, cancelable: true
+      }));
+      document.title = JSON.stringify({dialog: !!document.querySelector('.nm-gq-dialog')});
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["dialog"] is True, result
+
+
+def test_gq_formats_rst_line_block(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "Title\n=====\n\n" + "| " + "中文" * 80 + "\n\n" + "第二行" * 40 + "\n",
+        ext=".rst",
+    )
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setCursor({line: 3, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'V', 'user');
+      CodeMirror.Vim.handleKey(cm, 'j', 'user');
+      CodeMirror.Vim.handleKey(cm, 'g', 'user');
+      CodeMirror.Vim.handleKey(cm, 'q', 'user');
+      var dialog = !!document.querySelector('.nm-gq-dialog');
+      document.title = JSON.stringify({dialog: dialog, lines: cm.lineCount(), text: cm.getLine(3)});
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["dialog"] is False, result
+    assert result["lines"] > 4, result
+
+
+def test_auto_wrap_textwidth_while_typing(tmp_path):
+    ui = _make_project(tmp_path, "\n\n", ext=".md")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      document.getElementById('nm-source-settings').click();
+      var dialog = document.querySelector('.nm-vim-settings-dialog');
+      dialog.querySelector('#nm-vim-tw').value = '20';
+      dialog.querySelector('#nm-vim-settings-save').click();
+      cm.setValue('');
+      cm.setCursor({line: 0, ch: 0});
+      cm.replaceRange('中'.repeat(50), {line: 0, ch: 0}, {line: 0, ch: 0}, '+input');
+      var lines = cm.getValue().split(String.fromCharCode(10));
+      document.title = JSON.stringify({count: lines.length, lines: lines.slice(0, 3)});
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["count"] > 1, result
+    assert max(len(line) for line in result["lines"]) <= 10, result
+
+
+def test_gq_formats_rst_grid_table(tmp_path):
+    source = (
+        "Table\n=====\n\n\n"
+        "+----+----+\n"
+        "| 列 1 | 列 2 |\n"
+        "+====+====+\n"
+        "| test | test1 |\n"
+        "+----+----+\n\n"
+    )
+    ui = _make_project(tmp_path, source, ext=".rst")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setCursor({line: 5, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'V', 'user');
+      for (var i = 0; i < 5; i++) CodeMirror.Vim.handleKey(cm, 'j', 'user');
+      CodeMirror.Vim.handleKey(cm, 'g', 'user');
+      CodeMirror.Vim.handleKey(cm, 'q', 'user');
+      document.title = JSON.stringify({
+        dialog: !!document.querySelector('.nm-gq-dialog'),
+        lines: [cm.getLine(4), cm.getLine(5), cm.getLine(6), cm.getLine(7), cm.getLine(8)]
+      });
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["dialog"] is False, result
+    assert result["lines"][0].startswith("+"), result
+    assert result["lines"][1].startswith("|"), result
