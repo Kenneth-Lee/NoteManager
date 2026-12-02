@@ -1298,31 +1298,55 @@
         var lines = gqSplitLines(text);
         var out = [];
         var item = null;
-        function flush() {
+        function flushItem() {
           if (!item) return;
-          var joined = gqJoinLines(item.parts);
           var restPrefix = ' '.repeat(displayWidth(item.firstPrefix));
-          var wrapped = gqWrap(joined, width, item.firstPrefix, restPrefix);
-          wrapped.forEach(function (line) { out.push(line); });
+          item.paragraphs.forEach(function (paragraph, index) {
+            if (!paragraph.length) return;
+            if (index > 0) out.push('');
+            var firstPrefix = index === 0 ? item.firstPrefix : restPrefix;
+            var wrapped = gqWrap(gqJoinLines(paragraph), width, firstPrefix, restPrefix);
+            wrapped.forEach(function (line) { out.push(line); });
+          });
           item = null;
         }
         lines.forEach(function (line) {
           var marker = gqListMarker(line);
           if (marker) {
-            flush();
-            item = {firstPrefix: marker.firstPrefix, parts: [marker.content]};
-          } else if (!line.trim()) {
-            flush();
-            out.push('');
-          } else if (item) {
-            item.parts.push(line);
-          } else {
-            // The selection starts with a continuation line; keep it stable
-            // rather than inventing a list marker.
-            out.push(line);
+            var pending = item && item.pendingBlank;
+            flushItem();
+            if (pending) out.push('');
+            item = {
+              firstPrefix: marker.firstPrefix,
+              pendingBlank: false,
+              paragraphs: [[marker.content]]
+            };
+            return;
           }
+          if (!line.trim()) {
+            if (item) item.pendingBlank = true;
+            else out.push('');
+            return;
+          }
+          if (!item) {
+            out.push(line);
+            return;
+          }
+          var indent = (line.match(/^\s*/) || [''])[0].length;
+          if (item.pendingBlank && indent < displayWidth(item.firstPrefix)) {
+            // A non-indented paragraph ends the list item.
+            flushItem();
+            out.push('');
+            out.push(line);
+            return;
+          }
+          if (item.pendingBlank) {
+            item.paragraphs.push([]);
+            item.pendingBlank = false;
+          }
+          item.paragraphs[item.paragraphs.length - 1].push(line);
         });
-        flush();
+        flushItem();
         return out.join('\n');
       }
 

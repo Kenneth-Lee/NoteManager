@@ -1775,3 +1775,41 @@ window.addEventListener('load', function () {
     assert result["dialog"] is False, result
     assert result["lines"][0].startswith("+"), result
     assert result["lines"][1].startswith("|"), result
+
+
+def test_gq_formats_nested_list_and_item_paragraphs(tmp_path):
+    source = (
+        "# Lists\n\n"
+        "- outer " + "中文" * 50 + "\n\n"
+        "  second paragraph " + "内容" * 30 + "\n\n"
+        "  - inner " + "内层" * 40 + "\n"
+    )
+    ui = _make_project(tmp_path, source, ext=".md")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setCursor({line: 2, ch: 0});
+      CodeMirror.Vim.handleKey(cm, 'V', 'user');
+      for (var i = 0; i < 6; i++) CodeMirror.Vim.handleKey(cm, 'j', 'user');
+      CodeMirror.Vim.handleKey(cm, 'g', 'user');
+      CodeMirror.Vim.handleKey(cm, 'q', 'user');
+      var all = cm.getValue().split(String.fromCharCode(10));
+      document.title = JSON.stringify({
+        outer: all.filter(function (line) { return line.indexOf('- outer') === 0; }).length,
+        nested: all.filter(function (line) { return line.indexOf('  - inner') === 0; }).length,
+        hasSecond: all.some(function (line) { return line.indexOf('  second paragraph') === 0; })
+      });
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["outer"] == 1, result
+    assert result["nested"] == 1, result
+    assert result["hasSecond"] is True, result
