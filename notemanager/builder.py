@@ -1490,6 +1490,7 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .nm-note-dialog.nm-table-dialog { max-width: min(1100px, 96vw); width: min(1100px, 96vw); }
 .nm-note-dialog.nm-vim-help { max-width: 620px; }
 .nm-vim-find { background: #ffe082; color: #000; border-radius: 2px; }
+.nm-source-panel .CodeMirror-dialog input { caret-color: currentColor; }
 .nm-vim-ruler { position: fixed; right: 78px; bottom: 18px; z-index: 80; pointer-events: none;
                 padding: 4px 9px; border-radius: 4px; background: rgba(40,44,52,.92);
                 color: #d7dae0; font: 12px 'SFMono-Regular', Consolas, monospace;

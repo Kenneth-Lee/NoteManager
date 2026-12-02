@@ -246,6 +246,8 @@ class WebHandler(BaseHTTPRequestHandler):
             self._handle_sse()
         elif path.startswith("/api/"):
             self._handle_api_get(path)
+        elif path == "/help" or path.startswith("/help/"):
+            self._serve_help_file(path)
         elif path.startswith("/temp/"):
             if path == "/temp/open":
                 self._serve_temp_open(parsed.query)
@@ -854,6 +856,27 @@ class WebHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _serve_help_file(self, path):
+        """Serve the lazily-built, read-only packaged help project."""
+        try:
+            root = self.daemon_ref.get_help_html_dir().resolve()
+        except Exception as exc:
+            self._send_error(500, f"Help build failed: {exc}")
+            return
+        rel = urllib.parse.unquote(path[len("/help/"):]) if path.startswith("/help/") else ""
+        if not rel:
+            rel = "index.html"
+        target = (root / rel).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            self._send_error(403, "Forbidden")
+            return
+        if not target.is_file():
+            self._send_error(404, "File not found")
+            return
+        self._send_file(target)
 
     def _serve_temp_file(self, path):
         """Serve temporary rendered single-file pages."""

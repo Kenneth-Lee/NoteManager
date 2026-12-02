@@ -36,8 +36,13 @@ def _doc_role(role, rawtext, text, lineno, inliner, options=None, content=None):
     options = options or {}
     content = content or []
 
-    node = nodes.reference(rawtext, text, refuri=f"#doc-{text.strip()}")
-    node["data-doc-path"] = text.strip()
+    path = text.strip()
+    title = path
+    if "<" in path and path.endswith(">"):
+        title = path[:path.index("<")].strip()
+        path = path[path.index("<") + 1:-1].strip()
+    node = nodes.reference(rawtext, title, refuri=f"#doc-{path}")
+    node["data-doc-path"] = path
     return [node], []
 
 

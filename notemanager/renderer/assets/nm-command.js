@@ -193,6 +193,7 @@
             out.push({kind: 'action', title: '回到项目首页', detail: 'Home', action: 'home'});
             out.push({kind: 'action', title: '返回控制台', detail: '/', action: 'console'});
             out.push({kind: 'action', title: '复制当前页面链接', detail: location.href, action: 'copy'});
+            out.push({kind: 'action', title: '打开应用帮助', detail: 'Vim、编辑器、对象和阅读说明', action: 'builtin-help'});
             out.push({kind: 'help', title: '快捷键帮助', detail: 'Ctrl/⌘ K · ↑/↓ · Enter · Esc'});
             return out;
         }
@@ -272,6 +273,9 @@
             else if (item.action === 'copy') {
                 if (navigator.clipboard) navigator.clipboard.writeText(location.href);
                 closePalette();
+            } else if (item.action === 'builtin-help') {
+                try { sessionStorage.setItem('nm-help-from', location.href); } catch (e) {}
+                window.location.href = '/help/index.html';
             }
         }
     }
@@ -308,10 +312,8 @@
     }
 
     function openHelp() {
-        ensureHelp();
-        closePalette();
-        helpOverlay.hidden = false;
-        document.body.classList.add('nm-cmd-open');
+        var url = '/help/index.html?from=' + encodeURIComponent(location.href);
+        window.open(url, '_blank', 'noopener');
     }
 
     function closeHelp() {

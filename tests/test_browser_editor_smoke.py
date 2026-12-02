@@ -616,7 +616,6 @@ window.addEventListener('load', function () {
     document.dispatchEvent(new KeyboardEvent('keydown', {
       code: 'KeyD', key: 'd', ctrlKey: true, altKey: true, bubbles: true
     }));
-    document.getElementById('nm-shortcuts-help-link').click();
     setTimeout(function () {
       document.title = JSON.stringify({
         resultsActive: resultsActive,
@@ -624,7 +623,7 @@ window.addEventListener('load', function () {
         tocLabel: toc.textContent,
         resultsLabel: results.textContent,
         searchHelp: (document.getElementById('nm-search-help') || {}).textContent || '',
-        help: (document.querySelector('.nm-help-overlay') || {}).textContent || '',
+        shortcutLink: (document.getElementById('nm-shortcuts-help-link') || {}).textContent || '',
         resultsStored: resultsStored,
         tocStored: sessionStorage.getItem('nm-sidebar-view')
       });
@@ -640,9 +639,7 @@ window.addEventListener('load', function () {
     assert result["tocLabel"].strip() == "目录"
     assert result["resultsLabel"].strip() == "搜索结果"
     assert "Ctrl/⌘+Alt+D" not in result["searchHelp"]
-    assert "Ctrl/⌘+Alt+D" in result["help"]
-    assert "Ctrl/⌘+Alt+F" in result["help"]
-    assert "Vim" in result["help"]
+    assert result["shortcutLink"].strip() == "快捷键说明"
 
 
 def test_render_vim_search_enter_closes_box_and_n_works(tmp_path):

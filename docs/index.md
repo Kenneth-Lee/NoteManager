@@ -24,3 +24,5 @@
 * [数学公式编辑器](math-editor.md)
 * [Mermaid 编辑器](mermaid-editor.md)
 * [新笔记模板](note-templates.md)
+
+* [内置帮助工程](builtin-help.md)

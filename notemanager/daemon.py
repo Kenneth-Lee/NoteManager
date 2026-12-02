@@ -1826,6 +1826,11 @@ class NoteManagerDaemon:
             "clients": clients,
         }
 
+    def get_help_html_dir(self) -> Path:
+        """Return the lazily-built packaged help project HTML directory."""
+        from notemanager.help import ensure_help_html
+        return ensure_help_html()
+
     def get_temp_view_dir(self) -> Path:
         """Directory for temporary rendered single-file pages."""
         temp_dir = HOME_NM_DIR / "temp_views"

@@ -2568,6 +2568,17 @@
     }
 
     var vimHelpOverlay = null;
+    function openHelpProject(topic) {
+      var params = [];
+      topic = String(topic || '').trim();
+      if (topic) params.push('q=' + encodeURIComponent(topic));
+      params.push('from=' + encodeURIComponent(window.location.href));
+      var url = '/help/index.html?' + params.join('&');
+      // Help is a separate reading context: open it in a new tab so the
+      // current source buffer and Vim mode remain alive.
+      window.open(url, '_blank', 'noopener');
+    }
+
     function closeVimHelp() {
       if (!vimHelpOverlay) return;
       vimHelpOverlay.hidden = true;
@@ -2686,8 +2697,14 @@
       CodeMirror.Vim.defineEx('sync', 'sync', function () {
         clickSourceButton('nm-sync-btn');
       });
-      CodeMirror.Vim.defineEx('help', 'help', showVimHelp);
-      CodeMirror.Vim.defineEx('vimhelp', 'vimhelp', showVimHelp);
+      CodeMirror.Vim.defineEx('help', 'help', function (cm, params) {
+        var args = (params && params.args) || [];
+        openHelpProject(args.join(' '));
+      });
+      CodeMirror.Vim.defineEx('vimhelp', 'vimhelp', function (cm, params) {
+        var args = (params && params.args) || [];
+        openHelpProject(args.join(' '));
+      });
     }
 
     var jump = getSourceJumpParams();
