@@ -232,3 +232,44 @@ def test_sse_registers_client_and_sends_init(daemon):
             conn.close()
         server.shutdown()
         server.server_close()
+
+
+def test_stale_project_pages_carry_rebuild_banner(daemon, tmp_path):
+    """启动时检测到过期的工程：/p/N/ HTML 页面注入 rebuild 提醒横幅；
+    重建成功后 stale 标记清除，横幅不再注入。"""
+    from notemanager.builder import full_build
+
+    root, _ = _project(tmp_path)
+    full_build(root)
+    daemon._observers = {str(root): None}
+    daemon._stale_dirs = {str(root): "启动时检测到源文件或渲染资源变化"}
+
+    server = start_web_server(daemon, 0)
+    port = server.server_address[1]
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/p/0/index.html")
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", "replace")
+        assert resp.status == 200
+        assert "nm-stale-banner" in body
+        assert "/api/rebuild" in body
+        # 注入点在 <body> 打开标签之后
+        assert body.index("<body") < body.index("nm-stale-banner")
+        # 静态资源不受影响
+        conn.request("GET", "/p/0/index.html")
+        resp2 = conn.getresponse()
+        resp2.read()
+        assert resp2.status == 200
+
+        # 重建后（模拟 daemon 清除 stale 标记）不再注入
+        daemon._stale_dirs.clear()
+        conn.request("GET", "/p/0/index.html")
+        resp3 = conn.getresponse()
+        body3 = resp3.read().decode("utf-8", "replace")
+        assert resp3.status == 200
+        assert "nm-stale-banner" not in body3
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()

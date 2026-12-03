@@ -39,7 +39,13 @@ def _make_project(tmp_path: Path, source: str, ext: str = ".md") -> Path:
     return root / ".NoteManager" / "html"
 
 
-def _run_browser(page: Path, script: str, suffix: str = "", url_path: str = "/p/0/") -> dict:
+def _run_browser(
+    page: Path,
+    script: str,
+    suffix: str = "",
+    url_path: str = "/p/0/",
+    api_handler=None,
+) -> dict:
     page.write_text(
         page.read_text(encoding="utf-8").replace("</body>", script + "</body>"),
         encoding="utf-8",
@@ -48,6 +54,12 @@ def _run_browser(page: Path, script: str, suffix: str = "", url_path: str = "/p/
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(page.parent), **kwargs)
+
+        def do_POST(self):
+            if api_handler and self.path.startswith("/api/"):
+                api_handler(self)
+                return
+            super().do_POST()
 
         def translate_path(self, path):
             # The editor only initializes on /p/<project>/... URLs; help pages
@@ -1045,7 +1057,7 @@ window.addEventListener('load', function () {
     assert result["underline"] == "=====", result
     assert result["formattedLines"] > 4, result
     assert result["hasSettings"] is True, result
-    assert "字符" in result["count"], result
+    assert re.fullmatch(r"\d+ 字", result["count"]), result
     assert "行" in result["position"] and "列" in result["position"], result
 
 
@@ -1908,7 +1920,7 @@ window.addEventListener('load', function () {
     assert result["readOnly"] is True, result
     assert result["source"] == "source", result
     assert result["ro"] == "ro", result
-    assert "字符" in result["count"], result
+    assert re.fullmatch(r"\d+ 字", result["count"]), result
     assert "行" in result["position"] and "列" in result["position"], result
     assert result["panelDisplay"] == "flex", result
     assert result["statusInPanel"] is True, result
@@ -2174,7 +2186,7 @@ window.addEventListener('load', function () {
     assert result["keyMap"] == "vim", result
     assert result["ro"] is True, result
     assert result["status"] == "只读", result
-    assert "字符" in result["count"], result
+    assert re.fullmatch(r"\d+ 字", result["count"]), result
 
 
 _HELP_INDEX_STUB = """{
@@ -2779,3 +2791,211 @@ window.addEventListener('load', function () {
     assert result["resultCursor"].startswith("dir1/b.html"), result
     assert result["resultOpened"] is True, result
     assert result["backToToc"] is True, result
+
+
+def test_source_line_numbers_visible_after_tab_switch(tmp_path):
+    """回归：编辑器在源码面板隐藏时创建，CodeMirror 构造期的行号宽度
+    测量塌成 1px 且 lineNumChars 缓存阻止重测，行号不可见。修复后
+    scheduleRefresh 在页签可见时同步 refresh，行号栏宽度恢复正常。
+    另外历史遗留规则 .nm-source-panel .CodeMirror-gutters { z-index: 5 }
+    曾把 gutters 提到行号 wrapper（z=4）之上，不透明背景盖住行号：
+    层叠断言保证 gutters 始终在行号之下。"""
+    ui = _make_project(tmp_path, "# Title\n\nbody text\nmore\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      var gutter = document.querySelector('.CodeMirror-gutter.CodeMirror-linenumbers');
+      out.gutterWidth = gutter ? Math.round(gutter.getBoundingClientRect().width) : 0;
+      var nums = document.querySelectorAll('.CodeMirror-code .CodeMirror-linenumber');
+      out.numWidth = nums.length ? Math.round(nums[0].getBoundingClientRect().width) : 0;
+      out.numText = nums.length ? nums[0].textContent : null;
+      var gutters = document.querySelector('.CodeMirror-gutters');
+      var wrapper = document.querySelector('.CodeMirror-gutter-wrapper');
+      out.guttersZ = gutters ? getComputedStyle(gutters).zIndex : null;
+      out.wrapperZ = wrapper ? getComputedStyle(wrapper).zIndex : null;
+      document.title = JSON.stringify(out);
+    }, 800);
+  }, 1200);
+});
+</script>""",
+    )
+    assert result["gutterWidth"] > 10, result
+    assert result["numWidth"] > 10, result
+    assert result["numText"] == "1", result
+    # 行号（wrapper z=4）必须叠在 gutters（z=3）之上，否则被背景盖住不可见
+    assert int(result["guttersZ"]) < int(result["wrapperZ"]), result
+
+
+def test_editor_fills_source_panel_without_dead_space(tmp_path):
+    """可编辑源码面板是 flex 列布局：通用页签面板的 48px 底 padding
+    在这里变成状态栏下方的死空间。修复后编辑器应撑满到状态栏，
+    状态栏贴住面板底部。"""
+    ui = _make_project(tmp_path, "# Title\n\nbody text\nmore\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      var panel = document.getElementById('nm-panel-source').getBoundingClientRect();
+      var status = document.getElementById('nm-source-statusbar').getBoundingClientRect();
+      var wrap = window.__nmCM.getWrapperElement().getBoundingClientRect();
+      var mount = document.getElementById('nm-editor-mount').getBoundingClientRect();
+      out.gapBelowStatus = Math.round(panel.bottom - status.bottom);
+      out.gapAboveStatus = Math.round(status.top - Math.max(mount.bottom, wrap.bottom));
+      out.wrapHeight = Math.round(wrap.height);
+      document.title = JSON.stringify(out);
+    }, 800);
+  }, 1200);
+});
+</script>""",
+    )
+    assert result["gapBelowStatus"] <= 2, result
+    assert result["gapAboveStatus"] <= 8, result
+    assert result["wrapHeight"] > 600, result
+
+
+def test_backtop_button_removed(tmp_path):
+    """“跳回文首”浮动按钮已删除：不起作用、价值低且遮挡内容。"""
+    ui = _make_project(tmp_path, "# Top\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.title = JSON.stringify({
+      notePage: !document.getElementById('nm-backtop')
+    });
+  }, 1500);
+});
+</script>""",
+    )
+    assert result["notePage"] is True, result
+    result = _run_browser(
+        ui / "index.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.title = JSON.stringify({
+      indexPage: !document.getElementById('nm-backtop')
+    });
+  }, 1500);
+});
+</script>""",
+    )
+    assert result["indexPage"] is True, result
+
+
+def test_source_status_word_count(tmp_path):
+    """状态栏统计全文“字数”：汉字逐字计数，英文按词计数（数字串算一词），
+    取代原来的原始字符数。"""
+    ui = _make_project(tmp_path, "中文标题\n\nHello world 你好 note-123\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      out.count = (document.getElementById('nm-source-count') || {}).textContent || '';
+      out.chars = window.__nmCM.getValue().length;
+      document.title = JSON.stringify(out);
+    }, 800);
+  }, 1200);
+});
+</script>""",
+    )
+    # 中文标题(4) + Hello(1) + world(1) + 你好(2) + note-123(1) = 9 字
+    assert result["count"] == "9 字", result
+    # 与原始字符数明显不同（原文含空白与 ASCII 共 29 个字符）
+    assert result["chars"] == 29, result
+
+
+def test_vim_write_saves_content_via_api(tmp_path):
+    """:w 走完整保存链路：CodeMirror Vim 命令行 -> nm-editor.js saveSource ->
+    POST /api/save_source。统一重构后 project 标识符曾丢失，导致 :w / :wq
+    抛 ReferenceError: project is not defined，状态栏停在"保存中…"。
+    """
+    ui = _make_project(tmp_path, "# Save\n\n保存前正文\n")
+
+    captured: dict = {}
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", "0"))
+        body = handler.rfile.read(length).decode("utf-8") if length else ""
+        try:
+            captured["payload"] = json.loads(body)
+        except Exception:
+            captured["raw"] = body
+        data = json.dumps({"ok": True}).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      var cm = window.__nmCM;
+      out.cm = !!cm;
+      if (cm) {
+        cm.setOption('keyMap', 'vim');
+        cm.replaceSelection('新增保存内容\\n');
+        var ta = cm.getInputField();
+        function fireKey(el, type, key, code, keyCode) {
+          var ev = new KeyboardEvent(type,
+            {key: key, code: code, bubbles: true, cancelable: true});
+          // KeyboardEvent init 字典不支持 keyCode/charCode，而 CodeMirror 的
+          // keyName 查表与字符绑定都依赖它们；用实例属性遮蔽原型 getter。
+          Object.defineProperty(ev, 'keyCode', {value: keyCode});
+          Object.defineProperty(ev, 'charCode', {value: keyCode});
+          el.dispatchEvent(ev);
+        }
+        fireKey(ta, 'keydown', 'Escape', 'Escape', 27);
+        fireKey(ta, 'keypress', ':', 'Semicolon', 58);
+        var inp = document.querySelector('.CodeMirror-dialog input');
+        out.dialog = !!inp;
+        if (inp) {
+          inp.value = 'w';
+          fireKey(inp, 'keydown', 'Enter', 'Enter', 13);
+          out.enterSent = true;
+        }
+      }
+      setTimeout(function () {
+        out.statusbar = (document.getElementById('nm-source-status') || {})
+          .textContent || '';
+        out.title = document.title;
+        document.title = JSON.stringify(out);
+      }, 2500);
+    }, 1200);
+  }, 1200);
+});
+</script>""",
+        api_handler=api_handler,
+    )
+    assert result["cm"] is True, result
+    assert result["dialog"] is True, result
+    assert result["enterSent"] is True, result
+    # 状态栏必须离开"保存中…"（ReferenceError 时永远停在那里）
+    assert result["statusbar"] == "已保存", result
+    # 保存请求确实发出，且携带正确工程号、路径与修改后的内容
+    payload = captured.get("payload")
+    assert payload, captured
+    assert payload["project"] == 0, payload
+    assert payload["source_rel_path"] == "a.md", payload
+    assert "新增保存内容" in payload["content"], payload
+    assert "保存前正文" in payload["content"], payload

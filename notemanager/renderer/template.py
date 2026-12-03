@@ -442,19 +442,13 @@ body.nm-split #nm-panel-source {{ border-left: 1px solid #e0e0e0; }}
 body.nm-split #nm-panel-warnings {{ display: none !important; }}
 /* Anchor jump offset inside the scrolling panel */
 #nm-panel-render [id] {{ scroll-margin-top: 16px; }}
-/* Back to top */
-#nm-backtop {{ position: fixed; right: 26px; bottom: 26px; width: 40px; height: 40px; border-radius: 50%;
-               border: 1px solid #ccc; background: #fff; color: #555; font-size: 18px; line-height: 1;
-               cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.18); display: none; z-index: 90; }}
-#nm-backtop.show {{ display: block; }}
-#nm-backtop:hover {{ background: #eef4fb; color: #0066cc; }}
 /* Source line jump flash highlight */
 .nm-src-flash {{ position: fixed; background: rgba(255,213,79,0.4); border-radius: 3px;
                  pointer-events: none; z-index: 95; transition: opacity 0.6s ease; }}
 .nm-src-flash.fade {{ opacity: 0; }}
 #nm-editor-mount .CodeMirror .nm-flash-line {{ background: rgba(255,213,79,0.22); }}
 @media print {{
-  .nm-sidebar, .nm-sidebar-resizer, .nm-tabs, #nm-backtop,
+  .nm-sidebar, .nm-sidebar-resizer, .nm-tabs,
   .nm-cmd-line, .nm-vim-search {{ display: none !important; }}
   .nm-main {{ margin-left: 0; height: auto; }}
   .nm-tab-panels {{ overflow: visible; display: block; }}
@@ -503,6 +497,9 @@ body.nm-split #nm-panel-warnings {{ display: none !important; }}
 /* Editable source: header is outside the CodeMirror scroll area. */
 #nm-panel-source[data-nm-source-editable] {{
   flex-direction: column; overflow: hidden;
+  /* 通用页签面板底部 padding 在 flex 列布局里变成状态栏下方的死空间；
+     可编辑页编辑器要填满面板，收到底部。 */
+  padding: 20px 20px 0;
 }}
 #nm-panel-source[data-nm-source-editable].active {{
   display: flex;
@@ -534,6 +531,9 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
   background: #21222c !important; border-right: 1px solid #444 !important;
   width: auto !important; min-width: 3.2em;
 }}
+/* 兜底：编辑器若在隐藏时创建，行号列宽度测量可能塌成 1px（JS 侧
+   scheduleRefresh 会同步重测）；最小宽度保证行号列始终可见。 */
+#nm-editor-mount .CodeMirror-gutter.CodeMirror-linenumbers {{ min-width: 2.4em; }}
 #nm-editor-mount .CodeMirror-linenumber {{
   color: #6272a4 !important; padding: 0 10px 0 6px !important; text-align: right;
 }}
@@ -695,7 +695,6 @@ window.NM_PROFILE = (function () {{
 {source_panels_html}
 </div>
 </div>
-<button id="nm-backtop" type="button" title="回到文档开头">\u2191</button>
 <script type="application/json" id="nm-heading-map">{heading_map_json}</script>
 {temp_monitor_script}
 <script>window.NM_PREFIX="{prefix}";</script>

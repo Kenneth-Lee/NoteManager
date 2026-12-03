@@ -109,7 +109,7 @@ def test_md_heading_line_map_atx_setext_and_fenced() -> None:
     assert hmap.get("third-with-link") == 18
 
 
-def test_wrap_html_embeds_map_split_and_backtop() -> None:
+def test_wrap_html_embeds_map_split_and_layout() -> None:
     html = wrap_html(
         "<p>hello</p>",
         "t",
@@ -123,7 +123,8 @@ def test_wrap_html_embeds_map_split_and_backtop() -> None:
     assert '<script type="application/json" id="nm-heading-map">{"sec-one": 3, "sec-two": 9}</script>' in html
     assert 'id="nm-split-btn"' in html
     assert 'id="nm-sync-btn"' in html
-    assert 'id="nm-backtop"' in html
+    # “跳回文首”浮动按钮已删除（不起作用且遮挡内容）
+    assert 'id="nm-backtop"' not in html
     # 新布局：主区固定视口高、面板内部滚动
     assert "height: 100vh" in html
     assert "body.nm-split .nm-tab-panels" in html
@@ -142,7 +143,7 @@ def test_default_js_contains_layout_feature_hooks() -> None:
     assert "nm-layout-change" in _DEFAULT_JS
     assert "__nmGotoSourceLine" in _DEFAULT_JS
     assert "nm-heading-map" in _DEFAULT_JS
-    assert "nm-backtop" in _DEFAULT_JS
+    assert "nm-backtop" not in _DEFAULT_JS
     assert "nm-split-btn" in _DEFAULT_JS
     # 分屏双向同步滚动：基于 heading map 的滚动像素域分段线性插值，两端钉住
     assert "nm-sync-scroll" in _DEFAULT_JS

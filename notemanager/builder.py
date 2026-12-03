@@ -1390,7 +1390,6 @@ img { max-width: 100%; }
 /* Reading page rhythm.  Keep list markers aligned with the surrounding
    heading margin instead of letting the browser default float them left. */
 #nm-panel-source .CodeMirror-scroll { overflow-x: hidden; }
-.nm-source-panel .CodeMirror-gutters { z-index: 5; }
 #nm-panel-render p { margin: .72em 0; }
 #nm-panel-render ul, #nm-panel-render ol {
     margin: .55em 0 .95em .45em; padding-left: 1.55em;
@@ -2568,13 +2567,11 @@ window.nmRevealSidebarDir = function(id) {
     ready(function () {
         var body = document.body;
         var splitBtn = document.getElementById('nm-split-btn');
-        var backtop = document.getElementById('nm-backtop');
         var renderPanel = document.getElementById('nm-panel-render');
         var sourcePanel = document.getElementById('nm-panel-source');
         var warningsPanel = document.getElementById('nm-panel-warnings');
         function layoutChanged() {
             try { document.dispatchEvent(new CustomEvent('nm-layout-change')); } catch (e) {}
-            updateBacktop();
         }
         function sourceVisible() {
             return !!sourcePanel && (sourcePanel.classList.contains('active') || body.classList.contains('nm-split'));
@@ -2641,30 +2638,6 @@ window.nmRevealSidebarDir = function(id) {
                 splitBtn.textContent = '\u5206\u5c4f';
                 layoutChanged();
             }, true);
-        }
-        function scrollablePanels() {
-            var out = [];
-            [renderPanel, sourcePanel, warningsPanel].forEach(function (el) {
-                if (panelVisible(el)) out.push(el);
-            });
-            return out;
-        }
-        function updateBacktop() {
-            if (!backtop) return;
-            var top = 0;
-            scrollablePanels().forEach(function (el) { top = Math.max(top, el.scrollTop); });
-            backtop.classList.toggle('show', top > 400);
-        }
-        if (backtop) {
-            [renderPanel, sourcePanel, warningsPanel].forEach(function (el) {
-                if (el) el.addEventListener('scroll', updateBacktop, { passive: true });
-            });
-            backtop.addEventListener('click', function () {
-                scrollablePanels().forEach(function (el) {
-                    try { el.scrollTo({ top: 0, behavior: 'smooth' }); }
-                    catch (err) { el.scrollTop = 0; }
-                });
-            });
         }
 
         /* ---- split scroll sync: render <-> source, anchored on heading map ---- */

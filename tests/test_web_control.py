@@ -35,3 +35,47 @@ def test_control_panel_has_popup_logs_and_manual_path_add(monkeypatch):
     assert "浏览" not in page
     assert "/api/logs" in page
     assert "/api/add_async" in page
+
+
+def test_control_panel_marks_stale_projects():
+    fake = _fake_daemon()
+    fake._stale_dirs_lock = threading.Lock()
+    fake._stale_dirs = {"/data/notes": "启动时检测到源文件或渲染资源变化"}
+    fake._observers = {"/data/notes": "/data/notes"}
+    page = web._render_panel(fake)
+    assert "需要重建" in page
+    assert "stale" in page
+    assert "启动时检测到源文件或渲染资源变化" in page
+
+
+def test_control_panel_without_stale_projects_has_no_banner():
+    fake = _fake_daemon()
+    fake._stale_dirs_lock = threading.Lock()
+    fake._stale_dirs = {}
+    fake._observers = {"/data/notes": "/data/notes"}
+    page = web._render_panel(fake)
+    assert "需要重建" not in page
+
+
+def test_stale_reason_for_matches_raw_and_resolved_keys(tmp_path):
+    fake = _fake_daemon()
+    fake._stale_dirs_lock = threading.Lock()
+    fake._stale_dirs = {str(tmp_path): "reason-a"}
+    assert web._stale_reason_for(fake, str(tmp_path)) == "reason-a"
+    fake._stale_dirs = {str(tmp_path.resolve()): "reason-b"}
+    assert web._stale_reason_for(fake, str(tmp_path)) == "reason-b"
+    assert web._stale_reason_for(fake, str(tmp_path) + "/") == "reason-b"
+
+
+def test_stale_banner_injection_and_helpers():
+    banner = web._stale_banner_html("/data/notes", "启动时检测到源文件或渲染资源变化")
+    assert "nm-stale-banner" in banner
+    assert "/api/rebuild" in banner
+    assert "nmr rebuild" in banner
+    assert "启动时检测到源文件或渲染资源变化" in banner
+    html = '<html><head></head><body class="page"><main>hi</main></body></html>'
+    injected = web._inject_after_body_open(html, banner)
+    assert injected.startswith('<html><head></head><body class="page">' + banner)
+    assert injected.endswith("<main>hi</main></body></html>")
+    # 没有 body 的片段保持原样
+    assert web._inject_after_body_open("<div>x</div>", banner) == "<div>x</div>"

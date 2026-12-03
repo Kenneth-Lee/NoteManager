@@ -1341,6 +1341,11 @@ class NoteManagerDaemon:
         logger.info("重建目录: %s", path)
         try:
             full_build(path)
+            # 同步重建成功后清掉启动时记录的过期标记：Web 控制面板状态列
+            # 和工程页 stale 横幅都依赖它消失（异步 _rebuild_worker 同样会清）。
+            with self._stale_dirs_lock:
+                self._stale_dirs.pop(dir_str, None)
+                self._stale_dirs.pop(directory, None)
             self._notify_change("build_complete", {"directory": dir_str})
             return {"ok": True, "message": f"重建完成: {path}"}
         except Exception as e:

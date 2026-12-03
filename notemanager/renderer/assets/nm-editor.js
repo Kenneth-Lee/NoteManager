@@ -76,6 +76,11 @@
 
     var ext = (cfg.source_ext || '').toLowerCase();
 
+    /* 工程号来自 Profile 解析器（URL /p/N/）；保存、粘贴、新建等 API 都携带它。
+       旧版从 URL 正则解析（projectFromPath），统一重构后曾遗漏声明，
+       导致 :w / :wq 抛 ReferenceError: project is not defined。 */
+    var project = cfg.project_num != null ? cfg.project_num : -1;
+
     /* 隐藏末行伪空行；保存时由 NmSourceView 的挂载约定补回结尾换行。 */
     var editorInitial = initial.replace(/\r?\n$/, '');
     var cm = window.NmSourceView.mount({readOnly: false});

@@ -784,6 +784,28 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_error(404, "File not found")
             return
 
+        # 启动时检测到工程过期（未自动重建）：HTML 页面注入提醒横幅，
+        # 提示 nmr rebuild；重建后 stale 标记被清掉，横幅随之消失。
+        if file_path.lower().endswith(".html"):
+            reason = _stale_reason_for(self.daemon_ref, str(project_dir))
+            if reason:
+                try:
+                    text = target.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    self._send_file(target)
+                    return
+                injected = _inject_after_body_open(
+                    text, _stale_banner_html(str(project_dir), reason)
+                )
+                data = injected.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache, must-revalidate")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
         self._send_file(target)
 
     def _send_html(self, html):
@@ -1084,6 +1106,78 @@ def _render_config_editor() -> str:
     return config_editor_page.render()
 
 
+def _stale_reason_for(daemon_ref, directory: str):
+    """Return the startup stale reason for a project directory, if any."""
+    try:
+        with daemon_ref._stale_dirs_lock:
+            stale = daemon_ref._stale_dirs
+    except AttributeError:
+        return None
+    try:
+        resolved = str(Path(directory).resolve())
+    except OSError:
+        resolved = None
+    return stale.get(directory) or (stale.get(resolved) if resolved else None)
+
+
+def _stale_banner_html(directory: str, reason: str) -> str:
+    """Toast banner injected into stale project pages (bottom-right corner)."""
+    d_js = json.dumps(directory)
+    reason_esc = html_escape(reason)
+    return f"""\
+<div id="nm-stale-banner" style="position:fixed;right:16px;bottom:44px;z-index:9999;max-width:380px;
+box-sizing:border-box;padding:10px 14px;background:#fff8e1;border:1px solid #e0c36a;border-radius:6px;
+box-shadow:0 4px 14px rgba(0,0,0,0.18);color:#6b5316;font-size:13px;line-height:1.6;">
+<strong>页面可能已过期</strong>：启动时检测到变化（{reason_esc}），未自动重建。
+执行 <code>nmr rebuild</code> 或
+<button type="button" id="nm-stale-rebuild" style="margin:0 2px;padding:2px 10px;background:#f59e0b;
+color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">立即重建</button>
+<button type="button" id="nm-stale-dismiss" style="margin:0 2px;padding:2px 10px;background:transparent;
+color:#6b5316;border:1px solid #d4a017;border-radius:4px;cursor:pointer;font-size:12px;">忽略</button>
+<span id="nm-stale-note" style="display:block;color:#a33;margin-top:4px;"></span>
+</div>
+<script>(function () {{
+  var banner = document.getElementById('nm-stale-banner');
+  if (!banner) return;
+  var dismiss = document.getElementById('nm-stale-dismiss');
+  var rebuild = document.getElementById('nm-stale-rebuild');
+  var note = document.getElementById('nm-stale-note');
+  if (dismiss) dismiss.onclick = function () {{
+    if (banner.parentNode) banner.parentNode.removeChild(banner);
+  }};
+  if (rebuild) rebuild.onclick = function () {{
+    rebuild.disabled = true;
+    rebuild.textContent = '重建中…';
+    fetch('/api/rebuild', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify({{ directory: {d_js} }})
+    }}).then(function (r) {{ return r.json(); }}).then(function (data) {{
+      if (data && data.ok) {{ window.location.reload(); return; }}
+      rebuild.disabled = false;
+      rebuild.textContent = '立即重建';
+      if (note) note.textContent = (data && data.error) || '重建失败，请查看 daemon 日志';
+    }}).catch(function () {{
+      rebuild.disabled = false;
+      rebuild.textContent = '立即重建';
+      if (note) note.textContent = '重建请求失败';
+    }});
+  }};
+}})();</script>
+"""
+
+
+def _inject_after_body_open(html: str, snippet: str) -> str:
+    """Insert a snippet right after the <body> opening tag (no-op if absent)."""
+    if "<body" not in html:
+        return html
+    idx = html.index("<body")
+    gt = html.find(">", idx)
+    if gt < 0:
+        return html
+    return html[: gt + 1] + snippet + html[gt + 1 :]
+
+
 def _pending_config_banner(daemon_ref) -> str:
     """Persistent notice that config.json differs from the running instance."""
     labels_map = {
@@ -1145,12 +1239,19 @@ def _render_panel(daemon_ref) -> str:
         index_count = detail.get("index_count", "?")
         last = detail.get("last_build", "?")
         err = detail.get("error")
+        stale_reason = _stale_reason_for(daemon_ref, d)
         if err:
             status_text = f'<span class="error">{err}</span>'
         else:
             status_text = (
                 f"{files} 文件, {ref_lbl} 交叉引用, {dtags} 文档标记, "
                 f"{index_count} 索引, {last[:19]}"
+            )
+        if stale_reason:
+            reason_esc = html_escape(stale_reason)
+            status_text = (
+                f'<span class="stale" title="{reason_esc}">需要重建</span>'
+                f"{status_text}"
             )
         is_default = d == default_project
         default_badge = ' <span class="default-badge">默认</span>' if is_default else ''
@@ -1262,6 +1363,11 @@ td a {{ color: #0066cc; text-decoration: none; font-weight: 500; }}
 td a:hover {{ text-decoration: underline; }}
 .empty {{ text-align: center; color: #999; padding: 40px 0; }}
 .error {{ color: #cc3300; }}
+.stale {{
+    display: inline-block; font-size: 11px; padding: 1px 6px; margin-right: 6px;
+    background: #fff3cd; color: #8a6d00; border: 1px solid #e0c36a; border-radius: 8px;
+    font-weight: 700;
+}}
 .default-badge {{
     display: inline-block; font-size: 11px; padding: 1px 6px; margin-left: 4px;
     background: #e3f2fd; color: #1565c0; border-radius: 8px;

@@ -30,8 +30,15 @@
 
   /* ---------- status line (absorbed from nm-source-status.js) ---------- */
 
-  function charCount(text) {
-    return typeof Array.from === 'function' ? Array.from(text).length : text.length;
+  /* 全文字数：汉字逐字计数，英文按词计数（数字串算一词，含内部连字符/撇号）。
+    用户关心的是“全文有多少字”，而不是原始字符数。 */
+  var CJK_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff]/g;
+  var LATIN_WORD_RE = /[A-Za-z0-9]+(?:['\u2019-][A-Za-z0-9]+)*/g;
+
+  function wordCount(text) {
+    var cjk = text.match(CJK_CHAR_RE);
+    var words = text.match(LATIN_WORD_RE);
+    return (cjk ? cjk.length : 0) + (words ? words.length : 0);
   }
 
   function installStatus(cm, options) {
@@ -50,7 +57,7 @@
     }
     function updateCount() {
       if (!count) return;
-      count.textContent = charCount(cm.getValue()) + ' 字符';
+      count.textContent = wordCount(cm.getValue()) + ' 字';
     }
     function refresh() {
       updatePosition();
@@ -211,6 +218,12 @@
   function scheduleRefresh(cm) {
     if (!cm) return;
     var h = Math.max(360, window.innerHeight - 220) + 'px';
+    /* 编辑器常在源码面板隐藏（渲染页签默认激活）时创建：CodeMirror
+       构造期的行号 gutter 宽度测量会塌成 1px，且 lineNumChars 缓存
+       会阻止后续重测，行号因此不可见。这里先同步 refresh 一次——
+       refresh 内部 clearCaches 会清掉该缓存，在面板刚变为可见时
+       重新测量行号宽度；双 rAF 之后再补布局稳定后的刷新。 */
+    cm.refresh();
     requestAnimationFrame(function () {
       requestAnimationFrame(function () {
         cm.setSize(null, h);
