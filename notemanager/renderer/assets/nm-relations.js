@@ -1,6 +1,8 @@
 /* Deterministic backlinks / related documents panel. */
 (function () {
     'use strict';
+    /* 临时页没有 _index/relations.json，反向链接请求只会得到 404。 */
+    if ((window.NM_PROFILE || {}).flavor === 'temp') return;
     var el = document.getElementById('nm-related');
     if (!el) return;
     var src = el.getAttribute('data-nm-related-src');

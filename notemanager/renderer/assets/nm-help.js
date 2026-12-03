@@ -1,7 +1,9 @@
 /* Built-in help project chrome: read-only tabs and return-to-note link. */
 (function () {
   'use strict';
-  if (location.pathname.indexOf('/help/') !== 0 && location.pathname !== '/help') return;
+  var isHelp = (window.NM_PROFILE && window.NM_PROFILE.flavor === 'help') ||
+    location.pathname.indexOf('/help/') === 0 || location.pathname === '/help';
+  if (!isHelp) return;
 
   var from = '';
   try {
@@ -10,12 +12,13 @@
     if (from) sessionStorage.setItem('nm-help-from', from);
   } catch (e) {}
 
-  // Help is generated from packaged sources and is intentionally read-only.
-  document.querySelectorAll('.nm-tab[data-tab="source"], .nm-tab[data-tab="warnings"]')
+  // Help source is read-only, but the source tab is still useful for Vim
+  // navigation and keyword inspection.  The read-only CodeMirror instance
+  // itself is mounted by nm-source-view.js like on every other page; this
+  // script only keeps the help-specific chrome.
+  document.querySelectorAll('.nm-tab[data-tab="warnings"]')
     .forEach(function (tab) { tab.style.display = 'none'; });
-  var source = document.getElementById('nm-panel-source');
   var warnings = document.getElementById('nm-panel-warnings');
-  if (source) source.style.display = 'none';
   if (warnings) warnings.style.display = 'none';
 
   var bar = document.createElement('div');
@@ -26,7 +29,7 @@
   link.className = 'nm-help-back-link';
   bar.appendChild(link);
   var hint = document.createElement('span');
-  hint.textContent = '内置帮助 · 只读 · 随版本更新';
+  hint.textContent = '内置帮助 · 只读 · 按 q 关闭';
   hint.className = 'nm-help-back-hint';
   bar.appendChild(hint);
   document.body.appendChild(bar);
@@ -40,4 +43,28 @@
     'font-weight:600}.nm-help-back-link:hover{text-decoration:underline}' +
     '.nm-help-back-hint{color:#90a4ae}';
   document.head.appendChild(style);
+
+  function closeHelpTab() {
+    // The help page is normally opened with window.open(), so it is allowed
+    // to close itself.  Directly-opened tabs cannot be closed by script; in
+    // that case return to the originating note (or the console) instead.
+    try { window.close(); } catch (e) {}
+    setTimeout(function () {
+      if (window.closed) return;
+      window.location.href = from || '/';
+    }, 80);
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+    if (String(event.key).toLowerCase() !== 'q') return;
+    var target = event.target;
+    var tag = target && String(target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' ||
+        (target && target.isContentEditable) ||
+        (target && target.closest && target.closest('.CodeMirror'))) return;
+    if (document.querySelector('.nm-cmd-overlay:not([hidden]), .nm-note-overlay:not([hidden])')) return;
+    event.preventDefault();
+    closeHelpTab();
+  });
 })();

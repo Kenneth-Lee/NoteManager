@@ -78,7 +78,11 @@ _WEB_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
 
 def _temp_renderer_fingerprint() -> str:
-    """Fingerprint renderer sources to invalidate stale temp HTML cache."""
+    """Fingerprint renderer sources to invalidate stale temp HTML cache.
+
+    assets 目录整体参与哈希：临时页加载哪几个脚本只存在于 template.py 的
+    引用清单里，新增/改名脚本时不需要同步维护这里的文件列表。
+    """
     base = Path(__file__).resolve().parent
     files = [
         base / "renderer" / "md_renderer.py",
@@ -89,8 +93,12 @@ def _temp_renderer_fingerprint() -> str:
         # Temp pages load notemanager.js generated from builder._DEFAULT_JS.
         base / "builder.py",
         base / "web_client_js.py",
-        base / "renderer" / "assets" / "nm-external-editor.js",
     ]
+    assets_dir = base / "renderer" / "assets"
+    if assets_dir.is_dir():
+        for f in sorted(assets_dir.rglob("*")):
+            if f.is_file():
+                files.append(f)
     sig: list[str] = []
     for f in files:
         try:
@@ -1901,7 +1909,8 @@ class NoteManagerDaemon:
             source_path=str(source),
             source_abs_path=str(source),
             dtags=rendered.get("dtags", []),
-            source_editable=False,
+            page_flavor="temp",
+            temp_key="",  # 解析器会从 URL /temp/<key>.html 补齐
             heading_lines=rendered.get("heading_lines"),
             # 临时单文件不属于任何工程，没有工程首页；Home 回控制台让用户选工程。
             home_href="/",

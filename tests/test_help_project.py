@@ -16,7 +16,7 @@ def test_builtin_help_project_builds_read_only_pages(tmp_path, monkeypatch):
     assert '"editable": false' in index
     assert "nm-help.js" in index
     assert 'href="editor.html"' in index
-    assert "data-nm-source-editable=\"true\"" not in index
+    assert "nm-source-statusbar" in index
     assert (html_dir / "_static" / "nm-help.js").is_file()
 
 

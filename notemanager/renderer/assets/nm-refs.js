@@ -2,6 +2,9 @@
 (function () {
   'use strict';
 
+  /* 临时页没有 _index 目录，引用搜索只会得到 404。 */
+  if ((window.NM_PROFILE || {}).flavor === 'temp') return;
+
   var prefix = window.NM_PREFIX || '';
   var indexPromise = null;
 

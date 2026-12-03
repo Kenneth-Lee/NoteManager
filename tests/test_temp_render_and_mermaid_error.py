@@ -58,9 +58,16 @@ def test_temp_view_html_includes_auto_refresh_probe(tmp_path: Path) -> None:
 
     assert '/temp/check' in content
     assert 'setInterval' in content
-    assert 'nm-source-readonly-note' in content
     assert 'tabindex="0"' in content
     assert 'nm-render-vim.js' in content
+    assert 'nm-source-view.js' in content
+    assert 'nm-editor.js' in content
+    assert 'codemirror/keymap/vim.js' in content
+    assert 'nm-source-statusbar' in content
+    assert 'nm-source-ro' in content
+    assert 'nm-source-count' in content
+    assert '"flavor": "temp"' in content
+    assert '"editable": false' in content
 
 
 def test_check_reports_unclosed_markdown_math(tmp_path: Path) -> None:

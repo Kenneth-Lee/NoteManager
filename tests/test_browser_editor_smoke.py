@@ -19,6 +19,8 @@ from pathlib import Path
 import pytest
 
 from notemanager.builder import full_build
+from notemanager.daemon import NoteManagerDaemon
+import notemanager.help as help_mod
 
 
 CHROMIUM = (
@@ -37,7 +39,7 @@ def _make_project(tmp_path: Path, source: str, ext: str = ".md") -> Path:
     return root / ".NoteManager" / "html"
 
 
-def _run_browser(page: Path, script: str, suffix: str = "") -> dict:
+def _run_browser(page: Path, script: str, suffix: str = "", url_path: str = "/p/0/") -> dict:
     page.write_text(
         page.read_text(encoding="utf-8").replace("</body>", script + "</body>"),
         encoding="utf-8",
@@ -48,9 +50,10 @@ def _run_browser(page: Path, script: str, suffix: str = "") -> dict:
             super().__init__(*args, directory=str(page.parent), **kwargs)
 
         def translate_path(self, path):
-            # The editor only initializes on /p/<project>/... URLs.
-            if path.startswith("/p/0/"):
-                path = path[len("/p/0"):]
+            # The editor only initializes on /p/<project>/... URLs; help pages
+            # need their real /help/ path so their help-specific script runs.
+            if path.startswith(url_path):
+                path = path[len(url_path.rstrip("/")):]
             return super().translate_path(path)
 
         def log_message(self, format, *args):  # noqa: A002
@@ -60,7 +63,7 @@ def _run_browser(page: Path, script: str, suffix: str = "") -> dict:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        url = f"http://127.0.0.1:{server.server_port}/p/0/{page.name}{suffix}"
+        url = f"http://127.0.0.1:{server.server_port}{url_path}{page.name}{suffix}"
         result = subprocess.run(
             [
                 CHROMIUM,
@@ -891,9 +894,9 @@ window.addEventListener('load', function () {
           key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true, cancelable: true
         }));
         out.underline = cm.getLine(1);
-        var rulerEl = document.getElementById('nm-vim-ruler');
+        var rulerEl = document.getElementById('nm-source-position');
         out.ruler = rulerEl ? rulerEl.textContent : '';
-        out.rulerHidden = rulerEl ? rulerEl.hidden : null;
+        out.rulerVisible = !!(rulerEl && rulerEl.textContent);
         out.vimEnabled = window.__nmVimEnabled;
         out.sourceDisplay = getComputedStyle(document.getElementById('nm-panel-source')).display;
         out.sourceActive = document.getElementById('nm-panel-source').classList.contains('active');
@@ -910,6 +913,7 @@ window.addEventListener('load', function () {
     )
     assert result["underline"] == "=====", result
     assert "行" in result["ruler"] and "列" in result["ruler"], result
+    assert result["rulerVisible"] is True, result
     assert result["abbrev"].startswith("the "), result
 
 
@@ -975,7 +979,7 @@ window.addEventListener('load', function () {
     assert result["ascii"] == "abc def", result
 
 
-def test_vim_ruler_hides_on_render_tab(tmp_path):
+def test_vim_statusbar_hides_on_render_tab(tmp_path):
     ui = _make_project(tmp_path, "# Ruler\n\nbody\n")
     result = _run_browser(
         ui / "a.html",
@@ -985,13 +989,14 @@ window.addEventListener('load', function () {
     document.getElementById('nm-source-vim').click();
     document.querySelector('.nm-tab[data-tab="source"]').click();
     setTimeout(function () {
-      var ruler = document.getElementById('nm-vim-ruler');
-      var visibleOnSource = !!(ruler && !ruler.hidden);
+      var ruler = document.getElementById('nm-source-position');
+      var visibleOnSource = !!(ruler && ruler.textContent);
       document.querySelector('.nm-tab[data-tab="render"]').click();
       setTimeout(function () {
+        var sourcePanel = document.getElementById('nm-panel-source');
         document.title = JSON.stringify({
           visibleOnSource: visibleOnSource,
-          hiddenOnRender: !!(ruler && ruler.hidden)
+          hiddenOnRender: getComputedStyle(sourcePanel).display === 'none'
         });
       }, 250);
     }, 300);
@@ -1018,7 +1023,8 @@ window.addEventListener('load', function () {
     document.querySelector('.nm-tab[data-tab="source"]').click();
     setTimeout(function () {
       var out = {};
-      out.rulerVisible = !document.getElementById('nm-vim-ruler').hidden;
+      out.rulerVisible = !!document.getElementById('nm-source-position').textContent;
+      out.position = document.getElementById('nm-source-position').textContent;
       cm.setCursor({line: 1, ch: 1});
       cm.getInputField().dispatchEvent(new KeyboardEvent('keydown', {
         key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true, cancelable: true
@@ -1028,6 +1034,7 @@ window.addEventListener('load', function () {
       document.getElementById('nm-source-format').click();
       out.formattedLines = cm.lineCount();
       out.hasSettings = !!document.getElementById('nm-source-settings');
+      out.count = (document.getElementById('nm-source-count') || {}).textContent || '';
       document.title = JSON.stringify(out);
     }, 300);
   }, 900);
@@ -1038,6 +1045,8 @@ window.addEventListener('load', function () {
     assert result["underline"] == "=====", result
     assert result["formattedLines"] > 4, result
     assert result["hasSettings"] is True, result
+    assert "字符" in result["count"], result
+    assert "行" in result["position"] and "列" in result["position"], result
 
 
 def test_normal_mode_settings_and_abbreviation(tmp_path):
@@ -1847,3 +1856,293 @@ window.addEventListener('load', function () {
     assert result["after"] == "370px", result
     assert result["margin"] == "370px", result
     assert result["stored"] == "370", result
+
+
+def test_temp_view_source_has_readonly_vim_viewer(tmp_path):
+    source = tmp_path / "outside.rst"
+    source.write_text("Title\n=====\n\nbody\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon._render_temp_view(source)
+    page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      localStorage.setItem('nm-editor-vim', '1');
+      document.querySelector('.nm-tab[data-tab="source"]').click();
+      setTimeout(function () {
+        var cm = window.__nmCM;
+        out.cm = !!cm;
+        out.readOnly = cm ? cm.getOption('readOnly') : null;
+        out.keyMap = cm ? cm.getOption('keyMap') : '';
+        out.source = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
+        out.ro = (document.getElementById('nm-source-ro') || {}).textContent || '';
+        out.count = (document.getElementById('nm-source-count') || {}).textContent || '';
+        out.position = (document.getElementById('nm-source-position') || {}).textContent || '';
+        var panel = document.getElementById('nm-panel-source');
+        var bar = document.getElementById('nm-source-statusbar');
+        out.panelDisplay = getComputedStyle(panel).display;
+        out.statusInPanel = !!(bar && panel.contains(bar));
+        out.statusHeight = bar ? Math.round(bar.getBoundingClientRect().height) : 0;
+        var panelRect = panel.getBoundingClientRect();
+        var barRect = bar ? bar.getBoundingClientRect() : null;
+        out.statusNearBottom = !!(barRect && Math.abs(panelRect.bottom - barRect.bottom) < 60);
+        out.statusAfterEditor = !!(barRect && cm &&
+          barRect.top >= cm.getWrapperElement().getBoundingClientRect().bottom - 2);
+        document.title = JSON.stringify(out);
+      }, 250);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 700);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["cm"] is True, result
+    assert result["keyMap"] == "vim", result
+    assert result["readOnly"] is True, result
+    assert result["source"] == "source", result
+    assert result["ro"] == "ro", result
+    assert "字符" in result["count"], result
+    assert "行" in result["position"] and "列" in result["position"], result
+    assert result["panelDisplay"] == "flex", result
+    assert result["statusInPanel"] is True, result
+    assert result["statusHeight"] <= 40, result
+    assert result["statusNearBottom"] is True, result
+    assert result["statusAfterEditor"] is True, result
+
+
+def test_temp_view_line_jump_targets_readonly_editor(tmp_path):
+    """?src&line 跳转是源码视图核心能力，临时页（只读）同样生效。
+
+    历史问题：临时页用独立的只读查看器实现，从未接入跳转参数，
+    链接只能落在渲染页而不是源码行。统一挂载后临时页与工程页同路径。
+    """
+    source = tmp_path / "jump.rst"
+    source.write_text("Title\n=====\n\npara one\n\npara two\n\npara three\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon._render_temp_view(source)
+    page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
+    import urllib.parse
+    suffix = "?src=" + urllib.parse.quote(str(source)) + "&line=6"
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      var cm = window.__nmCM;
+      out.cm = !!cm;
+      out.readOnly = cm ? cm.getOption('readOnly') : null;
+      out.cursor = cm ? cm.getCursor().line : -1;
+      out.source = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
+      out.url = window.location.search;
+      document.title = JSON.stringify(out);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+        suffix=suffix,
+    )
+    assert result.get("error") is None, result
+    assert result["cm"] is True, result
+    assert result["readOnly"] is True, result
+    assert result["source"] == "source", result
+    assert result["cursor"] == 5, result  # line=6 -> 0-based 5（para two）
+    assert "src=" not in result["url"], result  # 跳转后清理 URL 参数
+
+
+def test_project_page_line_jump_wins_over_tab_sync(tmp_path):
+    """工程页 ?src&line 跳转不应被页签切换的位置同步覆盖回顶部。
+
+    历史问题：applyJump 先 setCursor 再 click(source)，而页签点击处理器
+    用渲染页顶部行号重设光标，跳转被覆盖回第 1 行；统一源码视图后修复。
+    """
+    body = "\n".join("## Section %d\n\nbody" % i for i in range(40))
+    ui = _make_project(tmp_path, "# Title\n\n" + body + "\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      var cm = window.__nmCM;
+      out.cm = !!cm;
+      out.readOnly = cm ? cm.getOption('readOnly') : null;
+      out.cursor = cm ? cm.getCursor().line : -1;
+      out.source = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
+      out.url = window.location.search;
+      document.title = JSON.stringify(out);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+        suffix="?src=a.md&line=12",
+    )
+    assert result.get("error") is None, result
+    assert result["cm"] is True, result
+    assert result["readOnly"] is False, result
+    assert result["source"] == "source", result
+    assert result["cursor"] == 11, result  # line=12 -> 0-based 11
+    assert result["url"] == "", result
+
+
+def test_temp_view_readonly_vim_ex_commands(tmp_path):
+    """只读页的 Vim ex 命令不再“命令不存在”：页面级命令由共享核心注册。
+
+    :help/:vimhelp 打开帮助工程；:q 回渲染页签；:split 分屏；
+    :sync 未分屏时给出提示。写入类命令仍属于可编辑超集。
+    """
+    source = tmp_path / "excmds.rst"
+    source.write_text("Title\n=====\n\nbody\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon._render_temp_view(source)
+    page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      localStorage.setItem('nm-editor-vim', '1');
+      var cm = window.__nmCM;
+      document.querySelector('.nm-tab[data-tab="source"]').click();
+      var opened = null;
+      window.open = function (url, target) { opened = {url: url, target: target}; return null; };
+      function runEx(text) {
+        CodeMirror.Vim.handleKey(cm, ':', 'user');
+        var input = document.querySelector('.CodeMirror-dialog input');
+        input.value = text;
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+          bubbles: true, cancelable: true
+        }));
+      }
+      setTimeout(function () {
+        runEx('help');
+        out.helpUrl = opened ? opened.url : null;
+        out.helpTarget = opened ? opened.target : null;
+        out.unknown = (document.querySelector('.CodeMirror-dialog') || {}).textContent || '';
+        runEx('q');
+        out.afterQ = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
+        runEx('sync');
+        out.syncMsg = (document.getElementById('nm-source-status') || {}).textContent || '';
+        runEx('split');
+        setTimeout(function () {
+          out.afterSplit = document.body.classList.contains('nm-split');
+          document.title = JSON.stringify(out);
+        }, 120);
+      }, 250);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 700);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["helpUrl"], result
+    assert result["helpUrl"].startswith("/help/index.html?"), result
+    assert "from=" in result["helpUrl"], result
+    assert result["helpTarget"] == "_blank", result
+    assert "Not an editor command" not in result["unknown"], result
+    assert result["afterQ"] == "render", result
+    assert result["afterSplit"] is True, result
+    assert "分屏" in result["syncMsg"], result
+
+
+def test_temp_view_split_focuses_readonly_editor(tmp_path):
+    """只读页分屏后，焦点进入统一的源码视图（__nmCM），不再退化为面板焦点。"""
+    source = tmp_path / "split.rst"
+    source.write_text("Title\n=====\n\nbody\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon._render_temp_view(source)
+    page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      document.getElementById('nm-split-btn').click();
+      setTimeout(function () {
+        var cm = window.__nmCM;
+        var wrapper = cm ? cm.getWrapperElement() : null;
+        out.split = document.body.classList.contains('nm-split');
+        out.cm = !!cm;
+        out.readOnly = cm ? cm.getOption('readOnly') : null;
+        out.focusInEditor = !!(wrapper && wrapper.contains(document.activeElement));
+        document.title = JSON.stringify(out);
+      }, 500);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 700);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["split"] is True, result
+    assert result["cm"] is True, result
+    assert result["readOnly"] is True, result
+    assert result["focusInEditor"] is True, result
+
+
+def test_help_project_source_is_readonly_with_status(tmp_path, monkeypatch):
+    monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
+    monkeypatch.setattr(help_mod, "_BUILT", None)
+    html_dir = help_mod.ensure_help_html()
+    result = _run_browser(
+        html_dir / "index.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      localStorage.setItem('nm-editor-vim', '1');
+      document.querySelector('.nm-tab[data-tab="source"]').click();
+      setTimeout(function () {
+        var cm = window.__nmCM;
+        out.cm = !!cm;
+        out.readOnly = cm ? cm.getOption('readOnly') : null;
+        out.keyMap = cm ? cm.getOption('keyMap') : '';
+        var ro = document.getElementById('nm-source-ro');
+        out.ro = ro ? !ro.hidden : false;
+        out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
+        out.count = (document.getElementById('nm-source-count') || {}).textContent || '';
+        document.title = JSON.stringify(out);
+      }, 250);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 700);
+});
+</script>""",
+        url_path="/help/",
+    )
+    assert result.get("error") is None, result
+    assert result["cm"] is True, result
+    assert result["readOnly"] is True, result
+    assert result["keyMap"] == "vim", result
+    assert result["ro"] is True, result
+    assert result["status"] == "只读", result
+    assert "字符" in result["count"], result

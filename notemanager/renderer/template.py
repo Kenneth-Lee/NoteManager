@@ -14,33 +14,6 @@ try:
 except ImportError:
     _PYGMENTS_CSS = ""
 
-try:
-    from pygments import highlight as _pyg_highlight
-    from pygments.lexers import RstLexer, MarkdownLexer
-    from pygments.formatters import HtmlFormatter as _HtmlFormatter
-    _SOURCE_FMT = _HtmlFormatter(style="monokai", nowrap=True, noclasses=True)
-    _RST_LEXER = RstLexer()
-    _MD_LEXER = MarkdownLexer()
-except ImportError:
-    _pyg_highlight = None
-
-# Compute relative path from an HTML file to the _static directory
-# _static/ is at .NoteManager/html/_static/, html files are at .NoteManager/html/...
-# So from html/a/b/c.html, _static is at ../../_static/ (depth dependent)
-
-
-def _highlight_source(source: str, source_path: str) -> str:
-    """Highlight source text using Pygments server-side."""
-    if _pyg_highlight is None:
-        return _escape(source)
-    if source_path.endswith(".md"):
-        lexer = _MD_LEXER
-    elif source_path.endswith(".rst"):
-        lexer = _RST_LEXER
-    else:
-        return _escape(source)
-    return _pyg_highlight(source, lexer, _SOURCE_FMT)
-
 
 def _static_prefix(html_rel_path: str) -> str:
     """Compute relative path from an HTML file to the static/ directory."""
@@ -59,7 +32,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
               toc: str = "", source: str = "", warnings: list | None = None,
               source_path: str = "", dtags: list | None = None,
               source_abs_path: str = "",
-              *, source_editable: bool = False,
+              *, page_flavor: str = "project", temp_key: str = "",
               heading_lines: dict[str, int] | None = None,
               extra_css_files: list[str] | None = None,
               extra_js_files: list[str] | None = None,
@@ -78,7 +51,12 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         source_path: Optional original source file path for display.
         source_abs_path: Optional absolute source path for the copyable badge.
         dtags: Optional list of dtag strings for this document.
-        source_editable: When True, source tab uses CodeMirror + save API (managed projects only).
+        page_flavor: "project" (editable, served from a managed project), "temp"
+            (read-only single-file view) or "help" (packaged read-only docs).
+            Editability and the per-page profile are derived from it; every
+            other difference between the flavors is data in the profile, never
+            a separate code path.
+        temp_key: 16-hex key of the temp page (flavor="temp" only).
         heading_lines: Optional mapping of heading anchor id -> 1-based source line number,
             used by the frontend to jump from TOC entries to source positions.
         home_href: Optional target of the sidebar Home link. Defaults to the project
@@ -124,6 +102,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         if source_abs_display else ""
     )
     delete_current_button = ""
+    source_editable = page_flavor == "project"
     if source_editable and source_path:
         delete_current_button = (
             f'<button type="button" class="nm-delete-current-btn" id="nm-delete-current" '
@@ -148,39 +127,33 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         for name in extra_js_files
     )
 
-    source_panel_attrs = ""
-    if source_editable and source_path:
-        highlighted_source = ""
+    source_panel_attrs = f' data-nm-source-editable="{str(source_editable).lower()}"'
+    if not source_editable:
+        # 只读面板保留一个可聚焦目标：无源码视图的页面上，键盘导航回退用它。
+        source_panel_attrs += ' tabindex="0"'
+
+    # 页面 Profile：页面风味的唯一真理来源，所有脚本读它而不是嗅探 URL/DOM。
+    # 可编辑性（editable）是构建时事实；工程号与运行时可编辑性是服务时事实，
+    # 由 body 顶部的内联解析器从 URL 补齐（见 docs/page-profile.md）。
+    profile = {
+        "flavor": page_flavor,
+        "editable": source_editable,
+        "project": project_id or "",
+        "source_rel": source_path.replace("\\", "/") if (source_path and page_flavor != "temp") else "",
+        "source_ext": Path(source_path).suffix.lower() if source_path else "",
+        "source_path": source_path,
+        "temp_key": temp_key,
+    }
+    profile_json = json.dumps(profile, ensure_ascii=False).replace("<", "\u003c")
+
+    if source:
         cm_head = (
             f'<link rel="stylesheet" href="{prefix}_static/codemirror/lib/codemirror.css?v={asset_version}">\n'
             f'<link rel="stylesheet" href="{prefix}_static/codemirror/theme/dracula.css?v={asset_version}">\n'
             f'<link rel="stylesheet" href="{prefix}_static/codemirror/addon/dialog/dialog.css?v={asset_version}">'
         )
-        sjson = json.dumps(source, ensure_ascii=False)
-        meta = json.dumps(
-            {
-                "editable": True,
-                "source_rel": source_path.replace("\\", "/"),
-                "source_ext": Path(source_path).suffix.lower(),
-            },
-            ensure_ascii=False,
-        )
-        source_panel_attrs = ' data-nm-source-editable="true"'
-        source_panel_inner = (
-            '<div class="nm-source-toolbar">'
-            '<button type="button" class="nm-source-save" id="nm-source-save">保存退出</button>'
-            '<button type="button" class="nm-source-secondary" id="nm-source-new" title="在与当前笔记相同的目录下新建文件">新建笔记</button>'
-            '<button type="button" class="nm-source-secondary" id="nm-source-paste-image" title="把剪贴板中的图片粘贴到当前笔记目录的 _static">粘贴图片</button>'
-            '<button type="button" class="nm-source-secondary" id="nm-source-import" title="把本地文件或 URL 导入当前笔记目录的 _static">导入资源</button>'
-            '<button type="button" class="nm-source-secondary nm-source-delete" id="nm-source-delete" title="删除磁盘上的当前源文件">删除当前笔记</button>'
-            '<label class="nm-source-vim-wrap" title="启用 CodeMirror 内置 Vim 子集（默认关闭；:help 查看命令；偏好会保存在本机）">'
-            '<input type="checkbox" id="nm-source-vim" autocomplete="off"> Vim 键位</label>'
-            '<span class="nm-source-status" id="nm-source-status"></span></div>'
-            f'<div class="nm-source-path">{source_path_display}</div>'
-            f'<script type="application/json" id="nm-page-meta">{meta}</script>'
-            f'<script type="application/json" id="nm-source-json">{sjson}</script>'
-            '<div id="nm-editor-mount"></div>'
-        )
+        # 三种页面加载同一组脚本；页面差异只体现在 Profile 数据里。
+        # 无源码的页面（索引页等）不加载 CodeMirror。
         cm_foot = (
             f'<script src="{prefix}_static/codemirror/lib/codemirror.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/mode/xml/xml.js?v={asset_version}"></script>\n'
@@ -189,6 +162,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<script src="{prefix}_static/codemirror/addon/search/searchcursor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/dialog/dialog.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/keymap/vim.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/nm-source-view.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-editor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-table-editor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-math-editor.js?v={asset_version}"></script>\n'
@@ -196,24 +170,46 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<script src="{prefix}_static/nm-object-editor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-render-vim.js?v={asset_version}"></script>'
         )
+        sjson = json.dumps(source, ensure_ascii=False)
+        source_toolbar_html = ""
+        if source_editable:
+            source_toolbar_html = (
+                '<div class="nm-source-toolbar">'
+                '<button type="button" class="nm-source-save" id="nm-source-save">保存退出</button>'
+                '<button type="button" class="nm-source-secondary" id="nm-source-new" title="在与当前笔记相同的目录下新建文件">新建笔记</button>'
+                '<button type="button" class="nm-source-secondary" id="nm-source-paste-image" title="把剪贴板中的图片粘贴到当前笔记目录的 _static">粘贴图片</button>'
+                '<button type="button" class="nm-source-secondary" id="nm-source-import" title="把本地文件或 URL 导入到当前笔记目录的 _static">导入资源</button>'
+                '<button type="button" class="nm-source-secondary nm-source-delete" id="nm-source-delete" title="删除磁盘上的当前源文件">删除当前笔记</button>'
+                '<label class="nm-source-vim-wrap" title="启用 CodeMirror 内置 Vim 子集（默认关闭；:help 查看命令；偏好会保存在本机）">'
+                '<input type="checkbox" id="nm-source-vim" autocomplete="off"> Vim 键位</label>'
+                '</div>'
+            )
+        ro_hidden = " hidden" if source_editable else ""
+        source_panel_inner = (
+            f'{source_toolbar_html}'
+            f'<div class="nm-source-path">{source_path_display}</div>\n'
+            f'<script type="application/json" id="nm-source-json">{sjson}</script>\n'
+            '<div id="nm-editor-mount"></div>\n'
+            '<div class="nm-source-statusbar" id="nm-source-statusbar">'
+            f'<span class="nm-ro-badge" id="nm-source-ro"{ro_hidden} title="只读（read-only）">ro</span>'
+            '<span class="nm-source-status" id="nm-source-status"></span>'
+            '<span class="nm-source-position" id="nm-source-position"></span>'
+            '<span class="nm-source-count" id="nm-source-count"></span></div>'
+        )
     else:
         cm_head = ""
-        # Vim key preference is global (localStorage), not tied to an editable
-        # source file.  Read-only/temp pages still get Vim reading navigation.
         cm_foot = f'<script src="{prefix}_static/nm-render-vim.js?v={asset_version}"></script>'
-        highlighted_source = _highlight_source(source, source_path) if source else ""
-        highlighted_source = highlighted_source.replace("{", "{{").replace("}", "}}")
         source_panel_inner = (
             f'<div class="nm-source-path">{source_path_display}</div>\n'
-            '<div class="nm-source-readonly-note">'
-            '只读视图；如需编辑，请使用「外部编辑」。</div>'
-            f"<pre><code>{highlighted_source}</code></pre>"
+            '<div class="nm-source-empty">本页无源文件视图</div>'
         )
-        source_panel_attrs = ' tabindex="0"'
+    if page_flavor == "help":
+        # 帮助页专属 chrome（返回栏、q 关闭、隐藏诊断页签），由 Profile 门禁
+        cm_foot += f'\n<script src="{prefix}_static/nm-help.js?v={asset_version}"></script>'
     warnings_text = "\\n".join(warnings) if warnings else "无诊断信息"
 
     temp_monitor_script = ""
-    if source_path and not source_editable:
+    if page_flavor == "temp":
         temp_monitor_script = f"""
 <script type="application/json" id="nm-temp-meta">{json.dumps({"source_path": source_path}, ensure_ascii=False)}</script>
 <script>
@@ -457,7 +453,21 @@ body.nm-split #nm-panel-warnings {{ display: none !important; }}
 .nm-source-secondary:hover {{ background: #4a5260; }}
 .nm-source-delete {{ color: #e5a3a3; border-color: #8b4d4d; }}
 .nm-source-delete:hover {{ background: #5c3d3d; }}
-.nm-source-status {{ font-size: 12px; min-height: 1.2em; }}
+.nm-source-statusbar {{ flex: 0 0 auto; display: flex; align-items: center; gap: 10px;
+                        min-height: 28px; margin-top: 6px; padding: 3px 2px;
+                        border-top: 1px solid #4a505c; color: #9aa4b2;
+                        font-size: 12px; font-family: 'SFMono-Regular', Consolas, monospace;
+                        background: #282c34; position: sticky; bottom: 0; z-index: 4; }}
+.nm-source-status {{ font-size: 12px; min-height: 1.2em; flex: 0 1 auto;
+                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.nm-source-position {{ margin-left: auto; color: #9aa4b2; font-size: 12px;
+                       white-space: nowrap; }}
+.nm-source-count {{ margin-left: 12px; color: #9aa4b2; font-size: 12px;
+                    white-space: nowrap; }}
+.nm-ro-badge {{ display: inline-block; padding: 1px 6px; border: 1px solid #5c6370;
+                border-radius: 3px; color: #e5c07b; font-weight: 700; line-height: 1.3;
+                background: #3d4451; }}
+.nm-ro-badge[hidden] {{ display: none; }}
 /* CodeMirror：避免在 display:none 中初始化后行号与正文重叠；由 JS refresh 配合 */
 .nm-source-panel.nm-tab-panel {{ overflow-x: hidden; }}
 /* Editable source: header is outside the CodeMirror scroll area. */
@@ -479,7 +489,7 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 #nm-panel-source[data-nm-source-editable] #nm-editor-mount {{
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
 }}
-#nm-panel-source[data-nm-source-editable] #nm-editor-mount .CodeMirror {{
+#nm-editor-mount .CodeMirror {{
   height: 100% !important; flex: 1 1 auto; min-height: 0;
 }}
 #nm-panel-source[data-nm-source-editable] #nm-editor-mount .CodeMirror-scroll {{
@@ -501,11 +511,10 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-source-readonly-hint {{
   font-size: 12px; color: #bd93f9; margin-bottom: 10px; line-height: 1.5;
   padding: 8px 10px; background: #3d3f4a; border-radius: 4px; border: 1px solid #6272a4;
+  flex: 0 0 auto;
 }}
-.nm-source-static-fallback {{
-  white-space: pre-wrap; word-break: break-word; font-family: 'SFMono-Regular', Consolas, monospace;
-  font-size: 13px; line-height: 1.5; color: #f8f8f2; margin: 0; padding: 12px;
-  background: #21222c; border: 1px solid #444; border-radius: 4px; max-height: 70vh; overflow: auto;
+.nm-source-empty {{
+  color: #9aa4b2; font-size: 13px; padding: 14px;
 }}
 /* Warnings panel */
 .nm-warnings-panel {{ white-space: pre-wrap; font-family: 'SFMono-Regular', Consolas, monospace;
@@ -547,6 +556,27 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 </style>
 </head>
 <body data-nm-project="{_escape(project_id)}" data-nm-page-path="{_escape(str(html_rel_path))}" data-nm-source-path="{_escape(source_path)}">
+<script type="application/json" id="nm-page-meta">{profile_json}</script>
+<script>
+/* 页面 Profile 解析器：页面事实由模板烘焙在 nm-page-meta 里；工程号与运行时
+   可编辑性是 URL 属性，在此处补齐。所有功能脚本读 window.NM_PROFILE，
+   不再嗅探 URL 或 DOM 巧合。 */
+window.NM_PROFILE = (function () {{
+  var p = {{}};
+  try {{
+    p = JSON.parse(document.getElementById('nm-page-meta').textContent) || {{}};
+  }} catch (e) {{ p = {{}}; }}
+  if (!p.flavor) p.flavor = 'project';
+  var m = (window.location.pathname || '').match(/^\\/p\\/(\\d+)\\//);
+  p.project_num = m ? parseInt(m[1], 10) : null;
+  if (!p.temp_key) {{
+    var t = (window.location.pathname || '').match(/^\\/temp\\/([0-9a-f]{{16}})\\.html$/);
+    if (t) p.temp_key = t[1];
+  }}
+  p.editable_runtime = !!(p.editable && p.project_num != null);
+  return p;
+}})();
+</script>
 <div class="nm-sidebar">
 <div class="nm-sidebar-crumbs">
 <a href="/" title="返回控制台">控制台</a>

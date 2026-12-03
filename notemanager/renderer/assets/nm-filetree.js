@@ -2,9 +2,9 @@
 (function () {
     'use strict';
 
-    var match = window.location.pathname.match(/^\/p\/(\d+)(?:\/|$)/);
-    if (!match) return;
-    var project = parseInt(match[1], 10);
+    var p = window.NM_PROFILE || {};
+    if (p.flavor !== 'project' || p.project_num == null) return;
+    var project = p.project_num;
     var base = '/p/' + project + '/';
     var createOverlay = null;
     var deleteOverlay = null;
@@ -122,19 +122,15 @@
     }
 
     function currentSourceDir() {
-        var meta = document.getElementById('nm-page-meta');
-        if (meta) {
-            try {
-                var cfg = JSON.parse(meta.textContent || '{}');
-                var rel = String(cfg.source_rel || '').replace(/\\/g, '/');
-                var slash = rel.lastIndexOf('/');
-                return slash >= 0 ? rel.slice(0, slash) : '';
-            } catch (e) {
-                // Fall through to the project-home hash.
-            }
+        var p = window.NM_PROFILE || {};
+        var rel = String(p.source_rel || '').replace(/\\/g, '/');
+        if (rel) {
+            var slash = rel.lastIndexOf('/');
+            return slash >= 0 ? rel.slice(0, slash) : '';
         }
-        // On the project home, the radial directory graph and Alt+Up encode
-        // the current directory in #nm-dir=<path>.  Use it for "new note".
+        // 无源码页面（索引页等）source_rel 为空：落到首页 hash 约定。
+        // 首页的径向目录图与 Alt+Up 会把当前目录记在 #nm-dir=<path>，
+        // “新建笔记”用它作默认目录。
         var hash = String(window.location.hash || '');
         var marker = '#nm-dir=';
         if (hash.indexOf(marker) === 0) {

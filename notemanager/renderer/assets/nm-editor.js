@@ -1,23 +1,9 @@
-/* NoteManager: in-browser source editor (CodeMirror 5) + save + paste image */
+/* NoteManager: in-browser source editor (CodeMirror 5) + save + paste image.
+   The editor instance itself is created by nm-source-view.js (NmSourceView.mount);
+   this file is the editable superset: save, dirty tracking, formatting, Vim
+   extensions, paste image, unsaved-leave guards. */
 (function () {
-  var VIM_LS = 'nm-editor-vim';
-
-  function readVimPref() {
-    try {
-      return window.localStorage.getItem(VIM_LS) === '1';
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function writeVimPref(on) {
-    try {
-      if (on) window.localStorage.setItem(VIM_LS, '1');
-      else window.localStorage.removeItem(VIM_LS);
-    } catch (e) {}
-  }
-
-  /** 旧版缓存的整页 HTML 可能没有这两个按钮；注入后只需更新 _static/nm-editor.js 即可生效 */
+  /* 旧版缓存的整页 HTML 可能没有这两个按钮；注入后只需更新 _static/nm-editor.js 即可生效 */
   var NM_BTN_STYLE =
     'padding:6px 12px;border-radius:4px;cursor:pointer;font-size:13px;font-family:inherit;';
   var NM_NEW_STYLE =
@@ -55,68 +41,31 @@
     add('nm-source-delete', '删除磁盘上的当前源文件', '删除当前笔记', NM_DEL_STYLE);
   }
 
-  function projectFromPath() {
-    var m = window.location.pathname.match(/^\/p\/(\d+)\//);
-    return m ? parseInt(m[1], 10) : -1;
-  }
-
-  function getSourceJumpParams() {
-    try {
-      var u = new URL(window.location.href);
-      var src = (u.searchParams.get('src') || '').trim();
-      var ln = parseInt(u.searchParams.get('line') || '0', 10);
-      if (!src) return null;
-      return { src: src.replace(/\\/g, '/'), line: ln > 0 ? ln : 1, url: u };
-    } catch (e) {
-      return null;
+  /* RST 装饰行判定（标题下划线等）；模式定义已迁入 nm-source-view.js，
+     但 gq/标题折叠等编辑功能仍需此判定。 */
+  function nmRstAdornment(text) {
+    var t = String(text || '').trim();
+    if (t.length < 2) return false;
+    var ch = t.charAt(0);
+    if (!/[=\-~^*"'`#<>+:]/.test(ch)) return false;
+    for (var i = 1; i < t.length; i++) {
+      if (t.charAt(i) !== ch) return false;
     }
-  }
-
-  /** 仅 nmrd Web 以 /p/<工程号>/ 提供页面时可编辑；拷贝出去的 html 目录走只读降级 */
-  function isNmWebUiPath() {
-    return /^\/p\/\d+\//.test(window.location.pathname || '');
-  }
-
-  function scheduleRefresh(cm) {
-    if (!cm) return;
-    var h = Math.max(360, window.innerHeight - 220) + 'px';
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () {
-        cm.setSize(null, h);
-        cm.refresh();
-        cm.setSize(null, h);
-        cm.refresh();
-      });
-    });
-  }
-
-  function mountReadonlyFallback(mount, initial) {
-    var tb = document.querySelector('.nm-source-toolbar');
-    if (tb) tb.style.display = 'none';
-    var hint = document.createElement('div');
-    hint.className = 'nm-source-readonly-hint';
-    hint.textContent =
-      '当前页面不是通过 NoteManager 控制台打开（或无法访问 /p/… 路径），源文件以只读方式显示；编辑与保存需在本机使用 Web 控制台浏览工程。';
-    mount.appendChild(hint);
-    var pre = document.createElement('pre');
-    pre.className = 'nm-source-static-fallback';
-    pre.textContent = initial;
-    mount.appendChild(pre);
+    return true;
   }
 
   document.addEventListener('DOMContentLoaded', function () {
-    var metaEl = document.getElementById('nm-page-meta');
-    if (!metaEl) return;
-    var cfg;
-    try {
-      cfg = JSON.parse(metaEl.textContent);
-    } catch (e) {
-      return;
-    }
-    if (!cfg.editable) return;
+    /* 门禁与创建都交给 Profile：只读页由 nm-source-view.js 自动挂载，
+       这里只在运行时可编辑（工程页 + /p/N/ 通道）时挂可编辑超集。 */
+    var p = window.NM_PROFILE || {};
+    if (!p.editable_runtime) return;
+    if (typeof window.NmSourceView === 'undefined') return;
 
+    var cfg = p;
     var srcEl = document.getElementById('nm-source-json');
-    if (!srcEl) return;
+    var mountEl = document.getElementById('nm-editor-mount');
+    if (!srcEl || !mountEl) return;
+
     var initial = '';
     try {
       initial = JSON.parse(srcEl.textContent);
@@ -125,207 +74,12 @@
     }
     if (typeof initial !== 'string') initial = '';
 
-    var mount = document.getElementById('nm-editor-mount');
-    if (!mount) return;
-
-    var webUi = isNmWebUiPath();
-    var hasCM = typeof CodeMirror !== 'undefined';
-    if (!webUi || !hasCM) {
-      mountReadonlyFallback(mount, initial);
-      return;
-    }
-
-    var project = projectFromPath();
-    if (project < 0) {
-      mountReadonlyFallback(mount, initial);
-      return;
-    }
-
-    var preCode = document.querySelector('#nm-panel-source pre');
-    if (preCode) preCode.style.display = 'none';
-
-    // CodeMirror materializes a trailing empty line for a final newline.
-    // Hide that editor-only phantom line; add the newline back on save.
-    var editorInitial = initial.replace(/\r?\n$/, '');
-    var ta = document.createElement('textarea');
-    ta.value = editorInitial;
-    mount.appendChild(ta);
-
     var ext = (cfg.source_ext || '').toLowerCase();
 
-    function nmRstAdornment(text) {
-      var t = String(text || '').trim();
-      if (t.length < 2) return false;
-      var ch = t.charAt(0);
-      if (!/[=\-~^*"'`#<>+:]/.test(ch)) return false;
-      for (var i = 1; i < t.length; i++) {
-        if (t.charAt(i) !== ch) return false;
-      }
-      return true;
-    }
-
-    function nmRstMode() {
-      return {
-        startState: function () {
-          return {inLiteral: false, literalIndent: 0, pendingLiteral: false};
-        },
-        copyState: function (state) {
-          return {
-            inLiteral: state.inLiteral,
-            literalIndent: state.literalIndent,
-            pendingLiteral: state.pendingLiteral
-          };
-        },
-        token: function (stream, state) {
-          if (stream.sol()) {
-            var line = stream.string || '';
-            if (state.inLiteral) {
-              if (!line.trim()) {
-                stream.skipToEnd();
-                return null;
-              }
-              var indent = (line.match(/^\s*/) || [''])[0].length;
-              if (indent >= state.literalIndent) {
-                stream.skipToEnd();
-                return 'nm-literal';
-              }
-              state.inLiteral = false;
-            }
-            if (state.pendingLiteral) {
-              if (!line.trim()) {
-                stream.skipToEnd();
-                return null;
-              }
-              if (/^\s+\S/.test(line)) {
-                state.inLiteral = true;
-                state.pendingLiteral = false;
-                state.literalIndent = (line.match(/^\s*/) || [''])[0].length;
-                stream.skipToEnd();
-                return 'nm-literal';
-              }
-              state.pendingLiteral = false;
-            }
-            if (/::\s*$/.test(line)) {
-              state.pendingLiteral = true;
-            }
-            var next = stream.lookAhead(1) || '';
-            if (nmRstAdornment(line)) {
-              stream.skipToEnd();
-              return 'nm-adornment';
-            }
-            if (line.trim() && nmRstAdornment(next)) {
-              stream.skipToEnd();
-              return 'nm-title';
-            }
-            if (/^\s*\.\.\s+_[^:]+:/.test(line)) {
-              stream.skipToEnd();
-              return 'nm-label';
-            }
-            if (/^\s*\.\.\s+/.test(line)) {
-              stream.skipToEnd();
-              return 'nm-directive';
-            }
-            if (/^\s*:[A-Za-z0-9_-]+:/.test(line) && !/^:[A-Za-z0-9_-]+:`/.test(line)) {
-              stream.skipToEnd();
-              return 'nm-field';
-            }
-            if (/^\s*\|/.test(line)) {
-              stream.skipToEnd();
-              return 'nm-quote';
-            }
-            if (/^\s*(?:[-+*]|\d+\.)\s+/.test(line)) {
-              stream.match(/^\s*(?:[-+*]|\d+\.)\s+/);
-              return 'nm-list';
-            }
-          }
-          if (stream.eatSpace()) return null;
-
-          var role = stream.match(/^:[A-Za-z0-9_-]+:`[^`]*`/);
-          if (role) {
-            if (/^:index:/.test(role[0])) return 'nm-index';
-            if (/^:dtag:/.test(role[0])) return 'nm-dtag';
-            if (/^:math:/.test(role[0])) return 'nm-math';
-            return 'nm-role';
-          }
-          if (stream.match(/^``[^`]+``/)) return 'string';
-          if (stream.match(/^\*\*[^*]+\*\*/)) return 'strong';
-          if (stream.match(/^\*[^*]+\*/)) return 'em';
-          stream.next();
-          return null;
-        }
-      };
-    }
-
-    function nmMdMode(config) {
-      var md = CodeMirror.getMode(config, 'markdown');
-      return {
-        startState: function () { return {md: CodeMirror.startState(md)}; },
-        copyState: function (state) { return {md: CodeMirror.copyState(md, state.md)}; },
-        token: function (stream, state) {
-          if (stream.sol() && /^\s*(?:[-+*]|\d+\.)\s+/.test(stream.string)) {
-            stream.match(/^\s*(?:[-+*]|\d+\.)\s+/);
-            return 'nm-list';
-          }
-          var role = stream.match(/^:[A-Za-z0-9_-]+:`[^`]*`/);
-          if (role) {
-            if (/^:index:/.test(role[0])) return 'nm-index';
-            if (/^:dtag:/.test(role[0])) return 'nm-dtag';
-            if (/^:math:/.test(role[0])) return 'nm-math';
-            return 'nm-role';
-          }
-          var before = stream.string.charAt(stream.pos - 1);
-          if ((stream.sol() || !before || /\s/.test(before)) &&
-              stream.match(/^#[^\s#][\w\u4e00-\u9fff/+.-]*/)) {
-            return 'nm-dtag';
-          }
-          return md.token(stream, state.md);
-        }
-      };
-    }
-
-    if (CodeMirror.defineMode) {
-      try {
-        if (!CodeMirror.modes['nm-rst']) CodeMirror.defineMode('nm-rst', nmRstMode);
-        if (!CodeMirror.modes['nm-md']) CodeMirror.defineMode('nm-md', nmMdMode);
-      } catch (e) {}
-    }
-
-    var modeName = ext === '.md' ? 'nm-md' : (ext === '.rst' ? 'nm-rst' : null);
-    var cm = CodeMirror.fromTextArea(ta, {
-      lineNumbers: true,
-      mode: modeName,
-      theme: 'afternoon',
-      indentUnit: 4,
-      lineWrapping: true,
-    });
-
-    var editorHeight = Math.max(360, window.innerHeight - 220) + 'px';
-    cm.setSize(null, editorHeight);
-
-    var vimCb = document.getElementById('nm-source-vim');
-    function vimKeyMapAvailable() {
-      return !!(CodeMirror.keyMap && CodeMirror.keyMap.vim);
-    }
-    function applyVimKeyMap(useVim) {
-      var on = !!(useVim && vimKeyMapAvailable());
-      cm.setOption('keyMap', on ? 'vim' : 'default');
-      if (vimCb) vimCb.checked = on;
-      writeVimPref(on);
-      window.__nmVimEnabled = on;
-      try {
-        document.dispatchEvent(new CustomEvent('nm-vim-pref', {detail: {on: on}}));
-      } catch (e) {}
-      if (typeof updateVimRuler === 'function') updateVimRuler();
-      if (on) {
-        try { setStatus('Vim 模式：:help 查看命令'); } catch (e) {}
-      }
-    }
-    applyVimKeyMap(readVimPref());
-    if (vimCb) {
-      vimCb.addEventListener('change', function () {
-        applyVimKeyMap(vimCb.checked);
-      });
-    }
+    /* 隐藏末行伪空行；保存时由 NmSourceView 的挂载约定补回结尾换行。 */
+    var editorInitial = initial.replace(/\r?\n$/, '');
+    var cm = window.NmSourceView.mount({readOnly: false});
+    if (!cm) return;
 
     window.__nmCM = cm;
     window.__nmInitialSource = editorInitial;
@@ -453,41 +207,7 @@
         },
         true
       );
-
-      tabsLeft.addEventListener('click', function (e) {
-        var tab = e.target.closest && e.target.closest('.nm-tab');
-        if (!tab) return;
-        if (tab.getAttribute('data-tab') !== 'source') return;
-        scheduleRefresh(window.__nmCM);
-        setTimeout(function () {
-          if (window.__nmCM) window.__nmCM.focus();
-        }, 0);
-      });
     }
-
-    if (sourcePanel && window.IntersectionObserver) {
-      var io = new IntersectionObserver(
-        function (entries) {
-          entries.forEach(function (en) {
-            if (en.target !== sourcePanel) return;
-            if (en.intersectionRatio <= 0) return;
-            scheduleRefresh(window.__nmCM);
-          });
-        },
-        { threshold: [0, 0.01, 1] }
-      );
-      io.observe(sourcePanel);
-    }
-
-    window.addEventListener('resize', function () {
-      if (!sourcePanelVisible()) return;
-      scheduleRefresh(window.__nmCM);
-    });
-
-    document.addEventListener('nm-layout-change', function () {
-      if (!window.__nmCM) return;
-      if (sourcePanelVisible()) scheduleRefresh(window.__nmCM);
-    });
 
     var saveBtn = document.getElementById('nm-source-save');
     ensureNoteToolbarButtons();
@@ -1821,42 +1541,6 @@
         });
       }
 
-      var vimRuler = document.createElement('div');
-      vimRuler.id = 'nm-vim-ruler';
-      vimRuler.className = 'nm-vim-ruler';
-      vimRuler.hidden = true;
-      document.body.appendChild(vimRuler);
-      function sourceEditorFocused() {
-        var active = document.activeElement;
-        if (!active || !sourcePanel) return false;
-        return sourcePanel.contains(active) ||
-          !!(active.closest && active.closest('.CodeMirror'));
-      }
-      function updateVimRuler() {
-        if (!vimRuler) return;
-        // In split view the source pane remains visible while the user reads
-        // the rendered pane; only show the ruler while the editor is focused.
-        var split = document.body.classList.contains('nm-split');
-        var visible = sourcePanelVisible() &&
-          (!split || sourceEditorFocused());
-        vimRuler.hidden = !visible;
-        if (!visible) return;
-        var cursor = cm.getCursor();
-        vimRuler.textContent = '行 ' + (cursor.line + 1) + '，列 ' + (cursor.ch + 1) +
-          ' / ' + cm.lineCount() + ' 行';
-      }
-      cm.on('cursorActivity', updateVimRuler);
-      cm.on('change', updateVimRuler);
-      cm.on('focus', updateVimRuler);
-      cm.on('blur', updateVimRuler);
-      document.addEventListener('focusin', updateVimRuler);
-      document.addEventListener('focusout', updateVimRuler);
-      document.addEventListener('nm-layout-change', updateVimRuler);
-      document.addEventListener('click', function () {
-        setTimeout(updateVimRuler, 0);
-      }, true);
-      updateVimRuler();
-
       function expandRstTitleUnderline() {
         if (ext !== '.rst') return false;
         var cursor = cm.getCursor();
@@ -2705,23 +2389,6 @@
         var args = (params && params.args) || [];
         openHelpProject(args.join(' '));
       });
-    }
-
-    var jump = getSourceJumpParams();
-    if (jump && jump.src === String(cfg.source_rel || '').replace(/\\/g, '/')) {
-      setTimeout(function () {
-        var line0 = Math.max(0, jump.line - 1);
-        cm.focus();
-        cm.setCursor({ line: line0, ch: 0 });
-        cm.scrollIntoView({ line: line0, ch: 0 }, 120);
-        var srcTab = document.querySelector('.nm-tab[data-tab="source"]');
-        if (srcTab && typeof srcTab.click === 'function') srcTab.click();
-        try {
-          jump.url.searchParams.delete('src');
-          jump.url.searchParams.delete('line');
-          window.history.replaceState({}, '', jump.url.pathname + (jump.url.search ? jump.url.search : '') + jump.url.hash);
-        } catch (e) {}
-      }, 20);
     }
 
     function encodeHtmlRel(rel) {

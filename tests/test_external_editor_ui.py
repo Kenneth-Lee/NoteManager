@@ -16,9 +16,9 @@ def test_page_has_hidden_external_editor_button_and_script():
 
 def test_external_editor_asset_detects_managed_and_temp_pages():
     js = ASSET.read_text(encoding="utf-8")
-    assert "nm-page-meta" in js
-    assert "nm-temp-meta" in js
+    assert "NM_PROFILE" in js
+    assert "editable_runtime" in js
+    assert "temp_key" in js
     assert "/api/open_editor" in js
     assert "__nmDirty" in js
     assert "confirm(" in js
-    assert "temp_key" in js

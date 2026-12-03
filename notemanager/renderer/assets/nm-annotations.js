@@ -3,9 +3,9 @@
     'use strict';
 
     var NS = 'http://www.w3.org/2000/svg';
-    var match = window.location.pathname.match(/^\/p\/(\d+)\//);
-    if (!match) return;
-    var project = parseInt(match[1], 10);
+    var p = window.NM_PROFILE || {};
+    if (p.flavor !== 'project' || p.project_num == null) return;
+    var project = p.project_num;
     var editor = null;
 
     function makeSvg(tag, attrs) {

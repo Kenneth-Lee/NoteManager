@@ -2,28 +2,13 @@
 (function () {
   "use strict";
 
-  function projectFromPath() {
-    var m = (window.location.pathname || "").match(/^\/p\/(\d+)\//);
-    return m ? parseInt(m[1], 10) : -1;
-  }
-
   function detectTarget() {
-    var pageMeta = document.getElementById("nm-page-meta");
-    if (pageMeta) {
-      try {
-        var cfg = JSON.parse(pageMeta.textContent || "{}");
-        var project = projectFromPath();
-        if (project >= 0 && cfg && cfg.editable && cfg.source_rel) {
-          return {kind: "managed", project: project, source_rel: cfg.source_rel};
-        }
-      } catch (e) {}
+    var p = window.NM_PROFILE || {};
+    if (p.editable_runtime && p.project_num != null && p.source_rel) {
+      return {kind: "managed", project: p.project_num, source_rel: p.source_rel};
     }
-    var tempMeta = document.getElementById("nm-temp-meta");
-    if (tempMeta) {
-      var m = (window.location.pathname || "").match(/^\/temp\/([0-9a-f]{16})\.html$/);
-      if (m) {
-        return {kind: "temp", temp_key: m[1]};
-      }
+    if (p.flavor === "temp" && p.temp_key) {
+      return {kind: "temp", temp_key: p.temp_key};
     }
     return null;
   }

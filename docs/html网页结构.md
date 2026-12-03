@@ -32,11 +32,12 @@
 
 ## 3. 单页 HTML 结构（`wrap_html`）
 
-`builder._write_html` 对每个源文件调用 `wrap_html(..., source_editable=True)`，生成**控制台模式**整页，主要区块如下：
+`builder._write_html` 对每个源文件调用 `wrap_html(..., page_flavor="project")`，生成**控制台模式**整页，主要区块如下：
 
 - **固定侧栏**（`.nm-sidebar`）：Home（链到 `prefix + index.html`）、搜索框、目录/搜索结果切换、本页 TOC、dtag 徽章等。
-- **主区域**（`.nm-main`）：顶部 Tab「渲染 / 源文件 / 诊断」；「渲染」中为正文 HTML；源文件 Tab 在可编辑模式下挂载 CodeMirror（由 `nm-editor.js` 驱动）。
-- **资源引用**：`link`/`script` 使用 `{prefix}_static/...`，其中 `prefix = _static_prefix(html_rel_path)`（嵌套越深，`prefix` 中 `../` 越多）。
+- **主区域**（`.nm-main`）：顶部 Tab「渲染 / 源文件 / 诊断」；「渲染」中为正文 HTML；源文件 Tab 挂载 CodeMirror（核心只读视图由 `nm-source-view.js` 提供，可编辑超集由 `nm-editor.js` 叠加，见 `docs/page-profile.md`）。
+- **页面 Profile**：`<body>` 顶部的 `#nm-page-meta` JSON + 内联解析器，烘熔页型（project/temp/help）、可编辑性、源码路径等事实；所有功能脚本读 `window.NM_PROFILE`，不再各自嗅探 URL/DOM。
+- **资源引用**：`link`/`script` 使用 `{prefix}_static/...`，其中 `prefix = _static_prefix(html_rel_path)`（嵌套越深，`prefix` 中 `../` 越多）；有源码的页面（含临时页与帮助页）加载同一组 CodeMirror 脚本。
 - **前端全局**：`window.NM_PREFIX = prefix`，供 `notemanager.js` 解析 **`fetch(prefix + "_index/search_index.json")`** 等与当前页深度一致的索引 URL。
 - **数学与图表**：KaTeX、`katex-auto-render`、Mermaid 在页面底部按需初始化。
 

@@ -142,8 +142,12 @@ def full_build(
     project_root: str | Path,
     *,
     progress: Callable[[str], None] | None = None,
+    page_flavor: str = "project",
 ) -> Path:
     """Full build: scan, render all files, rebuild index.
+
+    ``page_flavor``：页型，见 docs/page-profile.md。常规构建是 "project"；
+    打包帮助页（help.py）用 "help" 烘焙只读 Profile。
 
     Returns the .NoteManager directory path.
     """
@@ -222,7 +226,7 @@ def full_build(
         r_out = {**r, "dtags": merged}
         doc = _write_html(
             html_dir, fi, r_out, ref_labels, ui_plugin, ref_candidates,
-            label_titles, ref_targets,
+            label_titles, ref_targets, page_flavor=page_flavor,
         )
         documents.append(doc)
         k = j + 1
@@ -270,7 +274,7 @@ def full_build(
 
     # Generate landing page
     p("  生成首页与状态…")
-    _generate_landing_page(html_dir, documents, ui_plugin, overview_data)
+    _generate_landing_page(html_dir, documents, ui_plugin, overview_data, page_flavor=page_flavor)
 
     # Write status
     _write_status(
@@ -564,8 +568,12 @@ def _render_file(fi: FileInfo) -> dict:
 
 def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
                 ref_candidates=None, label_titles=None, ref_targets=None,
-                keyword_fallback=True):
-    """Resolve references and write a single HTML file."""
+                keyword_fallback=True, page_flavor="project"):
+    """Resolve references and write a single HTML file.
+
+    ``page_flavor``：页型（见 docs/page-profile.md）。构建器产出的页面
+    全部是工程页；临时页/帮助页由 daemon 与 help 模块直接调 wrap_html。
+    """
     html_rel = fi.rel_path.with_suffix(".html")
     html_path = html_dir / html_rel
     html_path.parent.mkdir(parents=True, exist_ok=True)
@@ -584,7 +592,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
         source_path=str(fi.rel_path),
         source_abs_path=str(fi.path),
         dtags=rendered.get("dtags", []),
-        source_editable=True,
+        page_flavor=page_flavor,
         heading_lines=rendered.get("heading_lines"),
         extra_css_files=ui_plugin.css_files,
         extra_js_files=ui_plugin.js_files,
@@ -974,7 +982,9 @@ _ASSET_EXTENSIONS = {
 _RUNTIME_STATIC_TOP_LEVEL = {
     "notemanager.css",
     "notemanager.js",
+    "nm-source-view.js",
     "nm-editor.js",
+    "nm-help.js",
     "nm-external-editor.js",
     "nm-annotations.js",
     "nm-refs.js",
@@ -1113,6 +1123,14 @@ def _ensure_overview_assets(html_dir) -> None:
     except OSError:
         editor_js = ""
     try:
+        source_view_js = (static_dir / "nm-source-view.js").read_text(encoding="utf-8")
+    except OSError:
+        source_view_js = ""
+    try:
+        help_js = (static_dir / "nm-help.js").read_text(encoding="utf-8")
+    except OSError:
+        help_js = ""
+    try:
         external_js = (static_dir / "nm-external-editor.js").read_text(encoding="utf-8")
     except OSError:
         external_js = ""
@@ -1154,6 +1172,8 @@ def _ensure_overview_assets(html_dir) -> None:
         or "trash_orphans" not in filetree_js
         or "__nmSuppressBuildReload" not in filetree_js
         or "__nmSuppressBuildReload" not in editor_js
+        or "NmSourceView.mount" not in source_view_js
+        or "nm-help-back" not in help_js
         or "import_asset" not in editor_js
         or "nm-source-reference" not in editor_js
         or "__nmSuppressBuildReload" not in js
@@ -1171,6 +1191,13 @@ def _ensure_overview_assets(html_dir) -> None:
         or "Ctrl/⌘+Alt+S" not in command_js
     ):
         _copy_static_assets(static_dir)
+        # 移除已废弃的运行时脚本：旧构建目录里残留的副本会继续被旧 HTML
+        # 引用，但新页面不再需要它们。
+        for stale in ("nm-readonly-source.js", "nm-source-status.js"):
+            try:
+                (static_dir / stale).unlink()
+            except OSError:
+                pass
 
 
 def _build_overview_safe(project_root, html_dir, documents) -> dict | None:
@@ -1187,7 +1214,8 @@ def _build_overview_safe(project_root, html_dir, documents) -> dict | None:
         return None
 
 
-def _generate_landing_page(html_dir, documents, ui_plugin=None, overview_data=None):
+def _generate_landing_page(html_dir, documents, ui_plugin=None, overview_data=None,
+                            page_flavor="project"):
     """Generate the landing page: project overview + sidebar directory tree."""
     if ui_plugin is None:
         ui_plugin = UiPluginBundle(css_files=[], js_files=[])
@@ -1215,6 +1243,7 @@ def _generate_landing_page(html_dir, documents, ui_plugin=None, overview_data=No
         toc=tree_html,
         extra_css_files=ui_plugin.css_files,
         extra_js_files=list(ui_plugin.js_files) + ["nm-overview.js"],
+        page_flavor=page_flavor,
         project_id=_project_id(html_dir.parent.parent),
         project_name=project_name,
     )
@@ -1491,11 +1520,6 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .nm-note-dialog.nm-vim-help { max-width: 620px; }
 .nm-vim-find { background: #ffe082; color: #000; border-radius: 2px; }
 .nm-source-panel .CodeMirror-dialog input { caret-color: currentColor; }
-.nm-vim-ruler { position: fixed; right: 78px; bottom: 18px; z-index: 80; pointer-events: none;
-                padding: 4px 9px; border-radius: 4px; background: rgba(40,44,52,.92);
-                color: #d7dae0; font: 12px 'SFMono-Regular', Consolas, monospace;
-                box-shadow: 0 2px 8px rgba(0,0,0,.2); }
-.nm-vim-ruler[hidden] { display: none !important; }
 .nm-source-literal-line, .nm-source-quote-line { z-index: 0; }
 .CodeMirror-cursors { z-index: 3; }
 .nm-source-literal-line, .nm-source-quote-line { border-radius: 0; }
@@ -2867,6 +2891,11 @@ window.nmRevealSidebarDir = function(id) {
             if (!tab) return;
             var name = tab.getAttribute('data-tab');
             if (name === 'source') {
+                /* ?src&line 跳转刚接管了光标：本次点击不参与位置同步。 */
+                if (window.__nmSourceJump) {
+                    window.__nmSourceJump = false;
+                    return;
+                }
                 var line = renderLineAtTop();
                 setTimeout(function () {
                     var cm = window.__nmCM;
