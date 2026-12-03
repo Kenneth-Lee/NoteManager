@@ -224,6 +224,16 @@
       statusEl.style.color = isErr ? '#f88' : '#98c379';
     }
 
+    // 分屏保存后渲染面板局部刷新的结果反馈（__nmRefreshRenderPanel 派发）。
+    document.addEventListener('nm-render-refreshed', function (e) {
+      var d = e && e.detail;
+      if (d && d.ok) {
+        if (!window.__nmDirty) setStatus('已保存，渲染已同步');
+      } else {
+        setStatus('渲染同步失败: ' + (d && d.error || '未知错误'), true);
+      }
+    });
+
     function askUnsaved(action) {
       return new Promise(function (resolve) {
         var overlay = document.createElement('div');

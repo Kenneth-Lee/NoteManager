@@ -45,7 +45,11 @@ def _run_browser(
     suffix: str = "",
     url_path: str = "/p/0/",
     api_handler=None,
+    serve_mutator=None,
 ) -> dict:
+    """serve_mutator(path, n)：第 n 次请求 path 时返回替换后的 HTML 字符串，
+    返回 None 则回落到静态文件。用于模拟保存后 rebuild 完成的新产物。"""
+    serve_counts: dict[str, int] = {}
     page.write_text(
         page.read_text(encoding="utf-8").replace("</body>", script + "</body>"),
         encoding="utf-8",
@@ -59,7 +63,28 @@ def _run_browser(
             if api_handler and self.path.startswith("/api/"):
                 api_handler(self)
                 return
-            super().do_POST()
+            self.send_response(404)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+
+        def do_GET(self):
+            if serve_mutator is not None:
+                n = serve_counts.get(self.path, 0) + 1
+                serve_counts[self.path] = n
+                try:
+                    body = serve_mutator(self.path, n)
+                except Exception:
+                    body = None
+                if body is not None:
+                    data = body.encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+            super().do_GET()
 
         def translate_path(self, path):
             # The editor only initializes on /p/<project>/... URLs; help pages
@@ -2999,3 +3024,337 @@ window.addEventListener('load', function () {
     assert payload["source_rel_path"] == "a.md", payload
     assert "新增保存内容" in payload["content"], payload
     assert "保存前正文" in payload["content"], payload
+
+
+def test_split_save_refreshes_render_panel_locally(tmp_path):
+    """分屏编辑中保存（:w，stay 模式）触发 rebuild 后，build_complete 不再
+    被静默吞掉：__nmRefreshRenderPanel 局部刷新渲染面板——替换内容、
+    保持滚动、重跑 mermaid/KaTeX 前端增强、更新标题，并通过
+    nm-render-refreshed 事件让编辑器状态栏反馈结果；不整页 reload。"""
+    filler = "\n".join(f"段落 {i} 填充内容，用于撑出可滚动的渲染面板。" for i in range(90))
+    ui = _make_project(
+        tmp_path,
+        "# Title\n\n保存前正文\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n"
+        f"$x^2$ 公式\n\n{filler}\n",
+    )
+    page = ui / "a.html"
+    original = page.read_text(encoding="utf-8")
+
+    def serve(path, n):
+        if not path.endswith("/a.html") or n < 2:
+            return None
+        # 模拟保存+rebuild 完成后的新产物：新标题、新正文、新 mermaid、新公式
+        mutated = original
+        mutated = mutated.replace("<title>", "<title>v2 ", 1)
+        mutated = mutated.replace("保存前正文", "REFRESHED-CONTENT")
+        mutated = mutated.replace("A-->B", "C-->D")
+        mutated = mutated.replace("$x^2$", "$y^2$")
+        return mutated
+
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    var rp = document.getElementById('nm-panel-render');
+    window.nmSetSplit(true);
+    setTimeout(function () {
+      rp.scrollTop = 120;
+      // 短文档滚动可能被 clamp，记录实际值再对比刷新前后
+      out.scrollSet = Math.round(rp.scrollTop);
+      out.before = rp.textContent.indexOf('REFRESHED') >= 0;
+      var p = window.__nmRefreshRenderPanel();
+      setTimeout(function () {
+        out.after = rp.textContent.indexOf('REFRESHED') >= 0;
+        out.scroll = Math.round(rp.scrollTop);
+        out.mermaidSvg = !!rp.querySelector('pre.mermaid svg');
+        out.katexHtml = !!rp.querySelector('.katex');
+        out.katexY = rp.textContent.indexOf('y') >= 0;
+        out.titleAfter = document.title;
+        out.status = (document.getElementById('nm-source-status') || {}).textContent;
+        out.promiseResolved = p && typeof p.then === 'function';
+        // 竞态防护回归：对已渲染好的面板再次调用增强入口（重复触发场景），
+        // 不得把已生成的 svg 当源码重新解析出错误框。
+        try { window.__nmEnhanceRenderPanel(rp); } catch (e) {}
+        setTimeout(function () {
+          out.mermaidErrs = rp.querySelectorAll('.nmMermaidError').length;
+          out.mermaidSvgStill = !!rp.querySelector('pre.mermaid svg');
+          document.title = JSON.stringify(out);
+        }, 700);
+      }, 1800);
+    }, 500);
+  }, 1400);
+});
+</script>""",
+        serve_mutator=serve,
+    )
+    assert result["before"] is False, result
+    assert result["after"] is True, result
+    assert result["scroll"] == result["scrollSet"], result
+    assert result["scrollSet"] > 0, result
+    assert result["mermaidSvg"] is True, result
+    assert result["mermaidErrs"] == 0, result
+    assert result["mermaidSvgStill"] is True, result
+    assert result["katexHtml"] is True, result
+    assert result["katexY"] is True, result
+    assert "v2" in result["titleAfter"], result
+    assert "渲染已同步" in result["status"], result
+
+
+# ---------------------------------------------------------------------------
+# CDP (Chrome DevTools Protocol) 精简客户端：virtual-time 会挂死 SSE 长连接，
+# SSE build_complete 钩子的真链路测试需要真实时钟 + 完全可控时序。
+class _CdpWs:
+    def __init__(self, host: str, port: int, path: str):
+        import base64
+        import os
+        import socket as sock_mod
+
+        self._sock = sock_mod.create_connection((host, port), timeout=15)
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = (
+            f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self._sock.sendall(req.encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self._sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("websocket upgrade failed")
+            buf += chunk
+        self._buf = b""
+
+    def _fill(self, timeout: float) -> None:
+        self._sock.settimeout(timeout)
+        chunk = self._sock.recv(4096)
+        if not chunk:
+            raise RuntimeError("cdp socket closed")
+        self._buf += chunk
+
+    def _recv_frame(self, timeout: float = 15):
+        import struct as st_mod
+
+        while len(self._buf) < 2:
+            self._fill(timeout)
+        b1, b2 = self._buf[0], self._buf[1]
+        opcode = b1 & 0x0F
+        ln = b2 & 0x7F
+        idx = 2
+        if ln == 126:
+            while len(self._buf) < 4:
+                self._fill(timeout)
+            ln = st_mod.unpack(">H", self._buf[2:4])[0]
+            idx = 4
+        elif ln == 127:
+            while len(self._buf) < 10:
+                self._fill(timeout)
+            ln = st_mod.unpack(">Q", self._buf[2:10])[0]
+            idx = 10
+        while len(self._buf) < idx + ln:
+            self._fill(timeout)
+        payload = self._buf[idx: idx + ln]
+        self._buf = self._buf[idx + ln:]
+        return opcode, payload
+
+    def send_text(self, text: str) -> None:
+        import os
+        import struct as st_mod
+
+        payload = text.encode()
+        mask = os.urandom(4)
+        header = bytearray([0x81])
+        n = len(payload)
+        if n < 126:
+            header.append(0x80 | n)
+        elif n < 65536:
+            header.append(0x80 | 126)
+            header += st_mod.pack(">H", n)
+        else:
+            header.append(0x80 | 127)
+            header += st_mod.pack(">Q", n)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self._sock.sendall(bytes(header) + mask + masked)
+
+    def next_message(self, timeout: float = 15) -> dict:
+        import json as js_mod
+
+        opcode, payload = self._recv_frame(timeout)
+        while opcode != 1:
+            opcode, payload = self._recv_frame(timeout)
+        return js_mod.loads(payload.decode())
+
+    def call(self, msg_id: int, method: str, params: dict | None = None) -> dict:
+        import json as js_mod
+
+        self.send_text(js_mod.dumps({"id": msg_id, "method": method, "params": params or {}}))
+        while True:
+            m = self.next_message()
+            if m.get("id") == msg_id:
+                if "error" in m:
+                    raise RuntimeError(m["error"].get("message", str(m["error"])))
+                return m.get("result", {})
+
+    def wait_event(self, name: str, timeout: float = 30) -> dict:
+        while True:
+            m = self.next_message(timeout)
+            if m.get("method") == name:
+                return m.get("params", {})
+
+    def close(self) -> None:
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+
+
+def _launch_cdp_chromium(extra_port: int) -> tuple:
+    import random
+
+    proc = subprocess.Popen(
+        [
+            CHROMIUM,
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--window-size=1400,1000",
+            f"--remote-debugging-port={extra_port}",
+            f"--user-data-dir=/tmp/nm-cdp-test-{random.randint(1000, 9999)}",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return proc
+
+
+def _cdp_page_ws(proc_port: int) -> _CdpWs:
+    import json as js_mod
+    import time as time_mod
+    import urllib.request as ur_mod
+
+    for _ in range(40):
+        time_mod.sleep(0.25)
+        try:
+            pages = js_mod.load(ur_mod.urlopen(f"http://127.0.0.1:{proc_port}/json", timeout=2))
+            pages = [t for t in pages if t.get("type") == "page"]
+            if pages:
+                ws_url = pages[0]["webSocketDebuggerUrl"]
+                rest = ws_url.split("ws://", 1)[1]
+                hostport, _, wspath = rest.partition("/")
+                host, _, port = hostport.partition(":")
+                return _CdpWs(host, int(port), "/" + wspath)
+        except Exception:
+            continue
+    raise RuntimeError("cdp page target not found")
+
+
+def test_split_sse_build_complete_refreshes_render_panel(tmp_path):
+    """真链路：分屏 + 保存抑制窗口内 SSE build_complete 到达 → 局部刷新
+    渲染面板而不是吞掉事件。SSE 长连接会挂死 virtual-time 时钟，
+    此测试用 CDP 真实时钟驱动：服务器挂住事件流直到页面就绪再推送。"""
+    import random
+    import threading as th_mod
+    import time as time_mod
+
+    filler = "\n".join(f"段落 {i} 填充内容。" for i in range(30))
+    ui = _make_project(tmp_path, "# Title\n\n保存前正文\n\n" + filler + "\n")
+    page = ui / "a.html"
+    original = page.read_text(encoding="utf-8")
+    trigger = th_mod.Event()
+    a_counts: dict[str, int] = {}
+
+    class SseHandler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(page.parent), **kwargs)
+
+        def translate_path(self, path):
+            # 产物页只服务于 /p/0/ 前缀（同 _run_browser）
+            if path.startswith("/p/0/"):
+                path = path[len("/p/0" ):]
+            return super().translate_path(path)
+
+        def do_GET(self):
+            if self.path.startswith("/api/events"):
+                # 挂住直到页面 probe 就绪，再推送一次 build_complete，保持连接。
+                trigger.wait(timeout=20)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b'event: build_complete\ndata: {"project": 0}\n\n')
+                self.wfile.flush()
+                time_mod.sleep(30)
+                return
+            if self.path == "/nm-trigger":
+                trigger.set()
+                self.send_response(204)
+                self.end_headers()
+                return
+            if self.path.endswith("/a.html"):
+                a_counts[self.path] = a_counts.get(self.path, 0) + 1
+                if a_counts[self.path] >= 2:
+                    mutated = original.replace("保存前正文", "REFRESHED-CONTENT")
+                    data = mutated.encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+            super().do_GET()
+
+        def log_message(self, format, *args):  # noqa: A002
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SseHandler)
+    st = threading.Thread(target=server.serve_forever, daemon=True)
+    st.start()
+    port = random.randint(21000, 39000)
+    proc = _launch_cdp_chromium(port)
+    ws = None
+    try:
+        ws = _cdp_page_ws(port)
+        ws.call(1, "Page.enable")
+        ws.call(2, "Page.navigate", {"url": f"http://127.0.0.1:{server.server_port}/p/0/a.html"})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        time_mod.sleep(1.0)
+        probe = """(function () {
+          return new Promise(function (resolve) {
+            var rp = document.getElementById('nm-panel-render');
+            window.nmSetSplit(true);
+            window.__nmSuppressBuildReload = true;
+            fetch('/nm-trigger').catch(function () {});
+            var t0 = Date.now();
+            (function poll() {
+              if (rp.textContent.indexOf('REFRESHED') >= 0) {
+                resolve(JSON.stringify({refreshed: true, splitOn: true}));
+                return;
+              }
+              if (Date.now() - t0 > 8000) {
+                resolve(JSON.stringify({refreshed: false, head: rp.textContent.slice(0, 60)}));
+                return;
+              }
+              setTimeout(poll, 200);
+            })();
+          });
+        })()"""
+        r = ws.call(3, "Runtime.evaluate", {
+            "expression": probe, "awaitPromise": True, "returnByValue": True})
+        value = r.get("result", {}).get("value")
+        assert value, r
+        out = json.loads(value)
+        assert out["refreshed"] is True, out
+    finally:
+        if ws:
+            ws.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        server.shutdown()
+        server.server_close()
+        st.join(timeout=2)

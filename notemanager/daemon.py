@@ -2109,6 +2109,11 @@ class NoteManagerDaemon:
         except Exception as e:
             logger.exception("保存后重建失败")
             return {"ok": False, "error": f"重建失败: {e}"}
+        # 保存路径必须显式广播 build_complete：update_file 只写 html 产物，
+        # 而 watcher 只监听 .md/.rst/.txt 源文件且该源文件已被 suppress_path
+        # 静默（防自噬），浏览器页面依赖 SSE 才能得知内容已更新。与
+        # create/delete 等修改路径对齐，在这里统一通知。
+        self._notify_change("build_complete", {"directory": str(root.resolve())})
         return {"ok": True}
 
     def create_note_same_dir(

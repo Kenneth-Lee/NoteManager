@@ -2,6 +2,31 @@
 
 ## 未发布
 
+- 修复分屏编辑保存后渲染面板不更新：真正的根因是保存路径从来不广播
+  ``build_complete`` —— ``save_managed_source`` 写入源文件后调用的 ``update_file``
+  只写 html 产物，而 watcher 只监听 .md/.rst/.txt 源文件且该源文件刚被
+  ``suppress_path`` 静默（防自噬），浏览器页面依赖的 SSE 事件根本不会发生。
+  现在保存成功后与 create/delete 等修改路径对齐显式
+  ``_notify_change("build_complete", {directory})``；分屏页面在
+  ``__nmSuppressBuildReload`` 抑制窗口内收到该事件时不再静默吞掉，而是调
+  新增的 ``__nmRefreshRenderPanel`` 局部刷新：fetch 同页新 HTML → DOMParser
+  替换 ``#nm-panel-render`` → 保持滚动位置 → 重跑 mermaid/KaTeX 前端增强
+  （模板抽出可重入的 ``nmRenderMermaidNodes`` / ``__nmEnhanceRenderPanel``）→
+  同步滚动锚点置脏 → 派发 ``nm-render-refreshed``，编辑器状态栏反馈
+  “已保存，渲染已同步”；非分屏页面维持原有抑制行为。
+  真实产物验证（CDP + 真实 daemon）从 ``:w`` 键序列到面板更新 201ms；
+  新增 daemon 层单测（保存广播/内容未变不广播）与浏览器测试（局部刷新行为、
+  SSE 真链路用可控时序的测试服务器验证钩子分发）。
+- 修复保存后 mermaid 图被替换成解析错误框：上一条引入的局部刷新入口在首次
+  加载时对同一批 ``pre.mermaid`` 触发了第二次渲染（DOMContentLoaded 全文档
+  一遍 + 面板增强入口一遍），两次异步 ``mermaid.run`` 竞态——后到的一次把
+  前一次已生成的 svg 文本当源码重新 parse，失败后用错误框覆盖渲染好的图；
+  症状为分屏时正常、存盘退出后出错、重开分屏仍错（时好时坏随竞态而定）。
+  现在 ``nmRenderMermaidNodes`` 带防重（跳过已带 ``data-processed``、已含
+  svg、或标记 busy 的节点），首加载尾部恢复原版纯 KaTeX 调用；同时修正
+  KaTeX delimiters 的模板转义层级（``\\\\[`` 写成 ``\\[`` 会使产物 JS
+  里 ``\[`` 塔缩成 ``[``、``\b`` 变退格符，公式分隔符全部失真），
+  浏览器测试补充竞态防回归断言（重复调用增强入口不得产生错误框）。
 - 修复源码视图行号“看不见”的真正根因：历史遗留规则
   ``.nm-source-panel .CodeMirror-gutters { z-index: 5 }``（早期掩盖“行号与正文重叠”的
   临时补丁）把 gutters 提到行号 wrapper（z=4）之上，不透明背景永远盖住行号；

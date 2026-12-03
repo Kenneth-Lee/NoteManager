@@ -728,11 +728,19 @@ if(typeof mermaid!=='undefined'){{
             nmRenderMermaidError(node, 'Mermaid 解析错误', msg);
         }}
     }};
-    document.addEventListener('DOMContentLoaded', function() {{
-        document.querySelectorAll('pre.mermaid').forEach(function(node) {{
+    function nmRenderMermaidNodes(root) {{
+        (root || document).querySelectorAll('pre.mermaid').forEach(function(node) {{
+            /* 防重：mermaid.run 完成后节点带 data-processed 且内容为 svg；
+               渲染中的节点标记 busy。重复调用（DOMContentLoaded 与面板增强、
+               局部刷新与页签切换的叠加）若不加防护，第二次会把第一次已生成
+               的 svg 文本当源码再解析，把渲染好的图替换成解析错误框。 */
+            if(node.getAttribute('data-processed')) return;
+            if(node.querySelector('svg')) return;
+            if(node.getAttribute('data-nm-mermaid-busy')) return;
+            node.setAttribute('data-nm-mermaid-busy', 'true');
             node.setAttribute('data-nm-mermaid-root', 'true');
             var text = (node.textContent || '').trim();
-            if(!text) return;
+            if(!text) {{ node.removeAttribute('data-nm-mermaid-busy'); return; }}
             try {{
                 mermaid.parse(text).then(function() {{
                     return mermaid.run({{nodes:[node]}});
@@ -745,8 +753,24 @@ if(typeof mermaid!=='undefined'){{
                 nmRenderMermaidError(node, 'Mermaid 语法错误', msg);
             }}
         }});
+    }}
+    document.addEventListener('DOMContentLoaded', function() {{
+        nmRenderMermaidNodes(document);
     }});
 }}
+/* 渲染面板前端增强（mermaid + KaTeX）：分屏保存后 __nmRefreshRenderPanel
+   替换面板内容时会重新调用，保证新内容与首次加载同等渲染。 */
+function nmEnhanceRenderPanel(panel) {{
+    if(typeof mermaid !== 'undefined' && typeof nmRenderMermaidNodes === 'function') {{
+        try {{ nmRenderMermaidNodes(panel); }} catch (e) {{}}
+    }}
+    if(typeof renderMathInElement !== 'undefined' && panel) {{
+        try {{
+            renderMathInElement(panel, {{delimiters:[{{left:'$$',right:'$$',display:true}},{{left:'$',right:'$',display:false}},{{left:'\\\\[',right:'\\\\]',display:true}},{{left:'\\\\(',right:'\\\\)',display:false}},{{left:'\\\\begin{{equation*}}',right:'\\\\end{{equation*}}',display:true}},{{left:'\\\\begin{{equation}}',right:'\\\\end{{equation}}',display:true}},{{left:'\\\\begin{{align*}}',right:'\\\\end{{align*}}',display:true}},{{left:'\\\\begin{{align}}',right:'\\\\end{{align}}',display:true}}],throwOnError:false,strict:'ignore'}});
+        }} catch (e) {{}}
+    }}
+}}
+window.__nmEnhanceRenderPanel = nmEnhanceRenderPanel;
 </script>
 <style>
 .nmMermaidError {{
@@ -796,7 +820,8 @@ document.querySelectorAll('.nm-sidebar-toc a').forEach(function(a){{
         }}
     }});
 }});
-/* Math rendering */
+/* Math rendering: 首次加载只做 KaTeX；mermaid 由 DOMContentLoaded 统一渲染，
+   保存后的局部刷新走 __nmEnhanceRenderPanel（带防重）。 */
 if(typeof renderMathInElement!=='undefined')renderMathInElement(document.getElementById('nm-panel-render'),{{delimiters:[{{left:'$$',right:'$$',display:true}},{{left:'$',right:'$',display:false}},{{left:'\\\\[',right:'\\\\]',display:true}},{{left:'\\\\(',right:'\\\\)',display:false}},{{left:'\\\\begin{{equation*}}',right:'\\\\end{{equation*}}',display:true}},{{left:'\\\\begin{{equation}}',right:'\\\\end{{equation}}',display:true}},{{left:'\\\\begin{{align*}}',right:'\\\\end{{align*}}',display:true}},{{left:'\\\\begin{{align}}',right:'\\\\end{{align}}',display:true}}],throwOnError:false,strict:'ignore'}});
 </script>
 </body>

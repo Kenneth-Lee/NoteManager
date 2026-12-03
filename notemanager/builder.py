@@ -2528,7 +2528,15 @@ window.nmRevealSidebarDir = function(id) {
         evtSource.addEventListener('build_complete', function(e) {
             // A page that is creating/deleting a note is about to navigate to a
             // different URL; don't let this event reload the current page first.
-            if (window.__nmSuppressBuildReload) return;
+            if (window.__nmSuppressBuildReload) {
+                // 分屏编辑中保存：rebuild 已完成，局部刷新渲染面板而不是吞掉事件。
+                // 分屏不在时维持原有抑制行为（保持当前页签，不动页面）。
+                if (document.body.classList && document.body.classList.contains('nm-split') &&
+                    typeof window.__nmRefreshRenderPanel === 'function') {
+                    window.__nmRefreshRenderPanel();
+                }
+                return;
+            }
             // Another application changed some note while this page has unsaved
             // source edits.  Reloading now would trigger the browser's
             // "leave page?" prompt even when the edited note is untouched.
@@ -2612,6 +2620,53 @@ window.nmRevealSidebarDir = function(id) {
             }
         }
         window.nmSetSplit = setSplit;
+        /* ---- 分屏保存后的渲染面板局部刷新：build_complete 到达时（suppress 窗口内），
+           fetch 同页新产物替换 #nm-panel-render 内容，保持滚动，重跑前端增强
+           （mermaid/KaTeX），同步滚动锚点置脏重算。编辑会话不被整页 reload 打断。 */
+        var renderRefreshInFlight = false;
+        var renderRefreshPending = false;
+        window.__nmRefreshRenderPanel = function () {
+            if (!renderPanel) return Promise.resolve(false);
+            if (renderRefreshInFlight) { renderRefreshPending = true; return Promise.resolve(false); }
+            renderRefreshInFlight = true;
+            var scrollTop = renderPanel.scrollTop;
+            var emit = function (detail) {
+                try {
+                    document.dispatchEvent(new CustomEvent('nm-render-refreshed', { detail: detail }));
+                } catch (e) {}
+            };
+            return fetch(window.location.pathname, { cache: 'reload' })
+                .then(function (r) {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.text();
+                })
+                .then(function (html) {
+                    var doc = new DOMParser().parseFromString(html, 'text/html');
+                    var fresh = doc.getElementById('nm-panel-render');
+                    if (!fresh) throw new Error('产物缺少渲染面板');
+                    renderPanel.innerHTML = fresh.innerHTML;
+                    if (doc.title) document.title = doc.title;
+                    renderPanel.scrollTop = scrollTop;
+                    markAnchorsDirty();
+                    if (typeof window.__nmEnhanceRenderPanel === 'function') {
+                        try { window.__nmEnhanceRenderPanel(renderPanel); } catch (e) {}
+                    }
+                    emit({ ok: true });
+                    return true;
+                })
+                .catch(function (err) {
+                    emit({ ok: false, error: String(err && err.message || err) });
+                    return false;
+                })
+                .then(function (result) {
+                    renderRefreshInFlight = false;
+                    if (renderRefreshPending) {
+                        renderRefreshPending = false;
+                        window.__nmRefreshRenderPanel();
+                    }
+                    return result;
+                });
+        };
         window.nmExitSplit = function () { setSplit(false); };
         var NM_SPLIT_HOTKEY = 'Ctrl/⌘+Alt+S';
         var NM_FOCUS_EDITOR_ON_SPLIT = true;
