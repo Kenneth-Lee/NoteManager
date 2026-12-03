@@ -1666,6 +1666,19 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .nm-vim-search[hidden] { display: none !important; }
 .nm-vim-search-input { width: 180px; padding: 3px 6px; border: 1px solid #cfd8dc; border-radius: 3px; font-size: 12px; }
 .nm-vim-search button { border: 1px solid #cfd8dc; background: #fff; border-radius: 3px; cursor: pointer; padding: 2px 6px; }
+/* 渲染视图命令行（: 打开）与首页树/结果光标（j/k 导航） */
+.nm-cmd-line { display: flex; align-items: center; gap: 6px; position: fixed; left: 14px;
+               bottom: 12px; z-index: 70; background: #1e2124; color: #e8e8e8;
+               border: 1px solid #3a3f44; border-radius: 4px; padding: 5px 10px;
+               font-family: 'SFMono-Regular', Consolas, monospace; font-size: 13px;
+               box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.nm-cmd-line[hidden] { display: none; }
+.nm-cmd-line .nm-cmd-label { color: #88b6d6; font-weight: 600; }
+.nm-cmd-line .nm-cmd-input { border: none; background: transparent; color: #e8e8e8;
+                             outline: none; font: inherit; width: min(46vw, 420px); padding: 0; }
+.nm-cmd-line .nm-cmd-msg { color: #e5a3a3; font-size: 12px; white-space: nowrap; }
+.nm-tree-cursor { background: #dceafd !important; outline: 1px solid #4a90d9;
+                  outline-offset: -1px; border-radius: 3px; }
 .nm-note-dialog.nm-math-dialog { width: min(760px, calc(100vw - 32px)); }
 .nm-math-mode { display: flex; align-items: center; gap: 14px; margin: 8px 0; font-size: 12px; color: #607d8b; }
 .nm-math-mode select { margin-left: 4px; padding: 3px 6px; }

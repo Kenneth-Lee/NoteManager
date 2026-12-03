@@ -424,43 +424,82 @@
     if (typeof CodeMirror === 'undefined' || !CodeMirror.Vim ||
         typeof CodeMirror.Vim.defineEx !== 'function') return;
 
-    function clickButton(id, unavailable) {
-      var btn = document.getElementById(id);
-      if (!btn || btn.disabled || btn.style.display === 'none' || btn.hidden) {
-        sharedStatus(unavailable || '当前没有可用的按钮: ' + id, true);
-        return;
-      }
-      btn.click();
-    }
-
-    function switchToRender() {
-      var tab = document.querySelector('.nm-tab[data-tab="render"]');
-      if (tab && typeof tab.click === 'function') tab.click();
-    }
-
-    CodeMirror.Vim.defineEx('help', 'help', function (cm, params) {
-      openHelpProject(((params && params.args) || []).join(' '));
-    });
-    CodeMirror.Vim.defineEx('vimhelp', 'vimhelp', function (cm, params) {
-      openHelpProject(((params && params.args) || []).join(' '));
-    });
-    CodeMirror.Vim.defineEx('split', 'split', function () {
-      clickButton('nm-split-btn');
-    });
-    CodeMirror.Vim.defineEx('sync', 'sync', function () {
-      if (!document.body.classList.contains('nm-split')) {
-        sharedStatus('先分屏（:split）再开启同步滚动', true);
-        return;
-      }
-      clickButton('nm-sync-btn');
-    });
-    CodeMirror.Vim.defineEx('quit', 'q', function () {
-      switchToRender();
-    });
-    CodeMirror.Vim.defineEx('external', 'ext', function () {
-      clickButton('nm-open-external', '本页不支持外部编辑');
+    SHARED_EX_HANDLERS.forEach(function (h) {
+      var full = h.names[0];
+      h.names.forEach(function (name) {
+        /* defineEx 的第二参必须是 name 的前缀（quit→q、external→ext）；
+           别名（help/vimhelp）各自注册全名。 */
+        var alias = h.names[1];
+        var prefix = (name === full && alias && full.indexOf(alias) === 0) ? alias : name;
+        CodeMirror.Vim.defineEx(name, prefix, function (cm, params) {
+          runEx(full + ' ' + ((params && params.args) || []).join(' '));
+        });
+      });
     });
   }
+
+  /* ---------- 页面级 ex 命令表（CM 对话框与渲染页命令行共用） ----------
+     CodeMirror.Vim 的 ex 注册表是全局的；nm-editor.js 在可编辑页随后注册
+     覆盖版本（保存/未保存守卫等），只读页保留这里的页面级实现。
+     页面级命令只依赖共享 chrome（页签/底部按钮/帮助路由），不碰缓冲区，
+     因此命令行（nm-render-vim.js）在没有 CodeMirror 的首页也能直接分发。 */
+  function clickSharedButton(id, unavailable) {
+    var btn = document.getElementById(id);
+    if (!btn || btn.disabled || btn.style.display === 'none' || btn.hidden) {
+      var msg = unavailable || '当前没有可用的按钮: ' + id;
+      sharedStatus(msg, true);
+      return {message: msg, error: true};
+    }
+    btn.click();
+    return null;
+  }
+
+  function switchToRender() {
+    var tab = document.querySelector('.nm-tab[data-tab="render"]');
+    if (tab && typeof tab.click === 'function') tab.click();
+  }
+
+  var SHARED_EX_HANDLERS = [
+    {names: ['help', 'vimhelp'], run: function (args) {
+      openHelpProject(String(args || '').trim());
+      return null;
+    }},
+    {names: ['split'], run: function () {
+      return clickSharedButton('nm-split-btn', '本页没有可分屏的源文件视图');
+    }},
+    {names: ['sync'], run: function () {
+      if (!document.body.classList.contains('nm-split')) {
+        var msg = '先分屏（:split）再开启同步滚动';
+        sharedStatus(msg, true);
+        return {message: msg, error: true};
+      }
+      return clickSharedButton('nm-sync-btn');
+    }},
+    {names: ['quit', 'q'], run: function () {
+      switchToRender();
+      return null;
+    }},
+    {names: ['external', 'ext'], run: function () {
+      return clickSharedButton('nm-open-external', '本页不支持外部编辑');
+    }}
+  ];
+
+  function runEx(text) {
+    text = String(text || '').replace(/^[\s:]+/, '').trim();
+    if (!text) return null;
+    var m = text.match(/^(\S+)\s*([\s\S]*)$/);
+    var name = m ? m[1] : text;
+    var args = m ? m[2] : '';
+    for (var i = 0; i < SHARED_EX_HANDLERS.length; i++) {
+      if (SHARED_EX_HANDLERS[i].names.indexOf(name) >= 0) {
+        return SHARED_EX_HANDLERS[i].run(args) || null;
+      }
+    }
+    var unknown = '未知命令: ' + name + '（可用: help/split/sync/q/external）';
+    sharedStatus(unknown, true);
+    return {message: unknown, error: true};
+  }
+
   registerSharedExCommands();
 
   /* ---------- ex command dialog completion (shared mechanism) ----------
@@ -603,10 +642,14 @@
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     var input = event.target;
-    if (!input || input.tagName !== 'INPUT' || !input.closest ||
-        !input.closest('.CodeMirror-dialog')) return;
-    var dialogText = input.parentNode ? String(input.parentNode.textContent || '').trim() : '';
-    if (dialogText.charAt(0) !== ':') return;
+    if (!input || input.tagName !== 'INPUT' || !input.closest) return;
+    var inDialog = input.closest('.CodeMirror-dialog');
+    var inCmdline = input.closest('.nm-cmd-line');
+    if (!inDialog && !inCmdline) return;
+    if (inDialog) {
+      var dialogText = input.parentNode ? String(input.parentNode.textContent || '').trim() : '';
+      if (dialogText.charAt(0) !== ':') return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
     completeVimExInput(input);
@@ -647,5 +690,6 @@
     readVimPref: readVimPref,
     writeVimPref: writeVimPref,
     openHelp: openHelpProject,
+    runEx: runEx,
   };
 })();

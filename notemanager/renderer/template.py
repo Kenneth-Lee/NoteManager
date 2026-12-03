@@ -138,6 +138,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         "project": project_id or "",
         "source_rel": source_path.replace("\\", "/") if (source_path and page_flavor != "temp") else "",
         "source_ext": Path(source_path).suffix.lower() if source_path else "",
+        "has_source": bool(source),
         "source_path": source_path,
         "temp_key": temp_key,
     }
@@ -198,7 +199,12 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         # 外部编辑按钮——没有源代码就没有可切换的东西，也别让键盘导航
         # 落进空面板（曾经按 1 回不到主页）。脚本侧全部按元素缺失处理。
         cm_head = ""
-        cm_foot = f'<script src="{prefix}_static/nm-render-vim.js?v={asset_version}"></script>'
+        # 无 CodeMirror 也加载共享核心：mount/registerModes 自行按缺失退出，
+        # 但命令分发（runEx）、命令行补全与帮助路由在首页同样可用。
+        cm_foot = (
+            f'<script src="{prefix}_static/nm-source-view.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/nm-render-vim.js?v={asset_version}"></script>'
+        )
         source_panel_inner = ""
         source_tabs_html = ""
         split_buttons_html = ""
@@ -448,7 +454,8 @@ body.nm-split #nm-panel-warnings {{ display: none !important; }}
 .nm-src-flash.fade {{ opacity: 0; }}
 #nm-editor-mount .CodeMirror .nm-flash-line {{ background: rgba(255,213,79,0.22); }}
 @media print {{
-  .nm-sidebar, .nm-sidebar-resizer, .nm-tabs, #nm-backtop {{ display: none !important; }}
+  .nm-sidebar, .nm-sidebar-resizer, .nm-tabs, #nm-backtop,
+  .nm-cmd-line, .nm-vim-search {{ display: none !important; }}
   .nm-main {{ margin-left: 0; height: auto; }}
   .nm-tab-panels {{ overflow: visible; display: block; }}
   .nm-tab-panel {{ display: none !important; height: auto; overflow: visible; position: static; }}

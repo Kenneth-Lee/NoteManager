@@ -2512,3 +2512,270 @@ window.addEventListener('load', function () {
     assert note_result["tabs"] == ["render", "source", "warnings"], note_result
     assert note_result["hasSplitBtn"] is True, note_result
     assert note_result["hasSyncBtn"] is True, note_result
+
+
+def _dispatch_key(key, code=None):
+    return (
+        "document.dispatchEvent(new KeyboardEvent('keydown', {"
+        f"key: '{key}', code: '{code or 'Key' + key}', "
+        "bubbles: true, cancelable: true}));"
+    )
+
+
+def test_render_view_command_line(tmp_path):
+    """渲染视图也有命令行：':' 打开底部命令栏，Enter 执行、Esc 关闭，
+    Tab 沿用共享补全；没有 CodeMirror 的首页走页面级 runEx 分发。"""
+    ui = _make_project(tmp_path, "# Cmd\n\nbody\n")
+    result = _run_browser(
+        ui / "index.html",
+        _install_help_fetch_stub()
+        + """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      var opened = [];
+      window.open = function (url, target) { opened.push({url: url, target: target}); return null; };
+      function openBar() {
+        """ + _dispatch_key(":") + """
+        var box = document.querySelector('.nm-cmd-line');
+        var input = box && box.querySelector('.nm-cmd-input');
+        return input;
+      }
+      var input = openBar();
+      out.barShown = !!(input && !document.querySelector('.nm-cmd-line').hidden);
+      out.focused = document.activeElement === input;
+      input.value = 'help gq';
+      input.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+        bubbles: true, cancelable: true
+      }));
+      setTimeout(function () {
+        out.jump = opened[0] ? opened[0].url : null;
+        out.target = opened[0] ? opened[0].target : null;
+        out.jumpOK = out.jump === '/help/editor.html?q=gq&from=' +
+          encodeURIComponent(location.href) + '#gq';
+        out.barClosedAfterRun = !!document.querySelector('.nm-cmd-line').hidden;
+
+        var input2 = openBar();
+        input2.value = 'foo';
+        input2.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+          bubbles: true, cancelable: true
+        }));
+        var msg = document.querySelector('.nm-cmd-line .nm-cmd-msg');
+        out.unknownMsg = msg ? msg.textContent : null;
+        out.barOpenOnError = !document.querySelector('.nm-cmd-line').hidden;
+
+        var input3 = openBar();
+        input3.value = 'help g';
+        input3.dispatchEvent(new Event('input', {bubbles: true}));
+        input3.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+          bubbles: true, cancelable: true
+        }));
+        setTimeout(function () {
+          var popup = document.querySelectorAll('.nm-vim-completion-item');
+          out.topics = Array.prototype.map.call(popup, function (n) { return n.textContent; });
+          input3.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
+            bubbles: true, cancelable: true
+          }));
+          out.escaped = !!document.querySelector('.nm-cmd-line').hidden;
+          setTimeout(function () {
+            document.title = JSON.stringify(out);
+          }, 1800);
+        }, 300);
+      }, 300);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["barShown"] is True, result
+    assert result["focused"] is True, result
+    # ':help gq' 与源码编辑器对话行同一条路由：解析主题并打开命名帮助窗口
+    assert result["jumpOK"] is True, result
+    assert result["target"] == "nm-help", result
+    assert result["barClosedAfterRun"] is True, result
+    # 未知命令：命令栏给出反馈并短暂保留
+    assert "未知命令" in result["unknownMsg"], result
+    assert result["barOpenOnError"] is True, result
+    # Tab 补全走共享补全块（与 CodeMirror 对话行同一实现）
+    assert sorted(result["topics"]) == ["global 全局", "gq"], result
+    assert result["escaped"] is True, result
+
+
+def test_note_page_render_cmdline_uses_vim_registry(tmp_path):
+    """可编辑页打开 Vim 键位后，命令栏直接交给 CodeMirror ex 注册表，
+    拿到 nm-editor 覆盖的命令（含保存守卫），行为与编辑器对话行一致。"""
+    ui = _make_project(tmp_path, "# Note\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        _install_help_fetch_stub()
+        + """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      document.getElementById('nm-source-vim').click();
+      setTimeout(function () {
+        var opened = [];
+        window.open = function (url, target) { opened.push({url: url, target: target}); return null; };
+        """ + _dispatch_key(":") + """
+        var box = document.querySelector('.nm-cmd-line');
+        var input = box && box.querySelector('.nm-cmd-input');
+        out.barShown = !!input;
+        input.value = 'help gq';
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+          bubbles: true, cancelable: true
+        }));
+        setTimeout(function () {
+          out.jump = opened[0] ? opened[0].url : null;
+          out.target = opened[0] ? opened[0].target : null;
+          document.title = JSON.stringify(out);
+        }, 300);
+      }, 300);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["barShown"] is True, result
+    assert result["jump"] is not None and "q=gq" in result["jump"], result
+    assert result["target"] == "nm-help", result
+
+
+def _make_tree_project(tmp_path: Path) -> Path:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "a.md").write_text("# Alpha\n\nalpha body\n", encoding="utf-8")
+    (root / "dir1").mkdir()
+    (root / "dir1" / "b.md").write_text("# Beta\n\nbeta body\n", encoding="utf-8")
+    (root / "dir1" / "sub").mkdir()
+    (root / "dir1" / "sub" / "c.md").write_text("# Gamma\n\ngamma body\n", encoding="utf-8")
+    full_build(root)
+    return root / ".NoteManager" / "html"
+
+
+def test_index_tree_keyboard_navigation(tmp_path):
+    """首页纯键盘浏览：j/k（及方向键）在侧栏树移动，h/l 收起/展开目录，
+    l/Enter 打开笔记；'/' 聚焦侧栏搜索，结果列表同样用 j/k 导航。"""
+    ui = _make_tree_project(tmp_path)
+    script = """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      out.hasSource = window.NM_PROFILE ? window.NM_PROFILE.has_source : 'none';
+      function cursorText() {
+        var el = document.querySelector('.nm-tree-cursor');
+        return el ? (el.textContent || '').replace(/[+×]/g, '').trim() : null;
+      }
+      function press(key) {
+        document.dispatchEvent(new KeyboardEvent('keydown', {
+          key: key, code: key === 'ArrowDown' ? 'ArrowDown' : ('Key' + key),
+          bubbles: true, cancelable: true
+        }));
+      }
+      press('j');
+      out.firstRow = cursorText();
+      press('j');
+      out.secondRow = cursorText();
+      press('ArrowDown');
+      out.arrowRow = cursorText();
+      // l 展开当前目录（默认折叠），光标留在目录行
+      var dirDetails = document.querySelector('li.nm-dir > details');
+      press('l');
+      out.dirOpened = !!dirDetails.open;
+      out.dirRowAfterExpand = cursorText();
+      // j 进入展开后的子目录
+      press('j');
+      out.childRow = cursorText();
+      // h 从文件行回到父目录行
+      press('h');
+      out.parentRow = cursorText();
+      // h 收起已展开的目录
+      press('h');
+      out.dirClosed = !dirDetails.open;
+      // l/Enter 打开笔记：拦截第一个文件链接的 click
+      var fileLink = document.querySelector('li.nm-file > a');
+      var clicked = [];
+      fileLink.click = function () { clicked.push(this.getAttribute('href')); };
+      press('k');
+      var rowBeforeOpen = cursorText();
+      press('l');
+      out.openedHref = clicked[0] || null;
+      out.rowBeforeOpen = rowBeforeOpen;
+      // '/' 聚焦侧栏搜索，而不是打开页面内查找框
+      press('/');
+      out.searchFocused = document.activeElement && document.activeElement.id === 'nm-search';
+      out.inlineSearchBox = !!document.querySelector('.nm-vim-search');
+      // 搜索并导航结果
+      var search = document.getElementById('nm-search');
+      search.value = 'Beta';
+      search.dispatchEvent(new Event('input', {bubbles: true}));
+      setTimeout(function () {
+        search.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+          bubbles: true, cancelable: true
+        }));
+        setTimeout(function () {
+          out.blurredAfterEnter = document.activeElement !== search;
+          var items = document.querySelectorAll('.nm-result-item');
+          out.resultCount = items.length;
+          press('j');
+          out.resultCursor = document.querySelector('.nm-result-item.nm-tree-cursor')
+            ? document.querySelector('.nm-result-item.nm-tree-cursor').getAttribute('href') : null;
+          var item = document.querySelector('.nm-result-item');
+          var resultClicks = [];
+          if (item) {
+            item.click = function () { resultClicks.push(1); };
+          }
+          press('l');
+          out.resultOpened = resultClicks.length === 1;
+          // d 回到目录树视图
+          press('d');
+          out.backToToc = document.getElementById('nm-sidebar-toc').style.display !== 'none'
+            && document.getElementById('nm-sidebar-search-results').style.display === 'none';
+          document.title = JSON.stringify(out);
+        }, 600);
+      }, 500);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>"""
+    result = _run_browser(ui / "index.html", script)
+    assert result.get("error") is None, result
+    assert result["hasSource"] is False, result
+    assert result["firstRow"] == "Alpha", result
+    assert result["secondRow"] == "dir1", result
+    # dir1 折叠时后面没有可见行：ArrowDown 停在当前行
+    assert result["arrowRow"] == "dir1", result
+    assert result["dirOpened"] is True, result
+    assert result["dirRowAfterExpand"] == "dir1", result
+    assert result["childRow"] == "Beta", result
+    assert result["parentRow"] == "dir1", result
+    assert result["dirClosed"] is True, result
+    assert result["rowBeforeOpen"] == "Alpha", result
+    assert result["openedHref"] == "a.html", result
+    assert result["searchFocused"] is True, result
+    assert result["inlineSearchBox"] is False, result
+    assert result["blurredAfterEnter"] is True, result
+    # “Beta”命中同一文档的标题与章节，两条结果，第一条是标题命中
+    assert result["resultCount"] == 2, result
+    assert result["resultCursor"].startswith("dir1/b.html"), result
+    assert result["resultOpened"] is True, result
+    assert result["backToToc"] is True, result

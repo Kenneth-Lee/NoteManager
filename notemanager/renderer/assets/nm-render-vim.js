@@ -15,6 +15,200 @@
   var searchDirection = 1;
   var currentMatch = null;
 
+  /* 首页/无源码页：j/k/h/l 导航侧栏树与搜索结果，/ 聚焦侧栏搜索。 */
+  var indexNav = !!(window.NM_PROFILE && window.NM_PROFILE.has_source === false);
+  var navCursorEl = null;
+
+  /* ---------- 渲染视图命令行（: 打开） ---------- */
+  var cmdlineBox = null;
+  var cmdlineInput = null;
+  var cmdlineMsg = null;
+  var cmdlineMsgTimer = null;
+
+  function closeCmdline() {
+    if (!cmdlineBox) return;
+    if (cmdlineMsgTimer) { clearTimeout(cmdlineMsgTimer); cmdlineMsgTimer = null; }
+    cmdlineMsg.textContent = '';
+    cmdlineBox.hidden = true;
+    if (document.activeElement === cmdlineInput) currentPanel().focus();
+  }
+
+  function showCmdlineMessage(text, isError) {
+    cmdlineMsg.textContent = String(text || '');
+    if (cmdlineMsgTimer) clearTimeout(cmdlineMsgTimer);
+    cmdlineMsgTimer = setTimeout(closeCmdline, 1600);
+  }
+
+  function executeCommandLine(text) {
+    text = String(text || '').replace(/^[\s:]+/, '').trim();
+    if (!text) { closeCmdline(); return; }
+    /* 源码编辑器处于 Vim 键位时，交给 CodeMirror 的 ex 注册表执行——
+       可编辑页会拿到带保存/未保存守卫的覆盖版本（:q/:w/…）。 */
+    var cm = window.__nmCM;
+    if (cm && typeof CodeMirror !== 'undefined' && CodeMirror.Vim &&
+        typeof CodeMirror.Vim.handleEx === 'function' && cm.state && cm.state.vim) {
+      try { CodeMirror.Vim.handleEx(cm, text); closeCmdline(); return; }
+      catch (e) { /* 落回页面级分发 */ }
+    }
+    if (window.NmSourceView && typeof window.NmSourceView.runEx === 'function') {
+      var result = window.NmSourceView.runEx(text);
+      if (result && result.message) { showCmdlineMessage(result.message, true); return; }
+    }
+    closeCmdline();
+  }
+
+  function openCmdline() {
+    if (searchBox && !searchBox.hidden) closeSearch(false);
+    if (!cmdlineBox) {
+      cmdlineBox = document.createElement('div');
+      cmdlineBox.className = 'nm-cmd-line';
+      cmdlineBox.hidden = true;
+      cmdlineBox.innerHTML =
+        '<span class="nm-cmd-label">:</span>' +
+        '<input type="text" class="nm-cmd-input" autocomplete="off" spellcheck="false">' +
+        '<span class="nm-cmd-msg"></span>';
+      document.body.appendChild(cmdlineBox);
+      cmdlineInput = cmdlineBox.querySelector('.nm-cmd-input');
+      cmdlineMsg = cmdlineBox.querySelector('.nm-cmd-msg');
+      cmdlineInput.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          executeCommandLine(cmdlineInput.value);
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          closeCmdline();
+        }
+      });
+    }
+    cmdlineMsg.textContent = '';
+    cmdlineBox.hidden = false;
+    cmdlineInput.value = '';
+    cmdlineInput.focus();
+  }
+
+  /* ---------- 首页导航：侧栏树（j/k 移动，h/l 收起/展开，l/Enter 打开） ---------- */
+  /* 新版 Chromium 里折叠 <details> 的内容不再是 display:none
+     （::details-content），offsetParent 不可靠；改用纯 DOM 语义：
+     行可见 = 到侧栏容器之间的所有 <details> 都处于展开态。 */
+  function navRowVisible(el, scope) {
+    var node = el.parentElement;
+    while (node && node !== scope && node !== document.body) {
+      if (node.tagName === 'DETAILS' && !node.open) return false;
+      node = node.parentElement;
+    }
+    return true;
+  }
+
+  function navRows() {
+    var rows = [];
+    var results = document.getElementById('nm-sidebar-search-results');
+    if (results && results.style.display === 'block') {
+      var items = results.querySelectorAll('.nm-result-item');
+      for (var r = 0; r < items.length; r++) {
+        rows.push({li: items[r], dir: false, anchor: items[r]});
+      }
+      if (rows.length) return rows;  /* 无结果时回退到树 */
+    }
+    var toc = document.getElementById('nm-sidebar-toc');
+    if (toc && toc.style.display !== 'none') {
+      var lis = toc.querySelectorAll('li.nm-dir, li.nm-file');
+      for (var i = 0; i < lis.length; i++) {
+        if (!navRowVisible(lis[i], toc)) continue;
+        if (lis[i].classList.contains('nm-dir')) {
+          rows.push({li: lis[i], dir: true, anchor: null});
+        } else {
+          rows.push({li: lis[i], dir: false, anchor: lis[i].querySelector('a')});
+        }
+      }
+    }
+    return rows;
+  }
+
+  function navCursorIndex(rows) {
+    if (!navCursorEl) return -1;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].li === navCursorEl) return i;
+    }
+    /* 光标落在被收起子树里时，回到最近的可见祖先行。 */
+    for (var j = 0; j < rows.length; j++) {
+      if (rows[j].li.contains && rows[j].li.contains(navCursorEl)) return j;
+    }
+    return -1;
+  }
+
+  function navSetCursor(row) {
+    var previous = document.querySelector('.nm-tree-cursor');
+    if (previous) previous.classList.remove('nm-tree-cursor');
+    navCursorEl = row ? row.li : null;
+    if (!row) return;
+    var visual = row.dir
+      ? (row.li.querySelector('details > summary') || row.li)
+      : (row.anchor || row.li);
+    visual.classList.add('nm-tree-cursor');
+    if (visual.scrollIntoView) {
+      try { visual.scrollIntoView({block: 'nearest'}); } catch (e) {}
+    }
+  }
+
+  function navMove(delta) {
+    var rows = navRows();
+    if (!rows.length) return;
+    var index = navCursorIndex(rows);
+    if (index < 0) index = delta > 0 ? -1 : 1;
+    index += delta;
+    navSetCursor(rows[Math.max(0, Math.min(rows.length - 1, index))]);
+  }
+
+  function navToggleDir(row, open) {
+    var details = row.li.querySelector('details');
+    if (!details) return;
+    if (open === undefined) details.open = !details.open;
+    else details.open = !!open;
+    /* 折叠后光标若位于子树里，navCursorIndex 会回到本行。 */
+  }
+
+  function navActivate(row, action) {
+    if (!row) return;
+    if (row.dir) {
+      var details = row.li.querySelector('details');
+      var isOpen = !!(details && details.open);
+      if (action === 'h') {
+        if (isOpen) navToggleDir(row, false);
+        else navParent(row);
+      } else if (action === 'l' || action === 'enter') {
+        navToggleDir(row, true);
+      }
+      return;
+    }
+    if (action === 'h') {
+      navParent(row);
+      return;
+    }
+    if (row.anchor && typeof row.anchor.click === 'function') row.anchor.click();
+  }
+
+  function navParent(row) {
+    var li = row.li.parentElement;
+    while (li && li !== document.body) {
+      if (li.tagName === 'LI' &&
+          (li.classList.contains('nm-dir') || li.classList.contains('nm-file'))) {
+        var rows = navRows();
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].li === li) { navSetCursor(rows[i]); return; }
+        }
+      }
+      li = li.parentElement;
+    }
+  }
+
+  function focusSidebarSearch() {
+    var input = document.getElementById('nm-search');
+    if (!input) return;
+    if (searchBox && !searchBox.hidden) closeSearch(false);
+    input.focus();
+    try { input.select(); } catch (e) {}
+  }
+
   function renderVisible() {
     if (!panel) return false;
     if (document.body.classList.contains('nm-split')) return true;
@@ -212,6 +406,11 @@
     if (event.altKey || event.metaKey) return;
     var key = event.key;
 
+    if (key === '/' && indexNav) {
+      event.preventDefault();
+      focusSidebarSearch();
+      return;
+    }
     if (key === '/' || key === '?') {
       event.preventDefault();
       openSearch(key === '?' ? -1 : 1);
@@ -224,6 +423,41 @@
     }
     if (uiBlocked()) return;
     if (searchBox && !searchBox.hidden) return;
+
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && key === ':') {
+      event.preventDefault();
+      openCmdline();
+      return;
+    }
+
+    if (indexNav && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (key === 'j' || key === 'ArrowDown') {
+        event.preventDefault();
+        navMove(1);
+        return;
+      }
+      if (key === 'k' || key === 'ArrowUp') {
+        event.preventDefault();
+        navMove(-1);
+        return;
+      }
+      if (key === 'h') {
+        event.preventDefault();
+        var rowsH = navRows();
+        var idxH = navCursorIndex(rowsH);
+        if (idxH < 0) navMove(1);
+        else navActivate(rowsH[idxH], 'h');
+        return;
+      }
+      if (key === 'l' || key === 'Enter') {
+        event.preventDefault();
+        var rows = navRows();
+        var idx = navCursorIndex(rows);
+        if (idx < 0) navMove(1);
+        else navActivate(rows[idx], 'l');
+        return;
+      }
+    }
     if (!event.ctrlKey && !event.metaKey && !event.altKey &&
         (key === 'PageDown' || key === 'PageUp')) {
       event.preventDefault();
@@ -331,6 +565,18 @@
     }
   });
 
+  /* 首页搜索：Enter 提交后自动失焦，让 j/k 立即导航结果列表。 */
+  if (indexNav) {
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter') return;
+      var target = event.target;
+      if (!target || target.id !== 'nm-search') return;
+      setTimeout(function () {
+        if (document.activeElement === target) target.blur();
+      }, 0);
+    }, true);
+  }
+
   document.addEventListener('nm-vim-pref', function (event) {
     setEnabled(event && event.detail && event.detail.on);
   });
@@ -338,6 +584,7 @@
     setEnabled: setEnabled,
     enabled: function () { return enabled; },
     runSearch: runSearch,
-    search: function (query, direction) { return runSearch(query, direction || 1, false); }
+    search: function (query, direction) { return runSearch(query, direction || 1, false); },
+    openCmdline: openCmdline
   };
 })();
