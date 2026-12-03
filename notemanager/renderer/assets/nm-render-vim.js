@@ -211,7 +211,8 @@
 
   function renderVisible() {
     if (!panel) return false;
-    if (document.body.classList.contains('nm-split')) return true;
+    if (document.body.classList.contains('nm-split') ||
+        document.body.classList.contains('nm-split-diag')) return true;
     return panel.classList.contains('active') ||
       !!(warningsPanel && warningsPanel.classList.contains('active'));
   }

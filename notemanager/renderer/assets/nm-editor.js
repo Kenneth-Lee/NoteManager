@@ -182,7 +182,8 @@
       if (!sourcePanel) return false;
       return (
         sourcePanel.classList.contains('active') ||
-        (document.body.classList && document.body.classList.contains('nm-split'))
+        (document.body.classList && (document.body.classList.contains('nm-split') ||
+          document.body.classList.contains('nm-split-diag')))
       );
     }
 

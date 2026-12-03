@@ -34,6 +34,9 @@ def wrap_html(body: str, title: str, html_rel_path: str,
               source_abs_path: str = "",
               *, page_flavor: str = "project", temp_key: str = "",
               heading_lines: dict[str, int] | None = None,
+              review_lines: list | None = None,
+              review_meta: dict | None = None,
+              review_ai: list | None = None,
               extra_css_files: list[str] | None = None,
               extra_js_files: list[str] | None = None,
               home_href: str | None = None,
@@ -213,7 +216,21 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         # 帮助页专属 chrome（返回栏、q 关闭）；诊断页签在帮助页由
         # nm-help.js 隐藏（模板层按有无源码处理，这里是双保险）。
         cm_foot += f'\n<script src="{prefix}_static/nm-help.js?v={asset_version}"></script>'
-    warnings_text = "\\n".join(warnings) if warnings else "无诊断信息"
+    # 源码评审记录（docs/source-review.md）：quickfix 行数组内嵌为 JSON，由平台脚本
+    # 渲染成可过滤/可跳转的列表并锚定到编辑器；无脚本时退化为纯文本。
+    # 只传 warnings 字符串的帮助页/临时页也走同一格式（级别 warn、行号尽力解析）。
+    review_lines = list(review_lines or [])
+    if not review_lines:
+        review_lines = [f"{source_path}:{_warn_line(w)}:1: warn: {w}" for w in (warnings or [])]
+    review_payload = {"lines": review_lines, "meta": review_meta or {}, "ai": list(review_ai or [])}
+    review_json = json.dumps(review_payload, ensure_ascii=False).replace("<", "\\u003c")
+    # 页签徽标/摘要把 AI 评注一并计入
+    n_err = sum(1 for ln in review_lines if ": error: " in ln) + sum(1 for a in review_payload["ai"] if a.get("level") == "error")
+    n_warn = sum(1 for ln in review_lines if ": warn: " in ln) + sum(1 for a in review_payload["ai"] if a.get("level") == "warn")
+    n_total = len(review_lines) + len(review_payload["ai"])
+    review_summary = (f"error {n_err} · warn {n_warn} · info {n_total - n_err - n_warn}"
+                      if n_total else "未发现问题")
+    warnings_text = review_summary + "\n" + "\n".join(review_lines)
     if source:
         # 有源码才有页签与面板：页签、分屏按钮、面板整体由模板门禁渲染。
         source_tabs_html = (
@@ -232,9 +249,12 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<div id="nm-panel-source" class="nm-tab-panel nm-source-panel"{source_panel_attrs}>\n'
             f'{source_panel_inner}\n'
             '</div>\n'
-            f'<div id="nm-panel-warnings" class="nm-tab-panel nm-warnings-panel">\n'
-            f'{_escape(warnings_text)}\n'
-            '</div>'
+            f'<div id="nm-panel-warnings" class="nm-tab-panel nm-warnings-panel" '
+            f'data-nm-errors="{n_err}" data-nm-warns="{n_warn}">\n'
+            f'<div class="nm-review-summary">{_escape(review_summary)}</div>\n'
+            f'<div class="nm-review-list" id="nm-review-list"><pre>{_escape(chr(10).join(review_lines))}</pre></div>\n'
+            '</div>\n'
+            f'<script type="application/json" id="nm-review">{review_json}</script>'
         )
 
     temp_monitor_script = ""
@@ -419,6 +439,24 @@ body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
 .nm-split-btn.active {{ background: #1565c0; color: #fff; border-color: #1565c0; font-weight: 600; }}
 @media (max-width: 1000px) {{ .nm-split-btn {{ display: none; }} }}
 body:not(.nm-split) #nm-sync-btn {{ display: none; }}
+/* 工具按钮只在渲染视图出现：编辑源码时不再开外部编辑器，看诊断时无需分屏；
+   分屏中保留“退出分屏/同步”，隐藏“外部编辑”。body[data-nm-view] 由平台脚本维护。 */
+body[data-nm-view="source"] .nm-split-btn, body[data-nm-view="warnings"] .nm-split-btn,
+body[data-nm-view="split-diag"] .nm-split-btn {{ display: none !important; }}
+body[data-nm-view="split"] #nm-open-external {{ display: none !important; }}
+/* 诊断分屏：源码 + 诊断并排，点记录直接在旁边定位（设计见 docs/source-review.md） */
+body.nm-split-diag .nm-tab-panels {{ display: flex; }}
+body.nm-split-diag .nm-tab-panel {{ position: static; }}
+body.nm-split-diag #nm-panel-source, body.nm-split-diag #nm-panel-warnings {{ display: flex !important;
+    flex: 1 1 0; min-width: 0; height: 100%; flex-direction: column; }}
+body.nm-split-diag #nm-panel-warnings {{ border-left: 1px solid #e0e0e0; }}
+body.nm-split-diag #nm-panel-render {{ display: none !important; }}
+body.nm-split-diag .nm-review-list {{ flex: 1 1 auto; min-height: 0; overflow: auto; }}
+body.nm-split-diag #nm-panel-warnings > pre {{ display: none; }}
+.nm-diag-split-btn {{ font-size: 12px; padding: 2px 10px; border: 1px solid #bbdefb; background: #e3f2fd;
+    color: #1565c0; border-radius: 4px; cursor: pointer; }}
+.nm-diag-split-btn.active {{ background: #1565c0; color: #fff; border-color: #1565c0; }}
+.nm-review-summary {{ display: flex; align-items: center; gap: 12px; }}
 .nm-delete-current-btn {{ font-size: 12px; color: #b71c1c; border: 1px solid #ef9a9a;
                          background: #ffebee; border-radius: 4px; padding: 4px 9px; cursor: pointer; }}
 .nm-delete-current-btn:hover {{ background: #ffcdd2; color: #8e0000; }}
@@ -544,8 +582,32 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
   flex: 0 0 auto;
 }}
 /* Warnings panel */
-.nm-warnings-panel {{ white-space: pre-wrap; font-family: 'SFMono-Regular', Consolas, monospace;
-                      font-size: 13px; line-height: 1.5; background: #fffaf0; color: #5f4b32; }}
+.nm-warnings-panel {{ font-size: 13px; line-height: 1.5; background: #fffaf0; color: #5f4b32; }}
+.nm-review-summary {{ font-weight: 600; padding: 4px 0 10px; color: #5f4b32; }}
+.nm-review-filters {{ display: flex; gap: 6px; margin-bottom: 8px; }}
+.nm-review-filter {{ font-size: 12px; padding: 2px 10px; border: 1px solid #d7c9b8; border-radius: 12px;
+                     background: #fff; color: #7a6a55; cursor: pointer; }}
+.nm-review-filter.active {{ background: #8d6e4f; color: #fff; border-color: #8d6e4f; }}
+.nm-review-item {{ display: flex; gap: 8px; padding: 4px 6px; border-left: 3px solid transparent;
+                   border-radius: 2px; cursor: default; align-items: baseline; }}
+.nm-review-item.has-line {{ cursor: pointer; }}
+.nm-review-item:hover {{ background: #fff5e6; }}
+.nm-review-item .nm-review-loc {{ font-family: 'SFMono-Regular', Consolas, monospace; color: #8d6e4f;
+                                  min-width: 5em; text-align: right; flex: none; }}
+.nm-review-item .nm-review-lvl {{ font-size: 11px; font-weight: 600; min-width: 3em; flex: none; }}
+.nm-review-item.error {{ border-left-color: #c62828; }} .nm-review-item.error .nm-review-lvl {{ color: #c62828; }}
+.nm-review-item.warn {{ border-left-color: #ef6c00; }} .nm-review-item.warn .nm-review-lvl {{ color: #ef6c00; }}
+.nm-review-item.info {{ border-left-color: #90a4ae; }} .nm-review-item.info .nm-review-lvl {{ color: #607d8b; }}
+.nm-review-item.ai .nm-review-lvl::after {{ content: ' AI'; font-weight: 400; color: #5e35b1; }}
+.nm-review-item.stale {{ opacity: 0.55; }}
+.nm-review-item.stale .nm-review-loc::after {{ content: ' 已过期'; color: #9e9e9e; font-size: 11px; }}
+.nm-tab-badge {{ background: #c62828; color: #fff; border-radius: 9px; font-size: 10px;
+    padding: 0 5px; margin-left: 4px; vertical-align: top; }}
+.CodeMirror .nm-review-gutter {{ width: 14px; }}
+.CodeMirror .nm-review-mark {{ font-weight: 700; text-align: center; cursor: help; }}
+.CodeMirror .nm-review-mark.error {{ color: #c62828; }} .CodeMirror .nm-review-mark.warn {{ color: #ef6c00; }}
+.CodeMirror .nm-review-line-error {{ background: rgba(198, 40, 40, 0.08); }}
+.CodeMirror .nm-review-line-warn {{ background: rgba(239, 108, 0, 0.08); }}
 :target {{ background-color: #fff8dc; padding-top: 20px; margin-top: -20px; }}
 /* Type badges */
 .nm-type-badge {{ display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 3px;
@@ -827,6 +889,14 @@ if(typeof renderMathInElement!=='undefined')renderMathInElement(document.getElem
 </body>
 </html>
 """
+
+
+_WARN_LINE_RE = re.compile(r"(?:第|line\s*)(\d+)\s*行?", re.I)
+
+
+def _warn_line(message: str) -> int:
+    m = _WARN_LINE_RE.search(message or "")
+    return int(m.group(1)) if m else 0
 
 
 def _escape(text: str) -> str:

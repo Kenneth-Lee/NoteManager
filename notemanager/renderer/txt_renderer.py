@@ -14,8 +14,10 @@ _COMMENT_PREFIX = "nMr:"
 _COMMENT_TAG_RE = re.compile(r"#([^#\n]+)#")
 
 
-def render_txt(content: str, source_path: str = "<string>") -> dict:
+def render_txt(content: str, source_path: str = "<string>", diag=None) -> dict:
     """Render plain text while stripping only ``nMr:`` comment lines.
+
+    ``diag`` 给出时，注释行与 frontmatter 警告以带行号的记录写入（见 docs/source-review.md）。
 
     ``nMr:`` comments are case-sensitive and must start at column 0.  Tags in
     comments use ``#tag#``; comma-separated values inside each tag group are
@@ -32,6 +34,8 @@ def render_txt(content: str, source_path: str = "<string>") -> dict:
             comment = line[len(_COMMENT_PREFIX):].strip()
             if comment:
                 warnings.append(f"TXT 注释 (第 {lineno} 行): {comment}")
+                if diag is not None:
+                    diag.add("info", f"TXT 注释: {comment}", line=lineno)
             for match in _COMMENT_TAG_RE.finditer(comment):
                 for tag in match.group(1).split(","):
                     tag = tag.strip()

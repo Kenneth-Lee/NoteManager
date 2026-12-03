@@ -121,7 +121,7 @@ def _write_export_pages(
     n = len(files)
     p(f"  已扫描 {n} 个源文件")
 
-    rendered = {fi.rel_path: _render_file(fi) for fi in files}
+    rendered = {fi.rel_path: _render_file(fi, with_review=False) for fi in files}
     if n:
         p(f"  语法转换完成 ({n} 个文件)")
 

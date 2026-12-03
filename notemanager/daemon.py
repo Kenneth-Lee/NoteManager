@@ -1783,6 +1783,11 @@ class NoteManagerDaemon:
         if not target_url:
             target_url = self._render_temp_view(source)
             message = f"已临时渲染: {target_url}"
+        # 可选 URL 片段（如 nm-review / nm-review=84），页面脚本据此进入对应视图
+        hash_frag = str(cmd.get("hash", "") or "").strip().lstrip("#")
+        if hash_frag:
+            from urllib.parse import quote
+            target_url += "#" + quote(hash_frag, safe="=-_./")
 
         if cmd.get("new"):
             return self._new_page_with_optional_id(

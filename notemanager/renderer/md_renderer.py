@@ -186,12 +186,13 @@ def _build_heading_line_map(content: str, toc_tokens) -> dict[str, int]:
     return out
 
 
-def render_md(content: str, source_path: str = "<string>") -> dict:
+def render_md(content: str, source_path: str = "<string>", diag=None) -> dict:
     """Render Markdown content to HTML.
 
     Args:
         content: The Markdown source text.
         source_path: Source file path for reference.
+        diag: 可选 ``ReviewSet``，过程事实与链接重写写入其中（见 docs/source-review.md）。
 
     Returns:
         Dict with keys: body (str), toc (str), warnings (list[str]).
@@ -220,9 +221,21 @@ def render_md(content: str, source_path: str = "<string>") -> dict:
     body, math_store = _protect_math(source)
     body = md.convert(body)
     body = _restore_math(body, math_store)
-    body = _convert_links(body)
+    body = _convert_links(body, diag)
     body = _convert_mermaid_blocks(body)
     body = mark_diagram_code_blocks(body)
+    if diag is not None:
+        from notemanager.review import LEVELS
+        for w in fm_warnings:
+            # frontmatter 把解析成功的元数据也放在 warnings 里，那是过程事实不是问题
+            diag.add("info" if w.startswith("YAML 元数据") else "warn", w, line=_line_of(w))
+        n_head = len(re.findall(r"^#{1,6}\s", source, re.M))
+        diag.add("info", f"标题 {n_head} 个，frontmatter 标签 {len(fm_tags)} 个")
+        n_mermaid = len(re.findall(r'<pre class="mermaid">', body))
+        if n_mermaid:
+            diag.add("info", f"mermaid 块 {n_mermaid} 个，交由浏览器端渲染")
+        if math_store:
+            diag.add("info", f"数学公式 {len(math_store)} 处，交由 KaTeX 渲染")
     # Merge soft-wrapped newlines inside <p> (browsers render "\n" as a space;
     # between CJK chars that space is unwanted). <pre>/<code> untouched.
     body = clean_paragraph_newlines(body)
@@ -240,8 +253,18 @@ def render_md(content: str, source_path: str = "<string>") -> dict:
             "heading_lines": heading_lines}
 
 
-def _convert_links(html: str) -> str:
-    """Convert .md/.rst/.txt links in HTML to .html links, fix bare URLs."""
+def _convert_links(html: str, diag=None) -> str:
+    """Convert .md/.rst/.txt links in HTML to .html links, fix bare URLs.
+
+    ``diag`` 给出时记录每次重写与关键词兜底（见 docs/source-review.md），
+    ``ref_pairs`` 的 key 是源码里的原始链接目标，供 builder 配对行号。
+    """
+    def note(level: str, message: str, key):
+        if diag is None:
+            return
+        rec = diag.add(level, message)
+        diag.ref_pairs.append((rec, key))
+
     def replace_link(match):
         prefix = match.group(1)
         path = match.group(2)
@@ -249,6 +272,7 @@ def _convert_links(html: str) -> str:
         keyword = path.lower()
         if keyword.startswith(("dtag:", "index:")):
             data = _htmlmod.escape(path, quote=True)
+            note("warn", f"关键词链接「{path}」未在构建期解析，由浏览器端搜索解析", path)
             return f'{prefix}#{suffix} data-nm-keyword-ref="{data}"'
         if path.startswith(("http://", "https://", "#", "mailto:")):
             return match.group(0)
@@ -259,11 +283,22 @@ def _convert_links(html: str) -> str:
         base, sep, fragment = path.partition("#")
         for ext in (".md", ".rst", ".txt"):
             if base.endswith(ext):
-                path = base[: -len(ext)] + ".html" + (sep + fragment if sep else "")
+                new_path = base[: -len(ext)] + ".html" + (sep + fragment if sep else "")
+                note("info", f"链接重写 {path} → {new_path}", path)
+                path = new_path
                 break
         return f'{prefix}{path}{suffix}'
 
     return re.sub(r'(href=")([^"]*)(")', replace_link, html)
+
+
+_WARN_LINE_RE = re.compile(r"(?:第|line\s*)(\d+)\s*行?", re.I)
+
+
+def _line_of(message: str) -> int:
+    """从 warning 文本里取行号（“第 N 行” / “line N”），没有则 0。"""
+    m = _WARN_LINE_RE.search(message)
+    return int(m.group(1)) if m else 0
 
 
 def _convert_mermaid_blocks(html: str) -> str:

@@ -122,7 +122,18 @@ CLIENT_BOOTSTRAP_JS = r"""
         } catch (err) {
             return;
         }
-        if (data && data.url) window.location.href = data.url;
+        if (!(data && data.url)) return;
+        /* 同一页面只变 #hash 时页面不会重新加载：内容可能已重建（如 nmr diag 导入
+           评注后推送 #nm-review=行），这里显式 reload，让加载时的 hash 处理生效。 */
+        try {
+            var u = new URL(data.url, window.location.href);
+            if (u.pathname === window.location.pathname && u.search === window.location.search) {
+                if (window.location.hash !== u.hash) window.location.hash = u.hash;
+                window.location.reload();
+                return;
+            }
+        } catch (err) {}
+        window.location.href = data.url;
     }
 
     function openEventStream() {

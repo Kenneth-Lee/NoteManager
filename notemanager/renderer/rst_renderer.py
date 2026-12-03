@@ -434,8 +434,10 @@ def _convert_mermaid_code_blocks(source: str) -> str:
     return "".join(out)
 
 
-def render_rst(content: str, source_path: str = "<string>") -> dict:
+def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
     """Render RST content to HTML.
+
+    ``diag`` 给出时，docutils 警告（带行号）与过程计数写入其中（见 docs/source-review.md）。
 
     设置环境变量 ``NOTEMANAGER_RST_DIAG=1``（或 ``true``/``yes``/``on``）时，会在
     ``warnings`` 末尾附加多段 ``[RST诊断]`` 文本：源码启发式候选节、docutils 原始
@@ -510,6 +512,10 @@ def render_rst(content: str, source_path: str = "<string>") -> dict:
         for line in warning_text.splitlines():
             line = line.strip()
             if line:
+                m_ln = re.match(r"^<string>:(\d+):\s*(?:\((\w+)/\d+\)\s*)?", line)
+                if diag is not None and m_ln:
+                    lvl = "error" if (m_ln.group(2) or "").lower() == "error" else "warn"
+                    diag.add(lvl, re.sub(r"^<string>:\d+:\s*", "", line), line=int(m_ln.group(1)))
                 line = re.sub(r"^<string>:\d+:\s*", "", line)
                 warnings.append(line)
     stderr_text = stderr_stream.getvalue().strip()
@@ -535,6 +541,26 @@ def render_rst(content: str, source_path: str = "<string>") -> dict:
     body, docinfo = _extract_and_strip_docinfo(body)
     if docinfo:
         warnings.append(f"文档信息: {docinfo}")
+    if diag is not None:
+        if ignored_roles:
+            # 忽略的 role 没有解析器行号，取源码里该 role 的首次出现位置
+            seen: set[str] = set()
+            for role, _text in ignored_roles:
+                if role in seen:
+                    continue
+                seen.add(role)
+                # 源码里可能带 domain 前缀（:py:func:），剥离时只留了 role 名
+                m = re.search(rf"(?<![\w:]):(?:[\w-]+:)?{re.escape(role)}:`", content)
+                diag.add("warn", f"已忽略不支持的 role :{role}:，内容原样移除",
+                         line=(content.count("\n", 0, m.start()) + 1 if m else 0),
+                         col=(m.start() - content.rfind("\n", 0, m.start()) if m else 1))
+        if docinfo:
+            diag.add("info", f"文档信息: {docinfo}")
+        n_head = len(re.findall(r"<h[1-6][^>]*>", body))
+        diag.add("info", f"标题 {n_head} 个")
+        n_mermaid = len(re.findall(r'<pre class="mermaid">', body))
+        if n_mermaid:
+            diag.add("info", f"mermaid 块 {n_mermaid} 个，交由浏览器端渲染")
     dtags = _extract_dtags(body)
     body = _strip_dtags(body)
     body = _normalize_literal_block_markers(body)

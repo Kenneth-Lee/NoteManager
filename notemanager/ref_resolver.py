@@ -284,6 +284,7 @@ def resolve_references(
     label_titles: dict[str, str] | None = None,
     ref_targets: dict[str, dict[str, list[dict]]] | None = None,
     keyword_fallback: bool = True,
+    diag=None,
 ) -> str:
     """Resolve :ref: and :doc: cross-references in rendered HTML.
 
@@ -291,15 +292,17 @@ def resolve_references(
         html: The rendered HTML body.
         current_html_path: Relative path of the current HTML file.
         ref_labels: Label-to-path mapping from extract_labels().
+        diag: 可选 ``ReviewSet``，每条引用的解析结局写一条评注记录（设计见
+            docs/source-review.md 2.1），行号由调用方按出现顺序配对。
 
     Returns:
         HTML with resolved cross-references.
     """
     html = _resolve_ref_links(
         html, current_html_path, ref_labels, ref_candidates, label_titles,
-        ref_targets,
+        ref_targets, keyword_fallback, diag,
     )
-    html = _resolve_doc_links(html, current_html_path)
+    html = _resolve_doc_links(html, current_html_path, diag)
     return html
 
 
@@ -311,13 +314,23 @@ def _resolve_ref_links(
     label_titles: dict[str, str] | None = None,
     ref_targets: dict[str, dict[str, list[dict]]] | None = None,
     keyword_fallback: bool = True,
+    diag=None,
 ) -> str:
     """Resolve #ref-label placeholders to actual href links."""
+    def note(level: str, message: str, key: str | None = None):
+        if diag is None:
+            return
+        rec = diag.add(level, message)
+        if key is not None:
+            diag.ref_pairs.append((rec, key))
+
     def replace_ref(match):
         full_tag = match.group(0)
         raw_label = match.group(1)
         label = raw_label.strip()
         auto_title = "nm-ref-auto-title" in full_tag
+        ref_key = f"#ref-{raw_label}"
+        shown = html_unescape(match.group(2))
 
         def rel_target(value: str) -> str:
             target_path, _, anchor = value.partition("#")
@@ -355,6 +368,11 @@ def _resolve_ref_links(
             if auto_title:
                 title = first.get("title") or display_fallback
                 replacement = replace_text(replacement, title)
+            if len(candidates) == 1:
+                note("info", f"引用「{shown}」→ {rel_path}", ref_key)
+            else:
+                names = ", ".join(c.get("label") or c.get("path", "") for c in candidates)
+                note("warn", f"引用「{shown}」有 {len(candidates)} 个候选，默认取第一个：{names}", ref_key)
             return replacement
 
         # 1. Explicit label always wins, including labels that happen to
@@ -394,6 +412,7 @@ def _resolve_ref_links(
         # 4. Keep the existing browser-side keyword fallback for dtag/index.
         if keyword_fallback and label.startswith(("dtag:", "index:")):
             attr = html_escape(label)
+            note("warn", f"关键词引用「{shown}」未在构建期解析，由浏览器端搜索解析", ref_key)
             return full_tag.replace(
                 f'href="#ref-{raw_label}"',
                 f'href="#" data-nm-keyword-ref="{attr}"',
@@ -401,6 +420,7 @@ def _resolve_ref_links(
 
         # Label and free target not found: remove the placeholder link,
         # keeping the visible text.
+        note("error", f"引用「{shown}」未解析，已原样保留为文本（标签「{label}」不存在）", ref_key)
         return match.group(2)
 
     # Match <a ... href="#ref-LABEL">TEXT</a>
@@ -411,11 +431,19 @@ def _resolve_ref_links(
     )
 
 
-def _resolve_doc_links(html: str, current_html_path: str) -> str:
+def _resolve_doc_links(html: str, current_html_path: str, diag=None) -> str:
     """Resolve #doc-path placeholders to actual href links."""
+    def note(level: str, message: str, key: str | None = None):
+        if diag is None:
+            return
+        rec = diag.add(level, message)
+        if key is not None:
+            diag.ref_pairs.append((rec, key))
+
     def replace_doc(match):
         full_tag = match.group(0)
         doc_path = match.group(1)
+        ref_key = f"#doc-{doc_path}"
 
         # Convert doc path to html path (add .html if needed)
         if not doc_path.endswith(".html"):
@@ -432,6 +460,7 @@ def _resolve_doc_links(html: str, current_html_path: str) -> str:
                 html_target = current_dir + "/" + html_target
 
         rel_path = _relative_path(current_html_path, html_target)
+        note("info", f"文档引用 → {rel_path}", ref_key)
         return full_tag.replace(f'href="#doc-{doc_path}"', f'href="{rel_path}"')
 
     return re.sub(

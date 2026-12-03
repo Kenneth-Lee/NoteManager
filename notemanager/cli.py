@@ -1046,6 +1046,91 @@ def cmd_main(args):
             print("  主页面正在重连宽限期内。")
 
 
+def _cmd_diag_import(target: Path, cfg: dict, args=None) -> None:
+    """导入 quickfix 格式的 AI 评审清单（refer-to-code skill 生成的 LOC 文件）：
+    按源文件分组写入 sidecar（快照行文本），重建涉及的页面，浏览器刷新即可见。"""
+    from notemanager.builder import update_file
+    from notemanager.review import import_quickfix
+
+    text = target.read_text(encoding="utf-8")
+    dirs = [Path(d).expanduser().resolve() for d in cfg.get("directories") or []]
+    imported = []
+    for root in dirs:
+        for rs in import_quickfix(text, root):
+            imported.append((root, rs))
+    if not imported:
+        print("错误: 清单里的路径不在任何监控目录内（路径需相对工程根）")
+        sys.exit(1)
+    for root, rs in imported:
+        src = root / rs.source_rel
+        if src.exists():
+            try:
+                update_file(root, src, refresh_static_assets=False)
+            except Exception as e:  # 页面重建失败不阻断导入结果
+                print(f"警告: 重建 {rs.source_rel} 失败: {e}")
+        n = rs.counts()
+        print(f"{rs.source_rel}: 导入 {len(rs.records)} 条 AI 评注"
+              f"（error {n['error']} · warn {n['warn']} · info {n['info']}），页面已重建")
+    print("浏览器刷新（Ctrl-Shift-R）后：诊断页签 / 与源码并排 可见，编辑器行上有标记")
+    # 与 nmr view 一致：把第一份文档直接推到 Web UI，并进入诊断分屏、定位到第一条 error/warn
+    root, rs = imported[0]
+    first = next((r for r in rs.records if r.level in ("error", "warn") and r.line), None)
+    hash_frag = f"nm-review={first.line}" if first else "nm-review"
+    if not getattr(args, "no_open", False) and _ensure_daemon():
+        try:
+            resp = send_command(
+                {"cmd": "view", "file": str((root / rs.source_rel).resolve()), "hash": hash_frag},
+                port=_get_daemon_port(), timeout=8, socket_path=_get_daemon_socket_path(),
+            )
+        except ConnectionError:
+            print("提示: 无法连接 Daemon，未自动打开页面")
+            return
+        if resp.get("ok"):
+            print(f"已在 Web UI 打开: {rs.source_rel}（诊断分屏）")
+        else:
+            print(f"提示: 未能打开页面: {resp.get('error')}")
+
+
+def cmd_diag(args):
+    """两种用法：
+    - 源文件（md/rst）：打印其构建期评审记录（quickfix 行格式，可直接 :cfile）；
+    - quickfix 清单（如 LOC-*.txt）：导入为 AI 评注并重建相关页面（见 docs/source-review.md）。
+    """
+    from notemanager.review import looks_like_quickfix_list
+
+    target = Path(args.file).expanduser().resolve()
+    if not target.exists():
+        print(f"错误: 文件不存在: {args.file}")
+        sys.exit(1)
+    cfg = _load_config_safe()
+    try:
+        text = target.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        text = ""
+    if looks_like_quickfix_list(text):
+        _cmd_diag_import(target, cfg, args)
+        return
+    for d in cfg.get("directories") or []:
+        root = Path(d).expanduser().resolve()
+        try:
+            rel = target.relative_to(root)
+        except ValueError:
+            continue
+        diag_file = root / ".NoteManager" / "html" / "_diag" / rel.with_suffix(".txt")
+        if not diag_file.exists():
+            print(f"{rel} 尚无评审记录（尚未构建？先执行 nmr rebuild）")
+            sys.exit(0)
+        lines = diag_file.read_text(encoding="utf-8").splitlines()
+        if args.level != "all":
+            lines = [ln for ln in lines if f": {args.level}: " in ln]
+        if lines:
+            print("\n".join(lines))
+        print(f"-- {len(lines)} 条记录  ({diag_file})")
+        return
+    print(f"错误: 文件不在任何监控目录内: {args.file}")
+    sys.exit(1)
+
+
 def cmd_check(args):
     """Check a Markdown/RST file for renderer-visible issues and exit nonzero on problems."""
     fmt = args.format.lower()
@@ -1240,6 +1325,11 @@ def main():
         help="检查范围：all(默认)、math(仅数学)、mermaid(仅 mermaid)。仅对 md 输入生效。",
     )
 
+    diag_p = subparsers.add_parser("diag", help="评审记录：打印源文件的构建期记录，或导入 quickfix 清单为 AI 评注")
+    diag_p.add_argument("file", help="源文件路径（md/rst）或 quickfix 清单文件（如 LOC-*.txt）")
+    diag_p.add_argument("--level", default="all", choices=["all", "error", "warn", "info"],
+                        help="只显示某一级别")
+    diag_p.add_argument("--no-open", action="store_true", help="导入后不在 Web UI 中打开页面")
     default_p = subparsers.add_parser("default", help="设置或查看默认工程")
     default_p.add_argument("project", nargs="?", default="",
                            help="工程编号或目录名 (省略则查看当前默认)")
@@ -1277,6 +1367,7 @@ def main():
         "searche": cmd_searche,
         "view": cmd_view,
         "check": cmd_check,
+        "diag": cmd_diag,
         "default": cmd_default,
         "main": cmd_main,
     }

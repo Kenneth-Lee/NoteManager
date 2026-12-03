@@ -10,6 +10,8 @@
 * [解释搜索文本的逻辑](搜索策略说明.md)
 * [reST / Markdown 扩展语法与书写约定](笔记格式说明.md)
 * [AI写的网页内置的源代码编辑器](web-source-editor.md)
+* [诊断即 quickfix 列表设计](quickfix-diagnostics.md)
+* [源码评审设计（构建期记录与渲染部分仍有效，AI 评注导入章节已被上者取代）](source-review.md)
 * [配置文件编辑器设计](config-file-editor.md)
 * [项目主页概览 / 径向目录关系图设计](project-overview.md)
 * [文档关系 / 反向链接设计](document-relations.md)
