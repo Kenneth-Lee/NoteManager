@@ -319,55 +319,110 @@ def test_diag_split_sse_build_complete_refreshes_review_artifacts(tmp_path):
         server.server_close()
 
 
-def test_import_quickfix_groups_snapshot_and_relocates_or_marks_stale(tmp_path: Path):
-    """AI 评注导入：按源文件分组写 sidecar、快照行文本；页面加载时行文本一致则锚定，
-    不一致按文本重定位，找不到标“已过期”。只导入源文件存在的工程。"""
-    from notemanager.review import import_quickfix, load_sidecar, looks_like_quickfix_list
+def test_quickfix_file_recognition_and_index(tmp_path: Path):
+    """quickfix 文件（内容全是 quickfix 行的 .txt）：不渲染正文、写 _index/quickfix 索引、
+    页面 meta 标记 quickfix_file 以便自动进入列表模式。普通 .txt 笔记不受影响。"""
+    from notemanager.review import looks_like_quickfix_list
 
+    assert looks_like_quickfix_list("# 注释\n\nsub/a.md:3:1: error: 有问题\nsub/a.md:9: warn: 另一条\n")
+    assert not looks_like_quickfix_list("# 只有注释\n")
+    assert not looks_like_quickfix_list("sub/a.md:3:1: error: 记录\n\n这是正文一段，不是记录\n")
     root = tmp_path / "project"
     (root / "sub").mkdir(parents=True)
-    (root / "sub" / "a.md").write_text("# T\n\n第一段\n\n第二段\n\n第三段\n", encoding="utf-8")
-    text = "# 注释\nsub/a.md:3:1: error: 第一段有问题\nsub/a.md:9:1: warn: 越界行\nother/x.md:1:1: error: 别处\n"
-    assert looks_like_quickfix_list(text) is True
-    assert looks_like_quickfix_list("# 只有注释\n") is False
-    imported = import_quickfix(text, root)
-    assert [rs.source_rel for rs in imported] == ["sub/a.md"]
-    recs = load_sidecar(root, "sub/a.md")
-    assert [r.level for r in recs] == ["error", "warn"] and all(r.origin == "ai" for r in recs)
-    assert recs[0].line == 3 and recs[0].line_text == "第一段"
+    (root / "sub" / "a.md").write_text("# T\n\n第一段\n", encoding="utf-8")
+    (root / "LOC-x.txt").write_text("# 清单\nsub/a.md:3:1: error: 第一段有问题\nsub/a.md:1:1: info: 标题\n", encoding="utf-8")
+    (root / "plain.txt").write_text("普通笔记\n", encoding="utf-8")
+    full_build(root)
+    html_dir = root / ".NoteManager" / "html"
+    idx = json.loads((html_dir / "_index" / "quickfix" / "LOC-x.json").read_text(encoding="utf-8"))
+    assert idx["lines"] == ["sub/a.md:3:1: error: 第一段有问题", "sub/a.md:1:1: info: 标题"], idx
+    assert idx["paths"] == ["sub/a.md"]
+    page = (html_dir / "LOC-x.html").read_text(encoding="utf-8")
+    assert '"quickfix_file": "LOC-x.txt"' in page and "nm-quickfix-note" in page
+    # 构建期评审记录只给普通笔记
+    assert (html_dir / "_diag" / "sub" / "a.txt").exists()
+    assert not (html_dir / "_diag" / "LOC-x.txt").exists()
+    assert "<pre" in (html_dir / "plain.html").read_text(encoding="utf-8")
 
-    # 页面：构建后内嵌 sidecar 里的 ai 记录；前端在源码行文本变化时按文本重定位，找不到则过期
-    (tmp_path / "p2").mkdir()
-    ui = _make_project(tmp_path / "p2", "# T\n\n第一段\n\n第三段\n")
+
+def test_resolve_targets_three_kinds(tmp_path: Path):
+    """当前工程优先 → 其他工程 → 外部（url=None）。路径重复时只解析一次。"""
+    from notemanager.review import resolve_targets
+
+    a = tmp_path / "A"; b = tmp_path / "B"
+    (a / "n").mkdir(parents=True); (b / "n").mkdir(parents=True)
+    (a / "n" / "x.md").write_text("x", encoding="utf-8")
+    (b / "n" / "x.md").write_text("x", encoding="utf-8")
+    (b / "only.md").write_text("o", encoding="utf-8")
+    out = resolve_targets(["n/x.md", "only.md", "nope.md"], [a, b], current_project=0)
+    assert out["n/x.md"]["kind"] == "current" and out["n/x.md"]["project"] == 0
+    assert out["n/x.md"]["url"] == "/p/0/n/x.html" and out["n/x.md"]["abs"].endswith("A/n/x.md")
+    assert out["only.md"]["kind"] == "project" and out["only.md"]["url"] == "/p/1/only.html"
+    assert out["nope.md"] == {"path": "nope.md", "kind": "external", "project": -1, "rel": "nope.md", "url": None}
+    out2 = resolve_targets(["n/x.md"], [a, b], current_project=1)
+    assert out2["n/x.md"]["kind"] == "current" and out2["n/x.md"]["project"] == 1
+
+
+def test_browser_list_mode_indexes_other_notes(tmp_path: Path):
+    """列表模式：?qf=file:<清单>&nm_path=<本笔记> 时，本笔记记录可定位（带 gutter 标记），
+    其他笔记的记录作为索引可点击，跳转 URL 携带 qf 与 nm_path；徽标按本笔记 error 计数。"""
+    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n:ref:`nope` 在这里未解析\n", ext=".rst")
     page = ui / "a.html"
-    from notemanager.review import ReviewSet, save_sidecar
-    rs = ReviewSet(source_rel="a.md")
-    rs.records = [
-        ReviewRecord(path="a.md", line=3, col=1, level="error", message="重定位到第二处", origin="ai", line_text="第三段"),
-        ReviewRecord(path="a.md", line=3, col=1, level="warn", message="找不到就过期", origin="ai", line_text="不存在的行"),
-    ]
-    save_sidecar(rs, ui.parent.parent)
-    full_build(ui.parent.parent)
-    assert '"ai": [{' in page.read_text(encoding="utf-8")
+    lines = ["a.rst:6:6: error: 本笔记这一行有问题", "a.rst:3:1: warn: 本笔记警告",
+             "sub/b.md:4:1: error: 别的笔记", "outside/zz.md:1:1: warn: 外部"]
+    qf_dir = ui / "_index" / "quickfix"; qf_dir.mkdir(parents=True, exist_ok=True)
+    (qf_dir / "LOC-t.json").write_text(json.dumps({"lines": lines, "paths": [], "counts": {}}, ensure_ascii=False), encoding="utf-8")
+
+    def api_handler(handler):
+        import json as _j
+        length = int(handler.headers.get("Content-Length", 0))
+        handler.rfile.read(length)
+        body = _j.dumps({"ok": True, "targets": {
+            "a.rst": {"kind": "current", "project": 0, "url": "/p/0/a.html"},
+            "sub/b.md": {"kind": "project", "project": 0, "url": "/p/0/sub/b.html"},
+            "outside/zz.md": {"kind": "external", "project": -1, "url": None},
+        }}).encode("utf-8")
+        handler.send_response(200); handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body))); handler.end_headers(); handler.wfile.write(body)
+
     script = """<script>
 window.addEventListener('load', function () { setTimeout(function () {
   var out = {};
   try {
-    document.querySelector('.nm-tab[data-tab="warnings"]').click();
-    out.ai = document.querySelectorAll('.nm-review-item.ai').length;
-    out.stale = document.querySelectorAll('.nm-review-item.stale').length;
-    var rows = document.querySelectorAll('.nm-review-item.ai');
-    out.locs = Array.prototype.map.call(rows, function (r) { return r.querySelector('.nm-review-loc').textContent; });
-    out.msgs = Array.prototype.map.call(rows, function (r) { return r.textContent; });
+    out.view = document.body.getAttribute('data-nm-view');
+    out.diagSplit = document.body.classList.contains('nm-split-diag');
+    out.groups = Array.prototype.map.call(document.querySelectorAll('.nm-review-group'), function (g) { return g.textContent; });
+    out.cur = document.querySelectorAll('.nm-review-item:not(.other)').length;
+    out.other = document.querySelectorAll('.nm-review-item.other').length;
+    out.badge = (document.querySelector('.nm-tab-badge') || {}).textContent;
+    out.summary = (document.querySelector('.nm-warnings-panel > .nm-review-summary') || {}).textContent;
+    out.info = (document.querySelector('#nm-review-list > .nm-review-summary') || {}).textContent;
+    out.otherText = (document.querySelector('.nm-review-item.other') || {}).textContent;
+    out.marked = (function () { var cm = window.__nmCM, out2 = []; for (var i = 0; i < cm.lineCount(); i++) { var h = cm.getLineHandle(i); if (h.gutterMarkers && h.gutterMarkers['nm-review-gutter']) out2.push(i + 1); } return out2; })();
+    out.cursor = window.__nmCM.getCursor().line + 1;
+    // 点“别的笔记”的跳转 URL：目标页 + qf（列表保持）+ nm_path（它指涉的路径）+ nm_line
+    var rec = window.nmDiag.state.records.filter(function (r) { return r.path === 'sub/b.md'; })[0];
+    out.href = window.nmDiag.navigateUrl(rec);
+    out.extHref = window.nmDiag.navigateUrl(window.nmDiag.state.records.filter(function (r) { return r.path === 'outside/zz.md'; })[0]);
+    out.back = !!document.getElementById('nm-review-list').querySelector('.nm-diag-split-btn');
+    out.backText = (document.getElementById('nm-review-list').querySelector('.nm-diag-split-btn') || {}).textContent;
   } catch (e) { out.error = String(e); }
   document.title = JSON.stringify(out);
-}, 900); });
+}, 2200); });
 </script>"""
-    r = _run_browser(page, script)
+    r = _run_browser(page, script, suffix="?qf=file:LOC-t.txt&nm_path=a.rst&nm_line=6", api_handler=api_handler)
     assert "error" not in r, r
-    assert r["ai"] == 2 and r["stale"] == 1, r
-    assert r["locs"][0].endswith(":5"), r           # “第三段”在第 5 行，重定位
-    assert "已过期" in r["msgs"][1], r
+    assert r["diagSplit"] is True and r["view"] == "split-diag", r
+    assert r["groups"] == ["本笔记", "其他笔记（点击跳转，列表保持）"], r
+    assert r["cur"] == 2 and r["other"] == 2, r
+    assert r["badge"] == "1" and r["summary"].startswith("error 1 · warn 1 · info 0（本笔记）"), r
+    assert "共 4 条" in r["info"] and "本笔记（a.rst） 2 条" in r["info"] and "其他笔记 2 条" in r["info"], r
+    assert r["marked"] == [3, 6], r
+    assert r["cursor"] == 6, r
+    assert "[外部]" in r["otherText"] or "[工程" in r["otherText"] or "sub/b.md — " in (r["otherText"] or ""), r
+    assert r["back"] is True and r["backText"] == "回到本笔记的诊断", r
+    assert r["href"] == "/p/0/sub/b.html?qf=file%3ALOC-t.txt&nm_path=sub%2Fb.md&nm_line=4", r
+    assert r["extHref"] is None, r
 
 
 def test_hash_nm_review_opens_diag_split_and_jumps(tmp_path: Path):

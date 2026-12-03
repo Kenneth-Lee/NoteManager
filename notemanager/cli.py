@@ -1046,49 +1046,80 @@ def cmd_main(args):
             print("  主页面正在重连宽限期内。")
 
 
-def _cmd_diag_import(target: Path, cfg: dict, args=None) -> None:
-    """导入 quickfix 格式的 AI 评审清单（refer-to-code skill 生成的 LOC 文件）：
-    按源文件分组写入 sidecar（快照行文本），重建涉及的页面，浏览器刷新即可见。"""
-    from notemanager.builder import update_file
-    from notemanager.review import import_quickfix
-
-    text = target.read_text(encoding="utf-8")
-    dirs = [Path(d).expanduser().resolve() for d in cfg.get("directories") or []]
-    imported = []
-    for root in dirs:
-        for rs in import_quickfix(text, root):
-            imported.append((root, rs))
-    if not imported:
-        print("错误: 清单里的路径不在任何监控目录内（路径需相对工程根）")
+def _cmd_diag_import(target: Path, args=None) -> None:
+    """quickfix 清单 → 注册为临时列表（daemon 内存，不碰任何工程），再像 nmr view 一样
+    打开第一条可解析记录的目标笔记，URL 带 qf=adhoc:<id>（见 docs/quickfix-diagnostics.md）。"""
+    if not _ensure_daemon():
+        print("错误: 无法启动 Daemon")
         sys.exit(1)
-    for root, rs in imported:
-        src = root / rs.source_rel
-        if src.exists():
-            try:
-                update_file(root, src, refresh_static_assets=False)
-            except Exception as e:  # 页面重建失败不阻断导入结果
-                print(f"警告: 重建 {rs.source_rel} 失败: {e}")
-        n = rs.counts()
-        print(f"{rs.source_rel}: 导入 {len(rs.records)} 条 AI 评注"
-              f"（error {n['error']} · warn {n['warn']} · info {n['info']}），页面已重建")
-    print("浏览器刷新（Ctrl-Shift-R）后：诊断页签 / 与源码并排 可见，编辑器行上有标记")
-    # 与 nmr view 一致：把第一份文档直接推到 Web UI，并进入诊断分屏、定位到第一条 error/warn
-    root, rs = imported[0]
-    first = next((r for r in rs.records if r.level in ("error", "warn") and r.line), None)
-    hash_frag = f"nm-review={first.line}" if first else "nm-review"
-    if not getattr(args, "no_open", False) and _ensure_daemon():
+    text = target.read_text(encoding="utf-8") if target.is_file() else ""
+    port, sock = _get_daemon_port(), _get_daemon_socket_path()
+
+    def call(payload):
         try:
-            resp = send_command(
-                {"cmd": "view", "file": str((root / rs.source_rel).resolve()), "hash": hash_frag},
-                port=_get_daemon_port(), timeout=8, socket_path=_get_daemon_socket_path(),
-            )
+            return send_command(payload, port=port, timeout=8, socket_path=sock)
         except ConnectionError:
-            print("提示: 无法连接 Daemon，未自动打开页面")
-            return
-        if resp.get("ok"):
-            print(f"已在 Web UI 打开: {rs.source_rel}（诊断分屏）")
-        else:
-            print(f"提示: 未能打开页面: {resp.get('error')}")
+            print("错误: 无法连接 Daemon")
+            sys.exit(1)
+
+    if getattr(args, "list_lists", False):
+        resp = call({"cmd": "quickfix", "op": "list"})
+        for item in resp.get("lists") or []:
+            print(f"{item['id']}  {item['count']} 条  {item['created']}")
+        if not resp.get("lists"):
+            print("没有临时列表")
+        return
+    drop = getattr(args, "drop", None)
+    if drop:
+        resp = call({"cmd": "quickfix", "op": "drop", "id": drop})
+        print("已丢弃" if resp.get("ok") else f"错误: {resp.get('error')}")
+        return
+
+    from notemanager.review import parse_quickfix
+    records = parse_quickfix(text)
+    resp = call({"cmd": "quickfix", "op": "register", "text": text, "base": str(Path.cwd())})
+    if not resp.get("ok"):
+        print(f"错误: {resp.get('error')}")
+        sys.exit(1)
+    qid = resp["id"]
+    n = {"error": 0, "warn": 0, "info": 0}
+    for r in records:
+        n[r.level] = n.get(r.level, 0) + 1
+    print(f"已注册临时列表 {qid}：{len(records)} 条（error {n['error']} · warn {n['warn']} · info {n['info']}）")
+    paths = []
+    for r in records:
+        if r.path not in paths:
+            paths.append(r.path)
+    # 当前目录所在的工程优先解析（与页面上的“当前工程优先”一致）
+    cwd = Path.cwd().resolve()
+    proj = -1
+    for i, d in enumerate(_load_config_safe().get("directories") or []):
+        try:
+            cwd.relative_to(Path(d).expanduser().resolve())
+            proj = i
+            break
+        except ValueError:
+            continue
+    targets = (call({"cmd": "quickfix", "op": "resolve", "paths": paths, "project": proj,
+                     "id": qid, "base": str(cwd)}).get("targets") or {})
+    kinds = {}
+    for tg in targets.values():
+        kinds[tg["kind"]] = kinds.get(tg["kind"], 0) + 1
+    print("目标解析：" + "，".join(f"{k} {v}" for k, v in kinds.items()) + f"（共 {len(paths)} 个文件）")
+    if getattr(args, "no_open", False):
+        return
+    first = next((r for r in records if r.level in ("error", "warn") and targets.get(r.path, {}).get("url")), None) or \
+        next((r for r in records if targets.get(r.path, {}).get("url")), None)
+    if not first:
+        print("提示: 没有能打开的目标（路径不在任何监控目录，也不在当前目录下）")
+        return
+    tg = targets[first.path]
+    query = f"qf=adhoc:{qid}&nm_path={first.path}" + (f"&nm_line={first.line}" if first.line else "")
+    resp = call({"cmd": "view", "file": tg.get("abs") or first.path, "query": query})
+    if resp.get("ok"):
+        print(f"已在 Web UI 打开: {first.path}（quickfix 列表模式）")
+    else:
+        print(f"提示: 未能打开页面: {resp.get('error')}")
 
 
 def cmd_diag(args):
@@ -1098,6 +1129,12 @@ def cmd_diag(args):
     """
     from notemanager.review import looks_like_quickfix_list
 
+    if getattr(args, "list_lists", False) or getattr(args, "drop", None):
+        _cmd_diag_import(Path("."), args)
+        return
+    if not args.file:
+        print("错误: 请提供源文件路径或 quickfix 清单文件（或 --list / --drop）")
+        sys.exit(1)
     target = Path(args.file).expanduser().resolve()
     if not target.exists():
         print(f"错误: 文件不存在: {args.file}")
@@ -1108,7 +1145,7 @@ def cmd_diag(args):
     except UnicodeDecodeError:
         text = ""
     if looks_like_quickfix_list(text):
-        _cmd_diag_import(target, cfg, args)
+        _cmd_diag_import(target, args)
         return
     for d in cfg.get("directories") or []:
         root = Path(d).expanduser().resolve()
@@ -1325,11 +1362,14 @@ def main():
         help="检查范围：all(默认)、math(仅数学)、mermaid(仅 mermaid)。仅对 md 输入生效。",
     )
 
-    diag_p = subparsers.add_parser("diag", help="评审记录：打印源文件的构建期记录，或导入 quickfix 清单为 AI 评注")
-    diag_p.add_argument("file", help="源文件路径（md/rst）或 quickfix 清单文件（如 LOC-*.txt）")
+    diag_p = subparsers.add_parser("diag", help="诊断：打印源文件的构建期记录；quickfix 清单则注册为临时列表并在 Web UI 打开")
+    diag_p.add_argument("file", nargs="?", default="",
+                        help="源文件路径（md/rst，打印其构建期记录）或 quickfix 清单文件（注册为临时列表并打开）")
+    diag_p.add_argument("--list", dest="list_lists", action="store_true", help="列出当前的临时 quickfix 列表")
+    diag_p.add_argument("--drop", metavar="ID", help="丢弃一个临时 quickfix 列表")
     diag_p.add_argument("--level", default="all", choices=["all", "error", "warn", "info"],
                         help="只显示某一级别")
-    diag_p.add_argument("--no-open", action="store_true", help="导入后不在 Web UI 中打开页面")
+    diag_p.add_argument("--no-open", action="store_true", help="注册后不在 Web UI 中打开页面")
     default_p = subparsers.add_parser("default", help="设置或查看默认工程")
     default_p.add_argument("project", nargs="?", default="",
                            help="工程编号或目录名 (省略则查看当前默认)")

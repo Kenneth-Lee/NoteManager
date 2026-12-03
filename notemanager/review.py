@@ -11,10 +11,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import time
+import urllib.parse
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
@@ -42,20 +42,27 @@ class ReviewRecord:
         text = text.rstrip("\n")
         if not text.strip() or text.lstrip().startswith("#"):
             return None
+        lv_alias = {"e": "error", "w": "warn", "i": "info"}
+        # 1. 完整形式：路径:行:列: 级别: 说明
         m = _LINE_RE.match(text)
-        if not m:
-            # 允许省略路径与列：'行号: 级别: 说明' 或 '行号:列: 级别: 说明'
-            m2 = re.match(r"^(\d+):(?:(\d+):\s*)?(\w+):\s*(.*)$", text)
-            if not m2:
-                return None
-            return cls(path=default_path, line=int(m2.group(1)), col=int(m2.group(2) or 1),
-                       level=m2.group(3), message=m2.group(4), origin=origin)
-        path, line, col, level, message = m.groups()
-        if level not in LEVELS:
-            level = "info"
-        return cls(path=path or default_path, line=int(line), col=int(col or 1),
-                   level=level, message=message, origin=origin)
-
+        if m:
+            path, line, col, level, message = m.groups()
+            level = lv_alias.get(level.lower(), level)
+            return cls(path=path or default_path, line=int(line), col=int(col or 1),
+                       level=level if level in LEVELS else "info", message=message, origin=origin)
+        # 2. 省略列（vim 常见）：路径:行: [级别:] 说明；级别缺省为 warn
+        m = re.match(r"^(.+?):(\d+):\s*(?:(error|warn|info|[ewi]):\s*)?(.*)$", text)
+        if m and not re.match(r"^\d+$", m.group(1)):
+            path, line, level, message = m.groups()
+            level = lv_alias.get((level or "").lower(), level)
+            return cls(path=path or default_path, line=int(line), col=1,
+                       level=level if level in LEVELS else "warn", message=message, origin=origin)
+        # 3. 省略路径：行[:列]: 级别: 说明
+        m = re.match(r"^(\d+):(?:(\d+):\s*)?(\w+):\s*(.*)$", text)
+        if m:
+            return cls(path=default_path, line=int(m.group(1)), col=int(m.group(2) or 1),
+                       level=lv_alias.get(m.group(3).lower(), m.group(3)), message=m.group(4), origin=origin)
+        return None
 
 @dataclass
 class ReviewSet:
@@ -178,74 +185,81 @@ def pair_ref_lines(rs: ReviewSet, content: str, ext: str) -> None:
                 break
 
 
-def snapshot_line_text(rs: ReviewSet, content: str) -> None:
-    """AI 评注导入时快照每条记录对应行的文本（去首尾空白），供页面加载时做漂移检测：
-    当前行文本一致则锚定，否则按文本重定位，仍失败标“已过期”。源码本身已内嵌在
-    页面里，直接存文本而非哈希，前端比对无需哈希实现。"""
-    lines = content.split("\n")
-    for r in rs.records:
-        if 0 < r.line <= len(lines):
+# ---------- quickfix 列表（docs/quickfix-diagnostics.md） ----------
+
+def looks_like_quickfix_list(text: str) -> bool:
+    """除注释（# 开头）与空行外，每一行都是 quickfix 记录且至少有一行。
+    这是“quickfix 文件”的识别规则：靠内容不靠文件名，skill 输出的旧清单直接可用。"""
+    seen = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if ReviewRecord.from_quickfix(raw) is None or ":" not in stripped.split(": ", 1)[0]:
+            return False
+        seen = True
+    return seen
+
+
+def parse_quickfix(text: str) -> list[ReviewRecord]:
+    out: list[ReviewRecord] = []
+    for raw in text.splitlines():
+        rec = ReviewRecord.from_quickfix(raw)
+        if rec is not None:
+            out.append(rec)
+    return out
+
+
+def snapshot_line_text(records: list[ReviewRecord], contents: dict[str, list[str]]) -> None:
+    """按路径取源文件行文本快照（去首尾空白），供页面加载时做漂移检测。"""
+    for r in records:
+        lines = contents.get(r.path.replace("\\", "/"))
+        if lines and 0 < r.line <= len(lines):
             r.line_text = lines[r.line - 1].strip()
 
 
-def sidecar_path(project_root: Path | str, source_rel: str) -> Path:
-    root = Path(project_root)
-    return root / ".NoteManager" / "review" / (Path(source_rel).as_posix().replace("/", "__") + ".json")
+def resolve_targets(paths: list[str], dirs: list[Path | str], current_project: int) -> dict[str, dict]:
+    """把记录里的路径解析成目标笔记（相对某个工程根）。
 
-
-def save_sidecar(rs: ReviewSet, project_root: Path | str) -> Path:
-    p = sidecar_path(project_root, rs.source_rel)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps([asdict(r) for r in rs.records], ensure_ascii=False, indent=1), encoding="utf-8")
-    return p
-
-
-def load_sidecar(project_root: Path | str, source_rel: str) -> list[ReviewRecord]:
-    p = sidecar_path(project_root, source_rel)
-    if not p.exists():
-        return []
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-    return [ReviewRecord(**{k: v for k, v in d.items() if k in ReviewRecord.__dataclass_fields__})
-            for d in data if isinstance(d, dict)]
-
-
-# ---------- AI 评注导入（nmr diag <LOC 文件> / nmr review --from） ----------
-
-def looks_like_quickfix_list(text: str) -> bool:
-    """文件里至少有一行 quickfix 记录（``路径:行:列: 级别: 说明``）即视为评审清单。"""
-    return any(ReviewRecord.from_quickfix(ln) is not None and ":" in ln.split(": ", 1)[0]
-               for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
-
-
-def import_quickfix(text: str, project_root: Path | str, only_doc: str | None = None) -> list[ReviewSet]:
-    """把 quickfix 清单按源文件分组导入 sidecar（覆盖该文件此前的 AI 评注），
-    并快照每条记录对应行的文本供漂移检测。路径相对工程根；不在工程内的行忽略。"""
-    root = Path(project_root).resolve()
-    groups: dict[str, ReviewSet] = {}
-    for raw in text.splitlines():
-        rec = ReviewRecord.from_quickfix(raw)
-        if rec is None:
+    顺序：当前工程优先 → 其他监控工程（按配置顺序）→ 都没有则 external，
+    url 为 None（由调用方决定临时渲染）。路径相对工程根、正斜杠。
+    返回 {path: {"kind": "current"|"project"|"external", "project": N|-1, "rel": ..., "url": ...}}。
+    """
+    out: dict[str, dict] = {}
+    root_dirs = [Path(d).expanduser().resolve() for d in dirs]
+    for raw in paths:
+        path = raw.replace("\\", "/")
+        if path in out:
             continue
-        path = rec.path.replace("\\", "/")
-        if only_doc and path != str(only_doc).replace("\\", "/"):
+        hit = None
+        order = ([current_project] if 0 <= current_project < len(root_dirs) else []) + \
+            [i for i in range(len(root_dirs)) if i != current_project]
+        for idx in order:
+            root = root_dirs[idx]
+            src = (root / path).resolve()
+            try:
+                src.relative_to(root)
+            except ValueError:
+                continue
+            if src.is_file():
+                hit = (idx, src)
+                break
+        if hit is None:
+            out[path] = {"path": path, "kind": "external", "project": -1, "rel": path, "url": None}
             continue
-        src = (root / path).resolve()
-        try:
-            rel = src.relative_to(root).as_posix()
-        except ValueError:
-            continue
-        if not src.exists():      # 多个工程可能同路径，只导入源文件确实存在的那个
-            continue
-        rec.path = rel
-        groups.setdefault(rel, ReviewSet(source_rel=rel)).records.append(rec)
-    out: list[ReviewSet] = []
-    for rel, rs in groups.items():
-        content = (root / rel).read_text(encoding="utf-8") if (root / rel).exists() else ""
-        snapshot_line_text(rs, content)
-        rs.meta["imported_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        save_sidecar(rs, root)
-        out.append(rs)
+        idx, src = hit
+        rel = src.relative_to(root_dirs[idx]).as_posix()
+        html_rel = str(Path(rel).with_suffix(".html")).replace("\\", "/")
+        out[path] = {
+            "path": path, "kind": "current" if idx == current_project else "project",
+            "project": idx, "rel": rel, "abs": str(src),
+            "url": f"/p/{idx}/{urllib.parse.quote(html_rel, safe='/')}",
+        }
     return out
+
+
+def quickfix_index(records: list[ReviewRecord]) -> dict:
+    """构建期为 quickfix 文件写的索引（``_index/quickfix/<rel>.json``）。"""
+    return {"lines": [r.to_quickfix() for r in records],
+            "paths": sorted({r.path for r in records}),
+            "counts": {lv: sum(1 for r in records if r.level == lv) for lv in LEVELS}}

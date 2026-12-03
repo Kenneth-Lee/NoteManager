@@ -1,5 +1,10 @@
 # 源码评审设计文档
 
+> **状态**：本文件的构建期记录、渲染组件、诊断分屏、漂移检测仍然有效；“AI 评注导入”
+> （sidecar 写入工程、按文件缓存注入页面、`nmr diag <清单>` 即导入）已被
+> [quickfix-diagnostics.md](quickfix-diagnostics.md) 取代——评审是独立的 quickfix 列表，
+> 不属于任何笔记，不改变工程。
+
 ## 1. 设计目的
 
 「诊断」页签（`#nm-panel-warnings`）的本意是：用户发现渲染结果不符合预期时，从这里看到

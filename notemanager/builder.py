@@ -19,7 +19,8 @@ from notemanager.renderer.rst_renderer import render_rst, _rst_clean_title_text
 from notemanager.renderer.md_renderer import render_md, _md_collect_headings
 from notemanager.renderer.txt_renderer import render_txt
 from notemanager.renderer.template import wrap_html
-from notemanager.review import ReviewSet, load_sidecar, pair_ref_lines
+from notemanager.review import (ReviewSet, pair_ref_lines, looks_like_quickfix_list,
+                            parse_quickfix, quickfix_index)
 from notemanager.ref_resolver import (
     collect_ref_targets,
     extract_label_titles,
@@ -561,6 +562,14 @@ def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:
     沿管线传递；导出等不需要评注的调用可关闭。
     """
     content = fi.path.read_text(encoding="utf-8")
+    # quickfix 文件（docs/quickfix-diagnostics.md 2.2）：内容全是 quickfix 行的 .txt，
+    # 不渲染正文页，只产出索引；页面本身即列表模式的诊断页。
+    if fi.ext == ".txt" and looks_like_quickfix_list(content):
+        rel = str(fi.rel_path).replace(os.sep, "/")
+        return {"body": f'<p class="nm-quickfix-note">quickfix 清单 {rel}，'
+                       f'{len(parse_quickfix(content))} 条记录；见「诊断」页签。</p>',
+                "toc": "", "warnings": [], "dtags": [], "title": fi.path.stem,
+                "source": content, "review": None, "quickfix_file": rel}
     diag = ReviewSet(source_rel=str(fi.rel_path).replace(os.sep, "/")) if with_review else None
     if fi.ext == ".rst":
         result = render_rst(content, str(fi.rel_path), diag)
@@ -606,16 +615,18 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
                 "\n".join(review_lines) + ("\n" if review_lines else ""), encoding="utf-8")
         except OSError:
             pass
-    # AI 评注（sidecar，见 source-review.md 2.3）：与构建期记录同格式、不同来源；
-    # 带行文本快照供页面加载时做漂移检测。不写入 _diag（那是构建期记录的落盘）。
-    review_ai = []
-    try:
-        review_ai = [
-            {"line": r.line, "col": r.col, "level": r.level, "message": r.message, "line_text": r.line_text}
-            for r in load_sidecar(html_dir.parent.parent, str(fi.rel_path).replace(os.sep, "/"))
-        ]
-    except Exception:
-        review_ai = []
+    quickfix_file = rendered.get("quickfix_file")
+    if quickfix_file:
+        # quickfix 文件的索引：记录全文，目标解析在页面加载时由 daemon 做（它知道全部工程）
+        try:
+            qf_dir = html_dir / "_index" / "quickfix"
+            (qf_dir / fi.rel_path.parent).mkdir(parents=True, exist_ok=True)
+            idx_path = qf_dir / fi.rel_path.with_suffix(".json")
+            idx_path.parent.mkdir(parents=True, exist_ok=True)
+            idx_path.write_text(json.dumps(quickfix_index(parse_quickfix(rendered.get("source", ""))),
+                                           ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
     full_html = wrap_html(
         body,
         rendered["title"],
@@ -625,7 +636,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
         warnings=rendered.get("warnings", []),
         review_lines=review_lines,
         review_meta=(diag.meta if diag is not None else None),
-        review_ai=review_ai,
+        quickfix_file=quickfix_file,
         source_path=str(fi.rel_path),
         source_abs_path=str(fi.path),
         dtags=rendered.get("dtags", []),
@@ -3304,68 +3315,129 @@ window.nmRevealSidebarDir = function(id) {
     });
 })();
 
-/* Source review (docs/source-review.md): quickfix-line records embedded in
-   #nm-review. Two views over the same records: a filterable list in the
-   diagnostics panel, and gutter marks anchored on editor lines (warn/error
-   only; info would drown the gutter). Lines with a number jump to source. */
+/* Diagnostics = quickfix list (docs/quickfix-diagnostics.md).
+   Two modes over one render component:
+   - note mode: the build-time records embedded in #nm-review of this page;
+   - list mode: records from a quickfix source named by ?qf= (file:<rel> | adhoc:<id>),
+     or automatically for a page that IS a quickfix file (meta.quickfix_file).
+   In list mode, records pointing at the current note behave like note mode (jump,
+   gutter marks); other records are an index: clicking navigates to that note
+   carrying ?qf= so the list follows the user across notes. */
 (function () {
   var LINE_RE = /^(.*?):(\\d+):(\\d+):\\s*(\\w+):\\s*([\\s\\S]*)$/;
-  var records = null;
-  function parse() {
-    if (records !== null) return records;
-    records = [];
-    var el = document.getElementById('nm-review');
-    if (!el) return records;
-    var data;
-    try { data = JSON.parse(el.textContent || '{}'); } catch (e) { return records; }
-    (data.lines || []).forEach(function (ln) {
-      var m = LINE_RE.exec(ln);
-      if (!m) return;
-      records.push({path: m[1], line: parseInt(m[2], 10) || 0, col: parseInt(m[3], 10) || 1,
-                    level: m[4] === 'error' || m[4] === 'warn' ? m[4] : 'info', message: m[5],
-                    origin: 'build', stale: false});
-    });
-    /* AI 评注（docs/source-review.md 2.3）：导入时快照了行文本；加载时对比当前行，
-       不一致则按文本重定位，仍找不到标“已过期”灰显、不上标记。 */
-    var rel = String((window.NM_PROFILE || {}).source_rel || '').replace(/\\\\/g, '/');
-    var srcLines = null;
-    function sourceLines() {
-      if (srcLines) return srcLines;
-      try {
-        var el = document.getElementById('nm-source-json');
-        srcLines = el ? JSON.parse(el.textContent).split('\\n') : [];
-      } catch (e) { srcLines = []; }
-      return srcLines;
+  var state = {qf: '', records: [], targets: null, currentPath: '', filter: 'all', loaded: false};
+  function $(id) { return document.getElementById(id); }
+  function param(name) {
+    try { return new URLSearchParams(location.search).get(name) || ''; } catch (e) { return ''; }
+  }
+  function profile() { return window.NM_PROFILE || {}; }
+  function prefix() { return window.NM_PREFIX || ''; }
+  function embedded() {
+    var el = $('nm-review');
+    if (!el) return {lines: [], meta: {}};
+    try { return JSON.parse(el.textContent || '{}') || {}; } catch (e) { return {lines: [], meta: {}}; }
+  }
+  function mk(rec) {
+    rec.origin = rec.origin || 'build';
+    rec.stale = false;
+    rec.level = (rec.level === 'error' || rec.level === 'warn') ? rec.level : 'info';
+    return rec;
+  }
+  function parseLine(ln, origin) {
+    var m = LINE_RE.exec(ln);
+    if (!m) return null;
+    return mk({path: m[1], line: parseInt(m[2], 10) || 0, col: parseInt(m[3], 10) || 1,
+               level: m[4], message: m[5], origin: origin});
+  }
+  function sourceLines() {
+    try {
+      var el = $('nm-source-json');
+      return el ? JSON.parse(el.textContent).split('\\n') : [];
+    } catch (e) { return []; }
+  }
+  function isListMode() { return !!state.qf; }
+  function relMatchesCurrent(path) {
+    var p = path.replace(/\\\\/g, '/');
+    if (state.currentPath) return p === state.currentPath;
+    var rel = String(profile().source_rel || '').replace(/\\\\/g, '/');
+    return !!rel && p === rel;
+  }
+  function currentRecords() { return state.records.filter(function (r) { return relMatchesCurrent(r.path); }); }
+  function otherRecords() { return state.records.filter(function (r) { return !relMatchesCurrent(r.path); }); }
+
+  /* 漂移检测：带行文本快照的记录，当前行不一致则按文本重定位，仍失败标“已过期” */
+  function relocate(rec) {
+    var want = String(rec.line_text || '').trim();
+    if (!rec.line || !want) return;
+    var lines = sourceLines();
+    if ((lines[rec.line - 1] || '').trim() === want) return;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].trim() === want) { rec.line = i + 1; return; }
     }
-    (data.ai || []).forEach(function (a) {
-      var rec = {path: rel, line: a.line || 0, col: a.col || 1,
-                 level: a.level === 'error' || a.level === 'warn' ? a.level : 'info',
-                 message: a.message || '', origin: 'ai', stale: false};
-      var want = String(a.line_text || '').trim();
-      if (rec.line && want) {
-        var lines = sourceLines();
-        var cur = (lines[rec.line - 1] || '').trim();
-        if (cur !== want) {
-          var found = -1;
-          for (var i = 0; i < lines.length; i++) { if (lines[i].trim() === want) { found = i; break; } }
-          if (found >= 0) rec.line = found + 1; else rec.stale = true;
-        }
-      }
-      records.push(rec);
+    rec.stale = true;
+  }
+
+  function loadNoteMode() {
+    var data = embedded();
+    state.qf = '';
+    state.records = (data.lines || []).map(function (ln) { return parseLine(ln, 'build'); }).filter(Boolean);
+    state.currentPath = '';
+    return Promise.resolve();
+  }
+  function fetchJson(url) {
+    return fetch(url, {cache: 'no-cache'}).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+  function postJson(url, body) {
+    return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+      .then(function (r) { return r.json(); });
+  }
+  function loadListMode() {
+    var qf = state.qf;
+    var src = qf.indexOf('adhoc:') === 0 ? ['adhoc', qf.slice(6)] : ['file', qf.slice(5)];
+    var proj = parseInt(profile().project_num, 10);   /* URL 里的工程序号；profile.project 是哈希 */
+    var ready;
+    if (src[0] === 'adhoc') {
+      ready = fetchJson('/api/quickfix/' + encodeURIComponent(src[1])).then(function (data) {
+        if (!data.ok && data.error) throw new Error(data.error);
+        var lt = data.line_text || {};
+        state.records = (data.lines || []).map(function (ln, i) {
+          var r = parseLine(ln, 'adhoc'); if (r) r.line_text = lt[String(i)] || ''; return r;
+        }).filter(Boolean);
+      });
+    } else {
+      var rel = src[1];
+      var url = prefix() + '_index/quickfix/' + rel.replace(/\\.txt$/i, '.json').split('/').map(encodeURIComponent).join('/');
+      ready = fetchJson(url).then(function (data) {
+        state.records = (data.lines || []).map(function (ln) { return parseLine(ln, 'file'); }).filter(Boolean);
+      });
+    }
+    state.currentPath = param('nm_path');
+    return ready.then(function () {
+      var paths = [];
+      state.records.forEach(function (r) { if (paths.indexOf(r.path) < 0) paths.push(r.path); });
+      if (!paths.length) { state.targets = {}; return; }
+      return postJson('/api/quickfix/targets', {paths: paths, project: isNaN(proj) ? -1 : proj, id: src[0] === 'adhoc' ? src[1] : ''})
+        .then(function (data) { state.targets = (data && data.targets) || {}; });
+    }).catch(function (err) {
+      state.records = []; state.targets = {}; state.error = String(err && err.message || err);
     });
-    return records;
   }
-  function isCurrentSource(rec) {
-    var p = window.NM_PROFILE || {};
-    var rel = String(p.source_rel || p.source_path || '').replace(/\\\\/g, '/');
-    return !rec.path || !rel || rec.path.replace(/\\\\/g, '/') === rel;
+  function load() {
+    var meta = embedded().meta || {};
+    state.qf = param('qf') || (meta.quickfix_file ? 'file:' + meta.quickfix_file : '');
+    var p = isListMode() ? loadListMode() : loadNoteMode();
+    return p.then(function () {
+      /* 漂移检测只对本笔记的记录：其他笔记的行文本在它们自己的页面里比 */
+      state.records.forEach(function (r) { if (relMatchesCurrent(r.path)) relocate(r); });
+      state.loaded = true;
+    });
   }
+
   function goto(rec) {
     if (!rec.line || !window.__nmGotoSourceLine) return;
     var body = document.body;
-    var sourceActive = (document.getElementById('nm-panel-source') || {}).classList.contains('active');
+    var sourceActive = ($('nm-panel-source') || {}).classList.contains('active');
     if (!sourceActive && !body.classList.contains('nm-split') && !body.classList.contains('nm-split-diag')) {
-      /* 列表与源码并排：点记录时打开诊断分屏，用户看着列表定位，不用来回跳页签 */
       if (window.nmSetDiagSplit) window.nmSetDiagSplit(true);
     }
     window.__nmGotoSourceLine(rec.line);
@@ -3373,79 +3445,128 @@ window.nmRevealSidebarDir = function(id) {
       try { window.__nmCM.setCursor({line: Math.max(0, rec.line - 1), ch: Math.max(0, rec.col - 1)}); } catch (e) {}
     }
   }
+  /* 索引记录：跳到目标笔记，并把当前列表（qf）与“它指涉的路径”一起带过去 */
+  /* 返回跳转 URL（目标页 + qf + nm_path [+ nm_line]），目标不可达返回 null */
+  function navigateUrl(rec) {
+    var t = state.targets && state.targets[rec.path];
+    if (!t || t.url === null || t.url === undefined) return null;
+    var q = 'qf=' + encodeURIComponent(state.qf) + '&nm_path=' + encodeURIComponent(rec.path) +
+            (rec.line ? '&nm_line=' + rec.line : '');
+    return t.url + (t.url.indexOf('?') >= 0 ? '&' : '?') + q;
+  }
+  function navigate(rec) {
+    var url = navigateUrl(rec);
+    if (!url) { setStatus('该记录的源文件不在任何监控目录，也找不到文件：' + rec.path); return; }
+    location.href = url;
+  }
+  function setStatus(msg) {
+    var el = $('nm-source-status'); if (el) el.textContent = msg;
+  }
+  function withQuery(parts) {
+    var u = new URL(location.href);
+    parts.forEach(function (kv) {
+      if (kv[1] === null) u.searchParams.delete(kv[0]); else u.searchParams.set(kv[0], kv[1]);
+    });
+    return u.pathname + (u.search ? '?' + u.search : '') + u.hash;
+  }
+
+  function row(rec, clickable, onClick) {
+    var el = document.createElement('div');
+    el.className = 'nm-review-item ' + rec.level + (clickable ? ' has-line' : '') +
+      (rec.stale ? ' stale' : '') +
+      (relMatchesCurrent(rec.path) ? '' : ' other');
+    var loc = document.createElement('span'); loc.className = 'nm-review-loc';
+    var name = rec.path ? rec.path.split('/').pop() : '';
+    loc.textContent = rec.line ? (relMatchesCurrent(rec.path) ? name + ':' : '') + rec.line + (rec.col > 1 ? ':' + rec.col : '') : '—';
+    var lvl = document.createElement('span'); lvl.className = 'nm-review-lvl'; lvl.textContent = rec.level;
+    var msg = document.createElement('span'); msg.className = 'nm-review-msg';
+    var t = state.targets && state.targets[rec.path];
+    var where = '';
+    if (t && t.kind === 'project') where = '[工程 ' + t.project + '] ';
+    else if (t && t.kind === 'external') where = '[外部] ';
+    msg.textContent = (rec.origin === 'adhoc' ? '[临时] ' : rec.origin === 'file' ? '[清单] ' : '') +
+      where + (rec.stale ? '[已过期] ' : '') + (relMatchesCurrent(rec.path) ? '' : (rec.path ? rec.path + ' — ' : '')) + rec.message;
+    el.appendChild(loc); el.appendChild(lvl); el.appendChild(msg);
+    if (clickable && onClick) { el.title = '点击定位'; el.addEventListener('click', onClick); }
+    return el;
+  }
   function renderList() {
-    var host = document.getElementById('nm-review-list');
+    var host = $('nm-review-list');
     if (!host) return;
-    var list = parse().filter(isCurrentSource);
-    var filter = renderList.filter || 'all';
     host.innerHTML = '';
-    var bar = document.createElement('div');
-    bar.className = 'nm-review-filters';
+    var bar = document.createElement('div'); bar.className = 'nm-review-filters';
+    var list = state.records;
     [['all', '全部'], ['error', 'error'], ['warn', 'warn'], ['info', 'info']].forEach(function (f) {
       var n = f[0] === 'all' ? list.length : list.filter(function (r) { return r.level === f[0]; }).length;
       if (!n) return;
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'nm-review-filter' + (filter === f[0] ? ' active' : '');
+      var b = document.createElement('button'); b.type = 'button';
+      b.className = 'nm-review-filter' + (state.filter === f[0] ? ' active' : '');
       b.textContent = f[1] + ' ' + n;
-      b.addEventListener('click', function () { renderList.filter = f[0]; renderList(); });
+      b.addEventListener('click', function () { state.filter = f[0]; renderList(); });
       bar.appendChild(b);
     });
-    var toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.id = 'nm-diag-split-btn';
-    toggle.className = 'nm-diag-split-btn' + (document.body.classList.contains('nm-split-diag') ? ' active' : '');
-    toggle.textContent = '与源码并排';
-    toggle.title = '源码与诊断列表左右并排，点记录直接定位到源码行';
-    toggle.addEventListener('click', function () { if (window.nmSetDiagSplit) window.nmSetDiagSplit(!document.body.classList.contains('nm-split-diag')); });
-    bar.appendChild(toggle);
-    if (!list.length) {
-      host.appendChild(bar);
-      var empty = document.createElement('div');
-      empty.className = 'nm-review-item info';
-      empty.textContent = '没有记录';
-      host.appendChild(empty);
-      return;
+    if (!isListMode()) {
+      var toggle = document.createElement('button'); toggle.type = 'button'; toggle.id = 'nm-diag-split-btn';
+      toggle.className = 'nm-diag-split-btn' + (document.body.classList.contains('nm-split-diag') ? ' active' : '');
+      toggle.textContent = '与源码并排'; toggle.title = '源码与诊断列表左右并排，点记录直接定位到源码行';
+      toggle.addEventListener('click', function () { if (window.nmSetDiagSplit) window.nmSetDiagSplit(!document.body.classList.contains('nm-split-diag')); });
+      bar.appendChild(toggle);
+    } else {
+      var back = document.createElement('button'); back.type = 'button'; back.className = 'nm-diag-split-btn';
+      back.textContent = '回到本笔记的诊断'; back.title = '去掉 qf 参数，查看本笔记构建期生成的记录';
+      back.addEventListener('click', function () { location.href = withQuery([['qf', null], ['nm_path', null], ['nm_line', null]]); });
+      bar.appendChild(back);
     }
     host.appendChild(bar);
-    list.forEach(function (rec) {
-      if (filter !== 'all' && rec.level !== filter) return;
-      var row = document.createElement('div');
-      row.className = 'nm-review-item ' + rec.level + (rec.line && !rec.stale ? ' has-line' : '') +
-        (rec.stale ? ' stale' : '') + (rec.origin === 'ai' ? ' ai' : '');
-      var loc = document.createElement('span');
-      loc.className = 'nm-review-loc';
-      loc.textContent = rec.line ? (rec.path ? rec.path.split('/').pop() + ':' : '') + rec.line + (rec.col > 1 ? ':' + rec.col : '') : '—';
-      var lvl = document.createElement('span');
-      lvl.className = 'nm-review-lvl';
-      lvl.textContent = rec.level;
-      var msg = document.createElement('span');
-      msg.className = 'nm-review-msg';
-      msg.textContent = (rec.origin === 'ai' ? '[AI] ' : '') + (rec.stale ? '[已过期] ' : '') + rec.message;
-      row.appendChild(loc); row.appendChild(lvl); row.appendChild(msg);
-      if (rec.line && !rec.stale) row.addEventListener('click', function () { goto(rec); });
-      host.appendChild(row);
+    if (state.error) {
+      var err = document.createElement('div'); err.className = 'nm-review-item warn'; err.textContent = '列表加载失败：' + state.error; host.appendChild(err); return;
+    }
+    var cur = currentRecords(), other = otherRecords();
+    if (isListMode()) {
+      var info = document.createElement('div'); info.className = 'nm-review-summary';
+      var mine = state.currentPath ? '本笔记（' + state.currentPath + '）' : '本笔记';
+      info.textContent = 'quickfix 列表 ' + (state.qf.indexOf('adhoc:') === 0 ? '（临时 ' + state.qf.slice(6) + '）' : state.qf.slice(5)) +
+        '：共 ' + list.length + ' 条，' + mine + ' ' + cur.length + ' 条，其他笔记 ' + other.length + ' 条';
+      host.appendChild(info);
+    }
+    var filt = state.filter;
+    if (isListMode()) {
+      var h1 = document.createElement('div'); h1.className = 'nm-review-group'; h1.textContent = '本笔记'; host.appendChild(h1);
+    }
+    cur.filter(function (r) { return filt === 'all' || r.level === filt; }).forEach(function (rec) {
+      host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); }));
     });
+    if (isListMode() && other.length) {
+      var h2 = document.createElement('div'); h2.className = 'nm-review-group'; h2.textContent = '其他笔记（点击跳转，列表保持）'; host.appendChild(h2);
+      other.filter(function (r) { return filt === 'all' || r.level === filt; }).forEach(function (rec) {
+        host.appendChild(row(rec, true, function () { navigate(rec); }));
+      });
+    }
+    if (!list.length) {
+      var empty = document.createElement('div'); empty.className = 'nm-review-item info';
+      empty.textContent = isListMode() ? '列表为空' : '未发现问题';
+      host.appendChild(empty);
+    }
+    renderSummaryText(cur);
+  }
+  function renderSummaryText(scope) {
+    var el = document.querySelector('.nm-warnings-panel > .nm-review-summary');
+    if (!el) return;
+    var n = {error: 0, warn: 0, info: 0};
+    scope.forEach(function (r) { n[r.level] = (n[r.level] || 0) + 1; });
+    el.textContent = 'error ' + n.error + ' · warn ' + n.warn + ' · info ' + n.info + (isListMode() ? '（本笔记）' : '');
   }
   function badge() {
-    var panel = document.getElementById('nm-panel-warnings');
     var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
-    if (!panel || !tab) return;
-    var n = parseInt(panel.getAttribute('data-nm-errors') || '0', 10);
-    var old = tab.querySelector('.nm-tab-badge');
-    if (old) old.parentNode.removeChild(old);
-    if (n > 0) {
-      var b = document.createElement('span');
-      b.className = 'nm-tab-badge';
-      b.textContent = String(n);
-      tab.appendChild(b);
-    }
+    if (!tab) return;
+    var old = tab.querySelector('.nm-tab-badge'); if (old) old.parentNode.removeChild(old);
+    var n = currentRecords().filter(function (r) { return r.level === 'error' && !r.stale; }).length;
+    if (n > 0) { var b = document.createElement('span'); b.className = 'nm-tab-badge'; b.textContent = String(n); tab.appendChild(b); }
   }
   function applyMarks() {
     var cm = window.__nmCM;
     if (!cm || !cm.setGutterMarker) return;
     try { cm.setOption('gutters', ['CodeMirror-linenumbers', 'nm-review-gutter']); } catch (e) {}
-    /* 保存后记录会变：先清掉上一轮的标记与行底色，再按新记录重绘 */
     if (applyMarks.markedLines) {
       applyMarks.markedLines.forEach(function (l) {
         try { cm.setGutterMarker(l, 'nm-review-gutter', null);
@@ -3455,62 +3576,65 @@ window.nmRevealSidebarDir = function(id) {
     }
     applyMarks.markedLines = [];
     var marks = {};
-    parse().filter(isCurrentSource).forEach(function (rec) {
-      if (rec.level === 'info' || !rec.line || rec.stale) return;
+    state.records.forEach(function (rec) {
+      if (rec.level === 'info' || !rec.line || rec.stale || !relMatchesCurrent(rec.path)) return;
       var l = rec.line - 1;
       if (l >= cm.lineCount()) return;
       if (!marks[l] || rec.level === 'error') marks[l] = rec;
     });
     Object.keys(marks).forEach(function (l) {
-      var rec = marks[l];
-      var line = parseInt(l, 10);
+      var rec = marks[l], line = parseInt(l, 10);
       var el = document.createElement('span');
-      el.className = 'nm-review-mark ' + rec.level;
-      el.textContent = rec.level === 'error' ? '×' : '!';
+      el.className = 'nm-review-mark ' + rec.level; el.textContent = rec.level === 'error' ? '×' : '!';
       el.title = rec.message;
       cm.setGutterMarker(line, 'nm-review-gutter', el);
       cm.addLineClass(line, 'background', 'nm-review-line-' + rec.level);
       applyMarks.markedLines.push(line);
     });
   }
-  window.nmReview = {reload: function () { records = null; renderList(); badge(); applyMarks(); }};
-  function ready(fn) {
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
-    else fn();
-  }
-  /* nmr diag 导入后由 daemon 推过来的链接带 #nm-review[=行]：直接进入诊断分屏并定位 */
-  function openFromHash() {
+  function openFromHashOrLine() {
     var h = String(location.hash || '');
-    if (h.indexOf('#nm-review') !== 0) return;
-    var line = parseInt(h.split('=')[1] || '0', 10) || 0;
+    var line = 0;
+    if (h.indexOf('#nm-review') === 0) line = parseInt(h.split('=')[1] || '0', 10) || 0;
+    if (!line) line = parseInt(param('nm_line'), 10) || 0;
+    var wantList = h.indexOf('#nm-review') === 0 || !!param('nm_line') || (!!param('qf') && !param('nm_path'));
+    if (!wantList && !line) return;
     var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
     if (tab) tab.click();
     if (window.nmSetDiagSplit) window.nmSetDiagSplit(true);
-    if (line) {
-      /* 编辑器是异步挂载的：等 __nmCM 就位再定位（与 gutter 标记的轮询同一节奏） */
-      var rec = parse().filter(isCurrentSource).filter(function (r) { return r.line === line && !r.stale; })[0];
-      if (!rec) return;
-      var n = 0;
-      (function waitCm() {
-        if (window.__nmCM && window.__nmGotoSourceLine) { goto(rec); return; }
-        if (++n < 40) setTimeout(waitCm, 500);
-      })();
-    }
+    if (!line) return;
+    var rec = currentRecords().filter(function (r) { return r.line === line && !r.stale; })[0];
+    if (!rec) return;
+    var n = 0;
+    (function waitCm() {
+      if (window.__nmCM && window.__nmGotoSourceLine) { goto(rec); return; }
+      if (++n < 40) setTimeout(waitCm, 500);
+    })();
   }
-  window.addEventListener('hashchange', function () {
-    if (String(location.hash || '').indexOf('#nm-review') === 0) openFromHash();
-  });
+  window.nmDiag = {
+    reload: function () {
+      load().then(function () { renderList(); badge(); applyMarks(); });
+    },
+    navigateUrl: navigateUrl,
+    state: state,
+  };
+  /* 兼容旧名：保存后的派生产物统一刷新调用它 */
+  window.nmReview = window.nmDiag;
+  window.addEventListener('hashchange', openFromHashOrLine);
+  function ready(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn); else fn();
+  }
   ready(function () {
-    renderList();
-    badge();
-    setTimeout(openFromHash, 0);
     var tab0 = document.querySelector('.nm-tab.active');
     if (tab0) document.body.setAttribute('data-nm-view', tab0.getAttribute('data-tab') || 'render');
-    var n = 0;
-    var poll = setInterval(function () {
-      if (window.__nmCM) { applyMarks(); clearInterval(poll); }
-      else if (++n > 40) clearInterval(poll);
-    }, 500);
+    load().then(function () {
+      renderList(); badge(); openFromHashOrLine();
+      var n = 0;
+      var poll = setInterval(function () {
+        if (window.__nmCM) { applyMarks(); clearInterval(poll); }
+        else if (++n > 40) clearInterval(poll);
+      }, 500);
+    });
   });
 })();
 

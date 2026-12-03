@@ -36,7 +36,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
               heading_lines: dict[str, int] | None = None,
               review_lines: list | None = None,
               review_meta: dict | None = None,
-              review_ai: list | None = None,
+              quickfix_file: str = "",
               extra_css_files: list[str] | None = None,
               extra_js_files: list[str] | None = None,
               home_href: str | None = None,
@@ -222,12 +222,12 @@ def wrap_html(body: str, title: str, html_rel_path: str,
     review_lines = list(review_lines or [])
     if not review_lines:
         review_lines = [f"{source_path}:{_warn_line(w)}:1: warn: {w}" for w in (warnings or [])]
-    review_payload = {"lines": review_lines, "meta": review_meta or {}, "ai": list(review_ai or [])}
+    review_payload = {"lines": review_lines, "meta": review_meta or {},
+                      "quickfix_file": quickfix_file or ""}
     review_json = json.dumps(review_payload, ensure_ascii=False).replace("<", "\\u003c")
-    # 页签徽标/摘要把 AI 评注一并计入
-    n_err = sum(1 for ln in review_lines if ": error: " in ln) + sum(1 for a in review_payload["ai"] if a.get("level") == "error")
-    n_warn = sum(1 for ln in review_lines if ": warn: " in ln) + sum(1 for a in review_payload["ai"] if a.get("level") == "warn")
-    n_total = len(review_lines) + len(review_payload["ai"])
+    n_err = sum(1 for ln in review_lines if ": error: " in ln)
+    n_warn = sum(1 for ln in review_lines if ": warn: " in ln)
+    n_total = len(review_lines)
     review_summary = (f"error {n_err} · warn {n_warn} · info {n_total - n_err - n_warn}"
                       if n_total else "未发现问题")
     warnings_text = review_summary + "\n" + "\n".join(review_lines)
@@ -598,8 +598,11 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-item.error {{ border-left-color: #c62828; }} .nm-review-item.error .nm-review-lvl {{ color: #c62828; }}
 .nm-review-item.warn {{ border-left-color: #ef6c00; }} .nm-review-item.warn .nm-review-lvl {{ color: #ef6c00; }}
 .nm-review-item.info {{ border-left-color: #90a4ae; }} .nm-review-item.info .nm-review-lvl {{ color: #607d8b; }}
-.nm-review-item.ai .nm-review-lvl::after {{ content: ' AI'; font-weight: 400; color: #5e35b1; }}
 .nm-review-item.stale {{ opacity: 0.55; }}
+.nm-review-group {{ font-size: 12px; font-weight: 600; color: #8d6e4f; margin: 10px 0 4px; letter-spacing: 0.02em; }}
+.nm-review-item.other {{ border-left-style: dashed; }}
+.nm-review-item.other .nm-review-msg {{ color: #6d5f4d; }}
+.nm-quickfix-note {{ padding: 12px; color: #7a6a55; background: #fffaf0; border: 1px dashed #d7c9b8; }}
 .nm-review-item.stale .nm-review-loc::after {{ content: ' 已过期'; color: #9e9e9e; font-size: 11px; }}
 .nm-tab-badge {{ background: #c62828; color: #fff; border-radius: 9px; font-size: 10px;
     padding: 0 5px; margin-left: 4px; vertical-align: top; }}

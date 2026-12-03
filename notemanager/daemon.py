@@ -1751,6 +1751,93 @@ class NoteManagerDaemon:
         self._notify_change("default_changed")
         return {"ok": True, "message": f"已设置默认工程: [{idx}] {Path(dirs[idx]).name}"}
 
+    # ---- quickfix 列表（docs/quickfix-diagnostics.md）----
+    # 临时列表存内存，daemon 重启即消失；目标解析在这里做，因为只有 daemon 知道全部工程。
+    def _quickfix_lists(self) -> dict:
+        lst = getattr(self, "_quickfix_registry", None)
+        if lst is None:
+            lst = self._quickfix_registry = {}
+        return lst
+
+    def _managed_dirs(self) -> list[str]:
+        with self._lock:
+            return list(self._observers.keys())
+
+    def handle_quickfix(self, cmd: dict) -> dict:
+        op = str(cmd.get("op", "") or "")
+        if op == "register":
+            from notemanager.review import parse_quickfix, snapshot_line_text
+            text = str(cmd.get("text", "") or "")
+            records = parse_quickfix(text)
+            if not records:
+                return {"ok": False, "error": "清单里没有 quickfix 记录"}
+            dirs = self._managed_dirs()
+            contents: dict[str, list[str]] = {}
+            for r in records:
+                if r.path in contents:
+                    continue
+                for d in dirs:
+                    src = Path(d) / r.path
+                    if src.is_file():
+                        try:
+                            contents[r.path] = src.read_text(encoding="utf-8").split("\n")
+                        except (OSError, UnicodeDecodeError):
+                            pass
+                        break
+            snapshot_line_text(records, contents)
+            qid = time.strftime("%Y%m%d-%H%M%S") + f"-{len(self._quickfix_lists()) + 1}"
+            self._quickfix_lists()[qid] = {
+                "id": qid,
+                "base": str(cmd.get("base", "") or ""),
+                "lines": [r.to_quickfix() for r in records],
+                "line_text": {str(i): r.line_text for i, r in enumerate(records)},
+                "created": time.time(),
+            }
+            return {"ok": True, "id": qid, "count": len(records)}
+        if op == "list":
+            return {"ok": True, "lists": [
+                {"id": v["id"], "count": len(v["lines"]),
+                 "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(v["created"]))}
+                for v in self._quickfix_lists().values()]}
+        if op == "drop":
+            qid = str(cmd.get("id", "") or "")
+            if qid in self._quickfix_lists():
+                del self._quickfix_lists()[qid]
+                return {"ok": True}
+            return {"ok": False, "error": f"没有这个临时列表: {qid}"}
+        if op == "resolve":
+            from notemanager.review import resolve_targets
+            paths = [str(x) for x in (cmd.get("paths") or [])]
+            try:
+                proj = int(cmd.get("project", -1))
+            except (TypeError, ValueError):
+                proj = -1
+            qid = str(cmd.get("id", "") or "")
+            base = str(cmd.get("base", "") or "") or (self._quickfix_lists().get(qid) or {}).get("base", "")
+            targets = resolve_targets(paths, self._managed_dirs(), proj)
+            # 解析不到任何工程的路径（外部笔记）：按清单所在目录找文件，走只读临时渲染页
+            for item in targets.values():
+                if item.get("kind") == "external":
+                    src = (Path(base) / item["path"]).resolve() if base else None
+                    item["abs"] = str(src) if src else ""
+                    if src and src.is_file() and src.suffix.lower() in (".md", ".rst", ".txt"):
+                        try:
+                            item["url"] = self._render_temp_view(src)
+                        except Exception:
+                            item["url"] = None
+                    else:
+                        item["url"] = None
+            return {"ok": True, "targets": targets}
+        if op == "temp_url":
+            try:
+                return {"ok": True, "url": self._render_temp_view(Path(str(cmd.get("file", ""))))}
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": f"未知 quickfix 操作: {op}"}
+
+    def get_quickfix_list(self, qid: str) -> dict | None:
+        return self._quickfix_lists().get(qid)
+
     def handle_view(self, cmd: dict) -> dict:
         """Handle CLI 'view' command: show a source file in one web page."""
         file_path = cmd.get("file", "")
@@ -1783,7 +1870,10 @@ class NoteManagerDaemon:
         if not target_url:
             target_url = self._render_temp_view(source)
             message = f"已临时渲染: {target_url}"
-        # 可选 URL 片段（如 nm-review / nm-review=84），页面脚本据此进入对应视图
+        # 可选查询串与片段（如 qf=adhoc:<id>&nm-line=84）：页面脚本据此进入对应视图
+        query = str(cmd.get("query", "") or "").strip().lstrip("?")
+        if query:
+            target_url += ("&" if "?" in target_url else "?") + query
         hash_frag = str(cmd.get("hash", "") or "").strip().lstrip("#")
         if hash_frag:
             from urllib.parse import quote
@@ -3617,6 +3707,8 @@ class NoteManagerDaemon:
             return self.open_editor(cmd)
         elif action == "view":
             return self.handle_view(cmd)
+        elif action == "quickfix":
+            return self.handle_quickfix(cmd)
         elif action == "rebuild":
             return self.handle_rebuild(cmd)
         elif action == "rebuild_progress":

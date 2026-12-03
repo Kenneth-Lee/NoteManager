@@ -388,6 +388,13 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = self.daemon_ref.get_status()
         elif path == "/api/list":
             resp = self.daemon_ref.list_directories()
+        elif path.startswith("/api/quickfix/"):
+            qid = path[len("/api/quickfix/"):]
+            lst = self.daemon_ref.get_quickfix_list(urllib.parse.unquote(qid))
+            if lst is None:
+                self._send_json({"ok": False, "error": "临时列表不存在（daemon 重启后失效）"}, status=404)
+                return
+            resp = {"ok": True, **lst}
         elif path == "/api/config_file":
             parsed = urllib.parse.urlparse(self.path)
             params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
@@ -426,7 +433,15 @@ class WebHandler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, ValueError):
             data = {}
 
-        if path == "/api/add":
+        if path == "/api/quickfix/targets":
+            resp = self.daemon_ref.handle_quickfix({
+                "op": "resolve", "paths": data.get("paths") or [], "project": data.get("project", -1),
+                "id": data.get("id", ""), "base": data.get("base", "")})
+        elif path == "/api/quickfix/register":
+            resp = self.daemon_ref.handle_quickfix({"op": "register", "text": data.get("text", "")})
+        elif path == "/api/quickfix/temp_url":
+            resp = self.daemon_ref.handle_quickfix({"op": "temp_url", "file": data.get("file", "")})
+        elif path == "/api/add":
             directory = data.get("directory", "")
             resp = self.daemon_ref.add_directory(directory)
         elif path == "/api/add_async":
