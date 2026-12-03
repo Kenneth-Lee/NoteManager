@@ -2588,6 +2588,19 @@ window.nmRevealSidebarDir = function(id) {
             return !!el && !!(el.offsetWidth || el.offsetHeight);
         }
         function setSplit(on) {
+            var wasSplit = body.classList.contains('nm-split');
+            var cm = window.__nmCM;
+            /* 跨模式对齐用“源码行号”做基准（布局无关），而不是像素：分屏开关后
+               面板宽度变了，像素坐标系就变了，而行号不变。
+               - 进入分屏：以当前可见侧为基准（渲染侧 → 标题映射反查行号）。
+               - 退出分屏：退出后始终回到渲染页签（:wq/页签/快捷键三条路径都是），
+                 源码侧即将隐藏，写入无效；所以把源码当前行号带到渲染面板即可。 */
+            var baseLine = 0;
+            if (cm && renderPanel && sourcePanel && wasSplit !== !!on) {
+                baseLine = on && !sourcePanel.classList.contains('active')
+                    ? renderLineAtTop()
+                    : sourceLineAtTop();
+            }
             body.classList.toggle('nm-split', !!on);
             if (splitBtn) {
                 splitBtn.classList.toggle('active', !!on);
@@ -2604,6 +2617,23 @@ window.nmRevealSidebarDir = function(id) {
                 hookCM();
             }
             layoutChanged();
+            if (cm && renderPanel && sourcePanel && wasSplit !== !!on) {
+                var applyAlign = function () {
+                    if (!on) { alignSide('render', baseLine); return; }
+                    /* 进入分屏：编辑器先取渲染的位置（光标一起落到基准行——分屏会
+                       focus 编辑器，CM 的 focus 会把视口滚回光标处）。 */
+                    alignSide('source', baseLine);
+                    /* 分屏后编辑器宽度减半、行重新折行，行高坐标随之变化；等 CM
+                       refresh 稳定后，渲染再跟随编辑器的当前位置（编辑器主导）。 */
+                    var followEditor = function () {
+                        markAnchorsDirty();
+                        alignSide('render', sourceLineAtTop());
+                    };
+                    setTimeout(followEditor, 180);
+                    setTimeout(followEditor, 400);
+                };
+                alignAfterLayout(applyAlign);
+            }
             if (on) {
                 setTimeout(function () {
                     if (window.__nmCM && typeof window.__nmCM.refresh === 'function') {
@@ -2688,10 +2718,8 @@ window.nmRevealSidebarDir = function(id) {
                 var tab = e.target.closest && e.target.closest('.nm-tab');
                 if (!tab) return;
                 if (!body.classList.contains('nm-split')) return;
-                body.classList.remove('nm-split');
-                splitBtn.classList.remove('active');
-                splitBtn.textContent = '\u5206\u5c4f';
-                layoutChanged();
+                /* 分屏内点页签 = 退出分屏：走 setSplit 以保留滚动基准与对齐逻辑。 */
+                setSplit(false);
             }, true);
         }
 
@@ -2735,9 +2763,12 @@ window.nmRevealSidebarDir = function(id) {
             /* src = 源码面板内容坐标系里标题行的像素位置；dst = 渲染面板滚动像素。
                两端钉住 0/max，滚动条首尾精确对齐，标题锚点精确、其间线性插值。 */
             var srcScroller = sourceScroller();
+            /* src 坐标约定 = “把该行放到面板顶部所需的 scroller.scrollTop”
+               = 行高 + wrapper 相对面板的固定偏移。wrapper 在 scroller 外、不随
+               滚动移动，所以不能再加 scrollTop（以前多加了一次，与
+               renderScrollForLine 的插值相差整个滚动量，进入分屏时渲染被算到 0）。 */
             var cmBase = cm.getWrapperElement().getBoundingClientRect().top
-                - sourcePanel.getBoundingClientRect().top +
-                (srcScroller ? srcScroller.scrollTop : 0);
+                - sourcePanel.getBoundingClientRect().top;
             var pts = [{ src: 0, dst: 0 }];
             var lastLine = Math.max(0, cm.lineCount() - 1);
             keys.forEach(function (id) {
@@ -2803,6 +2834,7 @@ window.nmRevealSidebarDir = function(id) {
         }
         function syncSourceFromRender() {
             if (!sourcePanel) return;
+            markAnchorsDirty();
             ensureSyncAnchors();
             if (syncAnchors.length < 2) return;
             var target = interpDstToSrc(renderPanel.scrollTop);
@@ -2811,6 +2843,7 @@ window.nmRevealSidebarDir = function(id) {
         }
         function syncRenderFromSource() {
             if (!sourcePanel) return;
+            markAnchorsDirty();
             ensureSyncAnchors();
             if (syncAnchors.length < 2) return;
             var target = interpSrcToDst(sourceTop());
@@ -2823,18 +2856,16 @@ window.nmRevealSidebarDir = function(id) {
             var cm = window.__nmCM;
             /* 源文件编辑器现在可能有自己的滚动容器（CodeMirror），也可能
                由外层面板滚动；两个容器都监听，真正坐标以 sourceScroller() 为准。 */
-            sourcePanel.addEventListener('scroll', function () {
+            var onSourceScroll = function () {
+                sourceLineAtTop();   /* 可见时刷新缓存 */
                 if (Date.now() < syncLockUntil) return;
                 if (!syncReady()) return;
                 syncRenderFromSource();
-            }, { passive: true });
+            };
+            sourcePanel.addEventListener('scroll', onSourceScroll, { passive: true });
             var scroller = cm.getScrollerElement && cm.getScrollerElement();
-            if (scroller) scroller.addEventListener('scroll', function () {
-                if (Date.now() < syncLockUntil) return;
-                if (!syncReady()) return;
-                syncRenderFromSource();
-            }, { passive: true });
-            cm.on('change', markAnchorsDirty);
+            if (scroller) scroller.addEventListener('scroll', onSourceScroll, { passive: true });
+            cm.on('change', function () { markAnchorsDirty(); if (panelVisible(sourcePanel)) lastSourceLine = sourceLineAtTop(); });
             cm.on('swapDoc', markAnchorsDirty);
             renderPanel.addEventListener('scroll', function () {
                 if (Date.now() < syncLockUntil) return;
@@ -2842,6 +2873,96 @@ window.nmRevealSidebarDir = function(id) {
                 syncSourceFromRender();
             }, { passive: true });
         }
+        /* ---- 跨模式位置同步：分屏开/关、页签切换时，把“可见的那一侧”的位置
+           带到另一侧。复用分屏内的标题锚点插值（锚点坐标不依赖分屏状态，
+           只要两端面板能量到尺寸）。锚点不足（无标题/单标题）时按滚动比例对齐。 */
+        function syncPairReady() {
+            return !!(window.__nmCM && renderPanel && sourcePanel);
+        }
+        function relativePos(el) {
+            if (!el) return 0;
+            var max = el.scrollHeight - el.clientHeight;
+            return max > 0 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0;
+        }
+        function setRelativePos(el, ratio) {
+            if (!el) return;
+            var max = el.scrollHeight - el.clientHeight;
+            el.scrollTop = Math.max(0, Math.min(max, Math.round(ratio * max)));
+        }
+        /* 行号 → 渲染面板像素：标题锚点插值（段落内线性），锚点不足退回滚动比例。
+           渲染面板必须可见（标题坐标靠 getBoundingClientRect）。 */
+        function renderScrollForLine(line) {
+            var cm = window.__nmCM;
+            if (!cm || !renderPanel) return 0;
+            var maxDst = Math.max(0, renderPanel.scrollHeight - renderPanel.clientHeight);
+            var map = getHeadingMap();
+            var keys = Object.keys(map);
+            if (!keys.length || !sourcePanel) return Math.round(relativePos(sourceScroller()) * maxDst);
+            markAnchorsDirty();
+            ensureSyncAnchors();
+            if (syncAnchors.length >= 2 && panelVisible(sourcePanel)) {
+                var lastLine = Math.max(0, cm.lineCount() - 1);
+                var srcPx = cm.heightAtLine(Math.min(line - 1, lastLine), 'local') +
+                    (cm.getWrapperElement().getBoundingClientRect().top - sourcePanel.getBoundingClientRect().top);
+                return Math.max(0, interpSrcToDst(srcPx));
+            }
+            /* 源码面板不可见（页签切换后）：用标题映射直接算。 */
+            var bestId = null, bestLine = 0;
+            keys.forEach(function (id) {
+                var n = parseInt(map[id], 10) || 0;
+                if (n <= line && n >= bestLine) { bestLine = n; bestId = id; }
+            });
+            var el = bestId ? document.getElementById(bestId) : null;
+            if (!el) return 0;
+            var y = el.getBoundingClientRect().top - renderPanel.getBoundingClientRect().top + renderPanel.scrollTop;
+            return Math.max(0, y - 16);
+        }
+        /* 渲染面板像素 → 源码行号：顶部最近的标题行；无标题按比例折算行号。 */
+        function sourceLineForRenderTop() {
+            var cm = window.__nmCM;
+            if (!cm || !renderPanel) return 1;
+            var map = getHeadingMap();
+            if (Object.keys(map).length) return renderLineAtTop();
+            var maxDst = Math.max(0, renderPanel.scrollHeight - renderPanel.clientHeight);
+            var ratio = maxDst > 0 ? renderPanel.scrollTop / maxDst : 0;
+            return 1 + Math.round(ratio * Math.max(0, cm.lineCount() - 1));
+        }
+        /* 统一的位置主控：把某一侧对齐到“源码行号”。对齐期间锁定实时滚动同步
+           （scroll 事件异步到达，若不加锁会用过期锚点把另一侧拉走），谁调用谁主导：
+             进入分屏 → 先编辑器取渲染位置，布局稳定后渲染跟随编辑器（编辑器主导）；
+             退出分屏 → 渲染对齐编辑器退出位置；
+             页签切换 → 后一个视图对齐前一个视图。 */
+        function alignSide(side, line) {
+            var cm = window.__nmCM;
+            if (!cm || line <= 0) return;
+            syncLockUntil = Date.now() + 400;
+            var l = Math.min(line - 1, Math.max(0, cm.lineCount() - 1));
+            if (side === 'source') {
+                /* 编辑器可能刚从 display:none 变可见：先 refresh 让行高就位。 */
+                try { if (typeof cm.refresh === 'function') cm.refresh(); } catch (e) {}
+                cm.setCursor({line: l, ch: 0});
+                /* 必须经 cm.scrollTo：直接写 scrollTop 会被 setCursor 后 CM 的异步
+                   scrollCursorIntoView 覆盖回去。 */
+                cm.scrollTo(0, Math.max(0, cm.heightAtLine(l, 'local') + 2));
+                lastSourceLine = sourceLineAtTop();
+            } else {
+                renderPanel.scrollTop = renderScrollForLine(line);
+            }
+        }
+        function alignAfterLayout(fn) {
+            // 等布局切换生效（display/flex、CodeMirror refresh）后再量坐标。
+            // 两次 rAF 是首选；headless/virtual-time 环境 rAF 可能不推进，
+            // 用 setTimeout 兜底，谁先到谁执行，另一个作废。
+            var done = false;
+            var run = function () { if (done) return; done = true; try { fn(); } catch (e) {} };
+            try {
+                requestAnimationFrame(function () {
+                    requestAnimationFrame(run);
+                });
+            } catch (e) {}
+            setTimeout(run, 80);
+        }
+
         function restoreSplitScroll() {
             var raw = null;
             try { raw = sessionStorage.getItem('nm-split-restore'); } catch (e) {}
@@ -2893,7 +3014,7 @@ window.nmRevealSidebarDir = function(id) {
             var map = getHeadingMap();
             var keys = Object.keys(map);
             if (!keys.length || !renderPanel) return 1;
-            var top = renderPanel.scrollTop + 24;
+            var top = renderPanel.scrollTop + 40;
             var bestLine = 1;
             var bestY = -Infinity;
             keys.forEach(function (id) {
@@ -2908,10 +3029,25 @@ window.nmRevealSidebarDir = function(id) {
             });
             return bestLine;
         }
+        var lastSourceLine = 1;   /* 源码可见时最后一次实测的顶部行号 */
+        /* 源码顶部行号（1-based）。只在源码面板可见时实测并缓存；面板 display:none
+           时 scrollHeight 为 0、scrollTop 被钳为 0，实测会得到垃圾值 1——退出分屏
+           时页签点击 handler 就是在面板已隐藏后才读的，与 setSplit 读到的正确值
+           不一致，两个对齐者谁后跑谁赢，表现为“位置时对时错”。统一后所有对齐者
+           拿到同一个行号，与时序无关。实测对 cm.heightAtLine 二分而不用 lineAtHeight
+           （后者在 Vim ex 命令后按渲染视口内部坐标折算，返回错误行）。 */
         function sourceLineAtTop() {
             var cm = window.__nmCM;
-            if (!cm || !cm.lineAtHeight) return 1;
-            return cm.lineAtHeight(sourceTop(), 'local') + 1;
+            if (!cm || !cm.heightAtLine) return lastSourceLine;
+            if (!panelVisible(sourcePanel)) return lastSourceLine;
+            var top = sourceTop() + 1;
+            var lo = 0, hi = cm.lineCount() - 1;
+            while (lo < hi) {
+                var mid = (lo + hi + 1) >> 1;
+                if (cm.heightAtLine(mid, 'local') <= top) lo = mid; else hi = mid - 1;
+            }
+            lastSourceLine = lo + 1;
+            return lastSourceLine;
         }
         function renderAnchorForSourceLine(line) {
             var map = getHeadingMap();
@@ -2937,24 +3073,13 @@ window.nmRevealSidebarDir = function(id) {
                     window.__nmSourceJump = false;
                     return;
                 }
-                var line = renderLineAtTop();
-                setTimeout(function () {
-                    var cm = window.__nmCM;
-                    if (!cm) return;
-                    var line0 = Math.max(0, line - 1);
-                    cm.setCursor({line: line0, ch: 0});
-                    cm.scrollIntoView({line: line0, ch: 0}, 0);
-                }, 0);
+                /* 渲染→源码：切换前（两侧可量）取行号，切换后把光标与滚动带过去。 */
+                var line = sourceLineForRenderTop();
+                setTimeout(function () { alignSide('source', line); }, 0);
             } else if (name === 'render') {
+                /* 源码→渲染：切换前取源码顶部行号，切换后对齐渲染面板。 */
                 var sourceLine = sourceLineAtTop();
-                var anchor = renderAnchorForSourceLine(sourceLine);
-                setTimeout(function () {
-                    var el = anchor ? document.getElementById(anchor) : null;
-                    if (!el || !renderPanel) return;
-                    var y = el.getBoundingClientRect().top -
-                        renderPanel.getBoundingClientRect().top + renderPanel.scrollTop;
-                    renderPanel.scrollTop = Math.max(0, y - 16);
-                }, 0);
+                setTimeout(function () { alignSide('render', sourceLine); }, 0);
             }
         }, true);
 

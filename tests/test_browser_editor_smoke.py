@@ -3026,6 +3026,187 @@ window.addEventListener('load', function () {
     assert "保存前正文" in payload["content"], payload
 
 
+def test_view_switch_keeps_position(tmp_path):
+    """渲染↔源码切换（页签切换、进入/退出分屏）位置同步：
+    以“源码行号”为桥梁，切换前后停留在同一章节附近。
+    覆盖：渲染→源码页签、源码→渲染页签、渲染页签下进入分屏、退出分屏回渲染。"""
+    # 三个章节，每章 12 段，确保各章节在两侧面板里都能滚开。
+    src = "# 顶部\n\n" + "\n\n".join(f"开头段 {i}" for i in range(12))
+    for ch in ("第二章", "第三章", "第四章"):
+        src += f"\n\n## {ch}\n\n" + "\n\n".join(f"{ch} 内容 {i}" for i in range(12))
+    # 尾部填充：保证“第四章”之后还有足够内容把它推到顶部（否则滚到底也只能停在视口中部）
+    src += "\n\n## 尾章\n\n" + "\n\n".join(f"尾章 内容 {i}" for i in range(40))
+    src += "\n"
+    ui = _make_project(tmp_path, src)
+    page = ui / "a.html"
+
+    script = r"""<script>
+      (function () {
+        var out = {};
+        var rp = document.getElementById('nm-panel-render');
+        var sp = document.getElementById('nm-panel-source');
+        function cm() { return window.__nmCM; }
+        function srcTopLine() {
+          var c = cm(); if (!c) return -1;
+          return c.lineAtHeight(c.getScrollerElement().scrollTop, 'local') + 1;
+        }
+        function setSrcTopLine(ln) { cm().scrollTo(0, cm().heightAtLine(ln, 'local') + 2); }
+        function clickTab(name) {
+          document.querySelector('.nm-tab[data-tab="' + name + '"]').click();
+        }
+        function headingMap() {
+          try { return JSON.parse(document.getElementById('nm-heading-map').textContent) || {}; }
+          catch (e) { return {}; }
+        }
+        function renderHeadingAtTop() {
+          // 渲染面板顶部最近的标题文本（容差 40px：scroll-margin 16 + 对齐余量）
+          var best = null, bestY = -Infinity;
+          var rt = rp.getBoundingClientRect().top;
+          rp.querySelectorAll('h1,h2,h3').forEach(function (h) {
+            var y = h.getBoundingClientRect().top - rt + rp.scrollTop;
+            if (y <= rp.scrollTop + 40 && y >= bestY) { bestY = y; best = h.textContent.trim(); }
+          });
+          return best;
+        }
+        function step() {
+          var stepIdx = 0;
+          var steps = [];
+          function next() {
+            var s = steps[stepIdx++];
+            if (!s) { document.title = JSON.stringify(out); return; }
+            try { s(); } catch (e) { out['err' + stepIdx] = String(e); document.title = JSON.stringify(out); return; }
+          }
+          // 1) 渲染→源码：渲染滚到“第三章”标题，点源码页签
+          steps.push(function () {
+            var map = headingMap();
+            var id = Object.keys(map).find(function (k) { return document.getElementById(k).textContent.indexOf('第三章') >= 0; });
+            var el = document.getElementById(id);
+            rp.scrollTop = el.getBoundingClientRect().top - rp.getBoundingClientRect().top + rp.scrollTop;
+            out.t1_renderTop = renderHeadingAtTop();
+            clickTab('source');
+            setTimeout(next, 150);
+          });
+          steps.push(function () {
+            out.t1_srcTopLine = srcTopLine();
+            out.t1_cursorLine = cm().getCursor().line + 1;
+            out.t1_cursorText = cm().getLine(cm().getCursor().line);
+            // 2) 源码→渲染：源码滚到“第四章”标题行，点渲染页签
+            var ln = cm().getValue().split('\n').findIndex(function (l) { return l.indexOf('第四章') >= 0; });
+            cm().refresh();
+            cm().setCursor({line: ln, ch: 0});
+            setSrcTopLine(ln);
+            out.t2_afterSet = srcTopLine();
+            out.t2_srcTopLine = srcTopLine();
+            clickTab('render');
+            setTimeout(next, 150);
+          });
+          steps.push(function () {
+            out.t2_renderTop = renderHeadingAtTop();
+            // 3) 渲染页签下进入分屏：渲染滚到“第二章”，再开分屏
+            var map = headingMap();
+            var id = Object.keys(map).find(function (k) { return document.getElementById(k).textContent.indexOf('第二章') >= 0; });
+            var el = document.getElementById(id);
+            rp.scrollTop = el.getBoundingClientRect().top - rp.getBoundingClientRect().top + rp.scrollTop;
+            out.t3_renderTop = renderHeadingAtTop();
+            window.nmSetSplit(true);
+            setTimeout(next, 500);
+          });
+          steps.push(function () {
+            out.t3_split = document.body.classList.contains('nm-split');
+            out.t3_srcTopLine = srcTopLine();
+            out.t3_renderAfter = renderHeadingAtTop();
+            out.t3_srcLineText = cm().getLine(Math.max(0, srcTopLine() - 1));
+            // 4) 退出分屏：源码滚到“第三章”，退出后渲染应停在第三章附近
+            var ln = cm().getValue().split('\n').findIndex(function (l) { return l.indexOf('第三章') >= 0; });
+            setSrcTopLine(ln);
+            out.t4_srcTopLine = srcTopLine();
+            window.nmSetSplit(false);
+            setTimeout(next, 250);
+          });
+          steps.push(function () {
+            out.t4_split = document.body.classList.contains('nm-split');
+            out.t4_renderTop = renderHeadingAtTop();
+            // 5) Vim :q 退回渲染（quitToRender 不经页签点击，曾绕过位置同步）
+            localStorage.setItem('nm-editor-vim', '1');
+            clickTab('source');
+            setTimeout(next, 150);
+          });
+          steps.push(function () {
+            var ln = cm().getValue().split('\n').findIndex(function (l) { return l.indexOf('第二章') >= 0; });
+            cm().setCursor({line: ln, ch: 0});
+            setSrcTopLine(ln);
+            out.t5_srcTopLine = srcTopLine();
+            CodeMirror.Vim.handleEx(cm(), 'q');
+            setTimeout(next, 200);
+          });
+          steps.push(function () {
+            out.t5_tab = document.querySelector('.nm-tab.active').getAttribute('data-tab');
+            out.t5_renderTop = renderHeadingAtTop();
+            // 6) 分屏中 Vim :q：nmExitSplit + 页签点击两个对齐者并存，源码在面板隐藏后不可再读
+            window.nmSetSplit(true);
+            setTimeout(next, 400);
+          });
+          steps.push(function () {
+            var ln = cm().getValue().split('\n').findIndex(function (l) { return l.indexOf('第三章') >= 0; });
+            cm().setCursor({line: ln, ch: 0});
+            setSrcTopLine(ln);
+            out.t6_srcTopLine = srcTopLine();
+            CodeMirror.Vim.handleEx(cm(), 'q');
+            setTimeout(next, 400);
+          });
+          steps.push(function () {
+            out.t6_split = document.body.classList.contains('nm-split');
+            out.t6_renderTop = renderHeadingAtTop();
+            next();
+          });
+          next();
+        }
+        function waitCm() {
+          if (window.__nmCM) { setTimeout(step, 300); return; }
+          setTimeout(waitCm, 100);
+        }
+        window.addEventListener('load', waitCm);
+      })();
+    </script>"""
+    result = _run_browser(page, script)
+    assert not [k for k in result if k.startswith("err")], result
+
+    # 1) 渲染在“第三章” → 源码页签顶部/光标落在第三章标题行
+    assert result["t1_renderTop"] == "第三章", result
+    assert "第三章" in result["t1_cursorText"], result
+    assert abs(result["t1_srcTopLine"] - result["t1_cursorLine"]) <= 1, result
+
+    # 2) 源码在“第四章” → 渲染页签顶部是第四章
+    assert "第四章" in cm_line_text(src, result["t2_srcTopLine"]), result
+    assert result["t2_renderTop"] == "第四章", result
+
+    # 3) 渲染在“第二章”时进入分屏 → 源码侧顶部为第二章标题行附近
+    assert result["t3_renderTop"] == "第二章", result
+    assert result["t3_split"] is True, result
+    assert "第二章" in result["t3_srcLineText"], result
+    # 进入分屏后渲染不得被实时同步拉回开头，仍停在基准章节（编辑器主导、渲染跟随）
+    assert result["t3_renderAfter"] == "第二章", result
+
+    # 4) 退出分屏 → 回到渲染，顶部为第三章
+    assert result["t4_split"] is False, result
+    assert result["t4_renderTop"] == "第三章", result
+
+    # 5) Vim :q 从源码（第二章）退回渲染 → 渲染停在第二章
+    assert "第二章" in cm_line_text(src, result["t5_srcTopLine"]), result
+    assert result["t5_tab"] == "render", result
+    assert result["t5_renderTop"] == "第二章", result
+
+    # 6) 分屏中 :q（源码在第三章）→ 退出分屏回渲染，停在第三章
+    assert "第三章" in cm_line_text(src, result["t6_srcTopLine"]), result
+    assert result["t6_split"] is False, result
+    assert result["t6_renderTop"] == "第三章", result
+
+
+def cm_line_text(src: str, line1: int) -> str:
+    lines = src.split("\n")
+    return lines[line1 - 1] if 0 < line1 <= len(lines) else ""
+
+
 def test_split_save_refreshes_render_panel_locally(tmp_path):
     """分屏编辑中保存（:w，stay 模式）触发 rebuild 后，build_complete 不再
     被静默吞掉：__nmRefreshRenderPanel 局部刷新渲染面板——替换内容、

@@ -777,15 +777,19 @@
     }
 
     function switchToRenderTab() {
+      /* 走页签点击而不是直接改 class：与 Vim `:q`（只读版）、快捷键、`c` 键等
+         路径统一经过平台层的脏检查与“切换保持位置”同步（否则渲染会停在
+         切换前的旧位置）。三个调用点都在 __nmDirty 已清后，不会被脏检查拦。 */
+      var tab = document.querySelector('.nm-tab[data-tab="render"]');
+      if (tab && typeof tab.click === 'function') { tab.click(); return; }
       document.querySelectorAll('.nm-tab').forEach(function (t) {
         t.classList.remove('active');
       });
       document.querySelectorAll('.nm-tab-panel').forEach(function (p) {
         p.classList.remove('active');
       });
-      var renderTab = document.querySelector('.nm-tab[data-tab="render"]');
       var renderPanel = document.getElementById('nm-panel-render');
-      if (renderTab) renderTab.classList.add('active');
+      if (tab) tab.classList.add('active');
       if (renderPanel) renderPanel.classList.add('active');
     }
 
