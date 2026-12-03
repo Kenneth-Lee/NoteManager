@@ -3029,6 +3029,122 @@ window.nmRevealSidebarDir = function(id) {
     });
 })();
 
+/* Built-in help topics: resolve a query to the best help page.
+   Shared by :help / :vimhelp (source editor Vim), the sidebar shortcuts
+   link and the command palette. The point of :help is to read a specific
+   topic, so a hit navigates directly to that page (q= stays in the URL so
+   the sidebar keeps listing the remaining hits). */
+(function () {
+  var helpIndexPromise = null;
+
+  function fetchHelpIndex() {
+    if (helpIndexPromise) return helpIndexPromise;
+    helpIndexPromise = fetch('/help/_index/search_index.json')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; });
+    return helpIndexPromise;
+  }
+
+  /* Structured hits (chapter/label/fname) rank above full-text grep hits;
+     exact title beats prefix beats containment. Index order breaks ties. */
+  function helpTopicScore(doc, q) {
+    var type = String(doc.type || '').toLowerCase();
+    var title = String(doc.title || '').toLowerCase();
+    var text = String(doc.text || '').toLowerCase();
+    var snippet = String(doc.snippet || '').toLowerCase();
+    var path = String(doc.path || '').toLowerCase();
+    var score = -1;
+    if (title === q) score = 60;
+    else if (q && path === q + '.html') score = 55;
+    else if (q && title.indexOf(q) === 0) score = 50;
+    else if (q && path.indexOf(q) === 0) score = 40;
+    else if (q && title.indexOf(q) >= 0) score = 30;
+    else if (text.indexOf(q) >= 0 || snippet.indexOf(q) >= 0) score = 20;
+    else if (q && path.indexOf(q) >= 0) score = 10;
+    if (score < 0) return -1;
+    return (type === 'grep' ? 0 : 100) + score;
+  }
+
+  function resolveHelpTopic(query) {
+    var q = String(query || '').trim().toLowerCase();
+    return fetchHelpIndex().then(function (data) {
+      if (!data || !data.documents || !q) return null;
+      var best = null;
+      var bestScore = -1;
+      data.documents.forEach(function (doc) {
+        var s = helpTopicScore(doc, q);
+        if (s > bestScore) { bestScore = s; best = doc; }
+      });
+      if (!best || bestScore < 0) return null;
+      return { path: String(best.path || ''), title: String(best.title || best.path || '') };
+    });
+  }
+
+  function helpTopics() {
+    return fetchHelpIndex().then(function (data) {
+      var out = [];
+      var seen = {};
+      if (data && data.documents) {
+        data.documents.forEach(function (doc) {
+          if (String(doc.type || '').toLowerCase() === 'grep') return;
+          var t = String(doc.title || '').trim();
+          if (!t || seen[t.toLowerCase()]) return;
+          seen[t.toLowerCase()] = true;
+          out.push(t);
+        });
+      }
+      out.sort();
+      return out;
+    });
+  }
+
+  function currentHelpFrom() {
+    /* 在帮助窗口内部再 :help 时，from 沿用最初进入帮助时的笔记页，
+       而不是把上一个帮助页当返回目标。 */
+    if ((window.location.pathname || '').indexOf('/help/') === 0) {
+      try {
+        var f = sessionStorage.getItem('nm-help-from');
+        if (f) return encodeURIComponent(f);
+      } catch (e) {}
+    }
+    return encodeURIComponent(window.location.href);
+  }
+
+  function openHelpTopic(topic) {
+    topic = String(topic || '').trim();
+    var from = currentHelpFrom();
+    /* 命名窗口：重复 :help 复用同一个帮助窗口，不会堆积一堆页签；
+       在帮助页里再 :help 时目标名即当前窗口，原地导航不新开。 */
+    function open(url) {
+      var w = window.open(url, 'nm-help');
+      if (w && w.focus) { try { w.focus(); } catch (e) {} }
+    }
+    function fallback() {
+      var params = ['from=' + from];
+      if (topic) params.unshift('q=' + encodeURIComponent(topic));
+      open('/help/index.html?' + params.join('&'));
+    }
+    if (!topic || !window.fetch) { fallback(); return; }
+    resolveHelpTopic(topic).then(function (hit) {
+      if (hit && hit.path) {
+        var path = hit.path;
+        var hash = '';
+        var h = path.indexOf('#');
+        if (h >= 0) { hash = path.slice(h); path = path.slice(0, h); }
+        open('/help/' + path + '?q=' + encodeURIComponent(topic) + '&from=' + from + hash);
+      } else {
+        fallback();
+      }
+    }).catch(fallback);
+  }
+
+  window.nmHelp = {
+    resolve: resolveHelpTopic,
+    topics: helpTopics,
+    open: openHelpTopic
+  };
+})();
+
 /* Document tab shortcuts: Ctrl/⌘+Alt+1/2/3, with C as a source fallback. */
 (function () {
     var TAB_KEYS = {

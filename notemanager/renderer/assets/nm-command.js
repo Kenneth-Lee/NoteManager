@@ -266,7 +266,7 @@
         } else if (item.kind === 'save') {
             saveView(item.query);
         } else if (item.kind === 'help') {
-            openHelp();
+            openShortcutsHelp();
         } else if (item.kind === 'action') {
             if (item.action === 'home') window.location.href = prefix + 'index.html';
             else if (item.action === 'console') window.location.href = '/';
@@ -313,7 +313,17 @@
 
     function openHelp() {
         var url = '/help/index.html?from=' + encodeURIComponent(location.href);
-        window.open(url, '_blank', 'noopener');
+        /* 命名窗口：与 nmHelp.open 一致，重复打开复用同一个帮助窗口。 */
+        window.open(url, 'nm-help');
+    }
+
+    /* 快捷键说明是一个主题查询：直达内置帮助的快捷键页，而不是帮助首页。 */
+    function openShortcutsHelp() {
+        if (window.nmHelp && typeof window.nmHelp.open === 'function') {
+            window.nmHelp.open('快捷键');
+        } else {
+            openHelp();
+        }
     }
 
     function closeHelp() {
@@ -416,11 +426,11 @@
     }
     var shortcutsHelpLink = document.getElementById('nm-shortcuts-help-link');
     if (shortcutsHelpLink) {
-        shortcutsHelpLink.addEventListener('click', openHelp);
+        shortcutsHelpLink.addEventListener('click', openShortcutsHelp);
     }
 
     window.nmOpenCommandPalette = openPalette;
-    window.nmOpenShortcutsHelp = openHelp;
+    window.nmOpenShortcutsHelp = openShortcutsHelp;
 
     renderHomeViews();
 })();

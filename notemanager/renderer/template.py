@@ -128,9 +128,6 @@ def wrap_html(body: str, title: str, html_rel_path: str,
     )
 
     source_panel_attrs = f' data-nm-source-editable="{str(source_editable).lower()}"'
-    if not source_editable:
-        # 只读面板保留一个可聚焦目标：无源码视图的页面上，键盘导航回退用它。
-        source_panel_attrs += ' tabindex="0"'
 
     # 页面 Profile：页面风味的唯一真理来源，所有脚本读它而不是嗅探 URL/DOM。
     # 可编辑性（editable）是构建时事实；工程号与运行时可编辑性是服务时事实，
@@ -197,16 +194,42 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             '<span class="nm-source-count" id="nm-source-count"></span></div>'
         )
     else:
+        # 无源码页（工程首页等）：不渲染源文件/诊断页签、面板与分屏/同步/
+        # 外部编辑按钮——没有源代码就没有可切换的东西，也别让键盘导航
+        # 落进空面板（曾经按 1 回不到主页）。脚本侧全部按元素缺失处理。
         cm_head = ""
         cm_foot = f'<script src="{prefix}_static/nm-render-vim.js?v={asset_version}"></script>'
-        source_panel_inner = (
-            f'<div class="nm-source-path">{source_path_display}</div>\n'
-            '<div class="nm-source-empty">本页无源文件视图</div>'
-        )
+        source_panel_inner = ""
+        source_tabs_html = ""
+        split_buttons_html = ""
+        source_panels_html = ""
     if page_flavor == "help":
-        # 帮助页专属 chrome（返回栏、q 关闭、隐藏诊断页签），由 Profile 门禁
+        # 帮助页专属 chrome（返回栏、q 关闭）；诊断页签在帮助页由
+        # nm-help.js 隐藏（模板层按有无源码处理，这里是双保险）。
         cm_foot += f'\n<script src="{prefix}_static/nm-help.js?v={asset_version}"></script>'
     warnings_text = "\\n".join(warnings) if warnings else "无诊断信息"
+    if source:
+        # 有源码才有页签与面板：页签、分屏按钮、面板整体由模板门禁渲染。
+        source_tabs_html = (
+            '<button class="nm-tab" data-tab="source">源文件</button>\n'
+            '<button class="nm-tab" data-tab="warnings">诊断</button>'
+        )
+        split_buttons_html = (
+            '<button class="nm-split-btn" id="nm-open-external" type="button" '
+            'title="在外部编辑器中打开当前源文件（默认 gvim；Ctrl/⌘+Alt+E）" style="display:none">外部编辑</button>\n'
+            '<button class="nm-split-btn" id="nm-split-btn" type="button" '
+            'title="左右分屏，同时查看渲染与源文件">分屏</button>\n'
+            '<button class="nm-split-btn" id="nm-sync-btn" type="button" '
+            'title="分屏时双向同步滚动（点击开/关）">同步</button>'
+        )
+        source_panels_html = (
+            f'<div id="nm-panel-source" class="nm-tab-panel nm-source-panel"{source_panel_attrs}>\n'
+            f'{source_panel_inner}\n'
+            '</div>\n'
+            f'<div id="nm-panel-warnings" class="nm-tab-panel nm-warnings-panel">\n'
+            f'{_escape(warnings_text)}\n'
+            '</div>'
+        )
 
     temp_monitor_script = ""
     if page_flavor == "temp":
@@ -513,9 +536,6 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
   padding: 8px 10px; background: #3d3f4a; border-radius: 4px; border: 1px solid #6272a4;
   flex: 0 0 auto;
 }}
-.nm-source-empty {{
-  color: #9aa4b2; font-size: 13px; padding: 14px;
-}}
 /* Warnings panel */
 .nm-warnings-panel {{ white-space: pre-wrap; font-family: 'SFMono-Regular', Consolas, monospace;
                       font-size: 13px; line-height: 1.5; background: #fffaf0; color: #5f4b32; }}
@@ -646,8 +666,7 @@ window.NM_PROFILE = (function () {{
 <div class="nm-tabs">
 <div class="nm-tabs-left">
 <button class="nm-tab active" data-tab="render">渲染</button>
-<button class="nm-tab" data-tab="source">源文件</button>
-<button class="nm-tab" data-tab="warnings">诊断</button>
+{source_tabs_html}
 </div>
 <div class="nm-tabs-right">
 <span id="nm-page-id" class="nm-page-id" role="button" tabindex="0"
@@ -655,9 +674,7 @@ window.NM_PROFILE = (function () {{
 {source_badge_html}
 <span id="nm-reading-controls" class="nm-reading-controls"></span>
 {delete_current_button}
-<button class="nm-split-btn" id="nm-open-external" type="button" title="在外部编辑器中打开当前源文件（默认 gvim；Ctrl/⌘+Alt+E）" style="display:none">外部编辑</button>
-<button class="nm-split-btn" id="nm-split-btn" type="button" title="左右分屏，同时查看渲染与源文件">分屏</button>
-<button class="nm-split-btn" id="nm-sync-btn" type="button" title="分屏时双向同步滚动（点击开/关）">同步</button>
+{split_buttons_html}
 </div>
 </div>
 <div class="nm-tab-panels">
@@ -668,12 +685,7 @@ window.NM_PROFILE = (function () {{
      data-nm-related-path="{_escape(str(html_rel_path))}"
      data-nm-related-prefix="{prefix}"></div>
 </div>
-<div id="nm-panel-source" class="nm-tab-panel nm-source-panel"{source_panel_attrs}>
-{source_panel_inner}
-</div>
-<div id="nm-panel-warnings" class="nm-tab-panel nm-warnings-panel">
-{_escape(warnings_text)}
-</div>
+{source_panels_html}
 </div>
 </div>
 <button id="nm-backtop" type="button" title="回到文档开头">\u2191</button>

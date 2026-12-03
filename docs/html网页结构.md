@@ -94,6 +94,7 @@ flowchart LR
 |------|----------|-----------------|
 | 浏览、站内相对链接、Home 回树 | 静态 HTML | 否（任意同源静态服务即可） |
 | 侧栏映射搜索（chapter/label/dtag 等） | `notemanager.js` + `fetch(NM_PREFIX + "_index/search_index.json")` | 否（只要索引 URL 可访问且同源） |
+| 帮助主题查询（`:help <主题>` 直达、快捷键链接、主题 Tab 补全、命名窗口复用） | `notemanager.js` 内的 `window.nmHelp` + `fetch('/help/_index/search_index.json')` | **是**（帮助索引由 Daemon 在 `/help/` 提供） |
 | `grep:` 异步搜索 | `POST /api/grep_start` 等 | **是** |
 | 保存 / 新建 / 删除笔记、粘贴图片 | `nm-editor.js` → `fetch('/api/save_source')` 等 | **是**（固定根路径 `/api/...`） |
 | 构建完成自动刷新 | `EventSource('/api/events')` | **是** |

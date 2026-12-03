@@ -1963,7 +1963,9 @@
         overlay.querySelector('#nm-vim-tw').select();
       }
 
-      var VIM_EX_COMMANDS = [
+      /* Ex 补全机制已下沉共享核心（nm-source-view.js：SHARED_EX_COMMANDS + window.__nmVimCompletionData）。
+         可编辑超集在 DOMContentLoaded 后发布全量词表覆盖之，与 ex 命令的同名后注册覆盖同构。 */
+      window.__nmVimExCommands = [
         'abbreviate', 'colorscheme', 'delete', 'editobject', 'external',
         'formula', 'global', 'help', 'img', 'import', 'map', 'math',
         'mermaid', 'mv', 'new', 'nmap', 'nohlsearch', 'object', 'paste',
@@ -1972,131 +1974,10 @@
         'table', 'una', 'unabbreviate', 'undo', 'unmap', 'vglobal',
         'vimhelp', 'vmap', 'w', 'write', 'wq', 'x', 'yank'
       ];
-      var VIM_EX_OPTIONS = ['tw', 'textwidth', 'sw', 'shiftwidth', 'ai', 'autoindent'];
-      var VIM_COLORSCHEMES = ['morning', 'afternoon', 'evening'];
-      var vimCompletionPopup = null;
-
-      function closeVimCompletion() {
-        if (vimCompletionPopup && vimCompletionPopup.parentNode) {
-          vimCompletionPopup.parentNode.removeChild(vimCompletionPopup);
-        }
-        vimCompletionPopup = null;
-      }
-
-      function commonCompletionPrefix(values) {
-        if (!values.length) return '';
-        var prefix = values[0];
-        for (var i = 1; i < values.length; i++) {
-          while (prefix && values[i].indexOf(prefix) !== 0) {
-            prefix = prefix.slice(0, -1);
-          }
-        }
-        return prefix;
-      }
-
-      function showVimCompletion(input, matches, base, appendSpace) {
-        closeVimCompletion();
-        if (!matches.length) return;
-        vimCompletionPopup = document.createElement('div');
-        vimCompletionPopup.className = 'nm-vim-completion';
-        matches.forEach(function (value) {
-          var item = document.createElement('button');
-          item.type = 'button';
-          item.className = 'nm-vim-completion-item';
-          item.textContent = value;
-          item.addEventListener('mousedown', function (event) {
-            event.preventDefault();
-          });
-          item.addEventListener('click', function () {
-            applyVimCompletion(input, base + value + (appendSpace ? ' ' : ''));
-            closeVimCompletion();
-          });
-          vimCompletionPopup.appendChild(item);
-        });
-        document.body.appendChild(vimCompletionPopup);
-        var rect = input.getBoundingClientRect();
-        vimCompletionPopup.style.left = Math.max(8, rect.left) + 'px';
-        vimCompletionPopup.style.top = (rect.bottom + 3) + 'px';
-      }
-
-      function applyVimCompletion(input, value) {
-        input.value = value;
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        input.focus();
-        input.setSelectionRange(value.length, value.length);
-      }
-
-      function completeVimExInput(input) {
-        var value = input.value || '';
-        var base = '';
-        var prefix = '';
-        var matches = [];
-        var appendSpace = true;
-        var setMatch = value.match(/^(\s*set(?:local|global)?\s+)(\S*)$/);
-        var colorMatch = value.match(/^(\s*(?:colo(?:rscheme)?)\s+)(\S*)$/);
-        if (setMatch) {
-          base = setMatch[1];
-          prefix = setMatch[2];
-          matches = VIM_EX_OPTIONS.filter(function (name) {
-            return name.indexOf(prefix) === 0;
-          });
-        } else if (colorMatch) {
-          base = colorMatch[1];
-          prefix = colorMatch[2];
-          matches = VIM_COLORSCHEMES.filter(function (name) {
-            return name.indexOf(prefix) === 0;
-          });
-        } else {
-          if (!value || /\s/.test(value) || value.charAt(0) === "'") {
-            closeVimCompletion();
-            return;
-          }
-          prefix = value;
-          matches = VIM_EX_COMMANDS.filter(function (name) {
-            return name.indexOf(prefix) === 0;
-          });
-        }
-        if (!matches.length) {
-          closeVimCompletion();
-          return;
-        }
-        matches.sort();
-        var common = commonCompletionPrefix(matches);
-        if (common.length > prefix.length) {
-          applyVimCompletion(input, base + common);
-        }
-        if (matches.length === 1) {
-          applyVimCompletion(input, base + matches[0] + (appendSpace ? ' ' : ''));
-          closeVimCompletion();
-          return;
-        }
-        showVimCompletion(input, matches, base, appendSpace);
-      }
-
-      document.addEventListener('keydown', function (event) {
-        if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-        var input = event.target;
-        if (!input || input.tagName !== 'INPUT' || !input.closest ||
-            !input.closest('.CodeMirror-dialog')) return;
-        var dialogText = input.parentNode ? String(input.parentNode.textContent || '').trim() : '';
-        if (dialogText.charAt(0) !== ':') return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        completeVimExInput(input);
-      }, true);
-      document.addEventListener('mousedown', function (event) {
-        if (vimCompletionPopup && !vimCompletionPopup.contains(event.target)) closeVimCompletion();
-      }, true);
-      document.addEventListener('focusin', function (event) {
-        if (!vimCompletionPopup) return;
-        var target = event.target;
-        if (vimCompletionPopup.contains(target)) return;
-        if (target && target.closest && target.closest('.CodeMirror-dialog')) return;
-        closeVimCompletion();
-      }, true);
-      document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') closeVimCompletion();
-      }, true);
+      window.__nmVimCompletionData = {
+        options: ['tw', 'textwidth', 'sw', 'shiftwidth', 'ai', 'autoindent'],
+        colorschemes: ['morning', 'afternoon', 'evening']
+      };
 
       function addEditorActionButton(id, text, title, handler) {
         if (document.getElementById(id)) return;
@@ -2251,80 +2132,6 @@
       return true;
     }
 
-    var vimHelpOverlay = null;
-    function openHelpProject(topic) {
-      var params = [];
-      topic = String(topic || '').trim();
-      if (topic) params.push('q=' + encodeURIComponent(topic));
-      params.push('from=' + encodeURIComponent(window.location.href));
-      var url = '/help/index.html?' + params.join('&');
-      // Help is a separate reading context: open it in a new tab so the
-      // current source buffer and Vim mode remain alive.
-      window.open(url, '_blank', 'noopener');
-    }
-
-    function closeVimHelp() {
-      if (!vimHelpOverlay) return;
-      vimHelpOverlay.hidden = true;
-      document.body.classList.remove('nm-note-open');
-    }
-    function showVimHelp() {
-      if (!vimHelpOverlay) {
-        vimHelpOverlay = document.createElement('div');
-        vimHelpOverlay.className = 'nm-note-overlay';
-        vimHelpOverlay.hidden = true;
-        vimHelpOverlay.innerHTML = '<div class="nm-note-dialog nm-vim-help" role="dialog" aria-label="Vim 命令帮助">' +
-          '<div class="nm-note-head"><h2>Vim 命令帮助</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
-          '<p class="nm-import-hint">在「源文件」页签启用 Vim 键位后，在命令模式输入以下命令。</p>' +
-          '<table class="nm-vim-help-table"><thead><tr><th>命令</th><th>作用</th></tr></thead><tbody>' +
-          '<tr><td><code>:w</code></td><td>保存，不退出源文件页签</td></tr>' +
-          '<tr><td><code>:wq</code> / <code>:x</code></td><td>保存并返回渲染页</td></tr>' +
-          '<tr><td><code>:q</code></td><td>返回渲染页；有未保存修改时可保存/放弃/取消</td></tr>' +
-          '<tr><td><code>:new</code></td><td>新建笔记</td></tr>' +
-          '<tr><td><code>:paste</code> / <code>:img</code></td><td>粘贴剪贴板图片</td></tr>' +
-          '<tr><td><code>:import</code></td><td>导入本地文件或 URL 资源</td></tr>' +
-          '<tr><td><code>:ref</code></td><td>引用工程已有资源</td></tr>' +
-          '<tr><td><code>:object</code> / <code>:editobject</code></td><td>自动识别并编辑表格/公式；都不是则选择新建</td></tr>' +
-          '<tr><td><code>:table</code></td><td>编辑/插入表格</td></tr>' +
-          '<tr><td><code>:mermaid</code></td><td>编辑/插入 Mermaid 图</td></tr>' +
-          '<tr><td><code>:math</code> / <code>:formula</code></td><td>编辑/插入数学公式</td></tr>' +
-          '<tr><td><code>:delete</code></td><td>删除当前笔记</td></tr>' +
-          '<tr><td><code>:rename</code> / <code>:mv</code></td><td>重命名当前笔记文件</td></tr>' +
-          '<tr><td><code>:external</code> / <code>:ext</code></td><td>在外部编辑器中打开当前源文件</td></tr>' +
-          '<tr><td><code>:split</code></td><td>切换分屏</td></tr>' +
-          '<tr><td><code>:sync</code></td><td>切换分屏同步滚动</td></tr>' +
-          '<tr><td><code>:set tw=80</code> / <code>:set tw?</code></td><td>设置/查看 gq 折行宽度</td></tr>' +
-          '<tr><td><code>:set sw=2</code></td><td>设置缩进宽度</td></tr>' +
-          '<tr><td><code>:set ai</code> / <code>:set noai</code></td><td>开关智能缩进</td></tr>' +
-          '<tr><td><code>:colorscheme morning|afternoon|evening</code></td><td>切换源文件编辑器配色</td></tr>' +
-          '<tr><td><code>gq</code></td><td>格式化段落、列表、引用/行块、literal 或 Markdown/RST 表格；歧义时弹出并排预览选择框</td></tr>' +
-          '<tr><td><code>:ab 缩写 全文</code> / <code>:una 缩写</code></td><td>定义/删除插入模式缩写；全文可用 <code>&lt;CR&gt;</code> 表示换行</td></tr>' +
-          '<tr><td><code>:una</code></td><td>清除全部插入模式缩写</td></tr>' +
-          '<tr><td><code>zf{motion}</code> / <code>zf</code></td><td>手工折叠范围（普通/可视模式）</td></tr>' +
-          '<tr><td><code>zo</code> / <code>zc</code> / <code>za</code></td><td>打开/关闭/切换当前折叠；章节折叠需把光标放在标题行</td></tr>' +
-          '<tr><td><code>zM</code> / <code>zR</code></td><td>折叠/打开全部 marker 折叠</td></tr>' +
-          '<tr><td><code>Ctrl-J</code></td><td>在 reST 标题下输入一个装饰字符后，扩展为与标题等宽</td></tr>' +
-          '<tr><td><code>:help</code> / <code>:vimhelp</code></td><td>显示本帮助；命令模式支持 Tab 补全</td></tr>' +
-          '</tbody></table>' +
-          '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">关闭</button></div>' +
-          '</div>';
-        document.body.appendChild(vimHelpOverlay);
-        vimHelpOverlay.addEventListener('mousedown', function (event) {
-          if (event.target === vimHelpOverlay) closeVimHelp();
-        });
-        vimHelpOverlay.querySelector('.nm-note-close').addEventListener('click', closeVimHelp);
-        vimHelpOverlay.querySelector('.nm-note-cancel').addEventListener('click', closeVimHelp);
-        document.addEventListener('keydown', function (event) {
-          if (event.key === 'Escape' && vimHelpOverlay && !vimHelpOverlay.hidden) {
-            event.preventDefault();
-            closeVimHelp();
-          }
-        });
-      }
-      vimHelpOverlay.hidden = false;
-      document.body.classList.add('nm-note-open');
-    }
 
     if (CodeMirror.Vim && typeof CodeMirror.Vim.defineEx === 'function') {
       CodeMirror.Vim.defineEx('new', 'new', function () {
@@ -2383,11 +2190,11 @@
       });
       CodeMirror.Vim.defineEx('help', 'help', function (cm, params) {
         var args = (params && params.args) || [];
-        openHelpProject(args.join(' '));
+        window.NmSourceView.openHelp(args.join(' '));
       });
       CodeMirror.Vim.defineEx('vimhelp', 'vimhelp', function (cm, params) {
         var args = (params && params.args) || [];
-        openHelpProject(args.join(' '));
+        window.NmSourceView.openHelp(args.join(' '));
       });
     }
 

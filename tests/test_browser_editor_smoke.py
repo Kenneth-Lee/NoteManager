@@ -2005,6 +2005,7 @@ def test_temp_view_readonly_vim_ex_commands(tmp_path):
 
     :help/:vimhelp 打开帮助工程；:q 回渲染页签；:split 分屏；
     :sync 未分屏时给出提示。写入类命令仍属于可编辑超集。
+    只读页的 Tab 补全用共享命令词表 + 帮助主题（异步取自搜索索引）。
     """
     source = tmp_path / "excmds.rst"
     source.write_text("Title\n=====\n\nbody\n", encoding="utf-8")
@@ -2013,7 +2014,8 @@ def test_temp_view_readonly_vim_ex_commands(tmp_path):
     page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
     result = _run_browser(
         page,
-        """<script>
+        _install_help_fetch_stub()
+        + """<script>
 window.addEventListener('load', function () {
   setTimeout(function () {
     var out = {};
@@ -2023,15 +2025,27 @@ window.addEventListener('load', function () {
       document.querySelector('.nm-tab[data-tab="source"]').click();
       var opened = null;
       window.open = function (url, target) { opened = {url: url, target: target}; return null; };
-      function runEx(text) {
+      function openDialog(text) {
         CodeMirror.Vim.handleKey(cm, ':', 'user');
         var input = document.querySelector('.CodeMirror-dialog input');
         input.value = text;
         input.dispatchEvent(new Event('input', {bubbles: true}));
+        return input;
+      }
+      function runEx(text) {
+        var input = openDialog(text);
         input.dispatchEvent(new KeyboardEvent('keydown', {
           key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
           bubbles: true, cancelable: true
         }));
+      }
+      function tabComplete(text) {
+        var input = openDialog(text);
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+          bubbles: true, cancelable: true
+        }));
+        return input;
       }
       setTimeout(function () {
         runEx('help');
@@ -2042,11 +2056,22 @@ window.addEventListener('load', function () {
         out.afterQ = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
         runEx('sync');
         out.syncMsg = (document.getElementById('nm-source-status') || {}).textContent || '';
-        runEx('split');
+        // 只读页 Tab 补全：命令词表 + 帮助主题（异步）
+        var cmdInput = tabComplete('sp');
+        out.cmdCompleted = cmdInput.value;
+        var topicInput = tabComplete('help g');
         setTimeout(function () {
-          out.afterSplit = document.body.classList.contains('nm-split');
-          document.title = JSON.stringify(out);
-        }, 120);
+          out.topicItems = Array.prototype.map.call(
+            document.querySelectorAll('.nm-vim-completion-item'),
+            function (n) { return n.textContent; }
+          );
+          out.topicCompleted = topicInput.value;
+          runEx('split');
+          setTimeout(function () {
+            out.afterSplit = document.body.classList.contains('nm-split');
+            document.title = JSON.stringify(out);
+          }, 120);
+        }, 300);
       }, 250);
     } catch (e) {
       out.error = String(e);
@@ -2060,11 +2085,15 @@ window.addEventListener('load', function () {
     assert result["helpUrl"], result
     assert result["helpUrl"].startswith("/help/index.html?"), result
     assert "from=" in result["helpUrl"], result
-    assert result["helpTarget"] == "_blank", result
+    assert result["helpTarget"] == "nm-help", result  # 命名窗口：重复打开复用
     assert "Not an editor command" not in result["unknown"], result
     assert result["afterQ"] == "render", result
     assert result["afterSplit"] is True, result
     assert "分屏" in result["syncMsg"], result
+    # 只读页共享词表补全：'sp' 唯一命中 split，主题补全 'g' 弹出候选列表
+    assert result["cmdCompleted"] == "split ", result
+    assert sorted(result["topicItems"]) == ["global 全局", "gq"], result
+    assert result["topicCompleted"] == "help g", result
 
 
 def test_temp_view_split_focuses_readonly_editor(tmp_path):
@@ -2146,3 +2175,340 @@ window.addEventListener('load', function () {
     assert result["ro"] is True, result
     assert result["status"] == "只读", result
     assert "字符" in result["count"], result
+
+
+_HELP_INDEX_STUB = """{
+  "documents": [
+    {type: 'fname', title: 'editor', path: 'editor.html', text: 'editor.rst',
+     snippet: '文件: editor.rst | 标题: 编辑器与 Vim'},
+    {type: 'chapter', title: '编辑器与 Vim', path: 'editor.html#vim', text: '编辑器与 Vim',
+     snippet: 'H1: 编辑器与 Vim'},
+    {type: 'chapter', title: 'Vim 命令', path: 'editor.html#vim-1', text: 'Vim 命令',
+     snippet: 'H2: Vim 命令'},
+    {type: 'chapter', title: 'gq', path: 'editor.html#gq', text: 'gq', snippet: 'H3: gq'},
+    {type: 'chapter', title: 'global 全局', path: 'editor.html#global', text: 'global',
+     snippet: 'H3: global 全局'},
+    {type: 'grep', title: '全文命中', path: 'home.html', text: 'gq 出现在正文', snippet: ''},
+    {type: 'fname', title: 'shortcuts', path: 'shortcuts.html', text: 'shortcuts.rst',
+     snippet: '文件: shortcuts.rst | 标题: 快捷键'},
+    {type: 'chapter', title: '快捷键', path: 'shortcuts.html#section-1', text: '快捷键',
+     snippet: 'H1: 快捷键'}
+  ]
+}"""
+
+
+def _install_help_fetch_stub():
+    """Return JS that stubs fetch for the help search index (must run before
+    the first window.nmHelp call: the index fetch is cached)."""
+    return (
+        "<script>\n"
+        "var __nmRealFetch = window.fetch ? window.fetch.bind(window) : null;\n"
+        "window.fetch = function (url) {\n"
+        "  if (url === '/help/_index/search_index.json') {\n"
+        "    return Promise.resolve({\n"
+        "      ok: true,\n"
+        "      json: function () { return Promise.resolve("
+        + _HELP_INDEX_STUB.replace("{", "{").replace("}", "}")
+        + "); }\n"
+        "    });\n"
+        "  }\n"
+        "  return __nmRealFetch ? __nmRealFetch(url) : Promise.reject(url);\n"
+        "};\n"
+        "</script>\n"
+    )
+
+
+def test_help_topic_resolves_and_jumps_directly(tmp_path):
+    """:help <主题> 是一次查询：解析帮助索引并直达最匹配页面，
+    而不是把用户扔进帮助首页。结构化命中优先于全文命中；
+    查询参数排在 # 锚点之前。"""
+    ui = _make_project(tmp_path, "# Help\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        _install_help_fetch_stub()
+        + """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      var cm = window.__nmCM;
+      document.getElementById('nm-source-vim').click();
+      document.querySelector('.nm-tab[data-tab="source"]').click();
+      var opened = [];
+      window.open = function (url, target) { opened.push({url: url, target: target}); return null; };
+      function runEx(text) {
+        CodeMirror.Vim.handleKey(cm, ':', 'user');
+        var input = document.querySelector('.CodeMirror-dialog input');
+        input.value = text;
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+          bubbles: true, cancelable: true
+        }));
+      }
+      runEx('help');
+      setTimeout(function () {
+        var FROM = encodeURIComponent(location.href);
+        out.noTopic = opened[0] ? opened[0].url : null;
+        out.noTopicOK = opened[0] && opened[0].url === '/help/index.html?from=' + FROM;
+        runEx('help gq');
+        setTimeout(function () {
+          out.gq = opened[1] ? opened[1].url : null;
+          out.gqOK = opened[1] && opened[1].url === '/help/editor.html?q=gq&from=' + FROM + '#gq';
+          out.gqTarget = opened[1] ? opened[1].target : null;
+          runEx('help 快捷键');
+          setTimeout(function () {
+            out.shortcuts = opened[2] ? opened[2].url : null;
+            out.shortcutsOK = opened[2] && opened[2].url ===
+                '/help/shortcuts.html?q=' + encodeURIComponent('快捷键') + '&from=' + FROM + '#section-1';
+            runEx('help 不存在的主题xyz');
+            setTimeout(function () {
+              out.miss = opened[3] ? opened[3].url : null;
+              out.missOK = opened[3] && opened[3].url ===
+                  '/help/index.html?q=' + encodeURIComponent('不存在的主题xyz') + '&from=' + FROM;
+              document.title = JSON.stringify(out);
+            }, 300);
+          }, 300);
+        }, 300);
+      }, 300);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    # 无主题 → 帮助首页
+    assert result["noTopicOK"] is True, result
+    # 精确章节标题命中，直接落到 editor.html#gq；查询串排在 # 锚点之前
+    assert result["gqOK"] is True, result
+    assert result["gqTarget"] == "nm-help", result  # 命名窗口：重复打开复用
+    # 中文主题同理命中快捷键页
+    assert result["shortcutsOK"] is True, result
+    # 未命中主题回到首页并保留 q=（首页侧栏显示其余搜索结果）
+    assert result["missOK"] is True, result
+
+
+def test_shortcuts_sidebar_link_opens_help_topic(tmp_path):
+    """侧边栏“快捷键说明”是一次主题查询：直达快捷键帮助页。"""
+    ui = _make_project(tmp_path, "# Link\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      var called = null;
+      window.nmHelp = {
+        resolve: function () { return Promise.resolve(null); },
+        topics: function () { return Promise.resolve([]); },
+        open: function (topic) { called = topic; }
+      };
+      var opened = null;
+      var realOpen = window.open;
+      window.open = function (url) { opened = url; return null; };
+      document.getElementById('nm-shortcuts-help-link').click();
+      out.topic = called;
+      window.nmHelp = undefined;
+      document.getElementById('nm-shortcuts-help-link').click();
+      out.fallback = opened;
+      window.open = realOpen;
+      document.title = JSON.stringify(out);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["topic"] == "快捷键", result
+    assert result["fallback"].startswith("/help/index.html?from="), result
+
+
+def test_help_topic_tab_completion(tmp_path):
+    """命令模式 :help <主题> 支持 Tab 主题补全（主题异步取自帮助索引）。"""
+    ui = _make_project(tmp_path, "# Cmd\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        _install_help_fetch_stub()
+        + """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      var cm = window.__nmCM;
+      document.getElementById('nm-source-vim').click();
+      document.querySelector('.nm-tab[data-tab="source"]').click();
+      setTimeout(function () {
+        cm.focus();
+        CodeMirror.Vim.handleKey(cm, ':', 'user');
+        var input = document.querySelector('.CodeMirror-dialog input');
+        input.value = 'help g';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+          bubbles: true, cancelable: true
+        }));
+        setTimeout(function () {
+          var popup = document.querySelectorAll('.nm-vim-completion-item');
+          out.multiple = input.value;
+          out.items = Array.prototype.map.call(popup, function (n) { return n.textContent; });
+          out.common = '共 ' + popup.length + ' 项';
+          // 单一匹配 + Enter 直达
+          input.value = 'help gq';
+          input.dispatchEvent(new Event('input', {bubbles: true}));
+          input.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+            bubbles: true, cancelable: true
+          }));
+          setTimeout(function () {
+            out.single = input.value;
+            var closed = !document.querySelector('.nm-vim-completion');
+            out.closed = closed;
+            var opened = null;
+            window.open = function (url) { opened = url; return null; };
+            input.dispatchEvent(new KeyboardEvent('keydown', {
+              key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+              bubbles: true, cancelable: true
+            }));
+            setTimeout(function () {
+              out.jump = opened;
+              out.jumpOK = opened === '/help/editor.html?q=gq&from=' + encodeURIComponent(location.href) + '#gq';
+              document.title = JSON.stringify(out);
+            }, 300);
+          }, 300);
+        }, 300);
+      }, 300);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    # 'g' 命中两个主题：不唯一则弹出列表，公共前缀不前进
+    assert result["multiple"] == "help g", result
+    assert sorted(result["items"]) == ["global 全局", "gq"], result
+    # 单一匹配补全为主题本身（主题后不加空格），回车直达解析结果
+    assert result["single"] == "help gq", result
+    assert result["closed"] is True, result
+    assert result["jumpOK"] is True, result
+
+
+def test_help_window_named_reuse(tmp_path):
+    """帮助窗口是命名窗口：重复 :help / nmHelp.open 复用同一个目标窗口，
+    不会堆积一堆帮助页签；帮助页内部再 :help 也是原地导航。"""
+    ui = _make_project(tmp_path, "# Win\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        _install_help_fetch_stub()
+        + """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      var calls = [];
+      var realOpen = window.open;
+      window.open = function (url, target) {
+        calls.push({url: url, target: target});
+        return null;
+      };
+      window.nmHelp.open('gq');
+      setTimeout(function () {
+        window.nmHelp.open('快捷键');
+        setTimeout(function () {
+          window.open = realOpen;
+          out.targets = calls.map(function (c) { return c.target; });
+          out.count = calls.length;
+          out.focusOK = typeof window.nmHelp.open === 'function';
+          document.title = JSON.stringify(out);
+        }, 300);
+      }, 300);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["count"] == 2, result
+    # 每次都打到同一个命名窗口：浏览器据此复用而不是新开
+    assert result["targets"] == ["nm-help", "nm-help"], result
+
+
+def test_project_index_hides_source_tabs(tmp_path):
+    """工程首页没有源代码：不渲染源文件/诊断页签、面板与分屏按钮，
+    键盘切换也不会落进不存在的面板；笔记页三者俱全。"""
+    ui = _make_project(tmp_path, "# Tabs\n\nbody\n")
+    index_result = _run_browser(
+        ui / "index.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      out.tabs = Array.prototype.map.call(
+        document.querySelectorAll('.nm-tab'), function (t) { return t.dataset.tab; });
+      out.hasSourcePanel = !!document.getElementById('nm-panel-source');
+      out.hasWarningsPanel = !!document.getElementById('nm-panel-warnings');
+      out.hasSplitBtn = !!document.getElementById('nm-split-btn');
+      out.hasSyncBtn = !!document.getElementById('nm-sync-btn');
+      out.hasExternalBtn = !!document.getElementById('nm-open-external');
+      out.emptyHint = !!document.querySelector('.nm-source-empty');
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: '2', code: 'Digit2', ctrlKey: true, altKey: true,
+        bubbles: true, cancelable: true
+      }));
+      out.activeAfterAlt2 = document.querySelector('.nm-tab-panel.active').id;
+      document.title = JSON.stringify(out);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+    )
+    assert index_result.get("error") is None, index_result
+    assert index_result["tabs"] == ["render"], index_result
+    assert index_result["hasSourcePanel"] is False, index_result
+    assert index_result["hasWarningsPanel"] is False, index_result
+    assert index_result["hasSplitBtn"] is False, index_result
+    assert index_result["hasSyncBtn"] is False, index_result
+    assert index_result["hasExternalBtn"] is False, index_result
+    assert index_result["emptyHint"] is False, index_result
+    assert index_result["activeAfterAlt2"] == "nm-panel-render", index_result
+
+    note_result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      out.tabs = Array.prototype.map.call(
+        document.querySelectorAll('.nm-tab'), function (t) { return t.dataset.tab; });
+      out.hasSplitBtn = !!document.getElementById('nm-split-btn');
+      out.hasSyncBtn = !!document.getElementById('nm-sync-btn');
+      document.title = JSON.stringify(out);
+    } catch (e) {
+      out.error = String(e);
+      document.title = JSON.stringify(out);
+    }
+  }, 900);
+});
+</script>""",
+    )
+    assert note_result.get("error") is None, note_result
+    assert note_result["tabs"] == ["render", "source", "warnings"], note_result
+    assert note_result["hasSplitBtn"] is True, note_result
+    assert note_result["hasSyncBtn"] is True, note_result

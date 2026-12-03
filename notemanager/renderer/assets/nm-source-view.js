@@ -406,18 +406,23 @@
     el.style.color = isError ? '#e5a3a3' : '';
   }
 
+  function openHelpProject(topic) {
+    topic = String(topic || '').trim();
+    /* 解析与跳转由平台层的 window.nmHelp 统一实现（含 fallback）。 */
+    if (window.nmHelp && typeof window.nmHelp.open === 'function') {
+      window.nmHelp.open(topic);
+      return;
+    }
+    var params = [];
+    if (topic) params.push('q=' + encodeURIComponent(topic));
+    params.push('from=' + encodeURIComponent(window.location.href));
+    /* 命名窗口：与 nmHelp.open 一致，重复打开复用同一个帮助窗口。 */
+    window.open('/help/index.html?' + params.join('&'), 'nm-help');
+  }
+
   function registerSharedExCommands() {
     if (typeof CodeMirror === 'undefined' || !CodeMirror.Vim ||
         typeof CodeMirror.Vim.defineEx !== 'function') return;
-
-    function openHelpProject(topic) {
-      var params = [];
-      topic = String(topic || '').trim();
-      if (topic) params.push('q=' + encodeURIComponent(topic));
-      params.push('from=' + encodeURIComponent(window.location.href));
-      // 帮助是独立阅读上下文：新标签页打开，不打断当前 Vim 状态。
-      window.open('/help/index.html?' + params.join('&'), '_blank', 'noopener');
-    }
 
     function clickButton(id, unavailable) {
       var btn = document.getElementById(id);
@@ -458,6 +463,168 @@
   }
   registerSharedExCommands();
 
+  /* ---------- ex command dialog completion (shared mechanism) ----------
+     机制在共享核心：只读页补全页面级命令 + 帮助主题；可编辑超集在
+     DOMContentLoaded 后发布完整词表（window.__nmVimExCommands / __nmVimCompletionData），
+     覆盖为全量命令/选项/配色，与 ex 命令的同名后注册覆盖是同一模式。 */
+  var SHARED_EX_COMMANDS = [
+    'colorscheme', 'colo', 'delmarks', 'delm', 'external', 'ext', 'global', 'g',
+    'help', 'imap', 'im', 'map', 'nmap', 'nm', 'nohlsearch', 'noh', 'q', 'quit',
+    'redo', 'red', 'registers', 'reg', 'set', 'se', 'setglobal', 'setg',
+    'setlocal', 'setl', 'sort', 'sor', 'split', 'substitute', 's', 'sync',
+    'unmap', 'vglobal', 'v', 'vimhelp', 'vmap', 'vm', 'w', 'write', 'yank', 'y'
+  ];
+  var vimCompletionPopup = null;
+
+  function closeVimCompletion() {
+    if (vimCompletionPopup && vimCompletionPopup.parentNode) {
+      vimCompletionPopup.parentNode.removeChild(vimCompletionPopup);
+    }
+    vimCompletionPopup = null;
+  }
+
+  function commonCompletionPrefix(values) {
+    if (!values.length) return '';
+    var prefix = values[0];
+    for (var i = 1; i < values.length; i++) {
+      while (prefix && values[i].indexOf(prefix) !== 0) {
+        prefix = prefix.slice(0, -1);
+      }
+    }
+    return prefix;
+  }
+
+  function showVimCompletion(input, matches, base, appendSpace) {
+    closeVimCompletion();
+    if (!matches.length) return;
+    vimCompletionPopup = document.createElement('div');
+    vimCompletionPopup.className = 'nm-vim-completion';
+    matches.forEach(function (value) {
+      var item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'nm-vim-completion-item';
+      item.textContent = value;
+      item.addEventListener('mousedown', function (event) {
+        event.preventDefault();
+      });
+      item.addEventListener('click', function () {
+        applyVimCompletion(input, base + value + (appendSpace ? ' ' : ''));
+        closeVimCompletion();
+      });
+      vimCompletionPopup.appendChild(item);
+    });
+    document.body.appendChild(vimCompletionPopup);
+    var rect = input.getBoundingClientRect();
+    vimCompletionPopup.style.left = Math.max(8, rect.left) + 'px';
+    vimCompletionPopup.style.top = (rect.bottom + 3) + 'px';
+  }
+
+  function applyVimCompletion(input, value) {
+    input.value = value;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    input.focus();
+    input.setSelectionRange(value.length, value.length);
+  }
+
+  function finishVimCompletion(input, matches, base, appendSpace) {
+    matches.sort();
+    var prefix = String(input.value || '').slice(base.length);
+    var common = commonCompletionPrefix(matches);
+    if (common.length > prefix.length) {
+      applyVimCompletion(input, base + common);
+    }
+    if (matches.length === 1) {
+      applyVimCompletion(input, base + matches[0] + (appendSpace ? ' ' : ''));
+      closeVimCompletion();
+      return;
+    }
+    showVimCompletion(input, matches, base, appendSpace);
+  }
+
+  var helpTopicsPromise = null;
+  function getHelpTopics() {
+    if (!window.nmHelp || typeof window.nmHelp.topics !== 'function') {
+      return Promise.resolve([]);
+    }
+    if (!helpTopicsPromise) {
+      helpTopicsPromise = window.nmHelp.topics().catch(function () { return []; });
+    }
+    return helpTopicsPromise;
+  }
+
+  function completeVimExInput(input) {
+    var value = input.value || '';
+    var data = window.__nmVimCompletionData || {};
+    var commands = window.__nmVimExCommands || SHARED_EX_COMMANDS;
+    var appendSpace = true;
+    var setMatch = value.match(/^(\s*set(?:local|global)?\s+)(\S*)$/);
+    var colorMatch = value.match(/^(\s*(?:colo(?:rscheme)?)\s+)(\S*)$/);
+    var helpMatch = value.match(/^(\s*(?:vimhelp|help)\s+)(.*)$/);
+    if (setMatch && data.options) {
+      var optPrefix = setMatch[2];
+      var optMatches = data.options.filter(function (name) {
+        return name.indexOf(optPrefix) === 0;
+      });
+      if (!optMatches.length) { closeVimCompletion(); return; }
+      finishVimCompletion(input, optMatches, setMatch[1], true);
+    } else if (colorMatch && data.colorschemes) {
+      var schemePrefix = colorMatch[2];
+      var schemeMatches = data.colorschemes.filter(function (name) {
+        return name.indexOf(schemePrefix) === 0;
+      });
+      if (!schemeMatches.length) { closeVimCompletion(); return; }
+      finishVimCompletion(input, schemeMatches, colorMatch[1], true);
+    } else if (helpMatch) {
+      /* :help 主题补全：帮助主题异步取自搜索索引（缓存）。 */
+      var topicPrefix = helpMatch[2].toLowerCase();
+      var snapshot = value;
+      getHelpTopics().then(function (topics) {
+        if (input.value !== snapshot) return;  /* 输入已变化，丢弃过期结果 */
+        if (!topics.length) { closeVimCompletion(); return; }
+        var matches = topics.filter(function (t) {
+          return String(t).toLowerCase().indexOf(topicPrefix) === 0;
+        });
+        if (!matches.length) { closeVimCompletion(); return; }
+        finishVimCompletion(input, matches, helpMatch[1], false);
+      });
+    } else {
+      if (!value || /\s/.test(value) || value.charAt(0) === "'") {
+        closeVimCompletion();
+        return;
+      }
+      var matches = commands.filter(function (name) {
+        return name.indexOf(value) === 0;
+      });
+      if (!matches.length) { closeVimCompletion(); return; }
+      finishVimCompletion(input, matches, '', true);
+    }
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    var input = event.target;
+    if (!input || input.tagName !== 'INPUT' || !input.closest ||
+        !input.closest('.CodeMirror-dialog')) return;
+    var dialogText = input.parentNode ? String(input.parentNode.textContent || '').trim() : '';
+    if (dialogText.charAt(0) !== ':') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    completeVimExInput(input);
+  }, true);
+  document.addEventListener('mousedown', function (event) {
+    if (vimCompletionPopup && !vimCompletionPopup.contains(event.target)) closeVimCompletion();
+  }, true);
+  document.addEventListener('focusin', function (event) {
+    if (!vimCompletionPopup) return;
+    var target = event.target;
+    if (vimCompletionPopup.contains(target)) return;
+    if (target && target.closest && target.closest('.CodeMirror-dialog')) return;
+    closeVimCompletion();
+  }, true);
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') closeVimCompletion();
+  }, true);
+
   /* Auto mount: every page that is not runtime-editable gets the shared
      read-only viewer. Runtime-editable pages leave the mount to
      nm-editor.js (the editable superset), which calls NmSourceView.mount()
@@ -479,5 +646,6 @@
     scheduleRefresh: scheduleRefresh,
     readVimPref: readVimPref,
     writeVimPref: writeVimPref,
+    openHelp: openHelpProject,
   };
 })();
