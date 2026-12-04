@@ -39,22 +39,50 @@
     cmdlineMsgTimer = setTimeout(closeCmdline, 1600);
   }
 
+  function clickButton(id, unavailable) {
+    var btn = document.getElementById(id);
+    if (!btn || btn.disabled || btn.style.display === 'none' || btn.hidden) {
+      return {message: unavailable, error: true};
+    }
+    btn.click();
+    return null;
+  }
+
   function executeCommandLine(text) {
     text = String(text || '').replace(/^[\s:]+/, '').trim();
     if (!text) { closeCmdline(); return; }
-    /* 源码编辑器处于 Vim 键位时，交给 CodeMirror 的 ex 注册表执行——
-       可编辑页会拿到带保存/未保存守卫的覆盖版本（:q/:w/…）。 */
-    var cm = window.__nmCM;
-    if (cm && typeof CodeMirror !== 'undefined' && CodeMirror.Vim &&
-        typeof CodeMirror.Vim.handleEx === 'function' && cm.state && cm.state.vim) {
-      try { CodeMirror.Vim.handleEx(cm, text); closeCmdline(); return; }
-      catch (e) { /* 落回页面级分发 */ }
-    }
-    if (window.NmSourceView && typeof window.NmSourceView.runEx === 'function') {
-      var result = window.NmSourceView.runEx(text);
-      if (result && result.message) { showCmdlineMessage(result.message, true); return; }
-    }
+    /* 命令按当前视图的名称空间分派（docs/command-namespaces.md）：渲染视图只认渲染表，
+       不再落到源码编辑器的 ex 注册表；分屏 = 源码表 ∪ 诊断表。 */
+    if (!window.NmEx) { closeCmdline(); return; }
+    var result = window.NmEx.run(window.NmEx.currentView(), text);
+    if (result && result.message) { showCmdlineMessage(result.message, !!result.error); return; }
     closeCmdline();
+  }
+
+  function registerRenderCommands() {
+    if (!window.NmEx) return;
+    var NmEx = window.NmEx;
+    NmEx.define('render', ['q', 'quit'], function () {
+      /* 关闭本页面：帮助页关闭标签；其他页回项目首页（父目录） */
+      if (window.nmHelpClose && (window.NM_PROFILE || {}).flavor === 'help') { window.nmHelpClose(); return null; }
+      goParentDirectory();
+      return null;
+    }, {usage: '关闭本页面，回到项目首页'});
+    NmEx.define('render', ['split'], function () {
+      return clickButton('nm-split-btn', '本页没有可分屏的源文件视图');
+    }, {usage: '进入渲染分屏（渲染 + 源码）'});
+    NmEx.define('render', ['diag'], function (args) {
+      var line = parseInt(args, 10) || 0;
+      if (!window.nmSetDiagSplit) return {message: '本页没有诊断视图', error: true};
+      var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
+      if (tab) tab.click();
+      window.nmSetDiagSplit(true);
+      if (line && window.__nmGotoSourceLine) setTimeout(function () { window.__nmGotoSourceLine(line); }, 200);
+      return null;
+    }, {usage: '打开诊断分屏（源码 + 诊断），可带行号'});
+    NmEx.define('render', ['external', 'ext'], function () {
+      return clickButton('nm-open-external', '本页不支持外部编辑');
+    }, {usage: '用外部编辑器打开本页源文件'});
   }
 
   function openCmdline() {
@@ -431,6 +459,15 @@
       return;
     }
 
+    /* 诊断视图（诊断页签激活）的页面级键位面向记录列表：j/k/n/p 切换当前问题，Enter 定位。
+       分屏里这些键属于编辑器，不在此处理（列表聚焦时由 nmDiag 自己处理）。 */
+    if (window.NmEx && window.NmEx.currentView() === 'warnings' && window.nmDiag &&
+        !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (key === 'j' || key === 'n' || key === 'ArrowDown') { event.preventDefault(); window.nmDiag.next(); return; }
+      if (key === 'k' || key === 'p' || key === 'ArrowUp') { event.preventDefault(); window.nmDiag.prev(); return; }
+      if (key === 'Enter') { event.preventDefault(); var cur = window.nmDiag.current(); if (cur) window.__nmGotoSourceLine(cur.line); return; }
+    }
+
     if (indexNav && !event.ctrlKey && !event.metaKey && !event.altKey) {
       if (key === 'j' || key === 'ArrowDown') {
         event.preventDefault();
@@ -588,4 +625,7 @@
     search: function (query, direction) { return runSearch(query, direction || 1, false); },
     openCmdline: openCmdline
   };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', registerRenderCommands);
+  else registerRenderCommands();
 })();

@@ -75,6 +75,8 @@
 
 **Vim 键位（可选）**：通过工具栏「Vim 键位」复选框启用 CodeMirror 5 自带的 `keymap/vim` 子集（非完整 Neovim）；**默认关闭**，勾选后在本机 `localStorage` 记住偏好。依赖 `addon/dialog`、`addon/search/searchcursor` 等脚本，与主编辑器脚本一并由 `_static` 提供。启用 Vim 后约定：`:w` / `:write` 只写盘并留在源文件页签；`:q` / `:quit` 切到「渲染」并退出分屏，若有未保存修改会先确认；`:wq` / `:x` 保存后退出分屏。
 
+**冒号命令按视图分名称空间**（设计见 command-namespaces.md）：`:` 命令栏是页面级的，但命令只属于当前视图——渲染表（`:q` 关闭本页面、`:split`、`:diag [行]`、`:external`、`:help`）、源码表（编辑器全部命令加 `:q`/`:split`/`:sync`/`:diag`/`:help`）、诊断表（`:next`/`:cn`、`:prev`/`:cp`、`:first`/`:cfirst`、`:last`/`:clast`、`:goto [n]`/`:cc`、`:filter [级别]`、`:split`、`:abandon`/`:qa`、`:q`、`:help`）。在渲染视图输入源码命令会被拒绝并指路；分屏 = 源码表 ∪ 诊断表，冲突时源码优先；`Tab` 补全只列当前视图的命令；诊断页签下 `j`/`k`/`n`/`p` 切换当前问题、`Enter` 定位，诊断分屏里需先点一下列表让它获得焦点。
+
 Vim 模式提供与工具栏对应的命令：`:new`（新建笔记）、`:paste` / `:img`（粘贴图片）、`:import`（导入资源）、`:ref`（引用资源）、`:object` / `:editobject`（自动识别表格/公式，否则选择新建）、`:table`（编辑/插入表格）、`:mermaid`（编辑/插入 Mermaid）、`:math` / `:formula`（编辑/插入公式）、`:delete`（删除当前笔记）、`:rename` / `:mv`（重命名当前笔记）、`:external` / `:ext`（外部编辑器）、`:split`（分屏）、`:sync`（同步滚动）、`:help` / `:vimhelp`（打开内置帮助工程；可带主题搜索）。
 
 ## API 设计

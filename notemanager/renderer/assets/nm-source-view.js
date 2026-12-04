@@ -437,6 +437,9 @@
   function registerSharedExCommands() {
     if (typeof CodeMirror === 'undefined' || !CodeMirror.Vim ||
         typeof CodeMirror.Vim.defineEx !== 'function') return;
+    /* help 不在只读源码表里（它是跨视图共享），但只读编辑器的 ex 对话框仍要认识它 */
+    CodeMirror.Vim.defineEx('help', 'h', function () { openHelpProject(''); });
+    CodeMirror.Vim.defineEx('vimhelp', 'vimhelp', function () { openHelpProject(''); });
 
     SHARED_EX_HANDLERS.forEach(function (h) {
       var full = h.names[0];
@@ -473,11 +476,79 @@
     if (tab && typeof tab.click === 'function') tab.click();
   }
 
-  var SHARED_EX_HANDLERS = [
-    {names: ['help', 'vimhelp'], run: function (args) {
-      openHelpProject(String(args || '').trim());
+
+  /* ---------- 冒号命令的视图名称空间（docs/command-namespaces.md） ----------
+     命令按视图登记：render / source / warnings，'*' 为跨视图共享。分屏布局是组合：
+     源码表 ∪ 诊断表，源码优先。同一视图里后登记的命令覆盖先登记的同名命令（与
+     CodeMirror defineEx 的“同名后注册覆盖”同一约定）：只读页先登记源码表的子集，
+     可编辑页随后登记编辑器全量命令并委托 CodeMirror ex。 */
+  var NmEx = (function () {
+    var tables = {render: [], source: [], warnings: [], '*': []};
+    function normalize(view) {
+      view = String(view || '').replace(/^split(-diag)?$/, function (m) { return m ? 'split' : m; });
+      return view;
+    }
+    function namespace(view) {
+      view = normalize(view);
+      if (view === 'split') return ['source', 'warnings', '*'];
+      if (!tables[view]) return ['*'];
+      return [view, '*'];
+    }
+    function define(view, names, run, opts) {
+      if (!tables[view]) view = '*';
+      var cmd = {names: names.slice(), run: run, usage: (opts && opts.usage) || '', view: view};
+      tables[view].unshift(cmd);   // 后登记优先
+      return cmd;
+    }
+    function resolve(view, name) {
+      var ns = namespace(view);
+      for (var i = 0; i < ns.length; i++) {
+        var list = tables[ns[i]];
+        for (var j = 0; j < list.length; j++) {
+          if (list[j].names.indexOf(name) >= 0) return list[j];
+        }
+      }
       return null;
-    }},
+    }
+    function currentView() {
+      var v = document.body.getAttribute('data-nm-view') || 'render';
+      return normalize(v);
+    }
+    function label(view) {
+      return {render: '渲染', source: '源码', warnings: '诊断', split: '分屏'}[view] || view;
+    }
+    function run(view, text) {
+      text = String(text || '').replace(/^[\s:]+/, '').trim();
+      if (!text) return null;
+      var m = text.match(/^(\S+)\s*([\s\S]*)$/);
+      var name = m ? m[1] : text;
+      var args = m ? m[2] : '';
+      var cmd = resolve(view, name);
+      var finish = function (r) { if (r && r.message) sharedStatus(r.message, !!r.error); return r; };
+      if (!cmd) {
+        return finish({message: label(view) + '视图没有命令 ' + name + '（:help 查看各视图命令）', error: true});
+      }
+      try {
+        return finish(cmd.run(args, name) || null);
+      } catch (e) {
+        return finish({message: String(e && e.message || e), error: true});
+      }
+    }
+    function names(view, prefix) {
+      var out = [], ns = namespace(view);
+      prefix = String(prefix || '');
+      ns.forEach(function (v) {
+        tables[v].forEach(function (c) { c.names.forEach(function (n) { if (out.indexOf(n) < 0) out.push(n); }); });
+      });
+      if (prefix) out = out.filter(function (n) { return n.indexOf(prefix) === 0; });
+      return out.sort();
+    }
+    return {define: define, run: run, resolve: resolve, names: names, currentView: currentView, namespace: namespace,
+            label: label, tables: tables};
+  })();
+  window.NmEx = NmEx;
+
+  var SHARED_EX_HANDLERS = [   // 只读页源码表的命令（也注册进 CodeMirror ex）
     {names: ['split'], run: function () {
       return clickSharedButton('nm-split-btn', '本页没有可分屏的源文件视图');
     }},
@@ -497,22 +568,21 @@
       return clickSharedButton('nm-open-external', '本页不支持外部编辑');
     }}
   ];
-
-  function runEx(text) {
-    text = String(text || '').replace(/^[\s:]+/, '').trim();
-    if (!text) return null;
-    var m = text.match(/^(\S+)\s*([\s\S]*)$/);
-    var name = m ? m[1] : text;
-    var args = m ? m[2] : '';
+  NmEx.define('*', ['help', 'vimhelp', 'h'], function (args) {
+    openHelpProject(String(args || '').trim());
+    return null;
+  }, {usage: '打开内置帮助，可带主题'});
+  SHARED_EX_HANDLERS.forEach(function (h) { NmEx.define('source', h.names, h.run); });
+  /* 编辑器全量命令登记后覆盖这些名字；Vim 键位未开时编辑器委托回退到这里（导航类命令
+     不该依赖 Vim）：按名字找只读实现。 */
+  NmEx.fallbackEx = function (name, args) {
     for (var i = 0; i < SHARED_EX_HANDLERS.length; i++) {
-      if (SHARED_EX_HANDLERS[i].names.indexOf(name) >= 0) {
-        return SHARED_EX_HANDLERS[i].run(args) || null;
-      }
+      if (SHARED_EX_HANDLERS[i].names.indexOf(name) >= 0) return SHARED_EX_HANDLERS[i].run(args || '') || null;
     }
-    var unknown = '未知命令: ' + name + '（可用: help/split/sync/q/external）';
-    sharedStatus(unknown, true);
-    return {message: unknown, error: true};
-  }
+    if (name === 'help' || name === 'vimhelp' || name === 'h') { openHelpProject(String(args || '').trim()); return null; }
+    return null;
+  };
+  function runEx(text) { return NmEx.run(NmEx.currentView(), text); }
 
   registerSharedExCommands();
 
@@ -608,7 +678,11 @@
   function completeVimExInput(input) {
     var value = input.value || '';
     var data = window.__nmVimCompletionData || {};
-    var commands = window.__nmVimExCommands || SHARED_EX_COMMANDS;
+    /* 页面级命令行按当前视图的名称空间补全（docs/command-namespaces.md）；
+       CodeMirror 自己的 ex 对话框仍用编辑器全量词表。 */
+    var inNmCmdline = !!(input && input.closest && input.closest('.nm-cmd-line'));
+    var commands = (inNmCmdline && window.NmEx) ? window.NmEx.names(window.NmEx.currentView())
+                                                 : (window.__nmVimExCommands || SHARED_EX_COMMANDS);
     var appendSpace = true;
     var setMatch = value.match(/^(\s*set(?:local|global)?\s+)(\S*)$/);
     var colorMatch = value.match(/^(\s*(?:colo(?:rscheme)?)\s+)(\S*)$/);

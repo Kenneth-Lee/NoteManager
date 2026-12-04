@@ -1998,6 +1998,22 @@
         options: ['tw', 'textwidth', 'sw', 'shiftwidth', 'ai', 'autoindent'],
         colorschemes: ['morning', 'afternoon', 'evening']
       };
+      /* 源码视图名称空间（docs/command-namespaces.md）：编辑器全量命令登记进源码表并
+         委托 CodeMirror ex 执行；后登记覆盖只读子集的同名命令。渲染视图的命令行
+         不再落到这里——它的表里没有这些名字。 */
+      if (window.NmEx) {
+        NmEx.define('source', window.__nmVimExCommands, function (args, name) {
+          if (!cm.state || !cm.state.vim) {
+            var fb = NmEx.fallbackEx && NmEx.fallbackEx(name, args);
+            if (fb !== null && fb !== undefined) return fb;
+            var nav = {q: 1, quit: 1, split: 1, sync: 1, external: 1, ext: 1, help: 1, vimhelp: 1};
+            if (nav[name]) return null;   // 回退实现已执行（无返回值）
+            return {message: '编辑器命令需要先开启 Vim 键位（源文件工具栏「Vim 键位」）', error: true};
+          }
+          CodeMirror.Vim.handleEx(cm, name + (args ? ' ' + args : ''));
+          return null;
+        });
+      }
 
       function addEditorActionButton(id, text, title, handler) {
         if (document.getElementById(id)) return;

@@ -44,6 +44,7 @@
     '.nm-help-back-hint{color:#90a4ae}';
   document.head.appendChild(style);
 
+  window.nmHelpClose = closeHelpTab;   /* 渲染视图 :q 关闭帮助页（命令名称空间见 docs/command-namespaces.md） */
   function closeHelpTab() {
     // The help page is normally opened with window.open(), so it is allowed
     // to close itself.  Directly-opened tabs cannot be closed by script; in

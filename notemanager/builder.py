@@ -3719,6 +3719,67 @@ window.nmRevealSidebarDir = function(id) {
   };
   /* 兼容旧名：保存后的派生产物统一刷新调用它 */
   window.nmReview = window.nmDiag;
+  /* 诊断视图名称空间（docs/command-namespaces.md 2.3）：quickfix 风格命令。
+     分屏里同样可用（分屏 = 源码表 ∪ 诊断表）。 */
+  function jumpTo(rec) { if (rec) { setCurrent(rec); goto(rec); renderList(); } return rec; }
+  function registerDiagCommands() {
+    if (!window.NmEx) return;
+    var NmEx = window.NmEx;
+    var at = function (i) { var act = actionable(); if (!act.length) return {message: '没有问题记录', error: true}; return null; };
+    NmEx.define('warnings', ['next', 'cn'], function () { var r = step(1); return r ? null : {message: '没有问题记录', error: true}; }, {usage: '下一条问题（沿行号循环）'});
+    NmEx.define('warnings', ['prev', 'cp'], function () { var r = step(-1); return r ? null : {message: '没有问题记录', error: true}; }, {usage: '上一条问题'});
+    NmEx.define('warnings', ['first', 'cfirst'], function () { var act = actionable(); return jumpTo(act[0] || null) ? null : {message: '没有问题记录', error: true}; }, {usage: '第一条'});
+    NmEx.define('warnings', ['last', 'clast'], function () { var act = actionable(); return jumpTo(act[act.length - 1] || null) ? null : {message: '没有问题记录', error: true}; }, {usage: '最后一条'});
+    NmEx.define('warnings', ['goto', 'cc'], function (args) {
+      var act = actionable(); var n = parseInt(args, 10);
+      var rec = isNaN(n) ? currentRecord() : act[n - 1];
+      if (!rec) return {message: '没有第 ' + (isNaN(n) ? '当前' : n) + ' 条问题', error: true};
+      jumpTo(rec); return null;
+    }, {usage: '跳到第 n 条（省略 n 为当前）'});
+    NmEx.define('warnings', ['filter'], function (args) {
+      var lv = String(args || '').trim().toLowerCase();
+      if (!state.hiddenLevels) state.hiddenLevels = {error: false, warn: false, info: true};
+      if (!lv) {
+        return {message: '显示中: ' + ['error', 'warn', 'info'].filter(function (k) { return !state.hiddenLevels[k]; }).join(' ') + '；隐藏: ' + ['error', 'warn', 'info'].filter(function (k) { return state.hiddenLevels[k]; }).join(' '), error: false};
+      }
+      if (lv !== 'error' && lv !== 'warn' && lv !== 'info') return {message: '级别只能是 error/warn/info', error: true};
+      state.hiddenLevels[lv] = !state.hiddenLevels[lv];
+      renderList();
+      return {message: (state.hiddenLevels[lv] ? '隐藏 ' : '显示 ') + lv, error: false};
+    }, {usage: '不带参数列出级别开关；filter info 切换 info 显示'});
+    NmEx.define('warnings', ['split'], function () {
+      if (!window.nmSetDiagSplit) return {message: '本页没有诊断分屏', error: true};
+      window.nmSetDiagSplit(!document.body.classList.contains('nm-split-diag'));
+      return null;
+    }, {usage: '切换与源码并排'});
+    NmEx.define('warnings', ['abandon', 'qa'], function () {
+      if (!state.qf) return {message: '当前不在 quickfix 模式', error: true};
+      try { sessionStorage.removeItem('nm-qf'); } catch (e) {}
+      location.href = withQuery([['qf', null], ['nm_path', null], ['nm_line', null]]);
+      return null;
+    }, {usage: '放弃 quickfix 模式，回到本笔记的诊断'});
+    NmEx.define('warnings', ['q', 'quit'], function () {
+      var tab = document.querySelector('.nm-tab[data-tab="render"]');
+      if (tab) tab.click();
+      return null;
+    }, {usage: '退出诊断视图，回到渲染'});
+  }
+  /* 分屏里诊断列表获得焦点时的单键：j/k 切换当前问题，Enter 定位，n/p 同 j/k */
+  function listKeys() {
+    var host = document.getElementById('nm-review-list');
+    if (!host || host.dataset.nmKeys) return;
+    host.dataset.nmKeys = '1';
+    host.setAttribute('tabindex', '0');
+    host.addEventListener('keydown', function (ev) {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      var k = ev.key;
+      if (k === 'j' || k === 'n' || k === 'ArrowDown') { ev.preventDefault(); step(1); }
+      else if (k === 'k' || k === 'p' || k === 'ArrowUp') { ev.preventDefault(); step(-1); }
+      else if (k === 'Enter') { ev.preventDefault(); var c = currentRecord(); if (c) goto(c); }
+    });
+    host.addEventListener('focus', function () { host.classList.add('nm-review-list-focus'); });
+    host.addEventListener('blur', function () { host.classList.remove('nm-review-list-focus'); });
+  }
   window.addEventListener('hashchange', openFromHashOrLine);
   function ready(fn) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn); else fn();
@@ -3726,8 +3787,10 @@ window.nmRevealSidebarDir = function(id) {
   ready(function () {
     var tab0 = document.querySelector('.nm-tab.active');
     if (tab0) document.body.setAttribute('data-nm-view', tab0.getAttribute('data-tab') || 'render');
+    registerDiagCommands();
+    listKeys();
     load().then(function () {
-      renderList(); badge(); openFromHashOrLine();
+      renderList(); badge(); listKeys(); openFromHashOrLine();
       var n = 0;
       var poll = setInterval(function () {
         if (window.__nmCM) { applyMarks(); clearInterval(poll); }

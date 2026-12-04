@@ -603,6 +603,8 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-item.other {{ border-left-style: dashed; }}
 .nm-review-toggle {{ cursor: pointer; user-select: none; }}
 .nm-review-nav {{ display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }}
+.nm-review-list:focus, .nm-review-list-focus {{ outline: 1px solid #90caf9; outline-offset: 2px; }}
+.nm-review-list::before {{ content: '点击列表后 j/k 切换问题，Enter 定位，: 输入命令'; display: block; font-size: 11px; color: #a1887f; margin: -4px 0 6px; }}
 .nm-review-nav-pos {{ font-size: 12px; color: #5f4b32; min-width: 7em; text-align: center; }}
 .nm-review-item.current {{ background: #fff1d6; border-left-color: #1565c0; box-shadow: inset 2px 0 0 #1565c0; }}
 .nm-review-item.current .nm-review-lvl::after {{ content: ' ●'; }}

@@ -2,6 +2,17 @@
 
 ## 未发布
 
+- 冒号命令按视图分名称空间（设计见 docs/command-namespaces.md）：此前渲染视图的命令栏把文本
+  直接交给源码编辑器的 CodeMirror ex 注册表，渲染页 ``:w`` 真能保存；另有一张共享命令表
+  按源码语义解释 ``:q``。现在 ``NmEx`` 登记表按 render/source/warnings 三张表分派，
+  ``*`` 为跨视图共享（只有 help）；分屏 = 源码表 ∪ 诊断表、源码优先；编辑器全量命令登记进
+  源码表并委托 CodeMirror ex（Vim 键位未开时给出提示而不是落到别处）。渲染表：``:q`` 关闭
+  本页面、``:split``、``:diag [行]``、``:external``；诊断表：``:next``/``:cn``、``:prev``/``:cp``、
+  ``:first``/``:cfirst``、``:last``/``:clast``、``:goto [n]``/``:cc``、``:filter [级别]``、
+  ``:split``、``:abandon``/``:qa``、``:q``；诊断页签下 ``j``/``k``/``n``/``p``/``Enter`` 为页面级
+  单键，诊断分屏里需列表获得焦点。页面级命令栏 ``Tab`` 补全只列当前视图的命令。帮助文档按
+  视图分组说明。
+
 - 源码评审首版（设计见 docs/source-review.md）：「诊断」页从 warning 文本改为
   quickfix 行格式的评审记录列表（可按级别过滤、点行跳到源码、error 时页签红徽标），
   并在编辑器 gutter 上给 warn/error 行打标记。构建期记录由渲染器（warning 转带行号、

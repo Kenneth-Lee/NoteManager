@@ -2128,7 +2128,8 @@ window.addEventListener('load', function () {
     assert "Not an editor command" not in result["unknown"], result
     assert result["afterQ"] == "render", result
     assert result["afterSplit"] is True, result
-    assert "分屏" in result["syncMsg"], result
+    # 名称空间（docs/command-namespaces.md）：:q 已回到渲染视图，:sync 不再是它的命令
+    assert "渲染视图没有命令 sync" in result["syncMsg"], result
     # 只读页共享词表补全：'sp' 唯一命中 split，主题补全 'g' 弹出候选列表
     assert result["cmdCompleted"] == "split ", result
     assert sorted(result["topicItems"]) == ["global 全局", "gq"], result
@@ -2642,7 +2643,7 @@ window.addEventListener('load', function () {
     assert result["target"] == "nm-help", result
     assert result["barClosedAfterRun"] is True, result
     # 未知命令：命令栏给出反馈并短暂保留
-    assert "未知命令" in result["unknownMsg"], result
+    assert "没有命令 foo" in result["unknownMsg"], result
     assert result["barOpenOnError"] is True, result
     # Tab 补全走共享补全块（与 CodeMirror 对话行同一实现）
     assert sorted(result["topics"]) == ["global 全局", "gq"], result
