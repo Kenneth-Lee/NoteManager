@@ -393,6 +393,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.view = document.body.getAttribute('data-nm-view');
     out.diagSplit = document.body.classList.contains('nm-split-diag');
     out.groups = Array.prototype.map.call(document.querySelectorAll('.nm-review-group'), function (g) { return g.textContent; });
+    out.order = Array.prototype.map.call(document.querySelectorAll('#nm-review-list > .nm-review-item'), function (e) { var l = e.querySelector('.nm-review-loc'); return l ? l.textContent.trim() : ''; });
     out.cur = document.querySelectorAll('.nm-review-item:not(.other)').length;
     out.other = document.querySelectorAll('.nm-review-item.other').length;
     out.badge = (document.querySelector('.nm-tab-badge') || {}).textContent;
@@ -425,10 +426,12 @@ window.addEventListener('load', function () { setTimeout(function () {
     r = _run_browser(page, script, suffix="?qf=file:LOC-t.txt&nm_path=a.rst&nm_line=6", api_handler=api_handler)
     assert "error" not in r, r
     assert r["diagSplit"] is True and r["view"] == "split-diag", r
-    assert r["groups"] == ["本笔记", "其他笔记（点击跳转，列表保持）"], r
+    # 平铺一份列表（清单顺序），不再分“本笔记/其他笔记”两组；每行带目标文件名
+    assert r["groups"] == [], r
     assert r["cur"] == 2 and r["other"] == 2, r
     assert r["badge"] == "1" and r["summary"].startswith("error 1 · warn 1 · info 0（本笔记）"), r
-    assert "共 4 条" in r["info"] and "本笔记（a.rst） 2 条" in r["info"] and "其他笔记 2 条" in r["info"], r
+    assert "共 4 条" in r["info"] and "2 条在其他笔记" in r["info"], r
+    assert r["order"] == ["a.rst:6:6", "a.rst:3", "b.md:4", "zz.md:1"], r
     assert r["marked"] == [3, 6], r
     assert r["cursor"] == 6, r
     assert "[外部]" in r["otherText"] or "[工程" in r["otherText"] or "sub/b.md — " in (r["otherText"] or ""), r

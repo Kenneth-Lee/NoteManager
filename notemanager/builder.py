@@ -3428,14 +3428,21 @@ window.nmRevealSidebarDir = function(id) {
     var i = cur ? act.indexOf(cur) : (dir > 0 ? -1 : 0);
     var rec = act[(i + dir + act.length) % act.length];
     setCurrent(rec);
+    if (isDiagPage()) { renderList(); scrollCurrentIntoView(); return rec; }   // 浏览列表：随便移，Enter 才跳
     return locate(rec);
   }
   /* 把当前项落到源码上：其他文件 → 跳到那页（qf + nm_path + nm_line，当前项随行）；诊断页（源码
      不可见）只移动列表；源码可见（分屏/源码页签）直接定位光标。 */
+  /* quickfix 的使用习惯：列表上随便移，只有源码可见（分屏/源码页签）时移动才跟随定位，
+     跨文件的跳转也只在那时发生；诊断页/渲染页上移动只换当前项。 */
+  function sourceShown() {
+    var body = document.body;
+    return ($('nm-panel-source') || {}).classList.contains('active') || body.classList.contains('nm-split') || body.classList.contains('nm-split-diag');
+  }
   function locate(rec) {
+    if (!sourceShown()) { renderList(); scrollCurrentIntoView(); return rec; }
     if (isOtherFile(rec)) { persistCurrent(rec); navigate(rec); return rec; }
-    if (isDiagPage()) { renderList(); scrollCurrentIntoView(); }
-    else { goto(rec); renderList(); }
+    goto(rec); renderList();
     return rec;
   }
   var CUR_KEY = 'nm-qf-current';
@@ -3461,7 +3468,7 @@ window.nmRevealSidebarDir = function(id) {
   function activateCurrent() {
     var rec = currentRecord();
     if (!rec) return null;
-    if (isDiagPage() && window.nmSetDiagSplit) window.nmSetDiagSplit(true);
+    if (isDiagPage() && window.nmSetDiagSplit) window.nmSetDiagSplit(true);   // Enter = 进源码查看这条
     return locate(rec);
   }
   function addRuntime(rec) {
@@ -3612,7 +3619,7 @@ window.nmRevealSidebarDir = function(id) {
       (state.currentKey && keyOf(rec) === state.currentKey ? ' current' : '');
     var loc = document.createElement('span'); loc.className = 'nm-review-loc';
     var name = rec.path ? rec.path.split('/').pop() : '';
-    loc.textContent = rec.line ? (relMatchesCurrent(rec.path) ? name + ':' : '') + rec.line + (rec.col > 1 ? ':' + rec.col : '') : '—';
+    loc.textContent = rec.line ? name + ':' + rec.line + (rec.col > 1 ? ':' + rec.col : '') : '—';   // quickfix 平铺列表每行都带文件名
     var lvl = document.createElement('span'); lvl.className = 'nm-review-lvl'; lvl.textContent = rec.level;
     var msg = document.createElement('span'); msg.className = 'nm-review-msg';
     var t = state.targets && state.targets[rec.path];
@@ -3681,28 +3688,21 @@ window.nmRevealSidebarDir = function(id) {
     if (state.error) {
       var err = document.createElement('div'); err.className = 'nm-review-item warn'; err.textContent = '列表加载失败：' + state.error; host.appendChild(err); return;
     }
-    var cur = sortRecords(currentRecords()), other = otherRecords().sort(function (a, b) {
-      if (a.path !== b.path) return a.path < b.path ? -1 : 1; return byLine(a, b); });
-    if (isListMode()) {
-      var info = document.createElement('div'); info.className = 'nm-review-summary';
-      var mine = state.currentPath ? '本笔记（' + state.currentPath + '）' : '本笔记';
-      info.textContent = 'quickfix 列表 ' + (state.qf.indexOf('adhoc:') === 0 ? '（临时 ' + state.qf.slice(6) + '）' : state.qf.slice(5)) +
-        '：共 ' + list.length + ' 条，' + mine + ' ' + cur.length + ' 条，其他笔记 ' + other.length + ' 条';
-      host.appendChild(info);
-    }
-    // （级别显示开关见 state.hiddenLevels）
-    if (isListMode()) {
-      var h1 = document.createElement('div'); h1.className = 'nm-review-group'; h1.textContent = '本笔记'; host.appendChild(h1);
-    }
-    // 单一序列按源码行排列，不分级别；级别只是显示开关（info 默认隐藏）
+    var cur = sortRecords(currentRecords());
     var visible = function (r) { return !state.hiddenLevels[r.level]; };
-    cur.filter(visible).forEach(function (rec) {
-      host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); }));
-    });
-    if (isListMode() && other.length) {
-      var h2 = document.createElement('div'); h2.className = 'nm-review-group'; h2.textContent = '其他笔记（点击跳转，列表保持）'; host.appendChild(h2);
-      other.filter(visible).forEach(function (rec) {
-        host.appendChild(row(rec, true, function () { navigate(rec); }));
+    if (isListMode()) {
+      /* quickfix：一份平铺的列表，顺序就是清单顺序，不分“本笔记/其他”；点一条 = 选中并跳过去 */
+      var info = document.createElement('div'); info.className = 'nm-review-summary';
+      info.textContent = 'quickfix 列表 ' + (state.qf.indexOf('adhoc:') === 0 ? '（临时 ' + state.qf.slice(6) + '）' : state.qf.slice(5)) +
+        '：共 ' + list.length + ' 条，' + state.records.filter(function (r) { return r.path && !relMatchesCurrent(r.path); }).length + ' 条在其他笔记';
+      host.appendChild(info);
+      state.records.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); }).filter(visible).forEach(function (rec) {
+        host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { setCurrent(rec); locate(rec); }));
+      });
+    } else {
+      // 单一序列按源码行排列，不分级别；级别只是显示开关（info 默认隐藏）
+      cur.filter(visible).forEach(function (rec) {
+        host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); }));
       });
     }
     if (!list.length) {
