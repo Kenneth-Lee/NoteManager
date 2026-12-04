@@ -406,6 +406,16 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.extHref = window.nmDiag.navigateUrl(window.nmDiag.state.records.filter(function (r) { return r.path === 'outside/zz.md'; })[0]);
     out.back = !!document.getElementById('nm-review-list').querySelector('.nm-diag-split-btn');
     out.backText = (document.getElementById('nm-review-list').querySelector('.nm-diag-split-btn') || {}).textContent;
+    // 会话保持：模拟一次不带 qf 的导航（侧栏点文件/重建重载），模式不应中断
+    out.stored = sessionStorage.getItem('nm-qf');
+    history.replaceState({}, '', location.pathname);
+    window.nmDiag.reload();
+    setTimeout(function () {
+      out.afterNav = {qf: window.nmDiag.state.qf, other: document.querySelectorAll('.nm-review-item.other').length,
+                      info: (document.querySelector('#nm-review-list > .nm-review-summary') || {}).textContent.slice(0, 20)};
+      document.title = JSON.stringify(out);
+    }, 600);
+    return;
   } catch (e) { out.error = String(e); }
   document.title = JSON.stringify(out);
 }, 2200); });
@@ -420,9 +430,11 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["marked"] == [3, 6], r
     assert r["cursor"] == 6, r
     assert "[外部]" in r["otherText"] or "[工程" in r["otherText"] or "sub/b.md — " in (r["otherText"] or ""), r
-    assert r["back"] is True and r["backText"] == "回到本笔记的诊断", r
+    assert r["back"] is True and r["backText"] == "放弃 quickfix 模式", r
     assert r["href"] == "/p/0/sub/b.html?qf=file%3ALOC-t.txt&nm_path=sub%2Fb.md&nm_line=4", r
     assert r["extHref"] is None, r
+    assert r["stored"] == "file:LOC-t.txt" and r["afterNav"]["qf"] == "file:LOC-t.txt", r
+    assert r["afterNav"]["other"] == 2 and r["afterNav"]["info"].startswith("quickfix 列表"), r
 
 
 def test_hash_nm_review_opens_diag_split_and_jumps(tmp_path: Path):

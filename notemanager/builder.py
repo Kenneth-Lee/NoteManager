@@ -3422,9 +3422,18 @@ window.nmRevealSidebarDir = function(id) {
       state.records = []; state.targets = {}; state.error = String(err && err.message || err);
     });
   }
+  /* quickfix 模式是会话状态（docs/quickfix-diagnostics.md 2.4）：URL 的 qf 优先（页内跳转
+     带着它），否则沿用本标签页会话里的列表——侧栏点文件、nmr view、重建后的重载都不带 qf，
+     模式不应因此中断；直到用户在页面上「放弃 quickfix 模式」。 */
+  var QF_KEY = 'nm-qf';
   function load() {
     var meta = embedded().meta || {};
-    state.qf = param('qf') || (meta.quickfix_file ? 'file:' + meta.quickfix_file : '');
+    var stored = '';
+    try { stored = sessionStorage.getItem(QF_KEY) || ''; } catch (e) {}
+    state.qf = param('qf') || (meta.quickfix_file ? 'file:' + meta.quickfix_file : '') || stored;
+    try {
+      if (state.qf) sessionStorage.setItem(QF_KEY, state.qf); else sessionStorage.removeItem(QF_KEY);
+    } catch (e) {}
     var p = isListMode() ? loadListMode() : loadNoteMode();
     return p.then(function () {
       /* 漂移检测只对本笔记的记录：其他笔记的行文本在它们自己的页面里比 */
@@ -3513,8 +3522,11 @@ window.nmRevealSidebarDir = function(id) {
       bar.appendChild(toggle);
     } else {
       var back = document.createElement('button'); back.type = 'button'; back.className = 'nm-diag-split-btn';
-      back.textContent = '回到本笔记的诊断'; back.title = '去掉 qf 参数，查看本笔记构建期生成的记录';
-      back.addEventListener('click', function () { location.href = withQuery([['qf', null], ['nm_path', null], ['nm_line', null]]); });
+      back.textContent = '放弃 quickfix 模式'; back.title = '退出列表模式：本标签页不再跟随这份列表，诊断页回到当前笔记的构建期记录';
+      back.addEventListener('click', function () {
+        try { sessionStorage.removeItem(QF_KEY); } catch (e) {}
+        location.href = withQuery([['qf', null], ['nm_path', null], ['nm_line', null]]);
+      });
       bar.appendChild(back);
     }
     host.appendChild(bar);
