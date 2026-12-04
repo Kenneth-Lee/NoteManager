@@ -604,6 +604,18 @@
     if (cm.__nmDiagExRegistered) return;
     cm.__nmDiagExRegistered = true;
     var editorOwn = window.__nmVimExCommands || [];
+    /* Vim 选项风格：:set quickfix_level=ewi / :set qfl?（CodeMirror.Vim.defineOption）。
+       选项回调签名是 (value, cm)：value 为 undefined 时是查询（:set qfl?） */
+    if (!CodeMirror.Vim.__nmQflOption) {
+      CodeMirror.Vim.__nmQflOption = true;
+      CodeMirror.Vim.defineOption('quickfix_level', 'ew', 'string', ['qfl'], function (value, c) {
+        if (!window.NmEx || !c) return;
+        var d = window.nmDiag;
+        if (!d || !d.setLevels) return;
+        if (value === undefined) return d.levelSpec ? d.levelSpec() : 'ew';
+        d.setLevels('quickfix_level=' + value);
+      });
+    }
     ['next', 'cn', 'prev', 'cp', 'first', 'cfirst', 'last', 'clast', 'goto', 'cc',
      'filter', 'abandon', 'qa', 'diag', 'split', 'sync', 'help', 'vimhelp'].forEach(function (n) {
       if (editorOwn.indexOf(n) >= 0) return;   // 编辑器自带的优先

@@ -531,6 +531,11 @@ def _block_facts(doctree, content: str):
         rng = f"{line}-{end}" if end and end > line else f"{line}"
         msg = f"块 {rng} {label}{detail}，深度 {depth}"
         h = _hint(node)
+        if not h and tag in ("paragraph", "definition_list", "definition_list_item") and end is not None \
+                and line - 1 < len(src_lines) and src_lines[line - 1].rstrip().endswith("::") and end < len(src_lines) \
+                and src_lines[end].strip():
+            # `::` 后紧跟非空行：docutils 会把下一行卷进字面块，甚至把 `::` 行认成定义列表词条，用户看不出为什么
+            h = "`::` 后面没有空行，紧跟的一行会被卷进（或打断）字面块；若下一行是正文，`::` 后要空一行"
         if h:
             msg += f"。提示：{h}"
         out.append((line, 1, msg))

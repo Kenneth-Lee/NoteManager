@@ -30,6 +30,11 @@
   - 行号漂移：记录带三行定位指纹（前一行/本行/后一行），按相似度打分 + 原行号仲裁重定位，
     多行同文本靠前后行区分、仍相同取离原行号最近者；quickfix 文件记录的指纹由 daemon 在
     页面加载时读目标文件补齐（原先只有 `nmr diag` 临时列表有单行快照、文件列表完全没有）。
+  - 上一个/下一个不循环（按顺序修完即结束）；quickfix 模式下页签显示为 quickfix；运行时记录
+    不再并入 quickfix 清单；新增 `:set quickfix_level=ewi`（缩写 qfl，`:set qfl?` 查询），
+    分屏里作为 CodeMirror Vim 选项注册。
+  - RST 块事实：`::` 后没有空行时附提示（docutils 会把下一行卷成字面块，下一行有缩进时
+    甚至把 `::` 行认成定义列表词条，用户看不出为什么）。
   - CodeMirror ex 的诊断命令登记挪到共享核心（nm-source-view.js `__nmRegisterDiagEx`）：临时视图页
     （/temp/…，外部文件只读源码）的 Vim `:cn` 原先仍被拒"Not an editor command"。
 

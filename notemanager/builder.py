@@ -3425,11 +3425,55 @@ window.nmRevealSidebarDir = function(id) {
     var act = actionable();
     if (!act.length) return explainNoTarget();
     var cur = currentRecord();
-    var i = cur ? act.indexOf(cur) : (dir > 0 ? -1 : 0);
-    var rec = act[(i + dir + act.length) % act.length];
+    var i = cur ? act.indexOf(cur) : -1;
+    var rec = act[i + dir];
+    if (!rec) {   // 不循环：quickfix 是按顺序一个个修的，走到头就是修完了
+      if (!cur) rec = act[dir > 0 ? 0 : act.length - 1];
+      else { explainEnd(dir); return null; }
+    }
     setCurrent(rec);
     if (isDiagPage()) { renderList(); scrollCurrentIntoView(); return rec; }   // 浏览列表：随便移，Enter 才跳
     return locate(rec);
+  }
+  function explainEnd(dir) {
+    var pos = document.querySelector('.nm-review-nav-pos');
+    if (!pos) return;
+    var old = pos.textContent;
+    pos.textContent = dir > 0 ? '已经是最后一条（按顺序修完即结束，不循环）' : '已经是第一条';
+    pos.classList.add('nm-review-nav-hint');
+    clearTimeout(explainEnd._t);
+    explainEnd._t = setTimeout(function () { pos.textContent = old; pos.classList.remove('nm-review-nav-hint'); }, 2500);
+  }
+  /* :set quickfix_level=ewi / qfl? —— 级别显示开关的 Vim 风格写法 */
+  function parseLevelSpec(spec) {
+    var hl = {error: false, warn: false, info: false}, seen = false;
+    String(spec || '').toLowerCase().split(/[\s,]+/).forEach(function (w) {
+      w = w.replace(/^no/, '');
+      var lv = {e: 'error', error: 'error', err: 'error', w: 'warn', warn: 'warn', warning: 'warn', i: 'info', info: 'info'}[w];
+      if (lv) { hl[lv] = false; seen = true; }
+    });
+    // 字母串形式：ewi / ei / e …（在 ewi 之外的字母忽略）
+    var letters = String(spec || '').toLowerCase().replace(/[^ewi]/g, '');
+    if (letters) { ['error', 'warn', 'info'].forEach(function (k) { hl[k] = true; }); letters.split('').forEach(function (c) { hl[{e: 'error', w: 'warn', i: 'info'}[c]] = false; }); seen = true; }
+    return seen ? hl : null;
+  }
+  function levelSpec() {
+    var s = '';
+    if (!state.hiddenLevels.error) s += 'e';
+    if (!state.hiddenLevels.warn) s += 'w';
+    if (!state.hiddenLevels.info) s += 'i';
+    return s;
+  }
+  function runSet(args) {
+    var a = String(args || '').trim();
+    var m = /^(quickfix_level|qfl)([=?])?(.*)$/.exec(a);
+    if (!m) return {message: '只能设置 quickfix_level（qfl），如 :set qfl=ewi', error: true};
+    if (m[2] === '?') return {message: 'quickfix_level=' + levelSpec(), error: false};
+    if (!m[2]) return {message: 'quickfix_level=' + levelSpec(), error: false};
+    var hl = m[3] === '' ? {error: false, warn: false, info: true} : parseLevelSpec(m[3]);
+    if (!hl) return {message: '级别用字母：e/w/i（显示），如 ewi、ei；空值恢复默认 ew', error: true};
+    state.hiddenLevels = hl; persistLevels(); renderList();
+    return {message: 'quickfix_level=' + levelSpec(), error: false};
   }
   /* 把当前项落到源码上：其他文件 → 跳到那页（qf + nm_path + nm_line，当前项随行）；诊断页（源码
      不可见）只移动列表；源码可见（分屏/源码页签）直接定位光标。 */
@@ -3483,7 +3527,7 @@ window.nmRevealSidebarDir = function(id) {
     rec.col = rec.col || 1; rec.stale = false; rec.seq = 1e9;   // 运行时记录不在清单里：排到序列末尾
     if (state.runtime.some(function (r) { return r.key === rec.key; })) return;
     state.runtime.push(rec);
-    if (state.loaded) {
+    if (state.loaded && !isListMode()) {   // quickfix 清单是用户给的；运行时记录渲染页已提供，不并入
       state.records.push(mk({path: rec.path, line: rec.line, col: rec.col, level: rec.level, message: rec.message, origin: 'runtime'}));
       state.records.sort(byLine);
       reconcileCurrent();   // 浏览器端回灌的记录可能在加载后才到，当前项要重新对账
@@ -3610,6 +3654,17 @@ window.nmRevealSidebarDir = function(id) {
       reconcileCurrent();
       state.loaded = true;
       try { document.body.classList.toggle('nm-qf', isListMode()); } catch (e) {}
+      /* quickfix 模式下页签叫 quickfix，一眼分出“这份清单”与“本笔记的诊断” */
+      var wtab = document.querySelector('.nm-tab[data-tab="warnings"]');
+      if (wtab) {
+        var label = wtab.querySelector('.nm-tab-label');
+        if (!label) {
+          label = document.createElement('span'); label.className = 'nm-tab-label';
+          Array.prototype.slice.call(wtab.childNodes).forEach(function (n) { if (n.nodeType === 3) wtab.removeChild(n); });
+          wtab.insertBefore(label, wtab.firstChild);
+        }
+        label.textContent = isListMode() ? 'quickfix' : '诊断';
+      }
     });
   }
 
@@ -3725,12 +3780,12 @@ window.nmRevealSidebarDir = function(id) {
         var b = document.createElement('button'); b.type = 'button'; b.className = 'nm-diag-split-btn'; b.textContent = label; b.title = title;
         b.addEventListener('click', fn); return b;
       };
-      nav.appendChild(mkBtn('‹ 上一个', function () { step(-1); }, '跳到行号更小的问题（循环）'));
+      nav.appendChild(mkBtn('‹ 上一个', function () { step(-1); }, '上一条（不循环）'));
       var pos = document.createElement('span'); pos.className = 'nm-review-nav-pos';
       pos.textContent = k ? (k + ' / ' + act.length) + (cur ? '  行 ' + cur.line : '')
         : (act.length ? act.length + ' 个问题' : '可切换的记录都被级别开关隐藏了（j/k 无目标；点 error/warn/info 按钮或 :filter 显示）');
       nav.appendChild(pos);
-      nav.appendChild(mkBtn('下一个 ›', function () { step(1); }, '跳到行号更大的问题（循环）；修完一个保存后自动推进'));
+      nav.appendChild(mkBtn('下一个 ›', function () { step(1); }, '下一条（不循环）；修完一个保存后自动推进'));
       host.appendChild(nav);
     }
     host.appendChild(bar);
@@ -3840,6 +3895,10 @@ window.nmRevealSidebarDir = function(id) {
     next: function () { return step(1); },
     prev: function () { return step(-1); },
     activate: activateCurrent,
+    /* :set quickfix_level 的实现（CodeMirror.Vim 的选项回调直接调这里，不经名称空间——
+       分屏里 :set 是编辑器自己的命令，走名称空间会绕回 CodeMirror） */
+    setLevels: runSet,
+    levelSpec: levelSpec,
     current: currentRecord,
     actionable: actionable,
     state: state,
@@ -3858,8 +3917,9 @@ window.nmRevealSidebarDir = function(id) {
     if (!window.NmEx) return;
     var NmEx = window.NmEx;
     var at = function (i) { var act = actionable(); if (!act.length) return {message: '没有问题记录', error: true}; return null; };
-    NmEx.define('warnings', ['next', 'cn'], function () { var r = step(1); return r ? null : {message: '没有问题记录', error: true}; }, {usage: '下一条问题（沿行号循环）'});
-    NmEx.define('warnings', ['prev', 'cp'], function () { var r = step(-1); return r ? null : {message: '没有问题记录', error: true}; }, {usage: '上一条问题'});
+    NmEx.define('warnings', ['next', 'cn'], function () { var r = step(1); return r ? null : (actionable().length ? null : {message: '没有问题记录', error: true}); }, {usage: '下一条问题（不循环，走到头即修完）'});
+    NmEx.define('warnings', ['prev', 'cp'], function () { var r = step(-1); return r ? null : (actionable().length ? null : {message: '没有问题记录', error: true}); }, {usage: '上一条问题（不循环）'});
+    NmEx.define('warnings', ['set'], runSet, {usage: 'set quickfix_level=ewi（缩写 qfl）：选择显示的级别，set qfl? 查询'});
     NmEx.define('warnings', ['first', 'cfirst'], function () { var act = actionable(); return jumpTo(act[0] || null) ? null : {message: '没有问题记录', error: true}; }, {usage: '第一条'});
     NmEx.define('warnings', ['last', 'clast'], function () { var act = actionable(); return jumpTo(act[act.length - 1] || null) ? null : {message: '没有问题记录', error: true}; }, {usage: '最后一条'});
     NmEx.define('warnings', ['goto', 'cc'], function (args) {

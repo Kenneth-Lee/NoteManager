@@ -594,17 +594,21 @@ window.addEventListener('load', function () {
     out.order = rows().map(function (e) { return (e.querySelector('.nm-review-loc') || {}).textContent; });
     var loc = function () { return (document.querySelector('.nm-review-item.current .nm-review-loc') || {}).textContent; };
     var nav = function () { return (document.querySelector('.nm-review-nav-pos') || {}).textContent; };
-    window.nmDiag.next();
-    out.cur1 = loc(); out.cursor1 = window.__nmCM.getCursor().line + 1; out.nav1 = nav();
-    window.nmDiag.next();
-    out.cur2 = loc(); out.cursor2 = window.__nmCM.getCursor().line + 1; out.nav2 = nav();
-    // 修完第 5 行的保存刷新：该记录消失 → 当前自动推进到行号不小于它的下一条（第 11 行）
-    window.nmDiag.state.runtime = window.nmDiag.state.runtime.filter(function (r) { return r.line !== 5; });
-    window.nmDiag.reload();
+    // 进分屏后 ~80ms 内有“编辑器跟随渲染位置”的对齐，等它过去再切换（真实用户也快不过它）
     setTimeout(function () {
-      try { out.cur3 = loc(); out.nav3 = nav(); } catch (e) { out.error = String(e); }
-      document.title = JSON.stringify(out);
-    }, 400);
+      // 回灌后当前项已是最后一条（第 11 行）；prev 到第 5 行，next 回第 11 行（不循环）
+      window.nmDiag.prev();
+      out.cur1 = loc(); out.cursor1 = window.__nmCM.getCursor().line + 1; out.nav1 = nav();
+      window.nmDiag.next();
+      out.cur2 = loc(); out.cursor2 = window.__nmCM.getCursor().line + 1; out.nav2 = nav();
+      // 修完第 5 行的保存刷新：该记录消失 → 当前自动推进到行号不小于它的下一条（第 11 行）
+      window.nmDiag.state.runtime = window.nmDiag.state.runtime.filter(function (r) { return r.line !== 5; });
+      window.nmDiag.reload();
+      setTimeout(function () {
+        try { out.cur3 = loc(); out.nav3 = nav(); } catch (e) { out.error = String(e); }
+        document.title = JSON.stringify(out);
+      }, 400);
+    }, 300);
     return;
   } catch (e) { out.error = String(e); }
   document.title = JSON.stringify(out);
@@ -621,3 +625,16 @@ window.addEventListener('load', function () {
     assert r["cur1"] == "a.md:5" and r["cursor1"] == 5 and "1 / 2" in r["nav1"], r
     assert r["cur2"] == "a.md:11" and r["cursor2"] == 11 and "2 / 2" in r["nav2"], r
     assert r["cur3"] == "a.md:11" and "1 / 1" in r["nav3"], r
+
+
+def test_rst_double_colon_without_blank_line_gets_hint(tmp_path: Path):
+    """`::` 后面没有空行：docutils 会把紧跟的一行卷成字面块、甚至把 `::` 行认成定义列表词条
+    （下一行有缩进时）；块级事实要附提示说明原因（用户截图里的情况）。"""
+    src = "标题\n=====\n\n:: \n\n  | 第一行\n\n::\n  这是什么?\n\n正确::\n\n   字面块\n"
+    ui = _make_project(tmp_path, src, ext=".rst")
+    d = (ui / "_diag" / "a.txt").read_text(encoding="utf-8")
+    line9 = [ln for ln in d.splitlines() if ln.startswith("a.rst:8:")]
+    assert line9 and "definition_list" in line9[0], d
+    assert any("`::` 后面没有空行" in ln for ln in line9), d
+    # 正确写法（`::` 后空行）不提示
+    assert not any(ln.startswith("a.rst:10:") and "没有空行" in ln for ln in d.splitlines()), d

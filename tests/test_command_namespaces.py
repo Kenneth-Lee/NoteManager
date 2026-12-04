@@ -72,7 +72,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.next1 = run('cn'); out.current1 = (window.nmDiag.current() || {}).line;
     out.viewAfterNext = window.NmEx.currentView();   // 仍是 warnings（归一后同名）
     out.viewFlag = document.body.getAttribute('data-nm-view');
-    out.next2 = run('next'); out.current2 = (window.nmDiag.current() || {}).line;
+    out.next2 = run('next'); out.current2 = (window.nmDiag.current() || {}).line;   // 已是最后一条：不循环，当前不变
     out.prev = run('prev'); out.currentPrev = (window.nmDiag.current() || {}).line;
     out.goto = run('cc 2'); out.currentGoto = (window.nmDiag.current() || {}).line;
     out.viewAfterGotoStays = document.body.getAttribute('data-nm-view');
@@ -104,9 +104,9 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["view"] == "warnings", r
     assert r["warnNames"] == ["abandon", "cc", "cfirst", "clast", "cn", "cp", "filter", "first", "goto", "help", "last", "next", "prev", "q", "qa", "split"], r
     assert r["current0"] == 6 and r["current1"] == 8 and r["viewAfterNext"] == "warnings" and r["viewFlag"] == "warnings", r
-    assert r["current2"] == 6 and r["currentPrev"] == 8 and r["currentGoto"] == 8 and r["currentRowMarked"], r
-    assert r["viewAfterEnter"] == "split-diag" and r["cursorAfterEnter"] == 8, r   # Enter 才进源码并定位
-    assert r["keyJ"] == 6 and r["keyK"] == 8 and r["viewAfterJ"] == "warnings", r
+    assert r["current2"] == 8 and r["next2"] is None and r["currentPrev"] == 6 and r["currentGoto"] == 8 and r["currentRowMarked"], r
+    assert r["viewAfterEnter"] == "split-diag" and r["cursorAfterEnter"] == 6, r   # Enter 才进源码并定位（当前项是第 6 行）
+    assert r["keyJ"] == 8 and r["keyK"] == 6 and r["viewAfterJ"] == "warnings", r   # j 在末尾不动（不循环），k 回退
     # 分屏里：列表没有焦点时 j 属于编辑器（不改当前项）
     var_before = r["keyK"]
 
@@ -196,11 +196,15 @@ window.addEventListener('load', function () { setTimeout(function () {
         window.NmEx.run(window.NmEx.currentView(), 'filter info');
         out.view = document.body.getAttribute('data-nm-view');
         var st = function () { return (cm.getCursor().line + 1) + ':' + ((window.nmDiag.current() || {}).line); };
-        out.s0 = st();
+        CodeMirror.Vim.handleEx(cm, 'cfirst'); out.s0 = st();
         CodeMirror.Vim.handleEx(cm, 'cn'); out.s1 = st();
-        CodeMirror.Vim.handleEx(cm, 'cn'); out.s2 = st();
-        CodeMirror.Vim.handleEx(cm, 'cp'); out.s3 = st();
+        CodeMirror.Vim.handleEx(cm, 'cp'); out.s2 = st();
+        CodeMirror.Vim.handleEx(cm, 'cn'); out.s3 = st();
         CodeMirror.Vim.handleEx(cm, 'cc 1'); out.s4 = st();
+        CodeMirror.Vim.handleEx(cm, 'set qfl=e'); out.n_e = window.nmDiag.actionable().length;
+        CodeMirror.Vim.handleEx(cm, 'set qfl=ewi'); out.n_ewi = window.nmDiag.actionable().length;
+        CodeMirror.Vim.handleEx(cm, 'set qfl?'); out.qMsg = String(CodeMirror.Vim.getOption('qfl', cm));
+        CodeMirror.Vim.handleEx(cm, 'set qfl=ew'); out.n_ew = window.nmDiag.actionable().length;
         out.dialog = ((document.querySelector('.CodeMirror-dialog') || {}).textContent || '');
       } catch (e) { out.error = String(e); }
       document.title = JSON.stringify(out);
@@ -211,8 +215,11 @@ window.addEventListener('load', function () { setTimeout(function () {
     r = _run_browser(ui / "a.html", script)
     assert "error" not in r, r
     assert r["vim"] and r["view"] == "split-diag", r
-    assert r["s1"] != r["s0"] and r["s2"] != r["s1"] and r["s3"] == r["s1"], r
-    assert r["s4"].split(":")[1] == r["s1"].split(":")[1], r   # cc 1 回到第一条
+    assert r["s1"] != r["s0"] and r["s2"] == r["s0"] and r["s3"] == r["s1"], r   # cp 回第一条、cn 再前进
+    assert r["s4"] == r["s0"], r   # cc 1 回到第一条
+    # 这页只有 error 与 info：:set qfl=e 只留 error（1），ewi 全显（8），ew 恢复默认（无 warn，仍是 1）
+    assert r["n_e"] == 1 and r["n_ewi"] > r["n_e"] and r["n_ew"] == r["n_e"], r
+    assert r["qMsg"] == "ewi", r   # :set qfl? 查询
     assert "Not an editor command" not in r["dialog"], r
 
 
