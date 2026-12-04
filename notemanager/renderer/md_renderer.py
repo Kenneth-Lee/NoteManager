@@ -229,13 +229,8 @@ def render_md(content: str, source_path: str = "<string>", diag=None) -> dict:
         for w in fm_warnings:
             # frontmatter 把解析成功的元数据也放在 warnings 里，那是过程事实不是问题
             diag.add("info" if w.startswith("YAML 元数据") else "warn", w, line=_line_of(w))
-        n_head = len(re.findall(r"^#{1,6}\s", source, re.M))
-        diag.add("info", f"标题 {n_head} 个，frontmatter 标签 {len(fm_tags)} 个")
-        n_mermaid = len(re.findall(r'<pre class="mermaid">', body))
-        if n_mermaid:
-            diag.add("info", f"mermaid 块 {n_mermaid} 个，交由浏览器端渲染")
-        if math_store:
-            diag.add("info", f"数学公式 {len(math_store)} 处，交由 KaTeX 渲染")
+        # 只记真实发生的事：frontmatter 元数据是解析事实，块级计数没有检查价值，不记
+        # （Markdown 的块级事实需要预处理标记提供行号，见 quickfix-diagnostics.md）
     # Merge soft-wrapped newlines inside <p> (browsers render "\n" as a space;
     # between CJK chars that space is unwanted). <pre>/<code> untouched.
     body = clean_paragraph_newlines(body)

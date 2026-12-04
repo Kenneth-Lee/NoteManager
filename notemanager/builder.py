@@ -3325,7 +3325,7 @@ window.nmRevealSidebarDir = function(id) {
    carrying ?qf= so the list follows the user across notes. */
 (function () {
   var LINE_RE = /^(.*?):(\\d+):(\\d+):\\s*(\\w+):\\s*([\\s\\S]*)$/;
-  var state = {qf: '', records: [], targets: null, currentPath: '', filter: 'all', loaded: false};
+  var state = {qf: '', records: [], targets: null, currentPath: '', filter: 'all', showInfo: false, loaded: false};
   function $(id) { return document.getElementById(id); }
   function param(name) {
     try { return new URLSearchParams(location.search).get(name) || ''; } catch (e) { return ''; }
@@ -3545,9 +3545,23 @@ window.nmRevealSidebarDir = function(id) {
     if (isListMode()) {
       var h1 = document.createElement('div'); h1.className = 'nm-review-group'; h1.textContent = '本笔记'; host.appendChild(h1);
     }
-    cur.filter(function (r) { return filt === 'all' || r.level === filt; }).forEach(function (rec) {
-      host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); }));
-    });
+    // 块事实等 info 默认折叠成一行（数量可见），展开后即“渲染器眼中的文档”
+    var curShown = cur.filter(function (r) { return filt === 'all' || r.level === filt; });
+    var infos = curShown.filter(function (r) { return r.level === 'info'; });
+    var rest = curShown.filter(function (r) { return r.level !== 'info'; });
+    rest.forEach(function (rec) { host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); })); });
+    if (infos.length && filt === 'all') {
+      var gh = document.createElement('div'); gh.className = 'nm-review-group nm-review-toggle';
+      gh.textContent = (state.showInfo ? '▾ ' : '▸ ') + 'info ' + infos.length + ' 条（块事实等，点击' + (state.showInfo ? '收起' : '展开') + '）';
+      gh.addEventListener('click', function () { state.showInfo = !state.showInfo; renderList(); });
+      host.appendChild(gh);
+      var box = document.createElement('div');
+      box.className = 'nm-review-info' + (state.showInfo ? '' : ' collapsed');
+      infos.forEach(function (rec) { box.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); })); });
+      host.appendChild(box);
+    } else {
+      infos.forEach(function (rec) { host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); })); });
+    }
     if (isListMode() && other.length) {
       var h2 = document.createElement('div'); h2.className = 'nm-review-group'; h2.textContent = '其他笔记（点击跳转，列表保持）'; host.appendChild(h2);
       other.filter(function (r) { return filt === 'all' || r.level === filt; }).forEach(function (rec) {

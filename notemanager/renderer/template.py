@@ -601,6 +601,8 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-item.stale {{ opacity: 0.55; }}
 .nm-review-group {{ font-size: 12px; font-weight: 600; color: #8d6e4f; margin: 10px 0 4px; letter-spacing: 0.02em; }}
 .nm-review-item.other {{ border-left-style: dashed; }}
+.nm-review-toggle {{ cursor: pointer; user-select: none; }}
+.nm-review-info.collapsed {{ display: none; }}
 .nm-review-item.other .nm-review-msg {{ color: #6d5f4d; }}
 .nm-quickfix-note {{ padding: 12px; color: #7a6a55; background: #fffaf0; border: 1px dashed #d7c9b8; }}
 .nm-review-item.stale .nm-review-loc::after {{ content: ' 已过期'; color: #9e9e9e; font-size: 11px; }}

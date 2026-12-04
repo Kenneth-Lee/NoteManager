@@ -7,7 +7,8 @@ import os
 import re
 from html.parser import HTMLParser
 
-from docutils.core import publish_parts
+from docutils.core import publish_programmatically
+from docutils import io as docutils_io
 
 from notemanager.renderer.roles import register_roles
 from notemanager.renderer.directives import register_directives
@@ -434,6 +435,106 @@ def _convert_mermaid_code_blocks(source: str) -> str:
     return "".join(out)
 
 
+_BLOCK_TAGS = {
+    "section": "节", "title": "标题", "subtitle": "副标题", "paragraph": "paragraph",
+    "literal_block": "literal_block", "doctest_block": "doctest_block",
+    "enumerated_list": "enumerated_list", "bullet_list": "bullet_list", "list_item": "list_item",
+    "definition_list": "definition_list", "definition_list_item": "definition_list_item",
+    "field_list": "field_list", "field": "field", "field_name": "field_name", "field_body": "field_body",
+    "option_list": "option_list", "option_list_item": "option_list_item",
+    "block_quote": "block_quote", "line_block": "line_block", "table": "table", "tgroup": "tgroup",
+    "transition": "transition", "system_message": "system_message", "comment": "comment",
+    "admonition": "admonition", "note": "note", "warning": "warning", "tip": "tip",
+    "image": "image", "figure": "figure", "topic": "topic", "sidebar": "sidebar",
+    "rubric": "rubric", "target": "target", "pending": "pending", "raw": "raw",
+    "cnote": "cnote", "toctree": "toctree", "math_block": "math_block", "container": "container",
+}
+_INLINE_TAGS = {"Text", "emphasis", "strong", "literal", "reference", "title_reference",
+                "footnote_reference", "citation_reference", "substitution_reference",
+                "inline", "problematic", "generated"}
+
+
+def _depth(node) -> int:
+    d = 0
+    p = node.parent
+    while p is not None and p.tagname != "document":
+        if p.tagname in _BLOCK_TAGS:
+            d += 1
+        p = p.parent
+    return d
+
+
+def _hint(node) -> str:
+    """附在事实上的提示：渲染器认定的类型与源码形态相悖时，说明“若本意是 X 应如何写”。
+    只是提示，不是事实，也不改变级别——用户据此判断是自己写错还是渲染器认错。"""
+    if node.tagname != "paragraph":
+        return ""
+    text = node.astext().strip()
+    lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
+    if not lines:
+        return ""
+    for ln in lines:   # 同一段落里任一行像“没写对的块”，都值得提示
+        if re.match(r"^\d+\.\S", ln):
+            return "若本意是枚举列表，序号后需空格（如“1. 项”），并与上文空一行"
+        if re.match(r"^[-*+]\S", ln):
+            return "若本意是项目列表，标记后需空格（如“- 项”），并与上文空一行"
+        if re.match(r"^\.\.[\w-]+::", ln):
+            return "若本意是指令，`.. name::` 应自成一段（与上文空一行）"
+        if ln.endswith("::"):
+            return "若本意是字面块，`::` 所在段后需空行，再缩进写内容"
+    if len(lines) == 1 and re.match(r"^[=\-~^\"'`]{3,}$", lines[0]) and \
+            node.parent is not None and node.parent.tagname == "document":
+        return "若本意是标题下划线，应紧贴标题行、长度不短于标题"
+    return ""
+
+
+def _block_facts(doctree, content: str):
+    """遍历 doctree，产出 (line, col, message)：渲染器对每个块的实际认定。
+    行号来自 docutils 节点；块结束行取下一个块的起始行减一。"""
+    facts = []
+    for node in doctree.findall():
+        tag = node.tagname
+        if tag in _INLINE_TAGS or tag not in _BLOCK_TAGS:
+            continue
+        depth = _depth(node)
+        if depth >= 2 or tag == "section":
+            continue   # 内部节点由父块代表；section 与它的标题重复
+        line = getattr(node, "line", None)
+        if not line:
+            # 容器类节点（admonition、toctree…）没有行号，取其子树里最早的行
+            for sub in node.findall():
+                if getattr(sub, "line", None):
+                    line = sub.line
+                    break
+        if not line:
+            continue
+        facts.append((int(line), node, depth))
+    facts.sort(key=lambda f: f[0])
+    out = []
+    for i, (line, node, depth) in enumerate(facts):
+        end = facts[i + 1][0] - 1 if i + 1 < len(facts) else None
+        src_lines = content.split("\n")
+        while end and end > line and not src_lines[end - 1].strip():
+            end -= 1   # 结束行不算尾部空行
+        tag = node.tagname
+        label = _BLOCK_TAGS.get(tag, tag)
+        text = node.astext()
+        detail = ""
+        if tag in ("enumerated_list", "bullet_list"):
+            detail = f"（{len(node.children)} 项）"
+        elif tag == "paragraph":
+            detail = f"（{len(text.strip())} 字）"
+        elif tag == "system_message":
+            detail = "（" + text.strip().splitlines()[0][:80] + "）"
+        rng = f"{line}-{end}" if end and end > line else f"{line}"
+        msg = f"块 {rng} {label}{detail}，深度 {depth}"
+        h = _hint(node)
+        if h:
+            msg += f"。提示：{h}"
+        out.append((line, 1, msg))
+    return out
+
+
 def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
     """Render RST content to HTML.
 
@@ -497,12 +598,16 @@ def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
     # Capture them to keep CLI/export progress output clean.
     stderr_stream = io.StringIO()
     with contextlib.redirect_stderr(stderr_stream):
-        parts = publish_parts(
-            source=processed,
-            source_path=source_path,
-            writer_name="html5_polyglot",
-            settings_overrides=settings,
-        )
+        # 与 publish_parts 等价，但保留 publisher：块级渲染事实需要带行号的 doctree
+        _out, publisher = publish_programmatically(
+            source=processed, source_path=source_path, source_class=docutils_io.StringInput,
+            destination_class=docutils_io.StringOutput, destination=None, destination_path=None,
+            reader=None, reader_name="standalone", parser=None, parser_name="restructuredtext",
+            writer=None, writer_name="html5_polyglot",
+            settings=None, settings_spec=None, settings_overrides=settings,
+            config_section=None, enable_exit_status=False)
+        parts = publisher.writer.parts
+        doctree = publisher.document
 
     body = parts.get("html_body", "")
 
@@ -556,11 +661,10 @@ def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
                          col=(m.start() - content.rfind("\n", 0, m.start()) if m else 1))
         if docinfo:
             diag.add("info", f"文档信息: {docinfo}")
-        n_head = len(re.findall(r"<h[1-6][^>]*>", body))
-        diag.add("info", f"标题 {n_head} 个")
-        n_mermaid = len(re.findall(r'<pre class="mermaid">', body))
-        if n_mermaid:
-            diag.add("info", f"mermaid 块 {n_mermaid} 个，交由浏览器端渲染")
+        # 块级渲染事实（docs/quickfix-diagnostics.md）：渲染器对每个块的实际认定，
+        # 是发现“用户写错”与“渲染器认错”的共同证据；可疑形态附提示，不改级别
+        for line_no, col_no, msg in _block_facts(doctree, content):
+            diag.add("info", msg, line=line_no, col=col_no)
     dtags = _extract_dtags(body)
     body = _strip_dtags(body)
     body = _normalize_literal_block_markers(body)

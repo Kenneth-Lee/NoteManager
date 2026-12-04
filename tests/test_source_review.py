@@ -66,7 +66,7 @@ def test_builder_writes_quickfix_diag_with_lines(tmp_path: Path):
     lines = [ln for ln in diag.splitlines() if ln.strip()]
     assert any(ln.startswith("a.rst:4:4: error: ") and "nope" in ln for ln in lines), diag
     assert any(ln.startswith("a.rst:8:") and ": info: 文档引用" in ln for ln in lines), diag
-    assert any(ln.startswith("a.rst:0:1: info: 标题 1 个") for ln in lines), diag
+    assert any(ln.startswith("a.rst:2:1: info: 块 2 标题") for ln in lines), diag
     # 产物内嵌同一份记录
     html = (ui / "a.html").read_text(encoding="utf-8")
     m = html.index('id="nm-review">')
@@ -83,6 +83,7 @@ def test_builder_markdown_keyword_link_is_warn_with_line(tmp_path: Path):
     diag = (ui / "_diag" / "a.txt").read_text(encoding="utf-8")
     assert "a.md:5:8: warn: 关键词链接「dtag:foo,bar」" in diag, diag
     assert "a.md:5:" in diag and ": info: 链接重写 other.md → other.html" in diag, diag
+    assert "标题" not in diag.split(": info: 链接重写")[0], diag   # 不再有纯计数
 
 
 def test_browser_renders_review_list_badge_and_gutter_mark(tmp_path: Path):
@@ -456,3 +457,44 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "error" not in r, r
     assert r["diagSplit"] is True and r["view"] == "split-diag", r
     assert r["cursor"] == 6, r
+
+
+def test_rst_block_facts_and_hints(tmp_path: Path):
+    """块级渲染事实：每个块记“渲染器认成了什么”（行范围、类型、块属性），可疑形态附提示
+    但不改级别；section 不与标题重复；列表项内部 paragraph 不记；Markdown 无行号不记。"""
+    src = ("标题\n=====\n\n第一段。\n1.第一项没空格\n\n列表：::\n\n   字面块\n\n"
+           "- 正常项\n- 第二项\n\n.. cnote:: 注释块\n\n   内容\n")
+    ui = _make_project(tmp_path, src, ext=".rst")
+    diag = (ui / "_diag" / "a.txt").read_text(encoding="utf-8")
+    assert "a.rst:2:1: info: 块 2 标题，深度 0" in diag, diag
+    assert "a.rst:4:1: info: 块 4-5 paragraph（13 字），深度 0。提示：若本意是枚举列表" in diag, diag
+    assert "a.rst:7:1: info: 块 7 paragraph（4 字），深度 0" in diag, diag
+    assert "a.rst:9:1: info: 块 9 literal_block，深度 0" in diag, diag
+    assert "a.rst:11:1: info: 块 11 bullet_list（2 项），深度 0" in diag, diag
+    assert "深度 2" not in diag, diag
+    assert " 节，" not in diag, diag
+    assert "提示：若本意是字面块" not in diag, diag   # `::` 后空行正确，不提示
+
+
+def test_browser_collapses_info_by_default(tmp_path: Path):
+    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n:ref:`nope` 未解析\n", ext=".rst")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="warnings"]').click();
+    out.toggle = (document.querySelector('.nm-review-toggle') || {}).textContent;
+    out.infoBoxCollapsed = !!document.querySelector('.nm-review-info.collapsed');
+    out.visibleRows = document.querySelectorAll('.nm-review-item').length - document.querySelectorAll('.nm-review-info .nm-review-item').length;
+    document.querySelector('.nm-review-toggle').click();
+    out.expanded = !document.querySelector('.nm-review-info.collapsed');
+    out.infoRows = document.querySelectorAll('.nm-review-info .nm-review-item').length;
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(ui / "a.html", script)
+    assert "error" not in r, r
+    assert r["toggle"].startswith("▸ info ") and r["infoBoxCollapsed"] is True, r
+    assert r["visibleRows"] == 1, r            # 只有 error 那条直接可见
+    assert r["expanded"] is True and r["infoRows"] >= 2, r
