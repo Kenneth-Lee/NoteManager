@@ -3325,7 +3325,7 @@ window.nmRevealSidebarDir = function(id) {
    carrying ?qf= so the list follows the user across notes. */
 (function () {
   var LINE_RE = /^(.*?):(\\d+):(\\d+):\\s*(\\w+):\\s*([\\s\\S]*)$/;
-  var state = {qf: '', records: [], targets: null, currentPath: '', hiddenLevels: null, loaded: false,
+  var state = {qf: '', records: [], targets: null, currentPath: '', hiddenLevels: {error: false, warn: false, info: true}, loaded: false,
                runtime: [], currentKey: '', lastLine: 0};
   function $(id) { return document.getElementById(id); }
   function param(name) {
@@ -3374,8 +3374,28 @@ window.nmRevealSidebarDir = function(id) {
   }
   function sortRecords(list) { return list.slice().sort(byLine); }
   function keyOf(r) { return r.line + '|' + r.col + '|' + r.message; }
-  function actionable() {
-    return sortRecords(currentRecords().filter(function (r) { return r.line && !r.stale && r.level !== 'info'; }));
+  /* 可导航的记录 = 本笔记显示中的记录（带行号、未过期）。级别开关只是显示开关：
+     隐藏 info 时 j/cn 不走 info，显示时一起走；不是按级别硬排除。 */
+  function navigable() {
+    return sortRecords(currentRecords().filter(function (r) {
+      return r.line && !r.stale && !state.hiddenLevels[r.level];
+    }));
+  }
+  function actionable() { return navigable(); }
+  /* 没有可导航项时告诉用户为什么（通常是被级别开关全隐藏了），而不是毫无反应 */
+  function explainNoTarget() {
+    var all = currentRecords().filter(function (r) { return r.line && !r.stale; });
+    var hiddenLevels = [];
+    ['error', 'warn', 'info'].forEach(function (lv) { if (state.hiddenLevels[lv] && all.some(function (r) { return r.level === lv; })) hiddenLevels.push(lv); });
+    var pos = document.querySelector('.nm-review-nav-pos');
+    if (pos && hiddenLevels.length) {
+      var old = pos.textContent;
+      pos.textContent = all.length + ' 条记录被级别开关隐藏（点 ' + hiddenLevels.join('/') + ' 按钮或 :filter ' + hiddenLevels.join(' ') + ' 显示）';
+      pos.classList.add('nm-review-nav-hint');
+      clearTimeout(explainNoTarget._t);
+      explainNoTarget._t = setTimeout(function () { pos.textContent = old; pos.classList.remove('nm-review-nav-hint'); }, 4000);
+    }
+    return null;
   }
   function reconcileCurrent() {
     var act = actionable();
@@ -3395,7 +3415,7 @@ window.nmRevealSidebarDir = function(id) {
   }
   function step(dir) {
     var act = actionable();
-    if (!act.length) return null;
+    if (!act.length) return explainNoTarget();
     var cur = currentRecord();
     var i = cur ? act.indexOf(cur) : (dir > 0 ? -1 : 0);
     var rec = act[(i + dir + act.length) % act.length];
@@ -3518,7 +3538,7 @@ window.nmRevealSidebarDir = function(id) {
 
   function goto(rec) {
     if (!rec.line || !window.__nmGotoSourceLine) return;
-    if (rec.level !== 'info') setCurrent(rec);
+    setCurrent(rec);   // 显示中的 info 也是可导航记录（点一条就成当前项）
     var body = document.body;
     var sourceActive = ($('nm-panel-source') || {}).classList.contains('active');
     if (!sourceActive && !body.classList.contains('nm-split') && !body.classList.contains('nm-split-diag')) {
@@ -3610,7 +3630,8 @@ window.nmRevealSidebarDir = function(id) {
     }
     /* 当前错误导航：‹ 上一个 · k/n · 下一个 ›（沿行号，循环） */
     var act = actionable();
-    if (act.length) {
+    var anyRecords = currentRecords().some(function (r) { return r.line && !r.stale; });
+    if (act.length || anyRecords) {   // 全被级别开关隐藏时也渲染导航条，用来放提示
       var cur = currentRecord();
       var k = cur ? act.indexOf(cur) + 1 : 0;
       var nav = document.createElement('div'); nav.className = 'nm-review-nav';
@@ -3620,7 +3641,8 @@ window.nmRevealSidebarDir = function(id) {
       };
       nav.appendChild(mkBtn('‹ 上一个', function () { step(-1); }, '跳到行号更小的问题（循环）'));
       var pos = document.createElement('span'); pos.className = 'nm-review-nav-pos';
-      pos.textContent = k ? (k + ' / ' + act.length) + (cur ? '  行 ' + cur.line : '') : act.length + ' 个问题';
+      pos.textContent = k ? (k + ' / ' + act.length) + (cur ? '  行 ' + cur.line : '')
+        : (act.length ? act.length + ' 个问题' : '可切换的记录都被级别开关隐藏了（j/k 无目标；点 error/warn/info 按钮或 :filter 显示）');
       nav.appendChild(pos);
       nav.appendChild(mkBtn('下一个 ›', function () { step(1); }, '跳到行号更大的问题（循环）；修完一个保存后自动推进'));
       host.appendChild(nav);

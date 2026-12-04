@@ -610,6 +610,7 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-item.current .nm-review-msg {{ font-weight: 600; color: #3e2723; }}
 .nm-review-item.current::before {{ content: '▶'; color: #1565c0; flex: none; width: 1em; }}
 .nm-review-item.current .nm-review-lvl::after {{ content: ' 当前'; color: #1565c0; }}
+.nm-review-nav-pos.nm-review-nav-hint {{ color: #c62828; font-weight: 600; }}
 .nm-review-info.collapsed {{ display: none; }}
 .nm-review-item.other .nm-review-msg {{ color: #6d5f4d; }}
 .nm-quickfix-note {{ padding: 12px; color: #7a6a55; background: #fffaf0; border: 1px dashed #d7c9b8; }}

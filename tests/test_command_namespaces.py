@@ -143,3 +143,33 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "渲染视图没有命令 w" in r["msg"], r
     assert r["dirty"] in (False, None, "false"), r
     assert r["completed"] == "diag ", r
+
+
+def test_diag_info_hidden_hint_and_shown_navigable(tmp_path: Path):
+    """只有 info 记录的页面：默认隐藏 → next 给出提示；显示后 cn 走到 info 记录。"""
+    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n.. _ref: x.rst\n\n.. note::\n\n   提示一\n\n第二段\n", ext=".rst")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="warnings"]').click();
+    out.levels = window.nmDiag.state.records.map(function (r) { return r.level + ':' + r.line; });
+    out.n0 = window.nmDiag.next();
+    out.hint = document.querySelector('.nm-review-nav-pos').textContent;
+    window.NmEx.run(window.NmEx.currentView(), 'filter info');
+    out.n1 = window.nmDiag.next();
+    out.cur1 = (window.nmDiag.current() || {}).line;
+    out.view = document.body.getAttribute('data-nm-view');
+    window.NmEx.run(window.NmEx.currentView(), 'filter info');
+    out.n2 = window.nmDiag.next();
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(ui / "a.html", script)
+    assert "error" not in r, r
+    infos = [x for x in r["levels"] if x.startswith("info:")]
+    assert infos, r
+    assert r["n0"] is None and "info" in r["hint"], r
+    assert r["n1"] and r["cur1"] == int(infos[0].split(":")[1]) and r["view"] == "warnings", r
+    assert r["n2"] is None, r
