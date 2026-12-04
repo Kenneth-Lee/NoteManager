@@ -71,7 +71,7 @@
     NmEx.define('render', ['split'], function () {
       return clickButton('nm-split-btn', '本页没有可分屏的源文件视图');
     }, {usage: '进入渲染分屏（渲染 + 源码）'});
-    NmEx.define('render', ['diag'], function (args) {
+    var openDiag = function (args) {
       var line = parseInt(args, 10) || 0;
       if (!window.nmSetDiagSplit) return {message: '本页没有诊断视图', error: true};
       var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
@@ -79,7 +79,10 @@
       window.nmSetDiagSplit(true);
       if (line && window.__nmGotoSourceLine) setTimeout(function () { window.__nmGotoSourceLine(line); }, 200);
       return null;
-    }, {usage: '打开诊断分屏（源码 + 诊断），可带行号'});
+    };
+    /* 渲染表与源码表都有 :diag：从源码视图也能直接开诊断分屏 */
+    NmEx.define('render', ['diag'], openDiag, {usage: '打开诊断分屏（源码 + 诊断），可带行号'});
+    NmEx.define('source', ['diag'], openDiag, {usage: '打开诊断分屏（源码 + 诊断），可带行号'});
     NmEx.define('render', ['external', 'ext'], function () {
       return clickButton('nm-open-external', '本页不支持外部编辑');
     }, {usage: '用外部编辑器打开本页源文件'});

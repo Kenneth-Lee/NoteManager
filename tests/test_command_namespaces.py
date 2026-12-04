@@ -173,3 +173,41 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["n0"] is None and "info" in r["hint"], r
     assert r["n1"] and r["cur1"] == int(infos[0].split(":")[1]) and r["view"] == "warnings", r
     assert r["n2"] is None, r
+
+
+def test_diag_commands_reachable_from_codemirror_ex_dialog(tmp_path: Path):
+    """Vim 键位下 `:` 进的是 CodeMirror 自己的 ex 对话框：诊断命令必须也登记在 CodeMirror.Vim 里。
+    （走 CodeMirror.Vim.handleEx，与对话框回车执行是同一条路）"""
+    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n.. _r: x.rst\n\n.. note::\n\n   提示\n\n第二段\n\n:ref:`nope` 未解析\n", ext=".rst")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    localStorage.setItem('nm-editor-vim', '1');
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      try {
+        var cm = window.__nmCM;
+        out.vim = !!(cm.state && cm.state.vim);
+        window.NmEx.run(window.NmEx.currentView(), 'diag');
+        window.NmEx.run(window.NmEx.currentView(), 'filter info');
+        out.view = document.body.getAttribute('data-nm-view');
+        var st = function () { return (cm.getCursor().line + 1) + ':' + ((window.nmDiag.current() || {}).line); };
+        out.s0 = st();
+        CodeMirror.Vim.handleEx(cm, 'cn'); out.s1 = st();
+        CodeMirror.Vim.handleEx(cm, 'cn'); out.s2 = st();
+        CodeMirror.Vim.handleEx(cm, 'cp'); out.s3 = st();
+        CodeMirror.Vim.handleEx(cm, 'cc 1'); out.s4 = st();
+        out.dialog = ((document.querySelector('.CodeMirror-dialog') || {}).textContent || '');
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 400);
+  } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+}, 1500); });
+</script>"""
+    r = _run_browser(ui / "a.html", script)
+    assert "error" not in r, r
+    assert r["vim"] and r["view"] == "split-diag", r
+    assert r["s1"] != r["s0"] and r["s2"] != r["s1"] and r["s3"] == r["s1"], r
+    assert r["s4"].split(":")[1] == r["s1"].split(":")[1], r   # cc 1 回到第一条
+    assert "Not an editor command" not in r["dialog"], r
