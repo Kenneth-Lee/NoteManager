@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 import json
+import random
 from pathlib import Path
 
-from test_browser_editor_smoke import _make_project, _run_browser
+from test_browser_editor_smoke import _make_project, _run_browser, _launch_cdp_chromium, _cdp_page_ws
 
 
 def test_render_view_rejects_source_commands_and_has_its_own(tmp_path: Path):
@@ -264,3 +266,114 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["stored"] and r["stored"].endswith("sub/b.md|4|1|别的笔记"), r
     assert r["s2"].endswith(":sub/b.md:4"), r
     assert r["s3"].endswith(":a.rst:3") and r["s3"].startswith("3:"), r
+
+
+def test_quickfix_fingerprint_relocates_by_context_and_origin(tmp_path: Path):
+    """行号漂移：记录带三行指纹。文本改过之后按（前一行、本行、后一行）+ 原行号仲裁重定位；
+    多行文本相同时靠前后行区分，仍分不出取离原行号最近的；找不到才过期。
+    quickfix 文件的记录没有构建期快照：页面加载时向 daemon 要（/api/quickfix/targets 的 records → contexts）。"""
+    # 文件在清单生成后顶部插入了一行（所有行号 +1）；"dup" 连续出现三次，只靠前后行区分
+    src = "插入的一行\nA\ndup\ndup\ndup\nB\n"
+    ui = _make_project(tmp_path, src, ext=".rst")
+    page = ui / "a.html"
+    old = ["A", "dup", "dup", "dup", "B"]          # 清单按旧文件生成：dup 在 2/3/4 行
+    def ctx(n):  # 1-based
+        return [(old[n - 2] if n >= 2 else "").strip(), old[n - 1].strip(), (old[n] if n < len(old) else "").strip()]
+    lines = ["a.rst:2:1: error: 第一个 dup", "a.rst:3:1: error: 第二个 dup", "a.rst:4:1: warn: 第三个 dup", "a.rst:99:1: error: 不存在的行"]
+    qf_dir = ui / "_index" / "quickfix"; qf_dir.mkdir(parents=True, exist_ok=True)
+    (qf_dir / "LOC-f.json").write_text(json.dumps({"lines": lines, "paths": [], "counts": {}}, ensure_ascii=False), encoding="utf-8")
+
+    def api_handler(handler):
+        import json as _j
+        length = int(handler.headers.get("Content-Length", 0)); body = _j.loads(handler.rfile.read(length) or b"{}")
+        ctxs = [(ctx(int(s["line"])) if int(s.get("line", 0)) <= len(old) else None) for s in body.get("records") or []]
+        resp = _j.dumps({"ok": True, "targets": {"a.rst": {"kind": "current", "project": 0, "url": "/p/0/a.html"}}, "contexts": ctxs}).encode("utf-8")
+        handler.send_response(200); handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(resp))); handler.end_headers(); handler.wfile.write(resp)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.recs = window.nmDiag.state.records.map(function (r) { return r.line + ':' + (r.stale ? 'stale' : 'ok') + ':' + (r.relocated ? 'moved' : '-'); });
+    out.ctx0 = JSON.stringify(window.nmDiag.state.records[0].ctx);
+    out.nav = window.nmDiag.actionable().map(function (r) { return r.line; });
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script, suffix="?qf=file:LOC-f.txt&nm_path=a.rst", api_handler=api_handler)
+    assert "error" not in r, r
+    assert r["ctx0"] == '["A","dup","dup"]', r
+    # 三个 dup 文本相同：第一个靠前一行 A、第三个靠后一行 B，中间那个靠原行号仲裁——都重定位到 +1
+    assert r["recs"] == ["3:ok:moved", "4:ok:moved", "5:ok:moved", "99:ok:-"], r   # 99 行没有指纹可用：不判定过期
+    assert r["nav"] == [3, 4, 5, 99], r
+
+
+def test_pure_source_mode_cross_file_keeps_source_tab(tmp_path: Path):
+    """纯源码模式（源码页签、无分屏）:cn 跨文件 → 记住出发视图，到达后落源码页签（不开分屏），
+    光标落在记录行且不被“渲染→源码位置同步”覆盖，状态栏显示当前记录。
+    （CDP 真时钟：virtual-time 环境下源码页签 + 定位的 rAF/scroll 兜底会挂住）"""
+    import http.server, socketserver, threading, time as _time
+    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n:ref:`nope` 在这里未解析\n", ext=".rst")
+    page = ui / "a.html"
+    lines = ["a.rst:6:6: error: :ref:`nope` 在这里未解析", "sub/b.rst:5:1: error: 别的文件"]
+    qf_dir = ui / "_index" / "quickfix"; qf_dir.mkdir(parents=True, exist_ok=True)
+    (qf_dir / "LOC-s.json").write_text(json.dumps({"lines": lines, "paths": [], "counts": {}}, ensure_ascii=False), encoding="utf-8")
+    html = page.parent
+
+    class H(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0)); self.rfile.read(n)
+            body = json.dumps({"ok": True, "targets": {"a.rst": {"kind": "current", "project": 0, "url": "/p/0/a.html"},
+                                                       "sub/b.rst": {"kind": "project", "project": 0, "url": "/p/0/sub/b.html"}},
+                               "contexts": [None, None]}).encode("utf-8")
+            self.send_response(200); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        def translate_path(self, pth):
+            pth = pth.split("?")[0]
+            return super().translate_path(pth[5:] if pth.startswith("/p/0/") else pth)
+
+    srv = socketserver.TCPServer(("127.0.0.1", 0), functools.partial(H, directory=str(html)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = random.randint(24000, 39000)
+    proc = _launch_cdp_chromium(port); ws = None
+    try:
+        ws = _cdp_page_ws(port); ws.call(1, "Page.enable")
+        base = f"http://127.0.0.1:{srv.server_address[1]}/p/0/a.html?qf=file:LOC-s.txt&nm_path=a.rst"
+        ws.call(2, "Page.navigate", {"url": base}); ws.wait_event("Page.loadEventFired", timeout=30); _time.sleep(1.5)
+        probe = """(function () {
+          document.querySelector('.nm-tab[data-tab="source"]').click();
+          var pre = {view: window.NmEx.currentView(), shown: document.getElementById('nm-panel-source').classList.contains('active'), qf: document.body.classList.contains('nm-qf'),
+                     cur: (window.nmDiag.current() || {}).path + ':' + (window.nmDiag.current() || {}).line, act: window.nmDiag.actionable().map(function (r) { return r.path + ':' + r.line; })};
+          return new Promise(function (resolve) { setTimeout(function () {   // 页签切换后的位置同步在 setTimeout 0 里，等它过去（真实用户也敲不了这么快）
+            window.nmDiag.activate();                                   // 当前项 a.rst:6（同文件）：光标到位 + 状态栏显示
+            var out = {pre: pre, cursor1: window.__nmCM.getCursor().line + 1, status1: document.getElementById('nm-source-status').textContent};
+            window.nmDiag.navigateUrl = function () { return null; };   // 不真跳页，只看出发时记下了什么
+            window.NmEx.run(window.NmEx.currentView(), 'cn');          // sub/b.rst：跨文件
+            out.returnView = sessionStorage.getItem('nm-return-view');
+            out.stored = sessionStorage.getItem('nm-qf-current');
+            resolve(JSON.stringify(out));
+          }, 300); });
+        })()"""
+        r = ws.call(3, "Runtime.evaluate", {"expression": probe, "returnByValue": True, "awaitPromise": True})
+        assert "value" in r.get("result", {}), r.get("exceptionDetails", {}).get("exception", {}).get("description", r)
+        out = json.loads(r["result"]["value"])
+        assert out["cursor1"] == 6 and "a.rst:6 [error]" in out["status1"], out
+        assert out["returnView"] == "source" and out["stored"], out
+        # 模拟到达（同文件、带 nm_line）：出发视图标记由上一页留下，这里直接写入
+        ws.call(4, "Page.addScriptToEvaluateOnNewDocument", {"source": "sessionStorage.setItem('nm-return-view', 'source');"})
+        ws.call(5, "Page.navigate", {"url": base + "&nm_line=6"}); ws.wait_event("Page.loadEventFired", timeout=30); _time.sleep(1.5)
+        r = ws.call(6, "Runtime.evaluate", {"expression": """JSON.stringify({view: document.body.getAttribute('data-nm-view'),
+            split: document.body.classList.contains('nm-split-diag'), cursor: window.__nmCM.getCursor().line + 1,
+            status: document.getElementById('nm-source-status').textContent})""", "returnByValue": True})
+        out2 = json.loads(r["result"]["value"])
+        assert out2["view"] == "source" and out2["split"] is False and out2["cursor"] == 6, out2
+        assert "[error]" in out2["status"], out2
+    finally:
+        if ws: ws.close()
+        proc.terminate()
+        try: proc.wait(timeout=5)
+        except Exception: proc.kill()
+        srv.shutdown(); srv.server_close()

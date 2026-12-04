@@ -1791,6 +1791,7 @@ class NoteManagerDaemon:
                 "base": str(cmd.get("base", "") or ""),
                 "lines": [r.to_quickfix() for r in records],
                 "line_text": {str(i): r.line_text for i, r in enumerate(records)},
+                "ctx": {str(i): r.context() for i, r in enumerate(records)},
                 "created": time.time(),
             }
             return {"ok": True, "id": qid, "count": len(records)}
@@ -1827,7 +1828,31 @@ class NoteManagerDaemon:
                             item["url"] = None
                     else:
                         item["url"] = None
-            return {"ok": True, "targets": targets}
+            # 记录的定位指纹：按需读目标文件的三行上下文（quickfix 文件的记录在构建期没有快照，
+            # 页面加载时向 daemon 要一次；adhoc 列表注册时已快照，优先用注册时的）
+            contexts: list[list[str] | None] = []
+            for item in cmd.get("records") or []:
+                path, line = str(item.get("path", "")), int(item.get("line", 0) or 0)
+                ctx = None
+                lst = self._quickfix_lists().get(qid)
+                if lst:
+                    for i, ln in enumerate(lst["lines"]):
+                        if ln.startswith(path + ":") and (lst.get("ctx") or {}).get(str(i)):
+                            parts = ln.split(":", 2)
+                            if len(parts) >= 2 and parts[1].isdigit() and int(parts[1]) == line:
+                                ctx = lst["ctx"][str(i)]
+                                break
+                if ctx is None:
+                    tg = targets.get(path) or {}
+                    src = Path(tg.get("abs") or "")   # current/project 都是绝对路径；external 由上面按 base 解析
+                    if src and src.is_file():
+                        try:
+                            from notemanager.review import line_context
+                            ctx = line_context(src.read_text(encoding="utf-8").split("\n"), line)
+                        except (OSError, UnicodeDecodeError):
+                            ctx = None
+                contexts.append(ctx)
+            return {"ok": True, "targets": targets, "contexts": contexts}
         if op == "temp_url":
             try:
                 return {"ok": True, "url": self._render_temp_view(Path(str(cmd.get("file", ""))))}

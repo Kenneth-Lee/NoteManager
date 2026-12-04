@@ -436,7 +436,8 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/quickfix/targets":
             resp = self.daemon_ref.handle_quickfix({
                 "op": "resolve", "paths": data.get("paths") or [], "project": data.get("project", -1),
-                "id": data.get("id", ""), "base": data.get("base", "")})
+                "id": data.get("id", ""), "base": data.get("base", ""),
+                "records": data.get("records") or []})
         elif path == "/api/quickfix/register":
             resp = self.daemon_ref.handle_quickfix({"op": "register", "text": data.get("text", "")})
         elif path == "/api/quickfix/temp_url":

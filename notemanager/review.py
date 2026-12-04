@@ -30,8 +30,14 @@ class ReviewRecord:
     level: str = "info"
     message: str = ""
     origin: str = "build"          # build | ai
-    line_text: str = ""            # AI 评注导入时的行文本快照，用于漂移检测
+    line_text: str = ""            # 行文本快照，用于漂移检测（定位指纹的本行）
+    ctx_prev: str = ""             # 前一行文本：指纹的一部分，用来区分相同文本的多行
+    ctx_next: str = ""             # 后一行文本
     stale: bool = False
+
+    def context(self) -> list[str]:
+        """定位指纹：[前一行, 本行, 后一行]（去首尾空白）。"""
+        return [self.ctx_prev, self.line_text, self.ctx_next]
 
     def to_quickfix(self) -> str:
         # 行号 0 = 无行号（只进列表视图，不上编辑器标记）；vim quickfix 允许 0
@@ -211,11 +217,26 @@ def parse_quickfix(text: str) -> list[ReviewRecord]:
 
 
 def snapshot_line_text(records: list[ReviewRecord], contents: dict[str, list[str]]) -> None:
-    """按路径取源文件行文本快照（去首尾空白），供页面加载时做漂移检测。"""
+    """按路径取源文件行文本快照（去首尾空白），供页面加载时做漂移检测。
+
+    快照是三行：前一行、本行、后一行。只靠本行文本搜索会在多行相同时找错；三行一起
+    作为指纹，再用原行号做仲裁（修改造成的偏移通常只有几行），见 docs/quickfix-diagnostics.md。
+    """
     for r in records:
         lines = contents.get(r.path.replace("\\", "/"))
         if lines and 0 < r.line <= len(lines):
             r.line_text = lines[r.line - 1].strip()
+            r.ctx_prev = lines[r.line - 2].strip() if r.line >= 2 else ""
+            r.ctx_next = lines[r.line].strip() if r.line < len(lines) else ""
+
+
+def line_context(lines: list[str], line: int) -> list[str]:
+    """源文件 lines（split('\\n')）第 line 行的三行指纹；行号越界返回空串。"""
+    if not lines or line < 1 or line > len(lines):
+        return ["", "", ""]
+    prev_s = lines[line - 2].strip() if line >= 2 else ""
+    next_s = lines[line].strip() if line < len(lines) else ""
+    return [prev_s, lines[line - 1].strip(), next_s]
 
 
 def resolve_targets(paths: list[str], dirs: list[Path | str], current_project: int) -> dict[str, dict]:

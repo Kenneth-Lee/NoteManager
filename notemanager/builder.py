@@ -3447,7 +3447,13 @@ window.nmRevealSidebarDir = function(id) {
   }
   var CUR_KEY = 'nm-qf-current';
   function persistCurrent(rec) {
-    try { sessionStorage.setItem(CUR_KEY, state.qf + '\\n' + keyOf(rec)); } catch (e) {}
+    try {
+      sessionStorage.setItem(CUR_KEY, state.qf + '\\n' + keyOf(rec));
+      /* 出发时是纯源码页签（没分屏）→ 到达后也落源码页签；否则落诊断分屏 */
+      var srcTab = document.querySelector('.nm-tab[data-tab="source"]');
+      var pureSource = srcTab && srcTab.classList.contains('active') && !document.body.classList.contains('nm-split') && !document.body.classList.contains('nm-split-diag');
+      sessionStorage.setItem('nm-return-view', pureSource ? 'source' : 'split');
+    } catch (e) {}
   }
   function takePersistedCurrent() {
     try {
@@ -3474,7 +3480,7 @@ window.nmRevealSidebarDir = function(id) {
   function addRuntime(rec) {
     /* 浏览器端真实发生的渲染错误（如 mermaid）：按 key 去重，跨派生产物刷新保留 */
     rec.origin = 'runtime'; rec.path = state.currentPath || String(profile().source_rel || '');
-    rec.col = rec.col || 1; rec.stale = false;
+    rec.col = rec.col || 1; rec.stale = false; rec.seq = 1e9;   // 运行时记录不在清单里：排到序列末尾
     if (state.runtime.some(function (r) { return r.key === rec.key; })) return;
     state.runtime.push(rec);
     if (state.loaded) {
@@ -3487,14 +3493,42 @@ window.nmRevealSidebarDir = function(id) {
   function otherRecords() { return state.records.filter(function (r) { return !relMatchesCurrent(r.path); }); }
 
   /* 漂移检测：带行文本快照的记录，当前行不一致则按文本重定位，仍失败标“已过期” */
-  function relocate(rec) {
-    var want = String(rec.line_text || '').trim();
-    if (!rec.line || !want) return;
-    var lines = sourceLines();
-    if ((lines[rec.line - 1] || '').trim() === want) return;
-    for (var i = 0; i < lines.length; i++) {
-      if (lines[i].trim() === want) { rec.line = i + 1; return; }
+  /* 文本相似度：归一化空白后的 bigram Dice 系数（0..1）。 tolerate 本行上的小改动。 */
+  function normText(s) { return String(s || '').replace(/\\s+/g, ' ').trim(); }
+  function similarity(a, b) {
+    if (!a && !b) return 1;
+    if (!a || !b || a === b) return a === b ? 1 : 0;
+    var A = {}, B = {}, ga, i, inter = 0, na = 0, nb = 0;
+    for (i = 0; i < a.length - 1; i++) { ga = a.substr(i, 2); if (A[ga] === undefined) { A[ga] = 1; na++; } }
+    for (i = 0; i < b.length - 1; i++) { gb = b.substr(i, 2); if (B[gb] === undefined) { B[gb] = 1; nb++; } if (A[gb] !== undefined) inter++; }
+    if (!na || !nb) return 0;
+    return 2 * inter / (na + nb);
+  }
+  /* 定位指纹：[前一行, 本行, 后一行] + 原行号仲裁（docs/quickfix-diagnostics.md 2.5）。
+     全文扫描打分：本行相似度 ×3 + 前后行相似度 − 离原行号的相对距离 ×0.5；
+     本行相似度 < 0.5 的位置不考虑。相同文本的多行靠前后行区分，仍分不出时离原行号近者胜
+     （修改造成的偏移通常只有几行，原行号是最强的先验）。找不到返回 0。 */
+  function locateLine(lines, rec) {
+    var ctx = rec.ctx || [rec.ctx_prev || '', rec.line_text || '', rec.ctx_next || ''];
+    var p = normText(ctx[0]), t = normText(ctx[1] || rec.line_text), n = normText(ctx[2]);
+    if (!t) return 0;
+    var N = lines.length, best = 0, bestScore = -Infinity;
+    for (var i = 0; i < N; i++) {
+      var sL = similarity(t, normText(lines[i]));
+      if (sL < 0.5) continue;
+      var sP = p ? similarity(p, normText(lines[i - 1])) : 0.5;   // 没有前文（文件开头）算中性
+      var sN = n ? similarity(n, normText(lines[i + 1])) : 0.5;
+      var score = sL * 3 + sP + sN - Math.abs(i + 1 - rec.line) / Math.max(N, 1) * 0.5;
+      if (score > bestScore + 1e-9) { bestScore = score; best = i + 1; }
     }
+    return best;
+  }
+  function relocate(rec) {
+    if (!rec.line || !normText(rec.line_text || (rec.ctx && rec.ctx[1]))) return;
+    var lines = sourceLines();
+    if (!lines.length) return;
+    var found = locateLine(lines, rec);
+    if (found) { rec.relocated = found !== rec.line; rec.line = found; return; }
     rec.stale = true;
   }
 
@@ -3522,7 +3556,7 @@ window.nmRevealSidebarDir = function(id) {
         if (!data.ok && data.error) throw new Error(data.error);
         var lt = data.line_text || {};
         state.records = (data.lines || []).map(function (ln, i) {
-          var r = parseLine(ln, 'adhoc'); if (r) { r.line_text = lt[String(i)] || ''; r.seq = i; } return r;
+          var r = parseLine(ln, 'adhoc'); if (r) { r.line_text = lt[String(i)] || ''; r.seq = i; r.ctx = (data.ctx || {})[String(i)] || null; } return r;
         }).filter(Boolean);
       });
     } else {
@@ -3537,8 +3571,14 @@ window.nmRevealSidebarDir = function(id) {
       var paths = [];
       state.records.forEach(function (r) { if (paths.indexOf(r.path) < 0) paths.push(r.path); });
       if (!paths.length) { state.targets = {}; return; }
-      return postJson('/api/quickfix/targets', {paths: paths, project: isNaN(proj) ? -1 : proj, id: src[0] === 'adhoc' ? src[1] : ''})
-        .then(function (data) { state.targets = (data && data.targets) || {}; });
+      var want = state.records.filter(function (r) { return r.line && !r.ctx; });
+      return postJson('/api/quickfix/targets', {paths: paths, project: isNaN(proj) ? -1 : proj, id: src[0] === 'adhoc' ? src[1] : '',
+                                                 records: want.map(function (r) { return {path: r.path, line: r.line}; })})
+        .then(function (data) {
+          state.targets = (data && data.targets) || {};
+          /* 定位指纹（前一行/本行/后一行）：quickfix 文件的记录构建期没有快照，这里补 */
+          (data && data.contexts || []).forEach(function (c, i) { if (c && want[i]) { want[i].ctx = c; if (!want[i].line_text) want[i].line_text = c[1] || ''; } });
+        });
     }).catch(function (err) {
       state.records = []; state.targets = {}; state.error = String(err && err.message || err);
     });
@@ -3585,6 +3625,15 @@ window.nmRevealSidebarDir = function(id) {
     if (window.__nmCM && rec.col > 1) {
       try { window.__nmCM.setCursor({line: Math.max(0, rec.line - 1), ch: Math.max(0, rec.col - 1)}); } catch (e) {}
     }
+    showCurrent(rec);
+  }
+  /* 纯源码模式没有并排的列表：把当前记录写到状态栏，用户知道落在哪条上 */
+  function showCurrent(rec) {
+    var el = $('nm-source-status');
+    if (!el) return;
+    var name = (rec.path || '').replace(/\\\\/g, '/').split('/').pop();
+    el.textContent = (rec.relocated ? '（行号已重定位）' : '') + name + ':' + rec.line + ' [' + rec.level + '] ' + rec.message;
+    el.title = el.textContent;
   }
   /* 索引记录：跳到目标笔记，并把当前列表（qf）与“它指涉的路径”一起带过去 */
   /* 返回跳转 URL（目标页 + qf + nm_path [+ nm_line]），目标不可达返回 null */
@@ -3762,11 +3811,19 @@ window.nmRevealSidebarDir = function(id) {
     if (!line) line = parseInt(param('nm_line'), 10) || 0;
     var wantList = h.indexOf('#nm-review') === 0 || !!param('nm_line') || (!!param('qf') && !param('nm_path'));
     if (!wantList && !line) return;
-    var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
-    if (tab) tab.click();
-    if (window.nmSetDiagSplit) window.nmSetDiagSplit(true);
+    var from = '';
+    try { from = sessionStorage.getItem('nm-return-view') || ''; if (from) sessionStorage.removeItem('nm-return-view'); } catch (e) {}
+    if (from === 'source') {
+      /* 从纯源码模式跳过来：落源码页签，当前记录显示在状态栏 */
+      window.__nmSourceJump = true;   // 本次页签点击不参与“渲染→源码位置同步”，光标由记录决定
+      var st = document.querySelector('.nm-tab[data-tab="source"]'); if (st) st.click();
+    } else {
+      var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
+      if (tab) tab.click();
+      if (window.nmSetDiagSplit) window.nmSetDiagSplit(true);
+    }
     if (!line) return;
-    var rec = currentRecords().filter(function (r) { return r.line === line && !r.stale; })[0];
+    var rec = state.records.filter(function (r) { return r.path && relMatchesCurrent(r.path) && r.line === line && !r.stale; })[0] || currentRecords().filter(function (r) { return r.line === line && !r.stale; })[0];
     if (!rec) return;
     var n = 0;
     (function waitCm() {
