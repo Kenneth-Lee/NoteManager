@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- 修复 Windows 上添加目录报“构建失败：'utf-8' codec can't decode byte 0xff”（记事本存成 UTF-16
+  的源文件）：源码文本读取统一走 `notemanager.encoding.read_source_text`（BOM 识别 UTF-16/32、
+  GB18030 回退并给警告），`full_build`/`update_file` 逐文件隔离——读不出的文件出占位页 + 诊断
+  error，其余文件照常；引用解析与索引器不再各自静默跳过。见 docs/encoding.md。
+
 - 冒号命令按视图分名称空间（设计见 docs/command-namespaces.md）：此前渲染视图的命令栏把文本
   直接交给源码编辑器的 CodeMirror ex 注册表，渲染页 ``:w`` 真能保存；另有一张共享命令表
   按源码语义解释 ``:q``。现在 ``NmEx`` 登记表按 render/source/warnings 三张表分派，

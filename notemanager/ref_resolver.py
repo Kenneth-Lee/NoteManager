@@ -9,6 +9,7 @@ from html import escape as html_escape, unescape as html_unescape
 import re
 from pathlib import Path
 
+from notemanager.encoding import read_source_text, SourceDecodeError
 from notemanager.scanner import FileInfo
 
 # Pattern for RST label definitions: .. _label:
@@ -35,8 +36,8 @@ def extract_labels(
         if fi.ext != ".rst":
             continue
         try:
-            content = fi.path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            content = read_source_text(fi.path)[0]
+        except (OSError, SourceDecodeError):
             continue
 
         html_rel = str(fi.rel_path.with_suffix(".html"))
@@ -255,8 +256,8 @@ def extract_label_titles(project_root: str | Path, files: list[FileInfo]) -> dic
         if fi.ext != ".rst":
             continue
         try:
-            content = fi.path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            content = read_source_text(fi.path)[0]
+        except (OSError, SourceDecodeError):
             continue
         lines = content.splitlines()
         for match in LABEL_PATTERN.finditer(content):

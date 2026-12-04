@@ -14,6 +14,7 @@ from html import escape as html_escape
 from pathlib import Path
 
 from notemanager.scanner import scan_directory, FileInfo, load_ignore_rules
+from notemanager.encoding import read_source_text, SourceDecodeError
 from notemanager.scan_manifest import build_manifest_payload, write_scan_manifest
 from notemanager.renderer.rst_renderer import render_rst, _rst_clean_title_text
 from notemanager.renderer.md_renderer import render_md, _md_collect_headings
@@ -178,12 +179,25 @@ def full_build(
     for d in (html_dir, static_dir, index_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    # First pass: render all files
+    # First pass: render all files。逐文件隔离：一个文件读不出/渲染炸了不该拖垮整个目录的
+    # 添加（Windows 上记事本存的 UTF-16 .md 曾经让 `nmr add` 整体失败）——出占位页 +
+    # 诊断记录，构建继续，末尾汇总。
     rendered = {}
+    failed: list[tuple[FileInfo, str]] = []
     for fi in files:
-        rendered[fi.rel_path] = _render_file(fi)
+        try:
+            rendered[fi.rel_path] = _render_file(fi)
+        except SourceDecodeError as e:
+            failed.append((fi, str(e)))
+            rendered[fi.rel_path] = _failed_file_placeholder(fi, str(e))
+        except Exception as e:  # noqa: BLE001 — 渲染器内部错误也只影响这一个文件
+            logger.exception("渲染失败，已跳过: %s", fi.path)
+            failed.append((fi, f"渲染器错误: {type(e).__name__}: {e}"))
+            rendered[fi.rel_path] = _failed_file_placeholder(fi, f"渲染器错误: {type(e).__name__}: {e}")
     if n:
         p(f"  语法转换完成 ({n} 个文件)")
+    for fi, err in failed:
+        p(f"  ⚠ 跳过 {fi.rel_path}：{err}")
     _add_output_conflict_warnings(files, rendered)
 
     # Extract labels
@@ -350,7 +364,12 @@ def update_file(
         mtime=st.st_mtime,
         size=st.st_size,
     )
-    rendered = _render_file(fi)
+    try:
+        rendered = _render_file(fi)
+    except Exception as e:  # noqa: BLE001 — 外部编辑器存成了别的编码等：出占位页，不中断增量构建
+        logger.exception("渲染失败，已跳过: %s", fi.path)
+        rendered = _failed_file_placeholder(fi, f"渲染器错误: {type(e).__name__}: {e}"
+                                            if not isinstance(e, SourceDecodeError) else str(e))
 
     # Re-extract all labels (this file may have changed labels)
     ref_labels, ref_candidates = extract_labels(
@@ -555,13 +574,27 @@ def remove_file(project_root: str | Path, file_path: str | Path) -> None:
     write_scan_manifest(nm_dir, build_manifest_payload(project_root, files))
 
 
+def _failed_file_placeholder(fi: FileInfo, error: str) -> dict:
+    """读不出/渲染失败的文件的占位结果：页面说明原因，诊断记一条 error（列表里能看到、
+    `nmr diag` 也能列出），源码视图给空内容——不影响其他文件与索引。"""
+    rel = str(fi.rel_path).replace(os.sep, "/")
+    diag = ReviewSet(source_rel=rel)
+    diag.add("error", error, line=1)
+    esc = error.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    body = ('<div class="nm-warning"><p><strong>这个文件没能渲染，已跳过。</strong></p>'
+            f'<p>{esc}</p>'
+            '<p>其他文件不受影响；修好编码（另存为 UTF-8）后保存即可自动重建本页。</p></div>')
+    return {"body": body, "toc": "", "warnings": [], "dtags": [], "title": fi.path.stem,
+            "source": "", "review": diag}
+
+
 def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:
     """Render a single file to HTML body.
 
     ``with_review`` 时创建 ``ReviewSet``（源码评审记录，见 docs/source-review.md）
     沿管线传递；导出等不需要评注的调用可关闭。
     """
-    content = fi.path.read_text(encoding="utf-8")
+    content, enc_warning = read_source_text(fi.path)
     # quickfix 文件（docs/quickfix-diagnostics.md 2.2）：内容全是 quickfix 行的 .txt，
     # 不渲染正文页，只产出索引；页面本身即列表模式的诊断页。
     if fi.ext == ".txt" and looks_like_quickfix_list(content):
@@ -571,6 +604,8 @@ def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:
                 "toc": "", "warnings": [], "dtags": [], "title": fi.path.stem,
                 "source": content, "review": None, "quickfix_file": rel}
     diag = ReviewSet(source_rel=str(fi.rel_path).replace(os.sep, "/")) if with_review else None
+    if enc_warning:
+        (diag or ReviewSet()).add("warn", enc_warning, line=1)
     if fi.ext == ".rst":
         result = render_rst(content, str(fi.rel_path), diag)
     elif fi.ext == ".txt":
@@ -750,8 +785,8 @@ def _ref_targets_changed(old, new) -> bool:
 
 def _source_has_ref(fi) -> bool:
     try:
-        return ":ref:`" in fi.path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        return ":ref:`" in read_source_text(fi.path)[0]
+    except (OSError, SourceDecodeError):
         return False
 
 
@@ -3447,7 +3482,7 @@ window.nmRevealSidebarDir = function(id) {
   /* :set quickfix_level=ewi / qfl? —— 级别显示开关的 Vim 风格写法 */
   function parseLevelSpec(spec) {
     var hl = {error: false, warn: false, info: false}, seen = false;
-    String(spec || '').toLowerCase().split(/[\s,]+/).forEach(function (w) {
+    String(spec || '').toLowerCase().split(/[\\s,]+/).forEach(function (w) {
       w = w.replace(/^no/, '');
       var lv = {e: 'error', error: 'error', err: 'error', w: 'warn', warn: 'warn', warning: 'warn', i: 'info', info: 'info'}[w];
       if (lv) { hl[lv] = false; seen = true; }

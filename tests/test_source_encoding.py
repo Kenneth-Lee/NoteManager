@@ -1,0 +1,63 @@
+"""源文件编码：统一读取入口 + 逐文件隔离（Windows 记事本存的 UTF-16 .md 曾让 `nmr add` 整体失败）。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from test_browser_editor_smoke import _make_project
+
+from notemanager.encoding import SourceDecodeError, read_source_text
+
+
+def test_read_source_text_bom_and_fallback(tmp_path: Path):
+    utf16 = tmp_path / "u16.md"
+    utf16.write_bytes("# 标题\n\n正文\n".encode("utf-16-le") + b"")  # 无 BOM 的 UTF-16
+    try:
+        read_source_text(utf16)
+        assert False, "无 BOM 的 UTF-16 应判定为无法识别（含 NUL）"
+    except SourceDecodeError as e:
+        assert "另存为 UTF-8" in str(e)
+
+    utf16.write_bytes(b"\xff\xfe" + "# 标题\n\n正文\n".encode("utf-16-le"))  # 记事本 "Unicode"
+    text, warn = read_source_text(utf16)
+    assert text.startswith("# 标题") and warn and "UTF-16" in warn
+
+    gb = tmp_path / "gb.md"
+    gb.write_bytes("# 中文标题\n\n正文。\n".encode("gb18030"))
+    text, warn = read_source_text(gb)
+    assert text.startswith("# 中文标题") and warn and "GB18030" in warn
+
+    good = tmp_path / "ok.md"
+    good.write_bytes(b"\xef\xbb\xbf# ok\n")
+    assert read_source_text(good) == ("# ok\n", None)
+
+    junk = tmp_path / "bin.md"
+    junk.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 16)
+    try:
+        read_source_text(junk)
+        assert False
+    except SourceDecodeError:
+        pass
+
+
+def test_full_build_isolates_undecodable_and_fallback_files(tmp_path: Path):
+    ui = _make_project(tmp_path, "# 好\n\n正文\n", ext=".md")
+    root = ui.parent.parent  # _make_project 的工程根
+    # 三个问题文件：UTF-16（能读，带警告）、GB18030（能读，带警告）、JPEG 头的二进制（读不出）
+    (root / "u16.md").write_bytes(b"\xff\xfe" + "# 十六\n\n字\n".encode("utf-16-le"))
+    (root / "gb.md").write_bytes("# 国标\n\n内容\n".encode("gb18030"))
+    (root / "bin.md").write_bytes(b"\xff\xd8\xff\xe0" + bytes(32))
+    lines: list[str] = []
+    from notemanager.builder import full_build
+    nm_dir = full_build(root, progress=lines.append)
+    assert (nm_dir / "html" / "a.html").exists()
+    assert (nm_dir / "html" / "u16.html").exists() and (nm_dir / "html" / "gb.html").exists()
+    # 二进制文件：占位页 + 诊断 error，其他文件照常
+    bin_html = (nm_dir / "html" / "bin.html").read_text(encoding="utf-8")
+    assert "这个文件没能渲染" in bin_html and "另存为 UTF-8" in bin_html
+    assert any("跳过" in ln and "bin.md" in ln for ln in lines), lines
+    d = (nm_dir / "html" / "_diag" / "bin.txt").read_text(encoding="utf-8")
+    assert "bin.md:1:1: error:" in d and "无法识别文件编码" in d
+    # 回退读取的文件带 warn 记录；UTF-16 的标题正确解析
+    assert "gb.md:1:1: warn: 文件不是 UTF-8" in (nm_dir / "html" / "_diag" / "gb.txt").read_text(encoding="utf-8")
+    assert "u16.md:1:1: warn: 文件是 UTF-16" in (nm_dir / "html" / "_diag" / "u16.txt").read_text(encoding="utf-8")
+    assert "<h1" in (nm_dir / "html" / "u16.html").read_text(encoding="utf-8") or "十六" in (nm_dir / "html" / "u16.html").read_text(encoding="utf-8")

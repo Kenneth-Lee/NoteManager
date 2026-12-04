@@ -16,6 +16,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
+from notemanager.encoding import read_source_text, SourceDecodeError
 from notemanager.index_body import extract_render_panel_inner_html
 from notemanager.renderer.frontmatter import extract_frontmatter
 
@@ -431,8 +432,8 @@ def extract_dtags_from_sources(files) -> dict[str, list[str]]:
     result: dict[str, list[str]] = {}
     for fi in files:
         try:
-            content = fi.path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            content = read_source_text(fi.path)[0]
+        except (OSError, SourceDecodeError):
             continue
         tags: list[str] = []
         if fi.ext == ".rst":
@@ -477,8 +478,8 @@ def extract_rst_index_directives(files) -> dict[str, list[str]]:
         if fi.ext != ".rst":
             continue
         try:
-            content = fi.path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            content = read_source_text(fi.path)[0]
+        except (OSError, SourceDecodeError):
             continue
         terms = _RST_INDEX_DIRECTIVE_RE.findall(content)
         if terms:
@@ -499,8 +500,8 @@ def extract_rst_title_index_roles(files) -> dict[str, list[str]]:
         if fi.ext != ".rst":
             continue
         try:
-            content = fi.path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            content = read_source_text(fi.path)[0]
+        except (OSError, SourceDecodeError):
             continue
         lines = content.splitlines()
         terms: list[str] = []
