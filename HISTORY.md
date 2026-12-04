@@ -23,6 +23,8 @@
   - quickfix 模式是整份列表一条序列（按清单顺序）：`:cn`/`:cp`/j/k 走到别的文件的记录时跳页并
     带着当前项与级别开关（sessionStorage）；quickfix 模式下源码页签/渲染页签也能用这些命令
     （原先只有本笔记记录可导航、其他只是索引；源码页非分屏时 `:cn` 不通）。
+  - CodeMirror ex 的诊断命令登记挪到共享核心（nm-source-view.js `__nmRegisterDiagEx`）：临时视图页
+    （/temp/…，外部文件只读源码）的 Vim `:cn` 原先仍被拒"Not an editor command"。
 
 - 源码评审首版（设计见 docs/source-review.md）：「诊断」页从 warning 文本改为
   quickfix 行格式的评审记录列表（可按级别过滤、点行跳到源码、error 时页签红徽标），

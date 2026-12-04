@@ -2024,19 +2024,8 @@
           CodeMirror.Vim.handleEx(cm, name + (args ? ' ' + args : ''));
           return null;
         });
-        /* 反向通道：Vim 键位下用户敲的 `:` 进的是 CodeMirror 自己的 ex 对话框，它只认
-           CodeMirror.Vim 注册表。诊断分屏里 :cn/:cp 等必须在这里也能用——把诊断表的名字
-           同步登记进 CM ex，执行时委托给名称空间（按当前视图解析，分屏 = 源码 ∪ 诊断）。 */
-        var NM_DIAG_EX = ['next', 'cn', 'prev', 'cp', 'first', 'cfirst', 'last', 'clast', 'goto', 'cc',
-                          'filter', 'abandon', 'qa', 'diag', 'split', 'sync', 'help', 'vimhelp'];
-        NM_DIAG_EX.forEach(function (n) {
-          if (window.__nmVimExCommands.indexOf(n) >= 0) return;   // 编辑器自带的优先
-          CodeMirror.Vim.defineEx(n, false, function (c, params) {
-            if (c !== cm) return;   // 嵌套编辑器（mermaid 等）不走页面命令
-            var text = n + (params && params.args && params.args.length ? ' ' + params.args.join(' ') : '');
-            NmEx.run(NmEx.currentView(), text);
-          });
-        });
+        /* 诊断命令登记进 CodeMirror ex：共享实现见 nm-source-view.js（只读/临时页也要） */
+        window.__nmRegisterDiagEx(cm);
       }
 
       function addEditorActionButton(id, text, title, handler) {

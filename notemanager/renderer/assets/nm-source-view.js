@@ -324,6 +324,7 @@
 
     window.__nmCM = cm;
     window.__nmSourceReadOnly = !!opts.readOnly;
+    if (window.__nmRegisterDiagEx) window.__nmRegisterDiagEx(cm);   // 只读/临时页的 Vim `:` 也要能 :cn
     window.__nmSourceStatus = installStatus(cm, {readOnly: !!opts.readOnly});
 
     /* Vim preference: local storage + optional checkbox + broadcast event. */
@@ -594,6 +595,25 @@
     return null;
   };
   function runEx(text) { return NmEx.run(NmEx.currentView(), text); }
+  /* 反向通道（docs/command-namespaces.md）：Vim 键位下用户敲的 `:` 进的是 CodeMirror 自己的
+     ex 对话框，它只认 CodeMirror.Vim 注册表。诊断命令必须在这里也能用——登记进 CM ex，执行时
+     委托给名称空间（按当前视图解析：分屏 = 源码 ∪ 诊断；quickfix 模式下任何视图都并入诊断表）。
+     所有页面的 CodeMirror（可编辑编辑器、只读源码、临时视图）都走这里。 */
+  window.__nmRegisterDiagEx = function (cm) {
+    if (!cm || !window.CodeMirror || !CodeMirror.Vim || !CodeMirror.Vim.defineEx) return;
+    if (cm.__nmDiagExRegistered) return;
+    cm.__nmDiagExRegistered = true;
+    var editorOwn = window.__nmVimExCommands || [];
+    ['next', 'cn', 'prev', 'cp', 'first', 'cfirst', 'last', 'clast', 'goto', 'cc',
+     'filter', 'abandon', 'qa', 'diag', 'split', 'sync', 'help', 'vimhelp'].forEach(function (n) {
+      if (editorOwn.indexOf(n) >= 0) return;   // 编辑器自带的优先
+      CodeMirror.Vim.defineEx(n, false, function (c, params) {
+        if (c !== cm) return;   // 嵌套编辑器（mermaid 等）不走页面命令
+        var text = n + (params && params.args && params.args.length ? ' ' + params.args.join(' ') : '');
+        if (window.NmEx) NmEx.run(NmEx.currentView(), text);
+      });
+    });
+  };
 
   registerSharedExCommands();
 
