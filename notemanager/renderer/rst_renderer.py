@@ -455,10 +455,12 @@ _INLINE_TAGS = {"Text", "emphasis", "strong", "literal", "reference", "title_ref
 
 
 def _depth(node) -> int:
+    """内容嵌套深度：列表项/字段里的 paragraph 之类为 1 以上。section 是文档结构，
+    不计入——否则二级节以下的全部段落都会被当成内部节点。"""
     d = 0
     p = node.parent
     while p is not None and p.tagname != "document":
-        if p.tagname in _BLOCK_TAGS:
+        if p.tagname in _BLOCK_TAGS and p.tagname != "section":
             d += 1
         p = p.parent
     return d

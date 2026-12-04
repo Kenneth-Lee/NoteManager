@@ -474,6 +474,14 @@ def test_rst_block_facts_and_hints(tmp_path: Path):
     assert "深度 2" not in diag, diag
     assert " 节，" not in diag, diag
     assert "提示：若本意是字面块" not in diag, diag   # `::` 后空行正确，不提示
+    # 嵌套 section 下的段落仍是顶层块事实
+    src2 = "根\n==\n\n小节\n----\n\n更深\n~~~~\n\n深层段落。\n\n- 项\n"
+    (tmp_path / "nested").mkdir()
+    ui2 = _make_project(tmp_path / "nested", src2, ext=".rst")
+    d2 = (ui2 / "_diag" / "a.txt").read_text(encoding="utf-8")
+    assert "a.rst:10:1: info: 块 10 paragraph（5 字），深度 0" in d2, d2
+    assert "a.rst:12:1: info: 块 12 bullet_list（1 项），深度 0" in d2, d2
+    assert "深度 2" not in d2, d2
 
 
 def test_browser_collapses_info_by_default(tmp_path: Path):
