@@ -3325,7 +3325,7 @@ window.nmRevealSidebarDir = function(id) {
    carrying ?qf= so the list follows the user across notes. */
 (function () {
   var LINE_RE = /^(.*?):(\\d+):(\\d+):\\s*(\\w+):\\s*([\\s\\S]*)$/;
-  var state = {qf: '', records: [], targets: null, currentPath: '', filter: 'all', showInfo: false, loaded: false,
+  var state = {qf: '', records: [], targets: null, currentPath: '', hiddenLevels: null, loaded: false,
                runtime: [], currentKey: '', lastLine: 0};
   function $(id) { return document.getElementById(id); }
   function param(name) {
@@ -3564,13 +3564,16 @@ window.nmRevealSidebarDir = function(id) {
     host.innerHTML = '';
     var bar = document.createElement('div'); bar.className = 'nm-review-filters';
     var list = state.records;
-    [['all', '全部'], ['error', 'error'], ['warn', 'warn'], ['info', 'info']].forEach(function (f) {
-      var n = f[0] === 'all' ? list.length : list.filter(function (r) { return r.level === f[0]; }).length;
+    // 级别开关：error/warn 默认显示，info 默认隐藏；点按钮切换显示与否，序列始终按行
+    if (!state.hiddenLevels) state.hiddenLevels = {error: false, warn: false, info: true};
+    ['error', 'warn', 'info'].forEach(function (lv) {
+      var n = list.filter(function (r) { return r.level === lv; }).length;
       if (!n) return;
       var b = document.createElement('button'); b.type = 'button';
-      b.className = 'nm-review-filter' + (state.filter === f[0] ? ' active' : '');
-      b.textContent = f[1] + ' ' + n;
-      b.addEventListener('click', function () { state.filter = f[0]; renderList(); });
+      b.className = 'nm-review-filter' + (state.hiddenLevels[lv] ? '' : ' active');
+      b.textContent = lv + ' ' + n;
+      b.title = state.hiddenLevels[lv] ? '点击显示 ' + lv : '点击隐藏 ' + lv;
+      b.addEventListener('click', function () { state.hiddenLevels[lv] = !state.hiddenLevels[lv]; renderList(); });
       bar.appendChild(b);
     });
     if (!isListMode()) {
@@ -3618,30 +3621,18 @@ window.nmRevealSidebarDir = function(id) {
         '：共 ' + list.length + ' 条，' + mine + ' ' + cur.length + ' 条，其他笔记 ' + other.length + ' 条';
       host.appendChild(info);
     }
-    var filt = state.filter;
+    // （级别显示开关见 state.hiddenLevels）
     if (isListMode()) {
       var h1 = document.createElement('div'); h1.className = 'nm-review-group'; h1.textContent = '本笔记'; host.appendChild(h1);
     }
-    // 块事实等 info 默认折叠成一行（数量可见），展开后即“渲染器眼中的文档”
-    var curShown = cur.filter(function (r) { return filt === 'all' || r.level === filt; });
-    var infos = curShown.filter(function (r) { return r.level === 'info'; });
-    var rest = curShown.filter(function (r) { return r.level !== 'info'; });
-    rest.forEach(function (rec) { host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); })); });
-    if (infos.length && filt === 'all') {
-      var gh = document.createElement('div'); gh.className = 'nm-review-group nm-review-toggle';
-      gh.textContent = (state.showInfo ? '▾ ' : '▸ ') + 'info ' + infos.length + ' 条（块事实等，点击' + (state.showInfo ? '收起' : '展开') + '）';
-      gh.addEventListener('click', function () { state.showInfo = !state.showInfo; renderList(); });
-      host.appendChild(gh);
-      var box = document.createElement('div');
-      box.className = 'nm-review-info' + (state.showInfo ? '' : ' collapsed');
-      infos.forEach(function (rec) { box.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); })); });
-      host.appendChild(box);
-    } else {
-      infos.forEach(function (rec) { host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); })); });
-    }
+    // 单一序列按源码行排列，不分级别；级别只是显示开关（info 默认隐藏）
+    var visible = function (r) { return !state.hiddenLevels[r.level]; };
+    cur.filter(visible).forEach(function (rec) {
+      host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); }));
+    });
     if (isListMode() && other.length) {
       var h2 = document.createElement('div'); h2.className = 'nm-review-group'; h2.textContent = '其他笔记（点击跳转，列表保持）'; host.appendChild(h2);
-      other.filter(function (r) { return filt === 'all' || r.level === filt; }).forEach(function (rec) {
+      other.filter(visible).forEach(function (rec) {
         host.appendChild(row(rec, true, function () { navigate(rec); }));
       });
     }

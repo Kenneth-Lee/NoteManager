@@ -223,7 +223,7 @@ def render_md(content: str, source_path: str = "<string>", diag=None) -> dict:
     body = _restore_math(body, math_store)
     body = _convert_links(body, diag)
     body = _convert_mermaid_blocks(body)
-    body = _tag_mermaid_lines(body, source, diag)
+    body = _tag_mermaid_lines(body, content, diag)   # 行号必须按原始 content：source 已去 frontmatter、数学已替换成占位符
     body = mark_diagram_code_blocks(body)
     if diag is not None:
         from notemanager.review import LEVELS

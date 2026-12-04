@@ -113,10 +113,10 @@ window.addEventListener('load', function () {
       // 诊断分屏里点“渲染”页签退出
       document.querySelector('.nm-tab[data-tab="render"]').click();
       out.afterTab = {diag: document.body.classList.contains('nm-split-diag'), view: document.body.getAttribute('data-nm-view')};
-      // 过滤 info
-      document.querySelectorAll('.nm-review-filter').forEach(function (b) { if (b.textContent.indexOf('info') === 0) b.click(); });
-      out.infoOnly = document.querySelectorAll('.nm-review-item').length;
-      out.infoOnlyLevels = Array.prototype.map.call(document.querySelectorAll('.nm-review-item'), function (el) { return el.className.indexOf('info') >= 0; });
+      // 显示 info：info 行按行序混入本笔记组
+      var infoBtn = Array.prototype.filter.call(document.querySelectorAll('.nm-review-filter'), function (b) { return b.textContent.indexOf('info') === 0; })[0];
+      out.hadInfoBtn = !!infoBtn;
+      out.infoHiddenBefore = Array.prototype.filter.call(document.querySelectorAll('.nm-review-item'), function (el) { return el.className.indexOf('info') >= 0; }).length;
       // 分屏后编辑器 gutter 有 warn/error 标记
       window.nmSetSplit(true);
       setTimeout(function () {
@@ -143,7 +143,7 @@ window.addEventListener('load', function () {
     assert result["viewFlag"] == "split-diag", result
     assert result["sourceDisp"] != "none" and result["listVisible"], result
     assert result["afterTab"] == {"diag": False, "view": "render"}, result
-    assert result["infoOnly"] >= 1 and all(result["infoOnlyLevels"]), result
+    assert result["hadInfoBtn"] is True and result["infoHiddenBefore"] == 0, result
     assert result["markOnLine5"] is True and result["markText"] == "×", result
 
 
@@ -485,28 +485,79 @@ def test_rst_block_facts_and_hints(tmp_path: Path):
     assert "深度 2" not in d2, d2
 
 
-def test_browser_collapses_info_by_default(tmp_path: Path):
-    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n:ref:`nope` 未解析\n", ext=".rst")
+def test_browser_hides_info_by_default_but_keeps_line_order(tmp_path: Path):
+    """级别只是显示开关：info 默认隐藏；打开后与 error/warn 混在同一条按行排列的序列里。"""
+    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n.. note:: 提示块\n\n   内容\n\n:ref:`nope` 未解析\n", ext=".rst")
     script = """<script>
 window.addEventListener('load', function () { setTimeout(function () {
   var out = {};
   try {
     document.querySelector('.nm-tab[data-tab="warnings"]').click();
-    out.toggle = (document.querySelector('.nm-review-toggle') || {}).textContent;
-    out.infoBoxCollapsed = !!document.querySelector('.nm-review-info.collapsed');
-    out.visibleRows = document.querySelectorAll('.nm-review-item').length - document.querySelectorAll('.nm-review-info .nm-review-item').length;
-    document.querySelector('.nm-review-toggle').click();
-    out.expanded = !document.querySelector('.nm-review-info.collapsed');
-    out.infoRows = document.querySelectorAll('.nm-review-info .nm-review-item').length;
+    var lines = function () { return Array.prototype.map.call(document.querySelectorAll('#nm-review-list > .nm-review-item'), function (e) { return (e.querySelector('.nm-review-loc') || {}).textContent; }); };
+    out.hiddenInfo = lines();
+    var btn = Array.prototype.filter.call(document.querySelectorAll('.nm-review-filter'), function (b) { return b.textContent.indexOf('info') === 0; })[0];
+    out.infoBtn = btn.textContent;
+    btn.click();
+    out.shownInfo = lines();
+    out.allDirectChildren = document.querySelectorAll('#nm-review-list > .nm-review-item').length === document.querySelectorAll('#nm-review-list .nm-review-item').length;
   } catch (e) { out.error = String(e); }
   document.title = JSON.stringify(out);
 }, 1500); });
 </script>"""
     r = _run_browser(ui / "a.html", script)
     assert "error" not in r, r
-    assert r["toggle"].startswith("▸ info ") and r["infoBoxCollapsed"] is True, r
-    assert r["visibleRows"] == 1, r            # 只有 error 那条直接可见
-    assert r["expanded"] is True and r["infoRows"] >= 2, r
+    assert r["hiddenInfo"] == ["a.rst:10"], r                     # 只有 error 可见
+    assert r["infoBtn"].startswith("info "), r
+    nums = [int(x.split(":")[1]) for x in r["shownInfo"]]
+    assert nums[:5] == [2, 4, 6, 6, 8] and 10 in nums, r            # 按行顺序混排，不分级别
+    assert nums == sorted(nums), r
+    assert r["allDirectChildren"] is True, r
+
+
+def test_hash_nm_review_opens_diag_split_and_jumps(tmp_path: Path):
+    """nmr diag 导入后 daemon 推送 …#nm-review[=行]：页面加载即进入诊断分屏并定位到该行。"""
+    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n:ref:`nope` 在这里未解析\n", ext=".rst")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.view = document.body.getAttribute('data-nm-view');
+    out.diagSplit = document.body.classList.contains('nm-split-diag');
+    out.cursor = window.__nmCM ? window.__nmCM.getCursor().line + 1 : -1;
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script, suffix="#nm-review=6")
+    assert "error" not in r, r
+    assert r["diagSplit"] is True and r["view"] == "split-diag", r
+    assert r["cursor"] == 6, r
+
+
+def test_rst_block_facts_and_hints(tmp_path: Path):
+    """块级渲染事实：每个块记“渲染器认成了什么”（行范围、类型、块属性），可疑形态附提示
+    但不改级别；section 不与标题重复；列表项内部 paragraph 不记；Markdown 无行号不记。"""
+    src = ("标题\n=====\n\n第一段。\n1.第一项没空格\n\n列表：::\n\n   字面块\n\n"
+           "- 正常项\n- 第二项\n\n.. cnote:: 注释块\n\n   内容\n")
+    ui = _make_project(tmp_path, src, ext=".rst")
+    diag = (ui / "_diag" / "a.txt").read_text(encoding="utf-8")
+    assert "a.rst:2:1: info: 块 2 标题，深度 0" in diag, diag
+    assert "a.rst:4:1: info: 块 4-5 paragraph（13 字），深度 0。提示：若本意是枚举列表" in diag, diag
+    assert "a.rst:7:1: info: 块 7 paragraph（4 字），深度 0" in diag, diag
+    assert "a.rst:9:1: info: 块 9 literal_block，深度 0" in diag, diag
+    assert "a.rst:11:1: info: 块 11 bullet_list（2 项），深度 0" in diag, diag
+    assert "深度 2" not in diag, diag
+    assert " 节，" not in diag, diag
+    assert "提示：若本意是字面块" not in diag, diag   # `::` 后空行正确，不提示
+    # 嵌套 section 下的段落仍是顶层块事实
+    src2 = "根\n==\n\n小节\n----\n\n更深\n~~~~\n\n深层段落。\n\n- 项\n"
+    (tmp_path / "nested").mkdir()
+    ui2 = _make_project(tmp_path / "nested", src2, ext=".rst")
+    d2 = (ui2 / "_diag" / "a.txt").read_text(encoding="utf-8")
+    assert "a.rst:10:1: info: 块 10 paragraph（5 字），深度 0" in d2, d2
+    assert "a.rst:12:1: info: 块 12 bullet_list（1 项），深度 0" in d2, d2
+    assert "深度 2" not in d2, d2
 
 
 def test_mermaid_blocks_carry_source_line_and_runtime_errors_feed_back(tmp_path: Path):
