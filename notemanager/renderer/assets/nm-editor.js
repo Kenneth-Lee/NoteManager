@@ -282,6 +282,9 @@
 
     function saveSource(options) {
       options = options || {};
+      if (!options.stay && document.body.classList.contains('nm-split-diag')) {
+        try { sessionStorage.setItem('nm-return-view', 'warnings'); } catch (e) {}
+      }
       if (!options.stay && document.body.classList.contains('nm-split')) {
         try {
           var srcScroller = cm.getScrollerElement && cm.getScrollerElement();
@@ -794,19 +797,27 @@
       if (renderPanel) renderPanel.classList.add('active');
     }
 
+    /* 从诊断分屏退出源码：回到诊断页签（用户是从那里来的），其余情况回渲染。 */
+    function inDiagSplit() { return document.body.classList.contains('nm-split-diag'); }
+    function leaveSourceView() {
+      if (window.nmExitSplit) window.nmExitSplit();
+      if (inDiagSplit()) {
+        var wt = document.querySelector('.nm-tab[data-tab="warnings"]');
+        if (wt) { wt.click(); return; }
+      }
+      switchToRenderTab();
+    }
     function quitToRender() {
       if (!window.__nmDirty) {
-        if (window.nmExitSplit) window.nmExitSplit();
-        switchToRenderTab();
+        leaveSourceView();
         return;
       }
-      askUnsaved('返回「渲染」').then(function (choice) {
+      askUnsaved(inDiagSplit() ? '返回「诊断」' : '返回「渲染」').then(function (choice) {
         if (choice === 'save') {
           saveSource();
         } else if (choice === 'discard') {
           discardSourceChanges();
-          if (window.nmExitSplit) window.nmExitSplit();
-          switchToRenderTab();
+          leaveSourceView();
         }
       });
     }

@@ -576,6 +576,13 @@
   /* 编辑器全量命令登记后覆盖这些名字；Vim 键位未开时编辑器委托回退到这里（导航类命令
      不该依赖 Vim）：按名字找只读实现。 */
   NmEx.fallbackEx = function (name, args) {
+    if (name === 'q' || name === 'quit') {
+      /* 从诊断分屏退出源码回到诊断页（用户从那里来），其余情况回渲染 */
+      if (document.body.classList.contains('nm-split-diag')) {
+        var wt = document.querySelector('.nm-tab[data-tab="warnings"]');
+        if (wt) { wt.click(); return null; }
+      }
+    }
     for (var i = 0; i < SHARED_EX_HANDLERS.length; i++) {
       if (SHARED_EX_HANDLERS[i].names.indexOf(name) >= 0) return SHARED_EX_HANDLERS[i].run(args || '') || null;
     }

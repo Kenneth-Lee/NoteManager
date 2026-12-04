@@ -3399,7 +3399,23 @@ window.nmRevealSidebarDir = function(id) {
     var cur = currentRecord();
     var i = cur ? act.indexOf(cur) : (dir > 0 ? -1 : 0);
     var rec = act[(i + dir + act.length) % act.length];
-    setCurrent(rec); goto(rec); renderList();
+    setCurrent(rec);
+    if (isDiagPage()) { renderList(); scrollCurrentIntoView(); }
+    else { goto(rec); renderList(); }
+    return rec;
+  }
+  /* 上一个/下一个：诊断页（源码不可见）上只在列表里移动当前项——这是“浏览错误列表”；
+     源码可见（分屏）时同时把光标定位过去。Enter 在诊断页上才进入源码（诊断分屏）。 */
+  function isDiagPage() { return window.NmEx ? window.NmEx.currentView() === 'warnings' : false; }
+  function scrollCurrentIntoView() {
+    var el = document.querySelector('.nm-review-item.current');
+    if (el && el.scrollIntoView) { try { el.scrollIntoView({block: 'nearest'}); } catch (e) {} }
+  }
+  function activateCurrent() {
+    var rec = currentRecord();
+    if (!rec) return null;
+    if (isDiagPage() && window.nmSetDiagSplit) window.nmSetDiagSplit(true);
+    goto(rec); renderList();
     return rec;
   }
   function addRuntime(rec) {
@@ -3411,6 +3427,7 @@ window.nmRevealSidebarDir = function(id) {
     if (state.loaded) {
       state.records.push(mk({path: rec.path, line: rec.line, col: rec.col, level: rec.level, message: rec.message, origin: 'runtime'}));
       state.records.sort(byLine);
+      reconcileCurrent();   // 浏览器端回灌的记录可能在加载后才到，当前项要重新对账
       renderList(); badge(); applyMarks();
     }
   }
@@ -3713,6 +3730,7 @@ window.nmRevealSidebarDir = function(id) {
     addRuntime: addRuntime,
     next: function () { return step(1); },
     prev: function () { return step(-1); },
+    activate: activateCurrent,
     current: currentRecord,
     actionable: actionable,
     state: state,
@@ -3721,7 +3739,13 @@ window.nmRevealSidebarDir = function(id) {
   window.nmReview = window.nmDiag;
   /* 诊断视图名称空间（docs/command-namespaces.md 2.3）：quickfix 风格命令。
      分屏里同样可用（分屏 = 源码表 ∪ 诊断表）。 */
-  function jumpTo(rec) { if (rec) { setCurrent(rec); goto(rec); renderList(); } return rec; }
+  /* first/last/goto 与 next/prev 同一规则：诊断页上只移动当前项，源码可见时定位光标 */
+  function jumpTo(rec) {
+    if (!rec) return null;
+    setCurrent(rec);
+    if (isDiagPage()) { renderList(); scrollCurrentIntoView(); } else { goto(rec); renderList(); }
+    return rec;
+  }
   function registerDiagCommands() {
     if (!window.NmEx) return;
     var NmEx = window.NmEx;
@@ -3765,20 +3789,32 @@ window.nmRevealSidebarDir = function(id) {
     }, {usage: '退出诊断视图，回到渲染'});
   }
   /* 分屏里诊断列表获得焦点时的单键：j/k 切换当前问题，Enter 定位，n/p 同 j/k */
+  /* 诊断视图键位：诊断页签激活时是页面级的（j/k/n/p 切换当前问题、Enter 进源码）；
+     诊断分屏里这些单键属于编辑器，只有列表获得焦点时才生效（点一下列表）。 */
   function listKeys() {
+    if (document.body.dataset.nmDiagKeys) return;
+    document.body.dataset.nmDiagKeys = '1';
     var host = document.getElementById('nm-review-list');
-    if (!host || host.dataset.nmKeys) return;
-    host.dataset.nmKeys = '1';
-    host.setAttribute('tabindex', '0');
-    host.addEventListener('keydown', function (ev) {
+    if (host) {
+      host.setAttribute('tabindex', '0');
+      host.addEventListener('focus', function () { host.classList.add('nm-review-list-focus'); });
+      host.addEventListener('blur', function () { host.classList.remove('nm-review-list-focus'); });
+    }
+    document.addEventListener('keydown', function (ev) {
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      var view = window.NmEx ? window.NmEx.currentView() : document.body.getAttribute('data-nm-view');
+      var inList = !!(host && (ev.target === host || (host.compareDocumentPosition && (host.compareDocumentPosition(ev.target) & 8) === 8)));
+      var pageLevel = view === 'warnings';
+      if (!pageLevel && !(view === 'split' && inList)) return;
+      var t = ev.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.closest && t.closest('.CodeMirror, .cm-editor'))) && !inList) return;
       var k = ev.key;
-      if (k === 'j' || k === 'n' || k === 'ArrowDown') { ev.preventDefault(); step(1); }
-      else if (k === 'k' || k === 'p' || k === 'ArrowUp') { ev.preventDefault(); step(-1); }
-      else if (k === 'Enter') { ev.preventDefault(); var c = currentRecord(); if (c) goto(c); }
-    });
-    host.addEventListener('focus', function () { host.classList.add('nm-review-list-focus'); });
-    host.addEventListener('blur', function () { host.classList.remove('nm-review-list-focus'); });
+      var handled = (k === 'j' || k === 'n' || k === 'ArrowDown') ? 1 : (k === 'k' || k === 'p' || k === 'ArrowUp') ? -1 : (k === 'Enter' ? 0 : null);
+      if (handled === null) return;
+      ev.preventDefault(); ev.stopPropagation();
+      if ('stopImmediatePropagation' in ev) ev.stopImmediatePropagation();
+      if (handled === 0) activateCurrent(); else step(handled);
+    }, true);
   }
   window.addEventListener('hashchange', openFromHashOrLine);
   function ready(fn) {
@@ -3789,6 +3825,14 @@ window.nmRevealSidebarDir = function(id) {
     if (tab0) document.body.setAttribute('data-nm-view', tab0.getAttribute('data-tab') || 'render');
     registerDiagCommands();
     listKeys();
+    /* 诊断分屏里 :wq 保存会整页重载：用户是从诊断页来的，重载后回到诊断页签 */
+    try {
+      if (sessionStorage.getItem('nm-return-view') === 'warnings') {
+        sessionStorage.removeItem('nm-return-view');
+        var wt0 = document.querySelector('.nm-tab[data-tab="warnings"]');
+        if (wt0) setTimeout(function () { wt0.click(); }, 0);
+      }
+    } catch (e) {}
     load().then(function () {
       renderList(); badge(); listKeys(); openFromHashOrLine();
       var n = 0;

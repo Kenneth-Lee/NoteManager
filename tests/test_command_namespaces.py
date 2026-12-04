@@ -22,9 +22,10 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.names0 = window.NmEx.names('render').indexOf('w') < 0;
     out.diag = run('diag 6');
     out.afterDiag = document.body.getAttribute('data-nm-view');
-    out.qDiag = run('q');                            // 诊断视图 :q 回渲染
+    out.qDiag = run('q');                            // 诊断分屏里 :q 回诊断页（不是渲染）
     out.viewAfterQ = document.body.getAttribute('data-nm-view');
-    out.split = run('split');
+    document.querySelector('.nm-tab[data-tab="render"]').click();
+    out.split = run('split');                         // 渲染视图 :split
     out.afterSplit = document.body.getAttribute('data-nm-view');
     // 分屏 = 源码表 ∪ 诊断表：:w 是编辑器的（此处不真正保存，只验证能解析），:next 可用
     out.wResolvable = !!window.NmEx.resolve('split', 'w');
@@ -63,19 +64,33 @@ window.addEventListener('load', function () { setTimeout(function () {
     // 诊断视图自己的单键只在 warnings 视图；分屏里属于编辑器
     out.singleKeys = ['n', 'j'].every(function (k) { return !!window.NmEx.resolve('warnings', k) === false; });
     out.warnNames = window.NmEx.names('warnings').filter(function (n) { return ['next', 'cn', 'prev', 'cp', 'first', 'cfirst', 'last', 'clast', 'goto', 'cc', 'filter', 'split', 'abandon', 'qa', 'q', 'help'].indexOf(n) >= 0; });
-    // 当前错误默认第一条（第 6 行）；cn/next 沿行号循环；首次定位会进入诊断分屏，之后视图为 split-diag
-    out.next1 = run('cn'); out.cursor1 = window.__nmCM.getCursor().line + 1;
-    out.viewAfterNext = window.NmEx.currentView();   // split-diag 归一为 split（同一名称空间）
-    out.next2 = run('next'); out.cursor2 = window.__nmCM.getCursor().line + 1;
-    out.prev = run('prev'); out.cursorPrev = window.__nmCM.getCursor().line + 1;
-    out.goto = run('cc 2'); out.cursorGoto = window.__nmCM.getCursor().line + 1;
+    // 诊断页（源码不可见）：next/prev 只在列表里移动当前项，不开分屏；当前项默认第一条（第 6 行）
+    out.current0 = (window.nmDiag.current() || {}).line;
+    out.next1 = run('cn'); out.current1 = (window.nmDiag.current() || {}).line;
+    out.viewAfterNext = window.NmEx.currentView();   // 仍是 warnings（归一后同名）
+    out.viewFlag = document.body.getAttribute('data-nm-view');
+    out.next2 = run('next'); out.current2 = (window.nmDiag.current() || {}).line;
+    out.prev = run('prev'); out.currentPrev = (window.nmDiag.current() || {}).line;
+    out.goto = run('cc 2'); out.currentGoto = (window.nmDiag.current() || {}).line;
+    out.viewAfterGotoStays = document.body.getAttribute('data-nm-view');
+    out.currentRowMarked = !!document.querySelector('.nm-review-item.current');
+    // 页面级单键（事件从 document 发出，列表不必有焦点）：j/k 在列表里移动，不开分屏
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'j', bubbles: true})); out.keyJ = (window.nmDiag.current() || {}).line;
+    out.viewAfterJ = document.body.getAttribute('data-nm-view');
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'k', bubbles: true})); out.keyK = (window.nmDiag.current() || {}).line;
+    out.focusTarget = document.activeElement && document.activeElement.id;
+    out.cursorBeforeEnter = window.__nmCM.getCursor().line + 1;
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    out.viewAfterEnter = document.body.getAttribute('data-nm-view');
+    out.cursorAfterEnter = window.__nmCM.getCursor().line + 1;
+    out.splitFlag = document.body.classList.contains('nm-split-diag');
     out.filter = run('filter info'); out.infoVisible = Array.prototype.filter.call(document.querySelectorAll('#nm-review-list > .nm-review-item'), function (e) { return e.className.indexOf('info') >= 0; }).length;
     out.filterList = run('filter');
     out.filterBad = run('filter debug');
     out.abandon = run('abandon');                    // 不在 quickfix 模式
     out.nInSplit = run('n');                         // 分屏里单键属于编辑器，不是命令
     out.wInSplitNeedsVim = run('w');
-    out.qInSplitNoVim = run('q');                    // 导航类命令不依赖 Vim：回退到只读实现
+    out.qInSplitNoVim = run('q');                    // 诊断分屏里 :q 回诊断页（不是渲染）
     out.viewAfterQ = document.body.getAttribute('data-nm-view');
   } catch (e) { out.error = String(e); }
   document.title = JSON.stringify(out);
@@ -85,14 +100,20 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "error" not in r, r
     assert r["view"] == "warnings", r
     assert r["warnNames"] == ["abandon", "cc", "cfirst", "clast", "cn", "cp", "filter", "first", "goto", "help", "last", "next", "prev", "q", "qa", "split"], r
-    assert r["cursor1"] == 8 and r["viewAfterNext"] == "split", r
-    assert r["cursor2"] == 6 and r["cursorPrev"] == 8 and r["cursorGoto"] == 8, r
+    assert r["current0"] == 6 and r["current1"] == 8 and r["viewAfterNext"] == "warnings" and r["viewFlag"] == "warnings", r
+    assert r["current2"] == 6 and r["currentPrev"] == 8 and r["currentGoto"] == 8 and r["currentRowMarked"], r
+    assert r["viewAfterEnter"] == "split-diag" and r["cursorAfterEnter"] == 8, r   # Enter 才进源码并定位
+    assert r["keyJ"] == 6 and r["keyK"] == 8 and r["viewAfterJ"] == "warnings", r
+    # 分屏里：列表没有焦点时 j 属于编辑器（不改当前项）
+    var_before = r["keyK"]
+
+    assert r["viewAfterGotoStays"] == "warnings", r   # goto 在诊断页只移动当前项
     assert r["infoVisible"] >= 2 and "显示 info" in r["filter"]["message"], r
     assert "error" in r["filterList"]["message"] and r["filterBad"]["error"] is True, r
     assert r["abandon"]["error"] is True, r
     assert "分屏视图没有命令 n" in r["nInSplit"]["message"], r
     assert r["wInSplitNeedsVim"]["error"] is True, r   # 本页未开 Vim：编辑器命令给出提示而不是落到别处
-    assert r["qInSplitNoVim"] is None and r["viewAfterQ"] == "render", r
+    assert r["qInSplitNoVim"] is None and r["viewAfterQ"] == "warnings", r
 
 
 def test_render_colon_key_opens_cmdline_and_rejects_w(tmp_path: Path):

@@ -606,8 +606,10 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-list:focus, .nm-review-list-focus {{ outline: 1px solid #90caf9; outline-offset: 2px; }}
 .nm-review-list::before {{ content: '点击列表后 j/k 切换问题，Enter 定位，: 输入命令'; display: block; font-size: 11px; color: #a1887f; margin: -4px 0 6px; }}
 .nm-review-nav-pos {{ font-size: 12px; color: #5f4b32; min-width: 7em; text-align: center; }}
-.nm-review-item.current {{ background: #fff1d6; border-left-color: #1565c0; box-shadow: inset 2px 0 0 #1565c0; }}
-.nm-review-item.current .nm-review-lvl::after {{ content: ' ●'; }}
+.nm-review-item.current {{ background: #fff1d6; border-left-color: #1565c0; box-shadow: inset 3px 0 0 #1565c0; }}
+.nm-review-item.current .nm-review-msg {{ font-weight: 600; color: #3e2723; }}
+.nm-review-item.current::before {{ content: '▶'; color: #1565c0; flex: none; width: 1em; }}
+.nm-review-item.current .nm-review-lvl::after {{ content: ' 当前'; color: #1565c0; }}
 .nm-review-info.collapsed {{ display: none; }}
 .nm-review-item.other .nm-review-msg {{ color: #6d5f4d; }}
 .nm-quickfix-note {{ padding: 12px; color: #7a6a55; background: #fffaf0; border: 1px dashed #d7c9b8; }}
