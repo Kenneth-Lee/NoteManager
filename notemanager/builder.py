@@ -3357,6 +3357,12 @@ window.nmRevealSidebarDir = function(id) {
     } catch (e) { return []; }
   }
   function isListMode() { return !!state.qf; }
+  /* quickfix 模式跨页跳转时，级别开关随会话保持（每页都是同一份列表） */
+  var LV_KEY = 'nm-qf-levels';
+  function persistLevels() { try { sessionStorage.setItem(LV_KEY, JSON.stringify(state.hiddenLevels)); } catch (e) {} }
+  function restoreLevels() {
+    try { var v = sessionStorage.getItem(LV_KEY); if (v) { var o = JSON.parse(v); if (o && typeof o === 'object') state.hiddenLevels = o; } } catch (e) {}
+  }
   function relMatchesCurrent(path) {
     var p = path.replace(/\\\\/g, '/');
     if (state.currentPath) return p === state.currentPath;
@@ -3373,14 +3379,16 @@ window.nmRevealSidebarDir = function(id) {
     return 0;
   }
   function sortRecords(list) { return list.slice().sort(byLine); }
-  function keyOf(r) { return r.line + '|' + r.col + '|' + r.message; }
+  function keyOf(r) { return (r.path || '') + '|' + r.line + '|' + r.col + '|' + r.message; }
   /* 可导航的记录 = 本笔记显示中的记录（带行号、未过期）。级别开关只是显示开关：
      隐藏 info 时 j/cn 不走 info，显示时一起走；不是按级别硬排除。 */
   function navigable() {
-    return sortRecords(currentRecords().filter(function (r) {
-      return r.line && !r.stale && !state.hiddenLevels[r.level];
-    }));
+    var pool = isListMode() ? state.records : currentRecords();   // quickfix：整份列表一路走过去，不分文件
+    var list = pool.filter(function (r) { return r.line && !r.stale && !state.hiddenLevels[r.level]; });
+    /* quickfix 的顺序就是清单里的顺序（用户自己排的，如 nmr check 的输出）；笔记模式按行号 */
+    return isListMode() ? list.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); }) : sortRecords(list);
   }
+  function isOtherFile(rec) { return !!rec.path && !relMatchesCurrent(rec.path); }
   function actionable() { return navigable(); }
   /* 没有可导航项时告诉用户为什么（通常是被级别开关全隐藏了），而不是毫无反应 */
   function explainNoTarget() {
@@ -3420,9 +3428,28 @@ window.nmRevealSidebarDir = function(id) {
     var i = cur ? act.indexOf(cur) : (dir > 0 ? -1 : 0);
     var rec = act[(i + dir + act.length) % act.length];
     setCurrent(rec);
+    return locate(rec);
+  }
+  /* 把当前项落到源码上：其他文件 → 跳到那页（qf + nm_path + nm_line，当前项随行）；诊断页（源码
+     不可见）只移动列表；源码可见（分屏/源码页签）直接定位光标。 */
+  function locate(rec) {
+    if (isOtherFile(rec)) { persistCurrent(rec); navigate(rec); return rec; }
     if (isDiagPage()) { renderList(); scrollCurrentIntoView(); }
     else { goto(rec); renderList(); }
     return rec;
+  }
+  var CUR_KEY = 'nm-qf-current';
+  function persistCurrent(rec) {
+    try { sessionStorage.setItem(CUR_KEY, state.qf + '\\n' + keyOf(rec)); } catch (e) {}
+  }
+  function takePersistedCurrent() {
+    try {
+      var v = sessionStorage.getItem(CUR_KEY) || '';
+      sessionStorage.removeItem(CUR_KEY);
+      var i = v.indexOf('\\n');
+      if (i > 0 && v.slice(0, i) === state.qf) return v.slice(i + 1);
+    } catch (e) {}
+    return '';
   }
   /* 上一个/下一个：诊断页（源码不可见）上只在列表里移动当前项——这是“浏览错误列表”；
      源码可见（分屏）时同时把光标定位过去。Enter 在诊断页上才进入源码（诊断分屏）。 */
@@ -3435,8 +3462,7 @@ window.nmRevealSidebarDir = function(id) {
     var rec = currentRecord();
     if (!rec) return null;
     if (isDiagPage() && window.nmSetDiagSplit) window.nmSetDiagSplit(true);
-    goto(rec); renderList();
-    return rec;
+    return locate(rec);
   }
   function addRuntime(rec) {
     /* 浏览器端真实发生的渲染错误（如 mermaid）：按 key 去重，跨派生产物刷新保留 */
@@ -3489,14 +3515,14 @@ window.nmRevealSidebarDir = function(id) {
         if (!data.ok && data.error) throw new Error(data.error);
         var lt = data.line_text || {};
         state.records = (data.lines || []).map(function (ln, i) {
-          var r = parseLine(ln, 'adhoc'); if (r) r.line_text = lt[String(i)] || ''; return r;
+          var r = parseLine(ln, 'adhoc'); if (r) { r.line_text = lt[String(i)] || ''; r.seq = i; } return r;
         }).filter(Boolean);
       });
     } else {
       var rel = src[1];
       var url = prefix() + '_index/quickfix/' + rel.replace(/\\.txt$/i, '.json').split('/').map(encodeURIComponent).join('/');
       ready = fetchJson(url).then(function (data) {
-        state.records = (data.lines || []).map(function (ln) { return parseLine(ln, 'file'); }).filter(Boolean);
+        state.records = (data.lines || []).map(function (ln, i) { var r = parseLine(ln, 'file'); if (r) r.seq = i; return r; }).filter(Boolean);
       });
     }
     state.currentPath = param('nm_path');
@@ -3531,8 +3557,12 @@ window.nmRevealSidebarDir = function(id) {
         state.records.push(mk({path: r.path, line: r.line, col: r.col, level: r.level, message: r.message, origin: 'runtime'}));
       });
       state.records.sort(byLine);
+      if (isListMode()) restoreLevels();
+      var persisted = takePersistedCurrent();
+      if (persisted) { state.currentKey = persisted; state.lastLine = 0; }
       reconcileCurrent();
       state.loaded = true;
+      try { document.body.classList.toggle('nm-qf', isListMode()); } catch (e) {}
     });
   }
 
@@ -3610,7 +3640,7 @@ window.nmRevealSidebarDir = function(id) {
       b.className = 'nm-review-filter' + (state.hiddenLevels[lv] ? '' : ' active');
       b.textContent = lv + ' ' + n;
       b.title = state.hiddenLevels[lv] ? '点击显示 ' + lv : '点击隐藏 ' + lv;
-      b.addEventListener('click', function () { state.hiddenLevels[lv] = !state.hiddenLevels[lv]; renderList(); });
+      b.addEventListener('click', function () { state.hiddenLevels[lv] = !state.hiddenLevels[lv]; persistLevels(); renderList(); });
       bar.appendChild(b);
     });
     if (!isListMode()) {
@@ -3765,8 +3795,7 @@ window.nmRevealSidebarDir = function(id) {
   function jumpTo(rec) {
     if (!rec) return null;
     setCurrent(rec);
-    if (isDiagPage()) { renderList(); scrollCurrentIntoView(); } else { goto(rec); renderList(); }
-    return rec;
+    return locate(rec);
   }
   function registerDiagCommands() {
     if (!window.NmEx) return;
@@ -3790,7 +3819,7 @@ window.nmRevealSidebarDir = function(id) {
       }
       if (lv !== 'error' && lv !== 'warn' && lv !== 'info') return {message: '级别只能是 error/warn/info', error: true};
       state.hiddenLevels[lv] = !state.hiddenLevels[lv];
-      renderList();
+      persistLevels(); renderList();
       return {message: (state.hiddenLevels[lv] ? '隐藏 ' : '显示 ') + lv, error: false};
     }, {usage: '不带参数列出级别开关；filter info 切换 info 显示'});
     NmEx.define('warnings', ['split'], function () {

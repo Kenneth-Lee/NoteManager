@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from test_browser_editor_smoke import _make_project, _run_browser
@@ -211,3 +212,55 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["s1"] != r["s0"] and r["s2"] != r["s1"] and r["s3"] == r["s1"], r
     assert r["s4"].split(":")[1] == r["s1"].split(":")[1], r   # cc 1 回到第一条
     assert "Not an editor command" not in r["dialog"], r
+
+
+def test_quickfix_mode_single_sequence_across_files(tmp_path: Path):
+    """quickfix 模式：整份列表是一条序列。源码页签（非分屏）里 :cn 在本文件内定位光标；
+    走到其他文件的记录时跳页（目标不可达时留下提示），当前项随行（sessionStorage）。"""
+    ui = _make_project(tmp_path, "标题\n=====\n\n第一段\n\n:ref:`nope` 在这里未解析\n", ext=".rst")
+    page = ui / "a.html"
+    # 清单顺序（用户排的）就是导航顺序：a.rst:6 → sub/b.md:4 → a.rst:3，不按行号重排
+    lines = ["a.rst:6:6: error: :ref:`nope` 在这里未解析", "sub/b.md:4:1: error: 别的笔记", "a.rst:3:1: warn: 第一段"]
+    qf_dir = ui / "_index" / "quickfix"; qf_dir.mkdir(parents=True, exist_ok=True)
+    (qf_dir / "LOC-t.json").write_text(json.dumps({"lines": lines, "paths": [], "counts": {}}, ensure_ascii=False), encoding="utf-8")
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", 0)); handler.rfile.read(length)
+        body = json.dumps({"ok": True, "targets": {
+            "a.rst": {"kind": "current", "project": 0, "url": "/p/0/a.html"},
+            "sub/b.md": {"kind": "external", "project": -1, "url": None},
+        }}).encode("utf-8")
+        handler.send_response(200); handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body))); handler.end_headers(); handler.wfile.write(body)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    out.view = document.body.getAttribute('data-nm-view');
+    out.qfClass = document.body.classList.contains('nm-qf');
+    out.view2 = window.NmEx.currentView();
+    out.resolveCn = JSON.stringify(window.NmEx.resolve(out.view, 'cn'));
+    var run = function (t) { return window.NmEx.run(window.NmEx.currentView(), t); };
+    var st = function () { return (window.__nmCM.getCursor().line + 1) + ':' + ((window.nmDiag.current() || {}).path || '') + ':' + ((window.nmDiag.current() || {}).line); };
+    out.s0 = st();
+    run('cn'); out.s1 = st(); out.viewAfter1 = document.body.getAttribute('data-nm-view');   // 跳到别的文件（目标不可达：提示 + 当前项随行）
+    run('cp'); out.s0b = st();
+    run('cn'); out.s2 = st();
+    out.stored = sessionStorage.getItem('nm-qf-current');
+    out.status = (document.getElementById('nm-source-status') || {}).textContent;
+    run('cn'); out.s3 = st();   // 从不可达记录再往前，继续沿清单走
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script, suffix="?qf=file:LOC-t.txt&nm_path=a.rst", api_handler=api_handler)
+    assert "error" not in r, r
+    assert r["view"] == "source" and r["qfClass"] and r["resolveCn"].find("warnings") >= 0, r
+    assert r["s0"].endswith(":a.rst:6"), r   # 默认当前 = 清单第一条（进入页面时光标不强制移动）
+    assert r["s0b"].endswith(":a.rst:6") and r["s0b"].startswith("6:"), r   # cp 从别的文件回来：同文件直接定位光标
+    assert r["s1"].endswith(":sub/b.md:4"), r
+    assert r["stored"] and r["stored"].endswith("sub/b.md|4|1|别的笔记"), r
+    assert r["s2"].endswith(":sub/b.md:4"), r
+    assert r["s3"].endswith(":a.rst:3") and r["s3"].startswith("3:"), r

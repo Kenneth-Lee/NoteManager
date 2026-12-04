@@ -491,6 +491,10 @@
     function namespace(view) {
       view = normalize(view);
       if (view === 'split') return ['source', 'warnings', '*'];
+      /* quickfix 模式下，整份列表的 :cn/:cp 在源码页/渲染页也能用（跨文件会跳页） */
+      if ((view === 'source' || view === 'render') && document.body.classList.contains('nm-qf')) {
+        return [view, 'warnings', '*'];
+      }
       if (!tables[view]) return ['*'];
       return [view, '*'];
     }
