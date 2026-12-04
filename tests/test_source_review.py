@@ -405,8 +405,9 @@ window.addEventListener('load', function () { setTimeout(function () {
     var rec = window.nmDiag.state.records.filter(function (r) { return r.path === 'sub/b.md'; })[0];
     out.href = window.nmDiag.navigateUrl(rec);
     out.extHref = window.nmDiag.navigateUrl(window.nmDiag.state.records.filter(function (r) { return r.path === 'outside/zz.md'; })[0]);
-    out.back = !!document.getElementById('nm-review-list').querySelector('.nm-diag-split-btn');
-    out.backText = (document.getElementById('nm-review-list').querySelector('.nm-diag-split-btn') || {}).textContent;
+    var backBtn = Array.prototype.filter.call(document.querySelectorAll('#nm-review-list .nm-diag-split-btn'), function (b) { return b.textContent.indexOf('放弃') >= 0; })[0];
+    out.back = !!backBtn;
+    out.backText = (backBtn || {}).textContent;
     // 会话保持：模拟一次不带 qf 的导航（侧栏点文件/重建重载），模式不应中断
     out.stored = sessionStorage.getItem('nm-qf');
     history.replaceState({}, '', location.pathname);
@@ -506,3 +507,63 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["toggle"].startswith("▸ info ") and r["infoBoxCollapsed"] is True, r
     assert r["visibleRows"] == 1, r            # 只有 error 那条直接可见
     assert r["expanded"] is True and r["infoRows"] >= 2, r
+
+
+def test_mermaid_blocks_carry_source_line_and_runtime_errors_feed_back(tmp_path: Path):
+    """mermaid 块带源码起始行；浏览器端真实渲染错误回灌为 error 记录（定位到块起始行），
+    列表按行排序、级别只是过滤；有“当前错误”与上一个/下一个，刷新后自动推进。"""
+    src = "# T\n\n第一段\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n:ref:`nope` 未解析\n\n```mermaid\nflowchart TD\n  X --> Y\n```\n"
+    ui = _make_project(tmp_path, src)
+    html = (ui / "a.html").read_text(encoding="utf-8")
+    assert '<pre class="mermaid" data-nm-line="5">' in html and '<pre class="mermaid" data-nm-line="12">' in html, html
+    diag = (ui / "_diag" / "a.txt").read_text(encoding="utf-8")
+    assert "a.md:5:1: info: 块 5-8 mermaid 块（2 行），交由浏览器端渲染" in diag, diag
+    # 模板接线：mermaid 错误出口回灌 nmDiag.addRuntime（真实 mermaid 在无头下时序不稳，不直接触发）
+    assert "window.nmDiag.addRuntime" in html and "data-nm-line" in html
+    script = """<script>
+window.addEventListener('load', function () {
+  var waits = 0;
+  (function waitReady() {
+    if (!(window.nmDiag && window.nmDiag.state.loaded) && waits++ < 30) { setTimeout(waitReady, 100); return; }
+    setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="warnings"]').click();
+    window.nmSetDiagSplit(true);
+    // 两个 mermaid 块在浏览器端渲染失败回灌（与 nmRenderMermaidError 的调用一致）；重复按 key 去重
+    window.nmDiag.addRuntime({key: 'mermaid:11:运行错误', level: 'error', line: 11, message: 'Mermaid 运行错误：第二个块'});
+    window.nmDiag.addRuntime({key: 'mermaid:11:运行错误', level: 'error', line: 11, message: 'Mermaid 运行错误：第二个块'});
+    window.nmDiag.addRuntime({key: 'mermaid:5:解析错误', level: 'warn', line: 5, message: 'Mermaid 解析错误：第一个块'});
+    out.runtimeErrs = Array.prototype.filter.call(window.nmDiag.state.records, function (r) { return r.origin === 'runtime'; }).length;
+    out.badge = (document.querySelector('.nm-tab-badge') || {}).textContent;
+    var rows = function () { return Array.prototype.slice.call(document.querySelectorAll('#nm-review-list > .nm-review-item')); };
+    out.order = rows().map(function (e) { return (e.querySelector('.nm-review-loc') || {}).textContent; });
+    var loc = function () { return (document.querySelector('.nm-review-item.current .nm-review-loc') || {}).textContent; };
+    var nav = function () { return (document.querySelector('.nm-review-nav-pos') || {}).textContent; };
+    window.nmDiag.next();
+    out.cur1 = loc(); out.cursor1 = window.__nmCM.getCursor().line + 1; out.nav1 = nav();
+    window.nmDiag.next();
+    out.cur2 = loc(); out.cursor2 = window.__nmCM.getCursor().line + 1; out.nav2 = nav();
+    // 修完第 5 行的保存刷新：该记录消失 → 当前自动推进到行号不小于它的下一条（第 11 行）
+    window.nmDiag.state.runtime = window.nmDiag.state.runtime.filter(function (r) { return r.line !== 5; });
+    window.nmDiag.reload();
+    setTimeout(function () {
+      try { out.cur3 = loc(); out.nav3 = nav(); } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 400);
+    return;
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+    }, 300);
+  })();
+});
+</script>"""
+    r = _run_browser(ui / "a.html", script, budget_ms=20000)
+    assert "error" not in r, r
+    # 之前的记录里 error 在第 10 行；info 块事实折叠不直接可见
+    assert r["runtimeErrs"] == 2, r
+    assert r["badge"] == "1", r
+    assert r["order"] == ["a.md:5", "a.md:11"], r             # 按行排序，级别只是过滤
+    assert r["cur1"] == "a.md:5" and r["cursor1"] == 5 and "1 / 2" in r["nav1"], r
+    assert r["cur2"] == "a.md:11" and r["cursor2"] == 11 and "2 / 2" in r["nav2"], r
+    assert r["cur3"] == "a.md:11" and "1 / 1" in r["nav3"], r

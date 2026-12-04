@@ -3325,7 +3325,8 @@ window.nmRevealSidebarDir = function(id) {
    carrying ?qf= so the list follows the user across notes. */
 (function () {
   var LINE_RE = /^(.*?):(\\d+):(\\d+):\\s*(\\w+):\\s*([\\s\\S]*)$/;
-  var state = {qf: '', records: [], targets: null, currentPath: '', filter: 'all', showInfo: false, loaded: false};
+  var state = {qf: '', records: [], targets: null, currentPath: '', filter: 'all', showInfo: false, loaded: false,
+               runtime: [], currentKey: '', lastLine: 0};
   function $(id) { return document.getElementById(id); }
   function param(name) {
     try { return new URLSearchParams(location.search).get(name) || ''; } catch (e) { return ''; }
@@ -3363,6 +3364,56 @@ window.nmRevealSidebarDir = function(id) {
     return !!rel && p === rel;
   }
   function currentRecords() { return state.records.filter(function (r) { return relMatchesCurrent(r.path); }); }
+  /* quickfix 语义：列表按源码行顺序排列（级别只是过滤），有“当前错误”概念，
+     上一个/下一个沿行号走；修完一个保存刷新后，当前自动推进到行号不小于它的下一条。 */
+  function byLine(a, b) {
+    if (!!a.line !== !!b.line) return a.line ? -1 : 1;
+    if (a.line !== b.line) return a.line - b.line;
+    if (a.path !== b.path) return a.path < b.path ? -1 : 1;
+    return 0;
+  }
+  function sortRecords(list) { return list.slice().sort(byLine); }
+  function keyOf(r) { return r.line + '|' + r.col + '|' + r.message; }
+  function actionable() {
+    return sortRecords(currentRecords().filter(function (r) { return r.line && !r.stale && r.level !== 'info'; }));
+  }
+  function reconcileCurrent() {
+    var act = actionable();
+    if (!act.length) { state.currentKey = ''; return; }
+    if (state.currentKey && act.some(function (r) { return keyOf(r) === state.currentKey; })) return;
+    var next = null;
+    if (state.currentKey) next = act.filter(function (r) { return r.line >= state.lastLine; })[0] || null;
+    state.currentKey = keyOf(next || act[0]);
+  }
+  function currentRecord() {
+    var k = state.currentKey;
+    return actionable().filter(function (r) { return keyOf(r) === k; })[0] || null;
+  }
+  function setCurrent(rec) {
+    if (!rec) return;
+    state.currentKey = keyOf(rec); state.lastLine = rec.line;
+  }
+  function step(dir) {
+    var act = actionable();
+    if (!act.length) return null;
+    var cur = currentRecord();
+    var i = cur ? act.indexOf(cur) : (dir > 0 ? -1 : 0);
+    var rec = act[(i + dir + act.length) % act.length];
+    setCurrent(rec); goto(rec); renderList();
+    return rec;
+  }
+  function addRuntime(rec) {
+    /* 浏览器端真实发生的渲染错误（如 mermaid）：按 key 去重，跨派生产物刷新保留 */
+    rec.origin = 'runtime'; rec.path = state.currentPath || String(profile().source_rel || '');
+    rec.col = rec.col || 1; rec.stale = false;
+    if (state.runtime.some(function (r) { return r.key === rec.key; })) return;
+    state.runtime.push(rec);
+    if (state.loaded) {
+      state.records.push(mk({path: rec.path, line: rec.line, col: rec.col, level: rec.level, message: rec.message, origin: 'runtime'}));
+      state.records.sort(byLine);
+      renderList(); badge(); applyMarks();
+    }
+  }
   function otherRecords() { return state.records.filter(function (r) { return !relMatchesCurrent(r.path); }); }
 
   /* 漂移检测：带行文本快照的记录，当前行不一致则按文本重定位，仍失败标“已过期” */
@@ -3438,12 +3489,19 @@ window.nmRevealSidebarDir = function(id) {
     return p.then(function () {
       /* 漂移检测只对本笔记的记录：其他笔记的行文本在它们自己的页面里比 */
       state.records.forEach(function (r) { if (relMatchesCurrent(r.path)) relocate(r); });
+      /* 浏览器端运行时记录（本会话内已发生的渲染错误）并入 */
+      state.runtime.forEach(function (r) {
+        state.records.push(mk({path: r.path, line: r.line, col: r.col, level: r.level, message: r.message, origin: 'runtime'}));
+      });
+      state.records.sort(byLine);
+      reconcileCurrent();
       state.loaded = true;
     });
   }
 
   function goto(rec) {
     if (!rec.line || !window.__nmGotoSourceLine) return;
+    if (rec.level !== 'info') setCurrent(rec);
     var body = document.body;
     var sourceActive = ($('nm-panel-source') || {}).classList.contains('active');
     if (!sourceActive && !body.classList.contains('nm-split') && !body.classList.contains('nm-split-diag')) {
@@ -3483,7 +3541,8 @@ window.nmRevealSidebarDir = function(id) {
     var el = document.createElement('div');
     el.className = 'nm-review-item ' + rec.level + (clickable ? ' has-line' : '') +
       (rec.stale ? ' stale' : '') +
-      (relMatchesCurrent(rec.path) ? '' : ' other');
+      (relMatchesCurrent(rec.path) ? '' : ' other') +
+      (state.currentKey && keyOf(rec) === state.currentKey ? ' current' : '');
     var loc = document.createElement('span'); loc.className = 'nm-review-loc';
     var name = rec.path ? rec.path.split('/').pop() : '';
     loc.textContent = rec.line ? (relMatchesCurrent(rec.path) ? name + ':' : '') + rec.line + (rec.col > 1 ? ':' + rec.col : '') : '—';
@@ -3529,11 +3588,29 @@ window.nmRevealSidebarDir = function(id) {
       });
       bar.appendChild(back);
     }
+    /* 当前错误导航：‹ 上一个 · k/n · 下一个 ›（沿行号，循环） */
+    var act = actionable();
+    if (act.length) {
+      var cur = currentRecord();
+      var k = cur ? act.indexOf(cur) + 1 : 0;
+      var nav = document.createElement('div'); nav.className = 'nm-review-nav';
+      var mkBtn = function (label, fn, title) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'nm-diag-split-btn'; b.textContent = label; b.title = title;
+        b.addEventListener('click', fn); return b;
+      };
+      nav.appendChild(mkBtn('‹ 上一个', function () { step(-1); }, '跳到行号更小的问题（循环）'));
+      var pos = document.createElement('span'); pos.className = 'nm-review-nav-pos';
+      pos.textContent = k ? (k + ' / ' + act.length) + (cur ? '  行 ' + cur.line : '') : act.length + ' 个问题';
+      nav.appendChild(pos);
+      nav.appendChild(mkBtn('下一个 ›', function () { step(1); }, '跳到行号更大的问题（循环）；修完一个保存后自动推进'));
+      host.appendChild(nav);
+    }
     host.appendChild(bar);
     if (state.error) {
       var err = document.createElement('div'); err.className = 'nm-review-item warn'; err.textContent = '列表加载失败：' + state.error; host.appendChild(err); return;
     }
-    var cur = currentRecords(), other = otherRecords();
+    var cur = sortRecords(currentRecords()), other = otherRecords().sort(function (a, b) {
+      if (a.path !== b.path) return a.path < b.path ? -1 : 1; return byLine(a, b); });
     if (isListMode()) {
       var info = document.createElement('div'); info.className = 'nm-review-summary';
       var mine = state.currentPath ? '本笔记（' + state.currentPath + '）' : '本笔记';
@@ -3642,6 +3719,11 @@ window.nmRevealSidebarDir = function(id) {
       load().then(function () { renderList(); badge(); applyMarks(); });
     },
     navigateUrl: navigateUrl,
+    addRuntime: addRuntime,
+    next: function () { return step(1); },
+    prev: function () { return step(-1); },
+    current: currentRecord,
+    actionable: actionable,
     state: state,
   };
   /* 兼容旧名：保存后的派生产物统一刷新调用它 */

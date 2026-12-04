@@ -46,9 +46,11 @@ def _run_browser(
     url_path: str = "/p/0/",
     api_handler=None,
     serve_mutator=None,
+    budget_ms: int = 8000,
 ) -> dict:
     """serve_mutator(path, n)：第 n 次请求 path 时返回替换后的 HTML 字符串，
-    返回 None 则回落到静态文件。用于模拟保存后 rebuild 完成的新产物。"""
+    返回 None 则回落到静态文件。用于模拟保存后 rebuild 完成的新产物。
+    budget_ms：virtual-time 预算；页面含 mermaid 等重前端库时需要放宽。"""
     serve_counts: dict[str, int] = {}
     page.write_text(
         page.read_text(encoding="utf-8").replace("</body>", script + "</body>"),
@@ -109,7 +111,7 @@ def _run_browser(
                 "--disable-gpu",
                 "--window-size=1400,1000",
                 f"--user-data-dir={page.parent / '.browser-profile'}",
-                "--virtual-time-budget=8000",
+                f"--virtual-time-budget={budget_ms}",
                 "--dump-dom",
                 url,
             ],

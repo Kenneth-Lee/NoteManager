@@ -15,7 +15,7 @@ gantt
 ```
 """
     body = render_md(source, "test.md")["body"]
-    assert '<pre class="mermaid">' in body
+    assert '<pre class="mermaid"' in body
     assert "gantt\n" in body
     assert "<div class=\"highlight\">" not in body
 
@@ -24,4 +24,4 @@ def test_markdown_other_mermaid_types_without_space_are_recognized():
     for kind in ("stateDiagram-v2", "pie", "journey", "mindmap"):
         source = f"# T\n\n```mermaid\n{kind}\n```\n"
         body = render_md(source, "test.md")["body"]
-        assert '<pre class="mermaid">' in body, kind
+        assert '<pre class="mermaid"' in body, kind

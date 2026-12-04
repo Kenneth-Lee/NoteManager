@@ -602,6 +602,10 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-group {{ font-size: 12px; font-weight: 600; color: #8d6e4f; margin: 10px 0 4px; letter-spacing: 0.02em; }}
 .nm-review-item.other {{ border-left-style: dashed; }}
 .nm-review-toggle {{ cursor: pointer; user-select: none; }}
+.nm-review-nav {{ display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }}
+.nm-review-nav-pos {{ font-size: 12px; color: #5f4b32; min-width: 7em; text-align: center; }}
+.nm-review-item.current {{ background: #fff1d6; border-left-color: #1565c0; box-shadow: inset 2px 0 0 #1565c0; }}
+.nm-review-item.current .nm-review-lvl::after {{ content: ' ●'; }}
 .nm-review-info.collapsed {{ display: none; }}
 .nm-review-item.other .nm-review-msg {{ color: #6d5f4d; }}
 .nm-quickfix-note {{ padding: 12px; color: #7a6a55; background: #fffaf0; border: 1px dashed #d7c9b8; }}
@@ -784,6 +788,15 @@ if(typeof mermaid!=='undefined'){{
         if(!node) return;
         var text = msg && msg.message ? msg.message : String(msg || 'Mermaid error');
         node.setAttribute('data-nm-mermaid-error', text);
+        /* 真实的 mermaid 渲染发生在浏览器，错误也在这里产生：回灌为诊断记录
+           （error，定位到块起始行），与构建期记录同列表、同过滤、同跳转。 */
+        if(window.nmDiag && window.nmDiag.addRuntime) {{
+            try {{
+                var ln = parseInt(node.getAttribute('data-nm-line') || '0', 10) || 0;
+                window.nmDiag.addRuntime({{key: 'mermaid:' + ln + ':' + title, level: 'error', line: ln,
+                    message: title + '：' + text.replace(/\\s+/g, ' ').slice(0, 300)}});
+            }} catch (e) {{}}
+        }}
         node.innerHTML = '<div class="nmMermaidError"><strong>' + title + '</strong><div>' + text + '</div></div>';
     }}
 

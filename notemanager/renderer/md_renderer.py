@@ -223,6 +223,7 @@ def render_md(content: str, source_path: str = "<string>", diag=None) -> dict:
     body = _restore_math(body, math_store)
     body = _convert_links(body, diag)
     body = _convert_mermaid_blocks(body)
+    body = _tag_mermaid_lines(body, source, diag)
     body = mark_diagram_code_blocks(body)
     if diag is not None:
         from notemanager.review import LEVELS
@@ -294,6 +295,31 @@ def _line_of(message: str) -> int:
     """从 warning 文本里取行号（“第 N 行” / “line N”），没有则 0。"""
     m = _WARN_LINE_RE.search(message)
     return int(m.group(1)) if m else 0
+
+
+_MERMAID_FENCE_RE = re.compile(r"```\s*mermaid[^\n]*\n([\s\S]*?)```", re.IGNORECASE)
+
+
+def _tag_mermaid_lines(html: str, source: str, diag=None) -> str:
+    """给每个 ``<pre class="mermaid">`` 标上源码起始行（按出现顺序与源码里的
+    ```mermaid 围栏配对），浏览器端渲染失败时才能把错误定位回源码行；同时记一条
+    块事实（块存在、交由浏览器端渲染）。"""
+    starts = [source.count("\n", 0, m.start()) + 1 for m in _MERMAID_FENCE_RE.finditer(source)]
+    idx = [0]
+
+    def repl(m):
+        i = idx[0]; idx[0] += 1
+        line = starts[i] if i < len(starts) else 0
+        return f'<pre class="mermaid" data-nm-line="{line}">{m.group(1)}</pre>'
+
+    html = re.sub(r'<pre class="mermaid">([\s\S]*?)</pre>', repl, html)
+    if diag is not None:
+        for m in _MERMAID_FENCE_RE.finditer(source):
+            start = source.count("\n", 0, m.start()) + 1
+            end = start + m.group(0).count("\n")
+            n_lines = m.group(1).strip().count("\n") + 1
+            diag.add("info", f"块 {start}-{end} mermaid 块（{n_lines} 行），交由浏览器端渲染", line=start)
+    return html
 
 
 def _convert_mermaid_blocks(html: str) -> str:
