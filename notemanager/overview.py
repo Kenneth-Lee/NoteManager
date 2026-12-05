@@ -914,7 +914,16 @@ def render_landing_overview(overview: dict | None) -> str:
         '<a href="/help/index.html?q=%E6%90%9C%E7%B4%A2" target="nm-help" onclick="return nmOpenHelp(\'搜索\')">搜索语法</a>',
         '<a href="/help/index.html?q=%E8%AF%8A%E6%96%AD" target="nm-help" onclick="return nmOpenHelp(\'诊断\')">诊断与 Quickfix</a>',
         '<span class="nm-gs-tip">任何页面按 <code>:</code> 再输入 <code>help</code> 也能随时打开帮助。</span>',
+        '<button type="button" class="nm-gs-close" title="本次重建不再显示">×</button>',
         "</section>",
+        # 每次整体重建后首次访问才显示：按 data-nm-build 记在 localStorage；点链接或 × 算看过
+        '<script>(function(){var s=document.querySelector(".nm-getting-started");if(!s)return;'
+        'var k="nm-gs-seen:"+s.getAttribute("data-nm-build");'
+        'try{if(localStorage.getItem(k))s.style.display="none";}catch(e){}'
+        'function seen(){try{localStorage.setItem(k,"1");}catch(e){}s.style.display="none";}'
+        's.querySelector(".nm-gs-close").addEventListener("click",seen);'
+        'Array.prototype.forEach.call(s.querySelectorAll("a"),function(a){a.addEventListener("click",function(){setTimeout(seen,200);});});'
+        '})();</script>',
         '<section id="nm-reading-home" class="nm-reading-home" '
         'data-nm-activity-src="_index/activity.json"></section>',
         '<section id="nm-saved-views" class="nm-saved-views"></section>',

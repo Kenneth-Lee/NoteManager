@@ -73,3 +73,20 @@ def test_help_entry_points_on_console_home_and_note_pages():
     from notemanager import overview as overview_mod
     landing = overview_mod.render_landing_overview({"project": "P", "stats": {"documents": 1}})
     assert "nm-getting-started" in landing and "快捷键" in landing and "nmOpenHelp('搜索')" in landing
+
+
+def test_getting_started_bar_shows_once_per_rebuild(tmp_path, monkeypatch):
+    """“第一次来？”引导条：整体重建写 build_id，主页按 data-nm-build 记在 localStorage，只在
+    该次重建后首次访问显示；增量更新笔记不换 build_id（不会每次保存后又冒出来）。"""
+    import test_browser_editor_smoke as S
+    from notemanager.builder import full_build, update_file
+    ui = S._make_project(tmp_path, "# T\n\n正文\n")
+    root = ui.parent.parent
+    full_build(root)
+    bid = (root / ".NoteManager" / "build_id").read_text(encoding="utf-8").strip()
+    assert bid.isdigit()
+    home = (ui / "index.html").read_text(encoding="utf-8")
+    assert f'class="nm-getting-started" data-nm-build="{bid}"' in home
+    assert "nm-gs-seen:" in home and 'class="nm-gs-close"' in home
+    update_file(root, root / "a.md")
+    assert (root / ".NoteManager" / "build_id").read_text(encoding="utf-8").strip() == bid

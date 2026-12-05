@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import time
 import datetime
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -292,6 +293,11 @@ def full_build(
 
     # Generate landing page
     p("  生成首页与状态…")
+    # 主页“第一次来？”引导条只在该次整体重建后首次访问时显示：重建换一个 build_id
+    try:
+        (nm_dir / "build_id").write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        pass
     _generate_landing_page(html_dir, documents, ui_plugin, overview_data, page_flavor=page_flavor)
 
     # Write status
@@ -1396,6 +1402,11 @@ def _generate_landing_page(html_dir, documents, ui_plugin=None, overview_data=No
 
     tree_html = _render_tree(tree, depth=0)
     body = overview_mod.render_landing_overview(overview_data)
+    try:
+        build_id = (html_dir.parent / "build_id").read_text(encoding="utf-8").strip() or "0"
+    except OSError:
+        build_id = "0"
+    body = body.replace('class="nm-getting-started"', f'class="nm-getting-started" data-nm-build="{build_id}"', 1)
     project_name = ""
     if overview_data:
         project_name = str(overview_data.get("project") or "")
@@ -1640,6 +1651,9 @@ img { max-width: 100%; }
 .nm-getting-started a:hover { border-bottom-style: solid; }
 .nm-getting-started .nm-gs-tip { color: #777; font-size: 12px; margin-left: auto; }
 .nm-getting-started code { background: #e3f2fd; padding: 0 4px; border-radius: 3px; }
+.nm-getting-started .nm-gs-close { margin-left: auto; border: 0; background: transparent; color: #999; font-size: 16px; cursor: pointer; line-height: 1; }
+.nm-getting-started .nm-gs-close:hover { color: #333; }
+.nm-getting-started .nm-gs-tip { margin-left: 0; }
 .nm-overview-heading { font-size: 17px; margin: 20px 0 10px; }
 .nm-topic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
                  gap: 14px; }
