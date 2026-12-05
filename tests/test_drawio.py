@@ -83,10 +83,12 @@ def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
           var t0 = Date.now();
           (function poll() {
             var d = document.querySelector('.nm-drawio');
-            var ok = d && d.querySelector('svg') && /Client/.test(d.textContent || '');
+            var ok = d && d.querySelector('svg') && /Client/.test(d.textContent || '') && d.classList.contains('nm-annotated-media');
             if (ok || Date.now() - t0 > 12000) {
               var out = {svg: !!ok, viewer: typeof window.GraphViewer, cls: d && d.className,
                          drawioEdit: !!d.querySelector('.nm-image-edit-btn'),
+                         drawioBtns: Array.prototype.map.call(d.querySelectorAll('.nm-image-actions button'), function (b) { return b.textContent; }).sort().join(','),
+                         overlayVB: (d.querySelector('.nm-annotation-layer') || {}).getAttribute && d.querySelector('.nm-annotation-layer').getAttribute('viewBox'),
                          imgEdit: !!document.querySelector('.nm-annotated-media .nm-image-edit-btn'),
                          text: (d.textContent || '').slice(0, 40)};
               try { d.querySelector('.nm-image-edit-btn').click(); } catch (e) {}
@@ -100,6 +102,8 @@ def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
         out = json.loads(r["result"]["value"])
         assert out["svg"], out
         assert out["drawioEdit"] and out["imgEdit"], out
+        # drawio 与 <img> 同一套三按钮；叠层按渲染出的 svg 定位
+        assert out["drawioBtns"] == "标注,编辑,缩放" and out["overlayVB"], out
         assert opened.get("project") == 0 and opened.get("path") == "_static/arch.drawio", opened
         assert "drawio" in out["status"], out
     finally:

@@ -122,6 +122,8 @@ _IMPORT_BLOCKED_EXTS = frozenset({
 _IMPORT_IMAGE_EXTS = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico",
 })
+# 可加标注层的文件：图片之外还有 drawio 图（页面里渲染成 svg，叠层同样可行）与 svg
+_ANNOTATION_EXTS = _IMPORT_IMAGE_EXTS | {".drawio", ".svg"}
 _PASTE_IMAGE_TYPES: dict[str, str] = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -3223,7 +3225,7 @@ class NoteManagerDaemon:
         rel = Path(str(image_rel_posix or "").replace("\\", "/"))
         if rel.is_absolute() or any(part == ".." for part in rel.parts):
             return {"ok": False, "error": "非法图片路径"}
-        if rel.suffix.lower() not in _IMPORT_IMAGE_EXTS:
+        if rel.suffix.lower() not in _ANNOTATION_EXTS:
             return {"ok": False, "error": "只支持图片文件"}
         image_abs = (root / rel).resolve()
         try:
@@ -3423,7 +3425,7 @@ class NoteManagerDaemon:
         rel = Path(str(image_rel_posix or "").replace("\\", "/"))
         if rel.is_absolute() or any(part == ".." for part in rel.parts):
             return {"ok": False, "error": "非法图片路径"}
-        if rel.suffix.lower() not in _IMPORT_IMAGE_EXTS:
+        if rel.suffix.lower() not in _ANNOTATION_EXTS:
             return {"ok": False, "error": "只支持图片文件"}
         image_abs = (root / rel).resolve()
         try:

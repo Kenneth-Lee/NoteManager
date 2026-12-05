@@ -48,5 +48,6 @@ drawio
 Markdown ``![](_static/图.drawio)`` 与 reST ``.. image::`` 引用 ``.drawio`` 文件时，图
 **直接在页面里渲染** ，用 draw.io 的只读渲染器（离线自托管），不需要导出 png/svg；改了
 ``.drawio`` 保存后页面自动更新。draw.io 桌面版保存的压缩格式、多页图（工具栏切页）都支持。
-``.drawio.svg`` / ``.drawio.png`` 这类自带图的文件仍按普通图片显示。drawio 图上只有
-“编辑”按钮（标注暂不支持）。首次打开含 drawio 图的页面会加载约 4 MB 的渲染器。
+``.drawio.svg`` / ``.drawio.png`` 这类自带图的文件仍按普通图片显示。drawio 图上同样有
+缩放 / 标注 / 编辑三个按钮（标注叠在渲染结果上）。首次打开含 drawio 图的页面会加载约 4 MB
+的渲染器。

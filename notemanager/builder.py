@@ -640,6 +640,18 @@ def _convert_drawio_images(body: str, source: str) -> str:
         alt = re.search(r'\balt="([^"]*)"', m.group(0))
         title = re.search(r'\btitle="([^"]*)"', m.group(0))
         attrs = ' data-nm-src="' + src + '"'
+        style = []
+        w = re.search(r'\bwidth="(?:width=)?(\d+)(?:px)?"', m.group(0))
+        h = re.search(r'\bheight="(\d+)(?:px)?"', m.group(0))
+        st = re.search(r'\bstyle="([^"]*)"', m.group(0))
+        if w:
+            style.append("width:" + w.group(1) + "px")
+        if h:
+            style.append("height:" + h.group(1) + "px")
+        if st:
+            style.append(st.group(1))
+        if style:
+            attrs += ' style="' + ";".join(style) + '"'
         if alt and alt.group(1):
             attrs += ' data-nm-alt="' + alt.group(1) + '"'
         if title and title.group(1):
@@ -2021,6 +2033,7 @@ body.nm-cmd-open { overflow: hidden; }
 body.nm-note-open { overflow: hidden; }
 .nm-annotated-media { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
 .nm-drawio { position: relative; max-width: 100%; margin: 8px 0; line-height: 1.4; }
+.nm-drawio.nm-annotated-media { display: block; line-height: 1.4; max-width: 100%; }
 .nm-drawio-placeholder { color: #90a4ae; font-size: 12px; padding: 6px 10px; border: 1px dashed #cfd8dc; border-radius: 4px; }
 .nm-drawio.nm-drawio-error .nm-drawio-placeholder { color: #c62828; border-color: #ef9a9a; }
 .nm-drawio .mxgraph { max-width: 100%; }

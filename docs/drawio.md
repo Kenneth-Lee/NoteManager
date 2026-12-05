@@ -28,7 +28,10 @@
 
 ## 3. 编辑
 
-- 图片悬浮按钮组（缩放 / 标注）加 **编辑**；drawio 容器只有编辑（标注暂不支持，它不是 `<img>`）。
+- 图片悬浮按钮组（缩放 / 标注）加 **编辑**。drawio 容器走同一套：`drawioShim` 用渲染出的
+  svg 提供 `<img>` 的接口（naturalWidth 取 svg、`currentSrc` 是序列化后的 svg data URL 供缩放预览
+  与标注底图、叠层对齐到 svg 区域），`save_annotation` 允许 `.drawio`。写入源文件的宽度
+  `![..](x.drawio){width=300px}` 由构建器转到容器的 style。
   点击 `POST /api/open_asset {project, path}` → `Daemon.open_asset`：路径限制在工程目录内 →
   `editor_launcher.open_asset(config.image_editors, file)`。
 - 配置 `image_editors`：`{".drawio": "drawio", ".svg": "inkscape", ".png": ["gimp", "{file}"]}`，
@@ -41,5 +44,4 @@
 ## 4. 不在范围
 
 - 浏览器内嵌 drawio 编辑器（embed 协议 + 自托管 app）。
-- drawio 图上的标注（现有标注是叠在 `<img>` 上的 SVG 旁路文件）。
 - 导出 `.html.zip` 中的 drawio 渲染（导出产物不含 viewer）。
