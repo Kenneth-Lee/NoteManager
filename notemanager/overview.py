@@ -906,6 +906,15 @@ def render_landing_overview(overview: dict | None) -> str:
         f'{stats.get("index_terms", 0)} 个索引词 · '
         f'{stats.get("links", 0)} 条内部链接',
         "</div>",
+        # 新手引导：第一次进来不知道从哪开始——给三个最常用的入口（都跳帮助主题）
+        '<section class="nm-getting-started">',
+        '<span class="nm-gs-title">第一次来？</span>',
+        '<a href="/help/index.html" target="nm-help" onclick="return nmOpenHelp(\'\')">帮助首页</a>',
+        '<a href="/help/index.html?q=%E5%BF%AB%E6%8D%B7%E9%94%AE" target="nm-help" onclick="return nmOpenHelp(\'快捷键\')">快捷键</a>',
+        '<a href="/help/index.html?q=%E6%90%9C%E7%B4%A2" target="nm-help" onclick="return nmOpenHelp(\'搜索\')">搜索语法</a>',
+        '<a href="/help/index.html?q=%E8%AF%8A%E6%96%AD" target="nm-help" onclick="return nmOpenHelp(\'诊断\')">诊断与 Quickfix</a>',
+        '<span class="nm-gs-tip">任何页面按 <code>:</code> 再输入 <code>help</code> 也能随时打开帮助。</span>',
+        "</section>",
         '<section id="nm-reading-home" class="nm-reading-home" '
         'data-nm-activity-src="_index/activity.json"></section>',
         '<section id="nm-saved-views" class="nm-saved-views"></section>',

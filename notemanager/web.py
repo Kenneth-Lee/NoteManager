@@ -1312,7 +1312,10 @@ body {{
 h1 {{ margin-bottom: 20px; font-size: 24px; }}
 .config-link {{ margin-left: 12px; font-size: 13px; font-weight: 500; color: #0066cc;
                 text-decoration: none; vertical-align: middle; }}
-.config-link:hover {{ text-decoration: underline; }}
+.config-link:hover {{
+.first-steps {{ margin: 6px 0 0 18px; padding: 0; font-size: 13px; line-height: 1.8; }}
+.first-steps code {{ background: #e3f2fd; padding: 0 4px; border-radius: 3px; }}
+.first-steps a {{ color: #0066cc; }} text-decoration: underline; }}
 .pending-config {{ background: #fff4e5; border: 1px solid #ffcc80; color: #6d4c00;
                   border-radius: 6px; padding: 10px 12px; font-size: 13px; margin-bottom: 16px; }}
 .pending-config.error {{ background: #fbe9e9; border-color: #e0a0a0; color: #8f1d1d; }}
@@ -1404,9 +1407,25 @@ td a:hover {{ text-decoration: underline; }}
 </head>
 <body>
 <div class="container">
-<h1>NoteManager <a class="config-link" href="/config">配置文件</a>
+<h1>NoteManager <a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/config">配置文件</a>
 <button type="button" class="header-log-btn" onclick="openLogs()">日志</button></h1>
+<script>
+function nmOpenHelp(topic) {{
+  var w = window.open('/help/index.html?' + (topic ? 'q=' + encodeURIComponent(topic) + '&' : '') + 'from=' + encodeURIComponent(location.href), 'nm-help');
+  if (w && w.focus) w.focus();
+  return false;
+}}
+</script>
 {pending_html}
+<div class="card" id="first-steps">
+<h2>第一次使用？三步开始</h2>
+<ol class="first-steps">
+  <li>在下面<b>添加目录</b>：放着你 rst / md / txt 笔记的文件夹，NoteManager 只监控它，不改你的文件。</li>
+  <li>在“监控目录”里点工程名进入：<b>Ctrl/⌘ K</b> 搜索、侧边栏浏览目录，点笔记即打开渲染页。</li>
+  <li>笔记页按 <code>:</code> 输入 <code>help</code>（或点右上角 <b>?</b>）随时查快捷键与命令；<a href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">先看帮助首页</a>。</li>
+</ol>
+</div>
+
 <div class="card">
 <h2>添加目录</h2>
 <div class="add-form">

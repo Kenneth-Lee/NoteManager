@@ -42,3 +42,34 @@ def test_help_route_serves_builtin_index(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_help_entry_points_on_console_home_and_note_pages():
+    """帮助入口：控制台头部链接 + 三步引导；项目主页新手引导条；所有笔记/目录页右上角 ?。
+    以前这些地方都没有入口，新手第一次进来不知道从哪开始。"""
+    from notemanager.web import _render_panel
+    from notemanager.builder import full_build
+    import test_browser_editor_smoke as S
+    import tempfile
+    import threading
+
+    class FakeDaemon:
+        _lock = threading.Lock()
+        _observers: dict = {}
+        config: dict = {}
+
+        def get_help_html_dir(self):
+            return Path("/nonexistent")
+
+    html = _render_panel(FakeDaemon())
+    assert 'href="/help/index.html"' in html and 'onclick="return nmOpenHelp(\'\')"' in html
+    assert "第一次使用？三步开始" in html and "nmOpenHelp" in html
+    ui = S._make_project(Path(tempfile.mkdtemp()), "# T\n\n正文\n")
+    full_build(ui.parent.parent)
+    home = (ui / "index.html").read_text(encoding="utf-8")
+    note = (ui / "a.html").read_text(encoding="utf-8")
+    for page in (home, note):
+        assert 'id="nm-open-help"' in page and "function nmOpenHelp" in page, page[:200]
+    from notemanager import overview as overview_mod
+    landing = overview_mod.render_landing_overview({"project": "P", "stats": {"documents": 1}})
+    assert "nm-getting-started" in landing and "快捷键" in landing and "nmOpenHelp('搜索')" in landing

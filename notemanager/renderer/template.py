@@ -424,6 +424,9 @@ body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
            border-bottom: 1px solid #e0e0e0; background: #fafafa; padding: 0 20px; flex: 0 0 auto; }}
 .nm-tabs-left {{ display: flex; align-items: center; gap: 0; }}
 .nm-tabs-right {{ display: flex; align-items: center; gap: 10px; }}
+.nm-help-btn {{ width: 26px; height: 26px; border-radius: 50%; border: 1px solid #90caf9; background: #e3f2fd; color: #1565c0;
+  font-size: 14px; font-weight: 700; line-height: 1; cursor: pointer; padding: 0; }}
+.nm-help-btn:hover {{ background: #bbdefb; }}
 .nm-page-id {{ max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
               font-size: 11px; color: #607d8b; background: #f5f7f8; border: 1px solid #dde5e8;
               border-radius: 10px; padding: 3px 9px; cursor: pointer; user-select: none; }}
@@ -818,6 +821,7 @@ window.NM_PROFILE = (function () {{
 {source_tabs_html}
 </div>
 <div class="nm-tabs-right">
+<button type="button" class="nm-help-btn" id="nm-open-help" title="帮助：从哪开始、快捷键、命令（或按 :help）" onclick="nmOpenHelp('')">?</button>
 <span id="nm-page-id" class="nm-page-id" role="button" tabindex="0"
       title="当前浏览器标签页 ID；点击复制，可用于 nmr view/search --id">页面: …</span>
 {source_badge_html}
@@ -960,6 +964,18 @@ document.querySelectorAll('.nm-tab').forEach(function(tab){{
 function nmToggleHelp(){{
     var p=document.getElementById('nm-search-help');
     p.classList.toggle('show');
+}}
+/* 帮助入口（页面右上角 ?、主页新手引导、控制台链接）：复用同一个帮助窗口（命名 nm-help），
+   按主题定位；nmHelp 由平台脚本提供，缺失时退化为直接打开帮助首页。 */
+function nmOpenHelp(topic) {{
+    topic = topic || '';
+    try {{
+      var from = encodeURIComponent(location.href);
+      var url = '/help/index.html?' + (topic ? 'q=' + encodeURIComponent(topic) + '&' : '') + 'from=' + from;
+      if (window.nmHelp && typeof window.nmHelp.open === 'function' && topic) {{ window.nmHelp.open(topic); return false; }}
+      var w = window.open(url, 'nm-help'); if (w && w.focus) w.focus();
+    }} catch (e) {{}}
+    return false;
 }}
 /* 搜索提示 → 帮助：复用同一个帮助窗口（命名 nm-help），按主题定位到“搜索”一节 */
 function nmHelpSearchDoc(ev){{

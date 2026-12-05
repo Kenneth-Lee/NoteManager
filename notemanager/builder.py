@@ -1633,6 +1633,13 @@ img { max-width: 100%; }
 .nm-overview { max-width: 900px; }
 .nm-overview-title { margin: 0 0 4px; font-size: 26px; }
 .nm-overview-stats { color: #777; font-size: 13px; margin-bottom: 18px; }
+.nm-getting-started { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 18px; padding: 10px 14px;
+  background: #f5f9ff; border: 1px solid #d6e4ff; border-radius: 6px; font-size: 13px; }
+.nm-getting-started .nm-gs-title { font-weight: 600; color: #1565c0; }
+.nm-getting-started a { color: #1565c0; text-decoration: none; border-bottom: 1px dotted #90caf9; }
+.nm-getting-started a:hover { border-bottom-style: solid; }
+.nm-getting-started .nm-gs-tip { color: #777; font-size: 12px; margin-left: auto; }
+.nm-getting-started code { background: #e3f2fd; padding: 0 4px; border-radius: 3px; }
 .nm-overview-heading { font-size: 17px; margin: 20px 0 10px; }
 .nm-topic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
                  gap: 14px; }
