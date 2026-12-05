@@ -1,6 +1,6 @@
 # 版本历史
 
-## 未发布
+## 0.7.0
 
 - 修复 Windows 上添加目录报“构建失败：'utf-8' codec can't decode byte 0xff”（记事本存成 UTF-16
   的源文件）：源码文本读取统一走 `notemanager.encoding.read_source_text`（BOM 识别 UTF-16/32、
