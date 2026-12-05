@@ -12,7 +12,7 @@ def test_builtin_help_project_builds_read_only_pages(tmp_path, monkeypatch):
     assert (html_dir / "objects.html").is_file()
     assert (html_dir / "workspace.html").is_file()
     index = (html_dir / "index.html").read_text(encoding="utf-8")
-    assert "NoteManager 帮助" in index
+    assert "NoteManager WebUI" in index   # 首页标题（home.rst）
     assert '"editable": false' in index
     assert "nm-help.js" in index
     assert 'href="editor.html"' in index
@@ -38,7 +38,7 @@ def test_help_route_serves_builtin_index(tmp_path, monkeypatch):
         body = urllib.request.urlopen(
             f"http://127.0.0.1:{port}/help/", timeout=5
         ).read().decode("utf-8")
-        assert "NoteManager 帮助" in body
+        assert "NoteManager WebUI" in body
     finally:
         server.shutdown()
         server.server_close()
