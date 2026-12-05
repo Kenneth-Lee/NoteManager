@@ -1,5 +1,13 @@
 # 版本历史
 
+## 未发布
+
+- drawio 图直接渲染：引用 ``.drawio`` 的图片换成占位容器，页面加载时用自托管的 draw.io
+  GraphViewer 画 XML（不导出、不依赖外部程序，与 mermaid 同一思路）；错误回灌诊断。
+- 图片“编辑”按钮：按扩展名调用配置 ``image_editors`` 里的外部编辑器（没配置用系统默认
+  程序），``/api/open_asset``；资源文件（图片、drawio）改动后 watcher 同步到 html 目录并
+  通知页面刷新（原先只有文档改动才触发）。见 docs/drawio.md。
+
 ## 0.7.0
 
 - 修复 Windows 上添加目录报“构建失败：'utf-8' codec can't decode byte 0xff”（记事本存成 UTF-16
