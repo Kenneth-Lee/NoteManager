@@ -46,7 +46,7 @@ def test_build_asset_command_dispatch():
 
 
 def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
-    src = "# T\n\n架构：\n\n![架构](_static/arch.drawio)\n\n![矢量](_static/v.drawio.svg)\n"
+    src = "# T\n\n架构：\n\n![架构](_static/arch.drawio){width=200px}\n\n![矢量](_static/v.drawio.svg)\n"
     ui = _make_project(tmp_path, src)
     root = ui.parent.parent
     (root / "_static").mkdir(exist_ok=True)
@@ -57,7 +57,7 @@ def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
     full_build(root)
     page = ui / "a.html"
     html = page.read_text(encoding="utf-8")
-    assert 'class="nm-drawio" data-nm-src="_static/arch.drawio"' in html
+    assert 'class="nm-drawio" data-nm-src="_static/arch.drawio" style="width:200px"' in html
     assert (ui / "_static" / "drawio-viewer-static.min.js").is_file() and (ui / "_static" / "nm-drawio.js").is_file()
 
     opened = {}
@@ -90,7 +90,8 @@ def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
                          drawioBtns: Array.prototype.map.call(d.querySelectorAll('.nm-image-actions button'), function (b) { return b.textContent; }).sort().join(','),
                          overlayVB: (d.querySelector('.nm-annotation-layer') || {}).getAttribute && d.querySelector('.nm-annotation-layer').getAttribute('viewBox'),
                          imgEdit: !!document.querySelector('.nm-annotated-media .nm-image-edit-btn'),
-                         text: (d.textContent || '').slice(0, 40)};
+                         text: (d.textContent || '').slice(0, 40),
+                         svgW: Math.round(d.querySelector('svg').getBoundingClientRect().width)};   // {width=200px} 要真的把图缩小
               try { d.querySelector('.nm-image-edit-btn').click(); } catch (e) {}
               setTimeout(function () { out.status = (d.querySelector('.nm-image-edit-status') || {}).textContent; resolve(JSON.stringify(out)); }, 300);
               return;
@@ -104,6 +105,7 @@ def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
         assert out["drawioEdit"] and out["imgEdit"], out
         # drawio 与 <img> 同一套三按钮；叠层按渲染出的 svg 定位
         assert out["drawioBtns"] == "标注,编辑,缩放" and out["overlayVB"], out
+        assert 190 <= out["svgW"] <= 215, out
         assert opened.get("project") == 0 and opened.get("path") == "_static/arch.drawio", opened
         assert "drawio" in out["status"], out
     finally:

@@ -40,13 +40,37 @@
       } catch (e) {}
     }
   }
+  /* 源文件里的宽度（![..](x.drawio){width=300px} → 容器 style.width）。viewer 给 svg 设了
+     min-width=图原始宽度，而且它的 fitContainer 是“容器随图”，不是“图随容器”；所以按
+     目标宽度/图原始宽度算缩放，用 graph.zoomTo 真的把图缩小。 */
+  function applyWidth(node, viewer) {
+    var w = parseInt(node.style.width, 10);
+    var h = parseInt(node.style.height, 10);
+    if ((!w && !h) || !viewer || !viewer.graph) return;
+    try {
+      var g = viewer.graph;
+      var b = g.getGraphBounds();
+      var scale = 1;
+      if (w && b.width > 0) scale = w / b.width;
+      else if (h && b.height > 0) scale = h / b.height;
+      g.zoomTo(scale);
+      var svg = node.querySelector('svg');
+      if (svg) {
+        svg.style.minWidth = '';
+        svg.style.minHeight = '';
+        if (w) svg.style.width = w + 'px';
+        if (h) svg.style.height = h + 'px';
+      }
+      if (w) node.style.width = w + 'px';
+    } catch (e) {}
+  }
   function render(node, xml) {
     var cfg = {
       xml: xml,
       toolbar: 'zoom pages',
       'toolbar-position': 'top',
-      resize: true,
-      'auto-fit': true,
+      resize: false,     // 尺寸由源文件的 width 决定（applyWidth），不让 viewer 自己 fit/resize
+      'auto-fit': false,
       border: 8,
       lightbox: false,
       'dark-mode': 'auto',
@@ -56,9 +80,11 @@
     node.classList.add('mxgraph');
     try {
       if (window.GraphViewer && typeof window.GraphViewer.createViewerForElement === 'function') {
-        window.GraphViewer.createViewerForElement(node, function () {
+        window.GraphViewer.createViewerForElement(node, function (viewer) {
           var ph = node.querySelector('.nm-drawio-placeholder');
           if (ph) ph.remove();
+          node._nmViewer = viewer;
+          applyWidth(node, viewer);
         });
         setTimeout(function () { if (!node.querySelector('svg')) fail(node, '渲染器没有产出图形（XML 可能不是 drawio 格式）'); }, 3000);
       } else {
