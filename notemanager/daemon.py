@@ -813,7 +813,11 @@ class NoteManagerDaemon:
 
         editor_config = self.current_config("editor")   # 现读配置文件，改了立即生效
 
-        result = editor_launcher.open_in_editor(editor_config, abs_path)
+        try:
+            result = editor_launcher.open_in_editor(editor_config, abs_path)
+        except Exception as e:  # noqa: BLE001 — 任何异常都变成用户能行动的说明，而不是 500
+            logger.exception("外部编辑器启动异常: %s", abs_path)
+            result = {"ok": False, "error": editor_launcher._friendly_launch_error(e, str(editor_config))}
         result["source_path"] = str(abs_path)
         if result.get("ok"):
             logger.info("外部编辑器打开: %s", abs_path)
@@ -844,7 +848,11 @@ class NoteManagerDaemon:
             return {"ok": False, "error": f"文件不存在: {candidate}"}
         if candidate.suffix.lower() in (".md", ".rst", ".txt") and candidate.suffix.lower() != ".txt":
             return {"ok": False, "error": "源文件请用外部编辑器（源文件工具栏 / Ctrl+Alt+E）"}
-        result = editor_launcher.open_asset(self.current_config("image_editors"), candidate)
+        try:
+            result = editor_launcher.open_asset(self.current_config("image_editors"), candidate)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("资源外部编辑器启动异常: %s", candidate)
+            result = {"ok": False, "error": editor_launcher._friendly_launch_error(e, str(candidate))}
         result["path"] = str(candidate)
         if result.get("ok"):
             logger.info("资源外部编辑器打开: %s（%s）", candidate, result.get("via"))

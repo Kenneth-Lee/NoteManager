@@ -133,6 +133,59 @@ def _substitute(tokens: list[str], abs_path: str) -> list[str]:
     return out
 
 
+def _resolve_executable(exe: str) -> tuple[str | None, str | None]:
+    """把命令名解析成能直接交给 Popen 的可执行文件路径。
+
+    Windows 上 ``code`` 实际是 ``code.cmd``：``shutil.which`` 按 PATHEXT 能找到它，但
+    ``CreateProcess`` 自己搜索时只补 ``.exe``——以前只用 which 做"检查"、启动时仍传裸的
+    ``code``，结果检查通过、启动报 ``[WinError 2] 系统找不到指定的文件``。现在把 which
+    解析到的绝对路径真正用上；找不到时给出带平台提示的说明。
+    """
+    if not exe:
+        return None, "编辑器命令为空"
+    if Path(exe).is_file():
+        # 保持用户写的路径（不 resolve：/bin/echo 这类符号链接不该被改写成 /usr/bin/echo）
+        return str(Path(exe).absolute()), None
+    found = shutil.which(exe)
+    if found:
+        return found, None
+    if os.name == "nt":
+        return None, (f"找不到编辑器命令: {exe}（PATH 里没有 {exe}.exe / {exe}.cmd；"
+                      f"VS Code 需在安装时勾选“添加到 PATH”并重新登录，或直接写完整路径，"
+                      f"如 C:\\Users\\<用户名>\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe）")
+    return None, f"找不到编辑器命令: {exe}（不在 PATH 中；可用 which 检查，或写完整路径）"
+
+
+def _is_cmd_script(exe: str) -> bool:
+    return os.name == "nt" and exe.lower().endswith((".cmd", ".bat"))
+
+
+def _wrap_cmd_script(command: list[str]) -> list[str]:
+    """Windows 的 .cmd/.bat 经 cmd.exe 执行；cmd /c 对引号有自己的剥离规则（首尾引号会被
+    剥掉），所以把整段再包一层引号。这是 VS Code / npm 等自己生成 .cmd 启动器的通行做法。"""
+    inner = subprocess.list2cmdline(command)
+    if inner.startswith('"'):
+        inner = '"' + inner + '"'
+    return ["cmd.exe", "/d", "/c", inner]
+
+
+def _friendly_launch_error(e: BaseException, exe: str) -> str:
+    """把 Popen 的异常翻译成用户能行动的说明，而不是一句 "[WinError N] …"。"""
+    text = str(e).strip() or repr(e)
+    getattr_e = getattr(e, "winerror", None)
+    code = getattr_e if getattr_e is not None else None
+    hints = {
+        2: "系统找不到可执行文件——命令名可能没在 PATH 里，或写的是 .cmd/.bat 却没走 cmd.exe",
+        3: "路径不存在——检查编辑器路径和要打开的文件",
+        5: "拒绝访问——没有执行权限，或杀毒软件拦截",
+        87: "参数无效——路径里可能有无法处理的字符（引号、&、^ 等）",
+        193: "不是有效的可执行文件——.cmd/.bat 需要通过 cmd.exe 启动，或请改用真正的 .exe",
+        123: "文件名、目录名或卷标语法不正确——路径里有非法字符",
+    }
+    hint = hints.get(code, "") if isinstance(code, int) else ""
+    return f"启动编辑器失败（{exe}）：{text}" + (f"。{hint}" if hint else "")
+
+
 def build_editor_command(
     editor_config, file_path: str | Path,
 ) -> tuple[list[str] | None, str | None]:
@@ -148,9 +201,10 @@ def build_editor_command(
         command = _substitute(tokens, abs_path)
         if not command:
             return None, "editor 配置为空"
-        exe = command[0]
-        if not Path(exe).is_file() and shutil.which(exe) is None:
-            return None, f"找不到编辑器命令: {exe}"
+        exe, err = _resolve_executable(command[0])
+        if err:
+            return None, err
+        command[0] = exe
         return command, None
 
     tokens, err = _default_editor_tokens()
@@ -182,13 +236,16 @@ def launch_editor(command: list[str], file_path: str | Path) -> dict:
     else:
         kwargs["start_new_session"] = True
 
+    exe_display = Path(command[0]).name
+    if _is_cmd_script(command[0]):
+        command = _wrap_cmd_script(command)
     try:
         proc = subprocess.Popen(command, **kwargs)
-    except (OSError, ValueError) as e:
-        return {"ok": False, "error": f"启动编辑器失败: {e}"}
+    except Exception as e:  # noqa: BLE001 — 启动阶段的任何异常都要变成用户能行动的说明
+        return {"ok": False, "error": _friendly_launch_error(e, exe_display)}
     return {
         "ok": True,
-        "editor": Path(command[0]).name,
+        "editor": exe_display,
         "file": str(path),
         "pid": getattr(proc, "pid", None),
     }
@@ -232,8 +289,10 @@ def build_asset_command(image_editors_cfg, file_path: str | Path) -> tuple[list[
             if err:
                 return None, f"image_editors[{ext!r}] {err}"
             command = _substitute(tokens, str(path))
-            if not Path(command[0]).is_file() and shutil.which(command[0]) is None:
-                return None, f"找不到编辑器命令: {command[0]}（image_editors[{ext!r}]）"
+            exe, err = _resolve_executable(command[0])
+            if err:
+                return None, f"{err}（image_editors[{ext!r}]）"
+            command[0] = exe
             return command, f"image_editors[{ext!r}]"
     tokens = _default_opener_tokens()
     return _substitute(tokens, str(path)), "系统默认程序"

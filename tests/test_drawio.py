@@ -114,3 +114,36 @@ def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
         try: proc.wait(timeout=5)
         except Exception: proc.kill()
         srv.shutdown(); srv.server_close()
+
+
+def test_editor_command_resolves_which_and_translates_launch_errors(monkeypatch):
+    """Windows 上 `code` 是 code.cmd：以前只用 which 做“检查”、Popen 仍传裸 `code`，CreateProcess 只补 .exe，
+    于是检查通过、启动报 [WinError 2]。现在把 which 解析到的路径真正用上；.cmd/.bat 经 cmd.exe；
+    启动异常翻译成能行动的说明。"""
+    from notemanager import editor_launcher as L
+    import subprocess as _sp
+
+    real = shutil.which("true") or shutil.which("sh")
+    monkeypatch.setattr(L.shutil, "which", lambda name: real if name == "code" else None)
+    cmd, err = L.build_editor_command("code {file}", "/tmp/x.md")
+    assert err is None and cmd[0] == real and cmd[1] == "/tmp/x.md", (cmd, err)
+
+    monkeypatch.setattr(L.shutil, "which", lambda name: None)
+    cmd, err = L.build_editor_command("code {file}", "/tmp/x.md")
+    assert cmd is None and "找不到编辑器命令: code" in err and "PATH" in err, err
+
+    # .cmd/.bat 的引号包裹：cmd /c 会剥首尾引号，所以整段再包一层
+    monkeypatch.setattr(L.os, "name", "nt")
+    assert L._is_cmd_script(r"C:\Tools\code.cmd") and not L._is_cmd_script(r"C:\Tools\Code.exe")
+    plain = L._wrap_cmd_script([r"C:\Tools\code.cmd", r"D:\a b.md"])
+    assert plain[:3] == ["cmd.exe", "/d", "/c"] and plain[3] == _sp.list2cmdline([r"C:\Tools\code.cmd", r"D:\a b.md"]), plain
+    spaced = L._wrap_cmd_script([r"C:\Program Files\code.cmd", r"D:\a b.md"])
+    assert spaced[3] == '"' + _sp.list2cmdline([r"C:\Program Files\code.cmd", r"D:\a b.md"]) + '"', spaced
+
+    class WinErr(OSError):
+        winerror = 2
+    msg = L._friendly_launch_error(WinErr(2, "系统找不到指定的文件。"), "code.cmd")
+    assert "启动编辑器失败（code.cmd）" in msg and "PATH" in msg
+    msg = L._friendly_launch_error(RuntimeError("weird"), "x")
+    assert "weird" in msg
+    monkeypatch.undo()

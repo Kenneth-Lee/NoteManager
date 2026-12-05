@@ -1421,7 +1421,7 @@ function nmOpenHelp(topic) {{
 <h2>第一次使用？三步开始</h2>
 <ol class="first-steps">
   <li>在下面<b>添加目录</b>：放着你 rst / md / txt 笔记的文件夹，NoteManager 只监控它，不改你的文件。</li>
-  <li>在“监控目录”里点工程名进入：<b>Ctrl/⌘ K</b> 搜索、侧边栏浏览目录，点笔记即打开渲染页。</li>
+  <li>在“监控目录”里点工程名进入：<b>Ctrl/⌘ K</b> 搜索、在侧边栏的目录树里点笔记即打开渲染页。</li>
   <li>笔记页按 <code>:</code> 输入 <code>help</code>（或点右上角 <b>?</b>）随时查快捷键与命令；<a href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">先看帮助首页</a>。</li>
 </ol>
 </div>
