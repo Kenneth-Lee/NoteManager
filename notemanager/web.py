@@ -480,6 +480,8 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = self.daemon_ref.open_editor(data)
         elif path == "/api/open_asset":
             resp = self.daemon_ref.open_asset(data)
+        elif path == "/api/config_reload":
+            resp = self.daemon_ref.reload_config()
         elif path == "/api/config_file":
             resp = self.daemon_ref.save_config_text(
                 data.get("text", ""),
@@ -1197,16 +1199,14 @@ def _inject_after_body_open(html: str, snippet: str) -> str:
 
 
 def _pending_config_banner(daemon_ref) -> str:
-    """Persistent notice that config.json differs from the running instance."""
+    """控制台顶部的配置提示。按配置模型（docs/config-model.md）只有两种情况：
+    - 启动参数的期望值 ≠ 运行值 → 重启生效；
+    - 配置文件被手工改过还没 reload → 即时项/目录 reload 即生效，启动参数重启生效。"""
     labels_map = {
         "port": "TCP 端口",
         "web_port": "Web 端口",
         "transport": "传输方式",
         "socket_path": "Socket 路径",
-        "directories": "监控目录",
-        "default_project": "默认工程",
-        "editor": "外部编辑器",
-        "image_editors": "图片/资源外部编辑器",
     }
     try:
         pending = daemon_ref.get_pending_config_changes()
@@ -1216,20 +1216,31 @@ def _pending_config_banner(daemon_ref) -> str:
         return (
             '<div class="pending-config error">配置文件无法解析：'
             f"{html_escape(str(pending['error']))}；"
-            '请到 <a href="/config">配置文件编辑器</a> 修复后再重启。</div>'
+            '请到 <a href="/config">配置文件编辑器</a> 修复。'
+            '<button type="button" onclick="fetch(\'/api/config_reload\',{method:\'POST\'}).then(()=>location.reload())">重试</button></div>'
         )
     fields = pending.get("fields") or []
-    if not fields:
-        return ""
     labels = [labels_map.get(f, f) for f in fields]
+    parts = []
+    if pending.get("file_edited"):
+        parts.append(
+            "配置文件被手工修改：<a href=\"#\" onclick=\"return nmConfigReload(this)\">应用（nmr reload）</a>"
+            "——即时项与监控目录立即生效"
+            + ("，启动参数仍需重启。" if fields else "。")
+        )
+    if fields:
+        parts.append(
+            "以下启动参数与运行实例不一致：<strong>" + html_escape("、".join(labels)) +
+            "</strong>，执行 <code>nmr start --restart</code> 后生效。"
+        )
+    if not parts:
+        return ""
     return (
-        '<div class="pending-config">'
-        "配置文件与当前运行实例不一致：<strong>"
-        + html_escape("、".join(labels))
-        + "</strong>。运行实例尚未重启，这些修改不会生效。"
-        "执行 <code>nmr start --restart</code> 后生效，"
-        '<a href="/config">查看/修改配置</a>。'
-        "</div>"
+        '<div class="pending-config">' + " ".join(parts) +
+        ' <a href="/config">查看/修改配置</a><span id="nm-reload-status"></span></div>'
+        '<script>function nmConfigReload(btn){fetch("/api/config_reload",{method:"POST"}).then(function(r){return r.json()}).then(function(d){'
+        'var s=document.getElementById("nm-reload-status");s.textContent=d.ok?("已应用："+((d.applied||[]).join("、")||"无变化")+(d.pending&&d.pending.length?"；重启后生效："+d.pending.join("、"):"")):("失败："+d.error);'
+        'setTimeout(function(){location.reload();},1200);}).catch(function(e){document.getElementById("nm-reload-status").textContent="失败："+e;});return false;}</script>'
     )
 
 

@@ -16,6 +16,7 @@
 * [冒号命令的视图名称空间设计](command-namespaces.md)
 * [源码评审设计（构建期记录与渲染部分仍有效；评注导入已被上者取代）](source-review.md)
 * [配置文件编辑器设计](config-file-editor.md)
+* [配置模型：内存是真相、三类键、reload](config-model.md)
 * [项目主页概览 / 径向目录关系图设计](project-overview.md)
 * [文档关系 / 反向链接设计](document-relations.md)
 * [我的阅读 / 自上次访问设计](reading-state.md)

@@ -177,7 +177,8 @@ textarea {
 
   <div class="toolbar">
     <button id="form-save" type="button">保存</button>
-    <button id="form-reload" class="secondary" type="button">重新加载</button>
+    <button id="form-reload" class="secondary" type="button">从文件重新加载</button>
+    <button id="config-reload-apply" class="secondary" type="button" title="重读配置文件并套用到运行中的 daemon（等同 nmr reload）">应用配置文件（reload）</button>
     <span id="dirty">已加载</span>
   </div>
   <div id="status" class="status"></div>
@@ -260,7 +261,9 @@ textarea {
     directories: '监控目录',
     default_project: '默认工程',
     editor: '外部编辑器',
-    image_editors: '图片/资源外部编辑器'
+    image_editors: '图片/资源外部编辑器',
+    default_project: '默认工程',
+    directories: '监控目录'
   };
 
   function renderPending(d) {
@@ -311,8 +314,12 @@ textarea {
     clearMessages();
     var warnings = (d && d.warnings) || [];
     for (var i = 0; i < warnings.length; i++) addMessage(warnings[i], 'warn');
-    if (d && d.restart_required) {
-      addMessage('已保存。修改需要重启 daemon 后生效：nmr start --restart', 'info');
+    if (d && d.applied && d.applied.length) {
+      addMessage('已生效（不需重启）：' + d.applied.map(function (k) { return PENDING_LABELS[k] || k; }).join('、'), 'ok');
+    }
+    (d && d.notes || []).forEach(function (n) { addMessage(n, 'info'); });
+    if (d && d.pending_fields && d.pending_fields.length) {
+      addMessage('重启 daemon 后生效：' + d.pending_fields.map(function (f) { return PENDING_LABELS[f] || f; }).join('、') + '（nmr start --restart）', 'info');
     }
     if (d && d.saved && d.runtime) {
       var savedWeb = d.saved.web_port;
@@ -557,6 +564,24 @@ textarea {
     imageEditorsEl.dispatchEvent(new Event('input', {bubbles: true}));
   });
 
+  document.getElementById('config-reload-apply').addEventListener('click', function () {
+    setStatus('正在应用配置文件…', 'info');
+    fetch('/api/config_reload', {method: 'POST'})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) throw new Error(d.error || '应用失败');
+        clearMessages();
+        (d.applied || []).forEach(function (k) { addMessage('已生效：' + (PENDING_LABELS[k] || k), 'ok'); });
+        (d.notes || []).forEach(function (n) { addMessage(n, 'info'); });
+        if (d.pending && d.pending.length) addMessage('重启后生效：' + d.pending.map(function (f) { return PENDING_LABELS[f] || f; }).join('、'), 'info');
+        if (!d.applied.length && !d.pending.length) addMessage('配置文件与运行实例一致，没有变化。', 'info');
+        setStatus('已应用配置文件。', 'ok');
+        return fetch('/api/config_file').then(function (r) { return r.json(); });
+      })
+      .then(function (d) { if (d && d.ok) populateForm(d.data); })
+      .catch(function (e) { setStatus(e && e.message ? e.message : '应用失败', 'error'); });
+  });
+
   function toggleEditorCustom() {
     editorCustomWrap.style.display = editorMode.value === 'custom' ? '' : 'none';
   }
@@ -600,8 +625,11 @@ textarea {
         renderMessages(d);
         renderPending(d);
         onSuccess(d);
-        var needRestart = !!(d.pending_fields && d.pending_fields.length) || !!d.restart_required;
-        setStatus(d.changed ? (needRestart ? '已保存。端口/目录等修改需要重启 daemon 后生效。' : '已保存，已生效（编辑器设置不需重启）。') : '内容没有变化。', 'ok');
+        var needRestart = !!(d.pending_fields && d.pending_fields.length);
+        var bits = [];
+        if (d.applied && d.applied.length) bits.push('已生效：' + d.applied.length + ' 项');
+        if (needRestart) bits.push('重启后生效：' + d.pending_fields.length + '项');
+        setStatus(d.changed ? ('已保存。' + (bits.length ? bits.join('；') : '无运行时变化。')) : '内容没有变化。', 'ok');
       })
       .catch(function (e) {
         setStatus(e && e.message ? e.message : '保存失败', 'error');

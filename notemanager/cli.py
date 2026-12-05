@@ -506,6 +506,35 @@ def cmd_add(args):
         print("错误: 无法连接 Daemon")
 
 
+def cmd_reload(args):
+    """nmr reload：重读 config.json 并按配置模型套用（即时键生效、目录对账、启动参数提示重启）。"""
+    if not is_daemon_running():
+        print("Daemon 未运行")
+        sys.exit(1)
+    try:
+        resp = send_command({"cmd": "reload"}, port=_get_daemon_port(), timeout=30,
+                            socket_path=_get_daemon_socket_path())
+    except ConnectionError:
+        print("错误: 无法连接 Daemon")
+        sys.exit(1)
+    if not resp.get("ok"):
+        print(f"错误: {resp.get('error')}")
+        sys.exit(1)
+    applied = resp.get("applied") or []
+    pending = resp.get("pending") or []
+    print("已重读配置文件。")
+    if applied:
+        print("  已生效: " + "、".join(applied))
+    for n in resp.get("notes") or []:
+        print("  " + n)
+    if pending:
+        print("  重启后生效: " + "、".join(pending) + f"（nmr start --restart）")
+    if not applied and not pending:
+        print("  没有变化。")
+    for w in resp.get("warnings") or []:
+        print(f"提示: {w}")
+
+
 def cmd_remove(args):
     directory = str(Path(args.directory).resolve())
     pid = is_daemon_running()
@@ -1283,6 +1312,8 @@ def main():
     add_p.add_argument("--port", type=int, default=0, help="TCP 端口")
     add_p.add_argument("--web-port", type=int, default=0, help="Web UI 端口")
 
+    reload_p = subparsers.add_parser("reload", help="重读配置文件并套用（即时项生效，启动参数提示重启）")
+
     rm_p = subparsers.add_parser("remove", help="移除目录监控")
     rm_p.add_argument("directory", help="要移除的目录路径")
 
@@ -1400,6 +1431,7 @@ def main():
         "status": cmd_status,
         "add": cmd_add,
         "remove": cmd_remove,
+        "reload": cmd_reload,
         "list": cmd_list,
         "rebuild": cmd_rebuild,
         "export": cmd_export,

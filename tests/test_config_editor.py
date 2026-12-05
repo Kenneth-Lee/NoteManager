@@ -214,18 +214,55 @@ def test_pending_config_detects_directory_file_change(config_home, tmp_path):
     daemon._observers = {str(existing): None}
     assert daemon.get_pending_config_changes()["fields"] == []
 
+    another = tmp_path / "another"
+    another.mkdir()
     _write_config(config_home, {
-        "directories": [str(existing), str(tmp_path / "another")],
+        "directories": [str(existing), str(another)],
         "port": 19832, "web_port": 19833,
     })
-    assert "directories" in daemon.get_pending_config_changes()["fields"]
+    # 配置模型：手改目录不算“待重启”，而是“文件被手工修改”，reload 时在线对账
+    pending = daemon.get_pending_config_changes()
+    assert pending["fields"] == [] and pending["file_edited"] is True
+    from notemanager.web import _pending_config_banner
+    assert "配置文件被手工修改" in _pending_config_banner(daemon)
+    result = daemon.reload_config()
+    assert result["ok"] and "directories" in result["applied"], result
+    import time
+    for _ in range(50):
+        if str(another.resolve()) in daemon._observers:
+            break
+        time.sleep(0.1)
+    assert str(another.resolve()) in daemon._observers
+    assert daemon.get_pending_config_changes()["file_edited"] is False
+    # reload 后再从文件删掉它：在线停止监控
+    _write_config(config_home, {
+        "directories": [str(existing)],
+        "port": 19832, "web_port": 19833,
+    })
+    daemon.reload_config()
+    assert str(another.resolve()) not in daemon._observers
+
+
+def test_apply_config_live_and_startup_keys(config_home):
+    _write_config(config_home, {"directories": [], "port": 19832, "web_port": 19833})
+    daemon = NoteManagerDaemon(port=19832, web_port=19833)
+    text = json.dumps({"directories": [], "port": 19832, "web_port": 19833,
+                       "editor": "vim {file}", "image_editors": {".png": "gimp"}, "default_project": ""})
+    r = daemon.save_config_text(text)
+    assert r["ok"] and set(r["applied"]) == {"editor", "image_editors"} and r["pending_fields"] == [], r
+    assert daemon.current_config("editor") == "vim {file}"
+    text2 = json.dumps({"directories": [], "port": 19999, "web_port": 19833,
+                        "editor": "vim {file}", "image_editors": {".png": "gimp"}})
+    r = daemon.save_config_text(text2)
+    assert r["applied"] == [] and r["pending_fields"] == ["port"] and r["restart_required"] is True, r
+    assert daemon.get_pending_config_changes()["file_edited"] is False   # 刚才是 nmrd 自己写的
 
 
 def test_config_editor_page_has_pending_banner():
     from notemanager.web import _render_config_editor
     html = _render_config_editor()
     assert 'id="pending-config"' in html
-    assert "配置文件与当前运行实例不一致" in html
+    assert 'config-reload-apply' in html and "/api/config_reload" in html
 
 
 def test_console_shows_pending_config_banner(config_home):
@@ -235,6 +272,6 @@ def test_console_shows_pending_config_banner(config_home):
     daemon = NoteManagerDaemon(port=19832, web_port=19833)
     from notemanager.web import _render_panel
     html = _render_panel(daemon)
-    assert "配置文件与当前运行实例不一致" in html
+    assert "以下启动参数与运行实例不一致" in html
     assert "TCP 端口" in html
     assert "Web 端口" in html

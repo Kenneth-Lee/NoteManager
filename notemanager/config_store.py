@@ -21,6 +21,20 @@ CONFIG_WRITE_LOCK = threading.Lock()
 
 # Values accepted by the Web config editor. Unknown top-level keys are allowed
 # so future fields do not get dropped by an older editor.
+# 配置模型（docs/config-model.md）：nmrd 内存是真相，config.json 是持久化副本。
+# 程序修改一律改内存再写回文件；手改文件只在 nmr reload 时读入。每个键归入一类：
+# - 启动参数：改了要重启才生效（文件里的值是“期望值”，与运行值不一致时提示）
+# - 即时生效：改内存即生效，不提示
+# - 运行时状态：可在线增删（directories），reload 时对账
+STARTUP_KEYS = ("port", "web_port", "transport", "socket_path")
+LIVE_KEYS = ("editor", "image_editors", "default_project")
+STATE_KEYS = ("directories",)
+KEY_LABELS = {
+    "port": "TCP 端口", "web_port": "Web 端口", "transport": "传输方式", "socket_path": "Socket 路径",
+    "editor": "外部编辑器", "image_editors": "图片/资源外部编辑器", "default_project": "默认工程",
+    "directories": "监控目录",
+}
+
 KNOWN_KEYS = {
     "directories",
     "default_project",

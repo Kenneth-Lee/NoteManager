@@ -459,12 +459,18 @@ class NoteManagerDaemon:
         self.port = port
         self.web_port = web_port
         try:
-            self.config = _load_config()  # startup snapshot of the file
+            self.config = _load_config()  # 启动快照：之后内存是真相（docs/config-model.md）
         except (OSError, ValueError, json.JSONDecodeError) as e:
             logger.error("读取配置文件失败，使用默认配置: %s", e)
             self.config = _default_config()
         if not isinstance(self.config.get("directories"), list):
             self.config["directories"] = []
+        self._config_file_sha: str | None = None   # nmrd 最后一次写入/读入的文件指纹；变了 = 有人手改
+        try:
+            _txt, self._config_file_sha = config_store.read_text(CONFIG_FILE)
+        except OSError:
+            pass
+        self._reload_lock = threading.Lock()
 
         transport = str(self.config.get("transport") or "").strip().lower()
         if transport not in ("unix", "tcp"):
@@ -480,7 +486,7 @@ class NoteManagerDaemon:
             self.socket_path = raw_socket or str(DEFAULT_UNIX_SOCKET)
         else:
             self.socket_path = ""
-
+ 
         self._observers = {}  # directory -> Observer
         self._lock = threading.Lock()
         self._shutdown = threading.Event()
@@ -753,12 +759,8 @@ class NoteManagerDaemon:
     DYNAMIC_CONFIG_KEYS = ("editor", "image_editors")
 
     def current_config(self, key: str):
-        """动态配置项：每次从 config.json 现读（文件坏了退回启动时的快照）。"""
-        try:
-            cfg = _load_config()
-        except (OSError, ValueError, json.JSONDecodeError):
-            return self.config.get(key)
-        return cfg.get(key, self.config.get(key)) if isinstance(cfg, dict) else self.config.get(key)
+        """即时键：内存是真相（程序修改改内存，手改经 nmr reload 进内存）。"""
+        return self.config.get(key)
 
     def open_editor(self, payload: dict) -> dict:
         """Open the source associated with a Web page in the configured editor.
@@ -1423,65 +1425,6 @@ class NoteManagerDaemon:
             "socket_path": self.socket_path,
         }
 
-    def get_pending_config_changes(self) -> dict:
-        """Compare config.json with the values this daemon actually runs with.
-
-        A non-empty ``fields`` list means the file has been edited but the
-        running instance has not been restarted (or was started with CLI
-        overrides that differ from the file).
-        """
-        try:
-            cfg = _load_config()
-        except (OSError, ValueError, json.JSONDecodeError) as e:
-            return {"fields": [], "changed": False, "error": str(e)}
-
-        fields: list[str] = []
-
-        def _int_or(value, default):
-            if isinstance(value, bool):
-                return default
-            try:
-                n = int(value)
-            except (TypeError, ValueError):
-                return default
-            return n if 1 <= n <= 65535 else default
-
-        if _int_or(cfg.get("port"), DEFAULT_PORT) != self.port:
-            fields.append("port")
-        if _int_or(cfg.get("web_port"), DEFAULT_WEB_PORT) != self.web_port:
-            fields.append("web_port")
-
-        cfg_transport = str(cfg.get("transport") or "").strip().lower()
-        if cfg_transport not in ("unix", "tcp"):
-            cfg_transport = "unix" if use_unix_socket() else "tcp"
-        if os.name == "nt":
-            cfg_transport = "tcp"
-        if cfg_transport != self.transport:
-            fields.append("transport")
-
-        if cfg_transport == "unix":
-            raw_socket = str(cfg.get("socket_path") or "").strip()
-            if raw_socket and not Path(raw_socket).is_absolute():
-                raw_socket = ""
-            effective_socket = raw_socket or str(DEFAULT_UNIX_SOCKET)
-            if effective_socket != self.socket_path:
-                fields.append("socket_path")
-
-        with self._lock:
-            runtime_dirs = [str(d) for d in self._observers.keys()]
-        file_dirs = cfg.get("directories")
-        if not isinstance(file_dirs, list):
-            file_dirs = []
-        file_dirs = [d for d in file_dirs if isinstance(d, str) and d]
-        if set(file_dirs) != set(runtime_dirs):
-            fields.append("directories")
-
-        if (cfg.get("default_project") or "") != (self.config.get("default_project") or ""):
-            fields.append("default_project")
-        # editor / image_editors 在每次打开编辑器时现读配置文件（current_config），不需要重启
-
-        return {"fields": fields, "changed": bool(fields), "error": None}
-
     def _port_warnings(self, data: dict) -> list[str]:
         """Soft warnings for ports that cannot be bound (best effort)."""
         warnings: list[str] = []
@@ -1500,6 +1443,150 @@ class NoteManagerDaemon:
             except OSError:
                 warnings.append(f"{key} {value} 当前可能已被占用或无权限绑定")
         return warnings
+
+    # ---- 配置模型（docs/config-model.md）----
+    # 启动参数（STARTUP_KEYS）：文件里的值是“期望值”，与运行值不一致 → 提示重启；
+    # 即时键（LIVE_KEYS）：改内存即生效；运行时状态（directories）：在线增删，reload 时对账。
+    def _running_startup(self) -> dict:
+        return {"port": self.port, "web_port": self.web_port,
+                "transport": self.transport, "socket_path": self.socket_path}
+
+    def _normalized_startup(self, cfg: dict) -> dict:
+        """文件里的启动参数按启动时同样的规则归一化，才能和运行值比较。"""
+        def _int_or(value, default):
+            if isinstance(value, bool):
+                return default
+            try:
+                n = int(value)
+            except (TypeError, ValueError):
+                return default
+            return n if 1 <= n <= 65535 else default
+
+        cfg_transport = str(cfg.get("transport") or "").strip().lower()
+        if cfg_transport not in ("unix", "tcp"):
+            cfg_transport = "unix" if use_unix_socket() else "tcp"
+        if os.name == "nt":
+            cfg_transport = "tcp"
+        socket_path = ""
+        if cfg_transport == "unix":
+            raw_socket = str(cfg.get("socket_path") or "").strip()
+            if raw_socket and not Path(raw_socket).is_absolute():
+                raw_socket = ""
+            socket_path = raw_socket or str(DEFAULT_UNIX_SOCKET)
+        return {"port": _int_or(cfg.get("port"), DEFAULT_PORT),
+                "web_port": _int_or(cfg.get("web_port"), DEFAULT_WEB_PORT),
+                "transport": cfg_transport, "socket_path": socket_path}
+
+    def get_pending_config_changes(self) -> dict:
+        """运行实例与配置的不一致（只针对启动参数）。
+
+        - ``fields``：期望值与运行值不同的启动参数，重启生效；
+        - ``file_edited``：配置文件被手工改过而还没 ``nmr reload``——即时键和目录会在 reload
+          时应用，启动参数 reload 后进入 ``fields``。
+        """
+        fields: list[str] = []
+        try:
+            cfg = _load_config()
+        except (OSError, ValueError, json.JSONDecodeError) as e:
+            return {"fields": [], "changed": False, "error": str(e), "file_edited": False}
+        running = self._running_startup()
+        desired = self._normalized_startup(cfg)
+        for key in config_store.STARTUP_KEYS:
+            if desired[key] != running[key]:
+                fields.append(key)
+        file_edited = False
+        try:
+            _txt, sha = config_store.read_text(CONFIG_FILE)
+            file_edited = bool(sha) and sha != self._config_file_sha
+        except OSError:
+            pass
+        return {"fields": fields, "changed": bool(fields), "error": None, "file_edited": file_edited}
+
+    def _write_config_file(self, text: str) -> dict:
+        """写回 config.json（备份 + 原子写），并记下指纹。"""
+        backup_path = None
+        try:
+            backup_path = _backup_config()
+            config_store.write_text_atomic(CONFIG_FILE, text, mode=_config_file_mode())
+        except OSError as e:
+            return {"ok": False, "error": f"保存配置失败: {e}"}
+        self._config_file_sha = config_store.sha256_text(text)
+        return {"ok": True, "backup_path": str(backup_path) if backup_path else ""}
+
+    def _reconcile_directories(self, file_dirs: list[str]) -> list[str]:
+        """文件里的 directories 与运行中的对账：多的在线添加（异步构建），少的停止监控。"""
+        notes: list[str] = []
+        with self._lock:
+            runtime_dirs = [str(d) for d in self._observers.keys()]
+        wanted = [Path(d).resolve() for d in file_dirs if isinstance(d, str) and d]
+        wanted_str = [str(d) for d in wanted]
+        for d in wanted_str:
+            if d not in runtime_dirs:
+                if not Path(d).is_dir():
+                    notes.append(f"目录不存在，未添加: {d}")
+                    continue
+                threading.Thread(target=self._add_directory_impl, args=(d,), daemon=True).start()
+                notes.append(f"正在添加监控（后台构建）: {d}")
+        for d in runtime_dirs:
+            if d not in wanted_str:
+                self.remove_directory(d)
+                notes.append(f"已停止监控: {d}")
+        return notes
+
+    def apply_config(self, data: dict, *, source: str = "editor") -> dict:
+        """把一份完整的配置数据套用到运行实例（程序修改与 nmr reload 共用）。
+
+        即时键 → 改内存；启动参数 → 记为期望值（与运行值不同才提示）；目录 → 对账。
+        调用方负责先写文件。返回 applied / pending / notes。
+        """
+        applied: list[str] = []
+        pending: list[str] = []
+        notes: list[str] = []
+        for key in config_store.LIVE_KEYS:
+            new, cur = data.get(key), self.config.get(key)
+            same = (new == cur) or (new in (None, "") and cur in (None, ""))   # 缺省与空串视为相同
+            if key in data and not same:
+                self.config[key] = new
+                applied.append(key)
+        running = self._running_startup()
+        desired = self._normalized_startup(data)
+        for key in config_store.STARTUP_KEYS:
+            if desired[key] != running[key]:
+                pending.append(key)
+        if isinstance(data.get("directories"), list):
+            file_dirs = [str(d) for d in data["directories"] if isinstance(d, str) and d]
+            with self._lock:
+                runtime_dirs = sorted(str(d) for d in self._observers.keys())
+            if sorted(str(Path(d).resolve()) for d in file_dirs if Path(d).is_dir()) != runtime_dirs:
+                notes.extend(self._reconcile_directories(file_dirs))
+                applied.append("directories")
+        logger.info("配置已套用（%s）: 即时=%s 待重启=%s %s", source, applied, pending, notes)
+        return {"applied": applied, "pending": pending, "notes": notes}
+
+    def reload_config(self) -> dict:
+        """nmr reload：重读 config.json（手改的入口），按配置模型套用。"""
+        with self._reload_lock:
+            try:
+                text, sha = config_store.read_text(CONFIG_FILE)
+            except OSError as e:
+                return {"ok": False, "error": f"读取配置失败: {e}"}
+            if text is None:
+                return {"ok": False, "error": "配置文件不存在"}
+            try:
+                data = config_store.parse_config_text(text)
+            except config_store.ConfigValidationError as e:
+                return {"ok": False, "error": str(e)}
+            errors, warnings = config_store.validate_config_data(data)
+            if errors:
+                return {"ok": False, "error": "；".join(errors), "errors": errors}
+            result = self.apply_config(data, source="reload")
+            self._config_file_sha = sha
+            pending = self.get_pending_config_changes()
+            return {"ok": True, "changed": True, "sha256": sha, "runtime": self._runtime_config_info(),
+                    "applied": result["applied"], "pending": result["pending"], "notes": result["notes"],
+                    "warnings": warnings, "restart_required": pending["changed"],
+                    "pending_fields": pending["fields"], "pending_error": pending["error"],
+                    "file_edited": False}
 
     def get_config_file(self, source: str = "") -> dict:
         """Return config.json text for the Web config editor."""
@@ -1615,17 +1702,22 @@ class NoteManagerDaemon:
                 f"web_port 已从 {self.web_port} 改为 {saved_web}；"
                 f"重启后请访问 http://localhost:{saved_web}/"
             )
+        # 配置模型：写文件后立即套用——即时键生效，启动参数进期望值，目录对账（docs/config-model.md）
+        self._config_file_sha = config_store.sha256_text(text)
+        result = self.apply_config(data, source="editor")
         pending = self.get_pending_config_changes()
         return {
             "ok": True,
             "changed": True,
             "path": str(CONFIG_FILE),
-            "sha256": config_store.sha256_text(text),
+            "sha256": self._config_file_sha,
             "backup_path": str(backup_path) if backup_path else "",
             "runtime": self._runtime_config_info(),
             "saved": saved,
             "warnings": warnings,
-            "restart_required": True,
+            "applied": result["applied"],
+            "notes": result["notes"],
+            "restart_required": pending["changed"],
             "pending_restart": pending["changed"],
             "pending_fields": pending["fields"],
             "pending_error": pending["error"],
@@ -3759,6 +3851,8 @@ class NoteManagerDaemon:
         # Avoid empty _observers while config directories are still being restored.
         if not self._startup_complete_event.wait(timeout=600):
             return {"ok": False, "error": "Daemon 启动超时（恢复监控目录未完成）"}
+        if action == "reload":
+            return self.reload_config()
         if action == "add":
             return self.add_directory(cmd["directory"])
         elif action == "add_with_progress":

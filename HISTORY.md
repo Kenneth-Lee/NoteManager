@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 配置模型（docs/config-model.md）：nmrd 内存是真相、config.json 是副本；键分三类——启动参数
+  （重启生效）、即时键（editor / image_editors / default_project，改即生效无提示）、运行时状态
+  （directories 在线增删）。配置编辑器保存即套用并回报“已生效 / 重启后生效”；新增 ``nmr reload``
+  与控制台“应用”按钮：手改文件后即时项与目录立即生效，只有启动参数提示重启。不一致提示从
+  “几乎改什么都建议重启”收敛为两种明确情况。
+
 - 外部编辑器启动（Windows 用户配 ``code {file}`` 抯“runtime 错误”）：可执行文件先经 ``which``
   解析成绝对路径再启动——以前只检查不替换，``CreateProcess`` 只补 ``.exe`` 不认 ``code.cmd``，
   于是报 ``[WinError 2]``；``.cmd/.bat`` 经 ``cmd.exe /c`` 启动并处理引号剥离；启动阶段的任何
