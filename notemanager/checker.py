@@ -470,48 +470,61 @@ def _check_markdown_file(path: Path, *, scope: str = "all") -> list[Diagnostic]:
     return check_text(content, input_format="md", source_name=str(path), scope=scope)
 
 
-def _check_rst_file(path: Path) -> list[Diagnostic]:
-    content = path.read_text(encoding="utf-8", errors="replace")
-    warning_stream = io.StringIO()
+def _check_rst_content(content: str, source_name: str) -> list[Diagnostic]:
+    """RST 检查走真实渲染管线（notemanager.renderer.rst_renderer.render_rst）。
+
+    以前这里用裸 docutils 且 report_level=5，WARNING/ERROR 全被吞掉——行内代码结束串后
+    跟中文标点这类“页面上一堆 System Message”的问题，`nmr check` 却报 OK。渲染管线注册了
+    NoteManager 自己的 role/directive，report_level=2，和页面诊断看到的是同一份警告；
+    ``.. index::`` 由索引器单独处理，渲染器报的“Unknown directive index”不算问题。"""
+    from notemanager.renderer.rst_renderer import render_rst
+
     try:
-        publish_doctree(
-            content,
-            source_path=str(path),
-            settings_overrides={
-                "report_level": 5,
-                "halt_level": 5,
-                "warning_stream": warning_stream,
-                "output_encoding": "utf-8",
-            },
-        )
-    except Exception as exc:  # pragma: no cover - docutils error conversion path
-        msg = str(exc).strip()
-        if not msg:
-            msg = "docutils 解析失败"
+        result = render_rst(content, source_name)
+    except Exception as exc:  # pragma: no cover - renderer crash conversion path
+        msg = str(exc).strip() or "docutils 解析失败"
         line = _extract_line_number_from_warning(msg)
-        return [Diagnostic(path=str(path), line=line, kind="RST Error", message=msg)]
-    return _parse_rst_warnings(str(path), str(path), warning_stream.getvalue())
+        return [Diagnostic(path=source_name, line=line, kind="RST Error", message=msg)]
 
-
-def _check_mermaid_text(content: str, source_name: str) -> list[Diagnostic]:
-    text = content.strip()
-    if not text:
-        return []
     diagnostics: list[Diagnostic] = []
-    for msg in _run_mermaid_parse(text):
-        if _is_ignorable_mermaid_runtime_noise(msg):
+    warnings = [str(w) for w in result.get("warnings", [])]
+    skip_next = False
+    for text in warnings:
+        text = text.strip()
+        if skip_next:          # “Unknown directive index”后面跟着它的源码行，一起跳过
+            skip_next = False
             continue
-        kind, text_msg = _classify_mermaid_message(msg)
-        normalized_kind = "Mermaid" if kind == "Markdown Mermaid" else "Mermaid Runtime"
-        diagnostics.append(
-            Diagnostic(
-                path=source_name,
-                line=1,
-                kind=normalized_kind,
-                message=text_msg,
-            )
-        )
-    return diagnostics
+        if not text or text.startswith("[RST诊断]"):   # 页面诊断用的源码块，不是问题
+            continue
+        if text.startswith("已忽略不支持的 role"):
+            diagnostics.append(Diagnostic(path=source_name, line=1, kind="RST Info", message=text))
+            continue
+        m = re.match(r"^(?P<pfx>.*?):(?P<ln>\d+):\s*(?:\((?P<lvl>[A-Z]+)/\d+\)\s*)?(?P<msg>.*)$", text)
+        if m:
+            line = int(m.group("ln"))
+            lvl = {"WARNING": "Warning", "ERROR": "Error", "SEVERE": "Error", "INFO": "Info"}.get(m.group("lvl") or "", "")
+            msg = m.group("msg").strip()
+            kind = f"RST {lvl}" if lvl else "RST"
+        else:
+            line, kind, msg = _extract_line_number_from_warning(text), "RST", text
+        if 'Unknown directive type "index"' in msg:
+            skip_next = True
+            continue
+        diagnostics.append(Diagnostic(path=source_name, line=line, kind=kind, message=msg))
+    return sorted(diagnostics, key=lambda d: (d.line, d.kind, d.message))
+
+
+def _check_rst_file(path: Path) -> list[Diagnostic]:
+    from notemanager.encoding import read_source_text, SourceDecodeError
+
+    try:
+        content, enc_warning = read_source_text(path)
+    except (OSError, SourceDecodeError) as exc:
+        return [Diagnostic(path=str(path), line=1, kind="RST Error", message=str(exc))]
+    diags = _check_rst_content(content, str(path))
+    if enc_warning:
+        diags.append(Diagnostic(path=str(path), line=1, kind="RST Warning", message=enc_warning))
+    return diags
 
 
 def check_text(content: str, *, input_format: str, source_name: str = "<stdin>", scope: str = "all") -> list[Diagnostic]:
@@ -544,23 +557,7 @@ def check_text(content: str, *, input_format: str, source_name: str = "<stdin>",
                     message="RST 输入仅支持 scope=all（math/mermaid 仅适用于 Markdown）。",
                 )
             ]
-        warning_stream = io.StringIO()
-        try:
-            publish_doctree(
-                content,
-                source_path=source_name,
-                settings_overrides={
-                    "report_level": 5,
-                    "halt_level": 5,
-                    "warning_stream": warning_stream,
-                    "output_encoding": "utf-8",
-                },
-            )
-        except Exception as exc:  # pragma: no cover - docutils error conversion path
-            msg = str(exc).strip() or "docutils 解析失败"
-            line = _extract_line_number_from_warning(msg)
-            return [Diagnostic(path=source_name, line=line, kind="RST Error", message=msg)]
-        return sorted(_parse_rst_warnings(source_name, source_name, warning_stream.getvalue()), key=lambda d: (d.line, d.kind, d.message))
+        return _check_rst_content(content, source_name)
 
     diags: list[Diagnostic] = []
     if scp in {"all", "math"}:
@@ -568,6 +565,27 @@ def check_text(content: str, *, input_format: str, source_name: str = "<stdin>",
     if scp in {"all", "mermaid"}:
         diags.extend(_check_markdown_mermaid(content, source_name))
     return sorted(diags, key=lambda d: (d.line, d.kind, d.message))
+
+
+def _check_mermaid_text(content: str, source_name: str) -> list[Diagnostic]:
+    text = content.strip()
+    if not text:
+        return []
+    diagnostics: list[Diagnostic] = []
+    for msg in _run_mermaid_parse(text):
+        if _is_ignorable_mermaid_runtime_noise(msg):
+            continue
+        kind, text_msg = _classify_mermaid_message(msg)
+        normalized_kind = "Mermaid" if kind == "Markdown Mermaid" else "Mermaid Runtime"
+        diagnostics.append(
+            Diagnostic(
+                path=source_name,
+                line=1,
+                kind=normalized_kind,
+                message=text_msg,
+            )
+        )
+    return diagnostics
 
 
 def check_file(path: str | Path) -> list[Diagnostic]:

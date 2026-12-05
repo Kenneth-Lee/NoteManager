@@ -61,3 +61,19 @@ def test_full_build_isolates_undecodable_and_fallback_files(tmp_path: Path):
     assert "gb.md:1:1: warn: 文件不是 UTF-8" in (nm_dir / "html" / "_diag" / "gb.txt").read_text(encoding="utf-8")
     assert "u16.md:1:1: warn: 文件是 UTF-16" in (nm_dir / "html" / "_diag" / "u16.txt").read_text(encoding="utf-8")
     assert "<h1" in (nm_dir / "html" / "u16.html").read_text(encoding="utf-8") or "十六" in (nm_dir / "html" / "u16.html").read_text(encoding="utf-8")
+
+
+def test_nmr_check_reports_docutils_markup_warnings(tmp_path: Path):
+    """`nmr check` 的 RST 检查走真实渲染管线：行内代码/粗体结束串后跟中文标点这类
+    会让页面出现一堆 System Message 的问题，以前 report_level=5 把 WARNING 全吞了。"""
+    from notemanager.checker import check_file
+    bad = tmp_path / "bad.rst"
+    bad.write_text("- **全局**（任何界面）：x\n\n- 公式 ``$$...$$``（相同）。\n\n.. index:: 词\n\n:dtag:`标签`\n", encoding="utf-8")
+    diags = check_file(bad)
+    msgs = [(d.line, d.kind, d.message) for d in diags]
+    assert (1, "RST Warning", "Inline strong start-string without end-string.") in msgs, msgs
+    assert any(l == 3 and "Inline literal" in m for l, k, m in msgs), msgs
+    assert not any("index" in m for _, _, m in msgs), msgs   # .. index:: 由索引器处理，不算问题
+    good = tmp_path / "good.rst"
+    good.write_text("标题\n=====\n\n:ref:`x` 与 ``代码`` ，以及 ``:dtag:`标签`` 角色。\n", encoding="utf-8")
+    assert check_file(good) == []
