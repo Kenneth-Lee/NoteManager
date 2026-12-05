@@ -366,6 +366,8 @@ body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
     max-height: 72vh; overflow-y: auto; }}
 .nm-search-help-popup.show {{ display: block; }}
 .nm-search-help-popup h4 {{ margin: 0 0 6px 0; font-size: 13px; color: #333; }}
+.nm-search-help-links {{ margin: 0 0 8px 0; font-size: 12px; }}
+.nm-search-help-links a {{ color: #0066cc; }}
 .nm-search-help-popup code {{ background: #f0f0f0; padding: 1px 4px; border-radius: 2px; font-size: 11px; }}
 .nm-search-help-popup ul {{ margin: 4px 0; padding-left: 16px; }}
 .nm-search-help-popup li {{ margin: 2px 0; }}
@@ -695,6 +697,7 @@ window.NM_PROFILE = (function () {{
 <input type="text" id="nm-search" placeholder="搜索...">
 <button class="nm-search-help" onclick="nmToggleHelp()" title="搜索语法帮助">?</button>
 <div id="nm-search-help" class="nm-search-help-popup">
+<div class="nm-search-help-links"><a href="/help/index.html?q=%E6%90%9C%E7%B4%A2" target="nm-help" onclick="return nmHelpSearchDoc(event)">完整说明与索引速查：帮助 › 搜索</a></div>
 <h4>搜索语法</h4>
 <ul>
 <li><code>关键词</code> — 搜索所有类型</li>
@@ -887,6 +890,16 @@ document.querySelectorAll('.nm-tab').forEach(function(tab){{
 function nmToggleHelp(){{
     var p=document.getElementById('nm-search-help');
     p.classList.toggle('show');
+}}
+/* 搜索提示 → 帮助：复用同一个帮助窗口（命名 nm-help），按主题定位到“搜索”一节 */
+function nmHelpSearchDoc(ev){{
+    try {{
+      var topic='搜索';
+      if (window.nmHelp && typeof window.nmHelp.open === 'function') {{ window.nmHelp.open(topic); }}
+      else {{ var w=window.open('/help/index.html?q='+encodeURIComponent(topic)+'&from='+encodeURIComponent(location.href),'nm-help'); if (w) w.focus(); }}
+      var p=document.getElementById('nm-search-help'); if (p) p.classList.remove('show');
+    }} catch (e) {{}}
+    return false;
 }}
 document.addEventListener('click',function(e){{
     if(!e.target.closest('.nm-sidebar-search')){{
