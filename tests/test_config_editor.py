@@ -141,7 +141,7 @@ def test_config_editor_page_has_structured_fields_and_restart_warning():
     html = _render_config_editor()
     for field_id in (
         "dir-list", "default-project", "port", "web-port", "transport",
-        "socket-path", "editor-mode", "editor-command", "form-save",
+        "socket-path", "editor-mode", "editor-command", "image-editors", "form-save",
     ):
         assert f'id="{field_id}"' in html
     # 原始 JSON 仍作为高级修复入口保留

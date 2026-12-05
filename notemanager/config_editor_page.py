@@ -160,6 +160,16 @@ textarea {
         <div class="hint">支持 {file} / {dir}；直接以 argv 执行，不经过 shell。</div>
       </div>
     </div>
+    <h3>图片 / 资源文件</h3>
+    <div class="grid">
+      <div class="field">
+        <label>按扩展名选择编辑器（每行一条：<code>扩展名 命令</code>）</label>
+        <textarea id="image-editors" rows="4" spellcheck="false"
+          placeholder=".drawio drawio&#10;.svg inkscape&#10;.png gimp {file}"></textarea>
+        <div class="hint">渲染页图片悬浮按钮「编辑」按文件扩展名查这里；先试完整后缀（.drawio.svg）再试普通后缀（.svg）。
+          没写的格式用系统默认程序打开。保存后需重启生效。</div>
+      </div>
+    </div>
   </div>
 
   <div class="toolbar">
@@ -202,6 +212,7 @@ textarea {
   var editorMode = document.getElementById('editor-mode');
   var editorCommand = document.getElementById('editor-command');
   var editorCustomWrap = document.getElementById('editor-custom-wrap');
+  var imageEditorsEl = document.getElementById('image-editors');
   var formSaveBtn = document.getElementById('form-save');
   var formReloadBtn = document.getElementById('form-reload');
   var statusEl = document.getElementById('status');
@@ -221,7 +232,9 @@ textarea {
     rawDirty: false,
     saving: false,
     editorOriginal: null,
-    editorInitialText: ''
+    editorInitialText: '',
+    imageEditorsOriginal: undefined,
+    imageEditorsInitialText: ''
   };
 
   function setStatus(msg, kind) {
@@ -244,7 +257,8 @@ textarea {
     socket_path: 'Socket 路径',
     directories: '监控目录',
     default_project: '默认工程',
-    editor: '外部编辑器'
+    editor: '外部编辑器',
+    image_editors: '图片/资源外部编辑器'
   };
 
   function renderPending(d) {
@@ -330,6 +344,29 @@ textarea {
       return state.editorOriginal;
     }
     return text;
+  }
+
+  /* image_editors：配置里是 {".drawio": "drawio" | ["app", "{file}"]}，表单是每行“扩展名 命令” */
+  function imageEditorsText(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
+    return Object.keys(value).map(function (k) {
+      var v = value[k];
+      return k + ' ' + (Array.isArray(v) ? v.map(shellQuote).join(' ') : String(v));
+    }).join('\n');
+  }
+  function imageEditorsValue(text) {
+    if (text === state.imageEditorsInitialText) return state.imageEditorsOriginal;
+    var out = {};
+    String(text || '').split('\n').forEach(function (line) {
+      line = line.trim();
+      if (!line || line.charAt(0) === '#') return;
+      var m = /^(\S+)\s+(.+)$/.exec(line);
+      if (!m) throw new Error('图片编辑器这一行缺少命令：' + line);
+      var ext = m[1].toLowerCase();
+      if (ext.charAt(0) !== '.') ext = '.' + ext;
+      out[ext] = m[2].trim();
+    });
+    return Object.keys(out).length ? out : undefined;
   }
 
   function getDirs() {
@@ -425,6 +462,7 @@ textarea {
     delete data.transport;
     delete data.socket_path;
     delete data.editor;
+    delete data.image_editors;
 
     data.directories = getDirs();
     if (defaultSel.value) data.default_project = defaultSel.value;
@@ -447,6 +485,8 @@ textarea {
       if (!cmd) throw new Error('自定义编辑器命令不能为空');
       data.editor = editorValueFromText(cmd);
     }
+    var imageEditors = imageEditorsValue(imageEditorsEl.value);
+    if (imageEditors) data.image_editors = imageEditors;
     return data;
   }
 
@@ -465,6 +505,9 @@ textarea {
     state.baseData = data || {};
     state.editorOriginal = data ? data.editor : null;
     state.editorInitialText = editorTextFromValue(state.editorOriginal);
+    state.imageEditorsOriginal = data ? data.image_editors : undefined;
+    state.imageEditorsInitialText = imageEditorsText(state.imageEditorsOriginal);
+    imageEditorsEl.value = state.imageEditorsInitialText;
 
     renderDirs(Array.isArray(data.directories) ? data.directories : []);
     updateDefaultOptions(data.default_project || '');
@@ -550,6 +593,8 @@ textarea {
       state.baseData = data;
       state.editorOriginal = data.editor;
       state.editorInitialText = editorTextFromValue(data.editor);
+      state.imageEditorsOriginal = data.image_editors;
+      state.imageEditorsInitialText = imageEditorsText(data.image_editors);
       state.formDirty = false;
       state.rawDirty = false;
       rawEditor.value = text;
@@ -641,7 +686,7 @@ textarea {
       });
   }
 
-  [portEl, webPortEl, transportSel, socketEl, editorMode, editorCommand].forEach(function (el) {
+  [portEl, webPortEl, transportSel, socketEl, editorMode, editorCommand, imageEditorsEl].forEach(function (el) {
     el.addEventListener('input', function () {
       state.formDirty = true;
       refreshDirtyLabel();
