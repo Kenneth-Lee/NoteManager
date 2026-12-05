@@ -2033,7 +2033,6 @@ body.nm-cmd-open { overflow: hidden; }
 body.nm-note-open { overflow: hidden; }
 .nm-annotated-media { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
 .nm-drawio { position: relative; max-width: 100%; margin: 8px 0; line-height: 1.4; }
-.nm-drawio.nm-annotated-media { display: block; line-height: 1.4; max-width: 100%; }
 .nm-drawio-placeholder { color: #90a4ae; font-size: 12px; padding: 6px 10px; border: 1px dashed #cfd8dc; border-radius: 4px; }
 .nm-drawio.nm-drawio-error .nm-drawio-placeholder { color: #c62828; border-color: #ef9a9a; }
 .nm-drawio .mxgraph { max-width: 100%; }

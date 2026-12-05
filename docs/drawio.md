@@ -28,10 +28,11 @@
 
 ## 3. 编辑
 
-- 图片悬浮按钮组（缩放 / 标注）加 **编辑**。drawio 容器走同一套：`drawioShim` 用渲染出的
-  svg 提供 `<img>` 的接口（naturalWidth 取 svg、`currentSrc` 是序列化后的 svg data URL 供缩放预览
-  与标注底图、叠层对齐到 svg 区域），`save_annotation` 允许 `.drawio`。写入源文件的宽度
-  `![..](x.drawio){width=300px}` 由构建器转到容器的 style。
+- 图片悬浮按钮组（缩放 / 标注）加 **编辑**。drawio 是动态渲染的图，特殊处理：只有“编辑”
+  ——缩放用 viewer 工具栏自带的 zoom，标注在 draw.io 里画（叠层对缩放后的 svg 对不上，
+  试过又撤了）。源文件里的宽度 `![..](x.drawio){width=300px}` 由构建器转到容器 style，
+  渲染后按目标宽度 `graph.zoomTo`（viewer 的 `fitContainer` 是"容器随图"，svg 还带 min-width，
+  直接设宽度无效）。
   点击 `POST /api/open_asset {project, path}` → `Daemon.open_asset`：路径限制在工程目录内 →
   `editor_launcher.open_asset(config.image_editors, file)`。
 - 配置 `image_editors`：`{".drawio": "drawio", ".svg": "inkscape", ".png": ["gimp", "{file}"]}`，

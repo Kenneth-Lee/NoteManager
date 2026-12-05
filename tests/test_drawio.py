@@ -83,12 +83,12 @@ def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
           var t0 = Date.now();
           (function poll() {
             var d = document.querySelector('.nm-drawio');
-            var ok = d && d.querySelector('svg') && /Client/.test(d.textContent || '') && d.classList.contains('nm-annotated-media');
+            var ok = d && d.querySelector('svg') && /Client/.test(d.textContent || '') && d.querySelector('.nm-image-edit-btn');
             if (ok || Date.now() - t0 > 12000) {
               var out = {svg: !!ok, viewer: typeof window.GraphViewer, cls: d && d.className,
                          drawioEdit: !!d.querySelector('.nm-image-edit-btn'),
-                         drawioBtns: Array.prototype.map.call(d.querySelectorAll('.nm-image-actions button'), function (b) { return b.textContent; }).sort().join(','),
-                         overlayVB: (d.querySelector('.nm-annotation-layer') || {}).getAttribute && d.querySelector('.nm-annotation-layer').getAttribute('viewBox'),
+                         drawioBtns: Array.prototype.map.call(d.querySelectorAll('.nm-image-actions button'), function (b) { return b.textContent; }).join(','),
+                         drawioOverlay: !!d.querySelector('.nm-annotation-layer'),
                          imgEdit: !!document.querySelector('.nm-annotated-media .nm-image-edit-btn'),
                          text: (d.textContent || '').slice(0, 40),
                          svgW: Math.round(d.querySelector('svg').getBoundingClientRect().width)};   // {width=200px} 要真的把图缩小
@@ -103,8 +103,8 @@ def test_browser_renders_drawio_offline_and_has_edit_button(tmp_path: Path):
         out = json.loads(r["result"]["value"])
         assert out["svg"], out
         assert out["drawioEdit"] and out["imgEdit"], out
-        # drawio 与 <img> 同一套三按钮；叠层按渲染出的 svg 定位
-        assert out["drawioBtns"] == "标注,编辑,缩放" and out["overlayVB"], out
+        # drawio 特殊处理：只有“编辑”（缩放用 viewer 工具栏，标注在 draw.io 里画），没有叠层
+        assert out["drawioBtns"] == "编辑" and out["drawioOverlay"] is False, out
         assert 190 <= out["svgW"] <= 215, out
         assert opened.get("project") == 0 and opened.get("path") == "_static/arch.drawio", opened
         assert "drawio" in out["status"], out

@@ -114,55 +114,9 @@
         }
     }
 
-    /* drawio 容器的“图片替身”：缩放/标注/编辑都按 <img> 的接口写的，这里用渲染出的 svg
-       提供同样的属性（尺寸取 svg，src 给序列化后的 svg data URL，供标注编辑器做底图）。 */
-    function drawioShim(node) {
-        var svg = node.querySelector('svg');
-        if (!svg) return null;
-        function box() {
-            var vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(parseFloat);
-            if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) return {w: vb[2], h: vb[3]};
-            var r = svg.getBoundingClientRect();
-            return {w: Math.max(1, Math.round(r.width)), h: Math.max(1, Math.round(r.height))};
-        }
-        function dataUrl() {
-            try {
-                var clone = svg.cloneNode(true);
-                var b = box();
-                clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-                clone.setAttribute('width', String(Math.round(b.w)));
-                clone.setAttribute('height', String(Math.round(b.h)));
-                clone.removeAttribute('style');
-                return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(clone));
-            } catch (e) {
-                return '';
-            }
-        }
-        return {
-            isDrawio: true, node: node, svg: svg,
-            getAttribute: function (name) {
-                if (name === 'src') return node.getAttribute('data-nm-src');
-                return node.getAttribute(name);
-            },
-            get currentSrc() { return dataUrl(); },
-            get src() { return dataUrl(); },
-            get naturalWidth() { return box().w; },
-            get naturalHeight() { return box().h; },
-            get style() { return node.style; },
-            getBoundingClientRect: function () { return svg.getBoundingClientRect(); },
-            box: box
-        };
-    }
-
     function imageOccurrence(img) {
         var panel = document.getElementById('nm-panel-render') || document.body;
         var wanted = img.currentSrc || img.src;
-        if (img.isDrawio) {
-            var src = img.getAttribute('src');
-            var all = panel.querySelectorAll('.nm-drawio[data-nm-src="' + (src || '').replace(/"/g, '\\"') + '"]');
-            for (var k = 0; k < all.length; k++) if (all[k] === img.node) return k;
-            return 0;
-        }
         var n = 0;
         var imgs = panel.querySelectorAll('img');
         for (var i = 0; i < imgs.length; i++) {
@@ -206,7 +160,7 @@
         var preview = zoomDialog.querySelector('.nm-zoom-image');
         var mdPre = zoomDialog.querySelector('.nm-zoom-md');
         var rstPre = zoomDialog.querySelector('.nm-zoom-rst');
-        preview.src = img.isDrawio ? (img.currentSrc || img.src) : src;   // drawio：预览用渲染出的 svg
+        preview.src = src;
         function update() {
             var px = parseInt(range.value, 10) || current;
             value.textContent = px + 'px';
@@ -281,13 +235,8 @@
 
     function attach(img) {
         if (!img || img.getAttribute('data-nm-annotation-skip')) return;
-        var isDrawio = !!(img.classList && img.classList.contains('nm-drawio'));
-        if (isDrawio) {
-            if (img.classList.contains('nm-annotated-media')) return;
-            img = drawioShim(img);
-            if (!img) return;
-        } else if (img.closest('.nm-annotated-media')) return;
-        var info = isDrawio ? parseProjectUrl(img.getAttribute('src')) : parseProjectImage(img);
+        if (img.closest('.nm-annotated-media')) return;
+        var info = parseProjectImage(img);
         if (!info) {
             // Exported/static pages may not have /p/N/ URLs, but can still
             // display an existing sidecar annotation layer.
@@ -303,16 +252,10 @@
             }
         }
         info.occurrence = imageOccurrence(img);
-        var wrap;
-        if (isDrawio) {
-            wrap = img.node;                      // 容器自己当包裹层，不移动节点（viewer 绑定在它上面）
-            wrap.classList.add('nm-annotated-media', 'nm-annotated-drawio');
-        } else {
-            wrap = document.createElement('span');
-            wrap.className = 'nm-annotated-media';
-            img.parentNode.insertBefore(wrap, img);
-            wrap.appendChild(img);
-        }
+        var wrap = document.createElement('span');
+        wrap.className = 'nm-annotated-media';
+        img.parentNode.insertBefore(wrap, img);
+        wrap.appendChild(img);
         var overlay = makeSvg('svg', {
             class: 'nm-annotation-layer',
             'aria-hidden': 'true',
@@ -336,18 +279,7 @@
         wrap.appendChild(actions);
 
         function ready() {
-            if (isDrawio) {
-                /* 叠层对齐到 svg 的区域（工具栏在上方，不算），viewBox 用 svg 自己的坐标系 */
-                var wr = wrap.getBoundingClientRect(), sr = img.svg.getBoundingClientRect();
-                overlay.style.top = (sr.top - wr.top) + 'px';
-                overlay.style.left = (sr.left - wr.left) + 'px';
-                overlay.style.width = sr.width + 'px';
-                overlay.style.height = sr.height + 'px';
-                var b = img.box();
-                overlay.setAttribute('viewBox', '0 0 ' + b.w + ' ' + b.h);
-            } else {
-                naturalBox(img, overlay);
-            }
+            naturalBox(img, overlay);
             fetch(info.sidecar, {cache: 'no-store'})
                 .then(function (r) {
                     if (!r.ok) throw new Error('no annotation');
@@ -356,8 +288,7 @@
                 .then(function (text) { importSvgChildren(overlay, text); })
                 .catch(function () {});
         }
-        if (isDrawio) ready();
-        else if (img.complete) ready();
+        if (img.complete) ready();
         else img.addEventListener('load', ready, {once: true});
 
         addEditButton(actions, info);
@@ -1548,19 +1479,18 @@
         init();
     }
 
-    /* drawio 图（nm-drawio.js 渲染）：等渲染器画出 svg 再走 attach——缩放/标注/编辑三按钮与
-       <img> 同一套，差别都在 drawioShim 里。 */
+    /* drawio 图（nm-drawio.js 渲染）特殊处理：只有“编辑”按钮。缩放用 viewer 工具栏自带的
+       zoom，标注在 draw.io 里画（它是动态渲染的 svg，不是静态图，叠层对不上）。 */
     function enhanceDrawio(root) {
-        var nodes = (root || document).querySelectorAll('.nm-drawio[data-nm-src]:not(.nm-annotated-media)');
+        var nodes = (root || document).querySelectorAll('.nm-drawio[data-nm-src]:not([data-nm-actions])');
         Array.prototype.forEach.call(nodes, function (node) {
-            if (node._nmDrawioPoll) return;
-            var tries = 0;
-            node._nmDrawioPoll = function () {
-                if (node.classList.contains('nm-annotated-media') || node.classList.contains('nm-drawio-error')) { node._nmDrawioPoll = null; return; }
-                if (node.querySelector('svg')) { node._nmDrawioPoll = null; attach(node); return; }
-                if (++tries < 150) setTimeout(node._nmDrawioPoll, 200); else node._nmDrawioPoll = null;
-            };
-            node._nmDrawioPoll();
+            node.setAttribute('data-nm-actions', '1');
+            var info = parseProjectUrl(node.getAttribute('data-nm-src') || '');
+            if (!info) return;
+            var actions = document.createElement('span');
+            actions.className = 'nm-image-actions nm-drawio-actions';
+            addEditButton(actions, info);
+            node.appendChild(actions);
         });
     }
     window.nmAnnotateDrawio = enhanceDrawio;
