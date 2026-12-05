@@ -285,11 +285,34 @@
 
   /* ---------- mount ---------- */
 
+  /* 挂载失败的可见兜底：以前任何异常/依赖缺失都只是源码面板一片空白，用户无从反馈。 */
+  function mountError(msg) {
+    var mountEl = document.getElementById('nm-editor-mount');
+    if (mountEl && !mountEl.querySelector('.nm-mount-error')) {
+      var d = document.createElement('div');
+      d.className = 'nm-mount-error';
+      d.textContent = '编辑器初始化失败：' + msg;
+      mountEl.appendChild(d);
+    }
+    if (window.__nmReportError) window.__nmReportError(new Error('编辑器初始化失败：' + msg), 'editor-mount');
+    return null;
+  }
   function mount(opts) {
+    try {
+      return mountImpl(opts);
+    } catch (e) {
+      return mountError(String(e && e.message || e) + (e && e.stack ? '（' + String(e.stack).split('\n')[1] + '）' : ''));
+    }
+  }
+  function mountImpl(opts) {
     opts = opts || {};
     var mountEl = document.getElementById('nm-editor-mount');
     var jsonEl = document.getElementById('nm-source-json');
-    if (!mountEl || !jsonEl || typeof CodeMirror === 'undefined') return null;
+    if (mountEl && !jsonEl) return mountError('页面缺少 nm-source-json（源码没有内嵌）');
+    if (mountEl && typeof CodeMirror === 'undefined') {
+      return mountError('CodeMirror 脚本未加载（_static/codemirror/lib/codemirror.js 请求失败或未拷贝）');
+    }
+    if (!mountEl || !jsonEl) return null;
 
     var text = '';
     try {

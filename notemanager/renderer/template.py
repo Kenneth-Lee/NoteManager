@@ -681,7 +681,70 @@ window.NM_PROFILE = (function () {{
   p.editable_runtime = !!(p.editable && p.project_num != null);
   return p;
 }})();
+/* 页面级错误上报：任何脚本异常（error / unhandledrejection）都在页面底部弹一条可展开的提示，
+   带文件、行号、页面与版本，点“复制”即可整段反馈。没有它，异常只是控制台里一行红字，
+   用户看到的是“内容没了”。记录在 window.__nmErrors 供排查。 */
+(function () {{
+  var errors = window.__nmErrors = [];
+  var box = null;
+  function show(entry) {{
+    if (!document.body) {{ setTimeout(function () {{ show(entry); }}, 0); return; }}
+    if (!box) {{
+      box = document.createElement('div');
+      box.id = 'nm-error-toast';
+      box.innerHTML = '<div class="nm-error-head"><span class="nm-error-count"></span>' +
+        '<button type="button" class="nm-error-toggle">详情</button>' +
+        '<button type="button" class="nm-error-copy">复制</button>' +
+        '<button type="button" class="nm-error-close" aria-label="关闭">×</button></div>' +
+        '<pre class="nm-error-body"></pre>';
+      document.body.appendChild(box);
+      box.querySelector('.nm-error-close').addEventListener('click', function () {{ box.remove(); box = null; }});
+      box.querySelector('.nm-error-toggle').addEventListener('click', function () {{ box.classList.toggle('open'); }});
+      box.querySelector('.nm-error-copy').addEventListener('click', function () {{
+        var text = errors.map(function (e) {{ return e.text; }}).join('\\n');
+        if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () {{ box.querySelector('.nm-error-copy').textContent = '已复制'; }});
+      }});
+    }}
+    box.querySelector('.nm-error-count').textContent = '页面脚本错误 ' + errors.length + ' 处（显示可能不完整）';
+    box.querySelector('.nm-error-body').textContent = errors.map(function (e) {{ return e.text; }}).join('\\n\\n');
+    box.classList.add('show');
+  }}
+  function report(msg, src, line, col, err) {{
+    var where = (src ? src.replace(/^.*\\/(_static\\/)/, '$1') : '') + (line ? ':' + line + (col ? ':' + col : '') : '');
+    var page = location.pathname + location.search;
+    var text = '[' + (window.NM_PROFILE && window.NM_PROFILE.flavor || 'project') + '] ' + msg + (where ? '  @ ' + where : '') + '\\n  page: ' + page + '\\n  ua: ' + navigator.userAgent;
+    if (err && err.stack) text += '\\n' + String(err.stack).split('\\n').slice(0, 4).join('\\n');
+    var key = msg + '|' + where;
+    if (errors.some(function (e) {{ return e.key === key; }})) return;
+    errors.push({{key: key, text: text}});
+    try {{ console.error('[NoteManager]', msg, where); }} catch (e) {{}}
+    show(errors[errors.length - 1]);
+  }}
+  window.__nmReportError = function (err, tag) {{
+    report((tag ? '(' + tag + ') ' : '') + (err && err.message || String(err)), '', 0, 0, err);
+  }};
+  window.addEventListener('error', function (ev) {{
+    if (!ev || !ev.message) return;
+    report(ev.message, ev.filename || '', ev.lineno || 0, ev.colno || 0, ev.error);
+  }});
+  window.addEventListener('unhandledrejection', function (ev) {{
+    var r = ev && ev.reason;
+    report('未处理的 Promise 拒绝：' + (r && r.message || String(r)), '', 0, 0, r && r.stack ? r : null);
+  }});
+}})();
 </script>
+<style>
+#nm-error-toast {{ position: fixed; left: 12px; bottom: 12px; z-index: 5000; max-width: min(720px, 92vw);
+  background: #fff3e0; color: #4e2c00; border: 1px solid #ffb74d; border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.18); font: 12px/1.5 -apple-system, "Segoe UI", sans-serif; display: none; }}
+#nm-error-toast.show {{ display: block; }}
+.nm-error-head {{ display: flex; align-items: center; gap: 8px; padding: 6px 10px; }}
+.nm-error-count {{ flex: 1; font-weight: 600; }}
+.nm-error-head button {{ border: 1px solid #ffb74d; background: #fff; color: #4e2c00; border-radius: 4px; padding: 1px 8px; font-size: 12px; cursor: pointer; }}
+.nm-error-body {{ display: none; margin: 0; padding: 8px 10px; border-top: 1px solid #ffcc80; white-space: pre-wrap; word-break: break-all; max-height: 40vh; overflow: auto; }}
+#nm-error-toast.open .nm-error-body {{ display: block; }}
+.nm-mount-error {{ padding: 12px 14px; margin: 10px; border: 1px solid #ef9a9a; background: #fff4f4; color: #b71c1c; border-radius: 6px; font: 13px/1.6 -apple-system, "Segoe UI", sans-serif; line-height: 1.6; }}
+</style>
 <div class="nm-sidebar">
 <div class="nm-sidebar-crumbs">
 <a href="/" title="返回控制台">控制台</a>

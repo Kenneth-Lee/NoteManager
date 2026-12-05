@@ -55,6 +55,7 @@
   }
 
   document.addEventListener('DOMContentLoaded', function () {
+    try {
     /* 门禁与创建都交给 Profile：只读页由 nm-source-view.js 自动挂载，
        这里只在运行时可编辑（工程页 + /p/N/ 通道）时挂可编辑超集。 */
     var p = window.NM_PROFILE || {};
@@ -2419,6 +2420,13 @@
         return;
       }
     });
+    } catch (e) {
+      /* 初始化失败要看得见：写进源码面板并上报，而不是留一片空白 */
+      var el = document.getElementById('nm-editor-mount');
+      if (el) { var d = document.createElement('div'); d.className = 'nm-mount-error'; d.textContent = '编辑器初始化失败：' + (e && e.message || e); el.appendChild(d); }
+      if (window.__nmReportError) window.__nmReportError(e, 'nm-editor');
+      else console.error(e);
+    }
   });
 })();
 
