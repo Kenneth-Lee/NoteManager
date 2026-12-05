@@ -749,6 +749,17 @@ class NoteManagerDaemon:
             out += "#" + fragment
         return out
 
+    # 这些键在用到时现读配置文件，改了立即生效，不算“待重启”
+    DYNAMIC_CONFIG_KEYS = ("editor", "image_editors")
+
+    def current_config(self, key: str):
+        """动态配置项：每次从 config.json 现读（文件坏了退回启动时的快照）。"""
+        try:
+            cfg = _load_config()
+        except (OSError, ValueError, json.JSONDecodeError):
+            return self.config.get(key)
+        return cfg.get(key, self.config.get(key)) if isinstance(cfg, dict) else self.config.get(key)
+
     def open_editor(self, payload: dict) -> dict:
         """Open the source associated with a Web page in the configured editor.
 
@@ -800,9 +811,7 @@ class NoteManagerDaemon:
                 return {"ok": False, "error": f"文件不存在: {candidate}"}
             abs_path = candidate
 
-        # Use the daemon-startup snapshot: config file edits only apply after a
-        # restart, consistently with the rest of the config model.
-        editor_config = self.config.get("editor")
+        editor_config = self.current_config("editor")   # 现读配置文件，改了立即生效
 
         result = editor_launcher.open_in_editor(editor_config, abs_path)
         result["source_path"] = str(abs_path)
@@ -835,7 +844,7 @@ class NoteManagerDaemon:
             return {"ok": False, "error": f"文件不存在: {candidate}"}
         if candidate.suffix.lower() in (".md", ".rst", ".txt") and candidate.suffix.lower() != ".txt":
             return {"ok": False, "error": "源文件请用外部编辑器（源文件工具栏 / Ctrl+Alt+E）"}
-        result = editor_launcher.open_asset(self.config.get("image_editors"), candidate)
+        result = editor_launcher.open_asset(self.current_config("image_editors"), candidate)
         result["path"] = str(candidate)
         if result.get("ok"):
             logger.info("资源外部编辑器打开: %s（%s）", candidate, result.get("via"))
@@ -1461,8 +1470,7 @@ class NoteManagerDaemon:
 
         if (cfg.get("default_project") or "") != (self.config.get("default_project") or ""):
             fields.append("default_project")
-        if cfg.get("editor") != self.config.get("editor"):
-            fields.append("editor")
+        # editor / image_editors 在每次打开编辑器时现读配置文件（current_config），不需要重启
 
         return {"fields": fields, "changed": bool(fields), "error": None}
 

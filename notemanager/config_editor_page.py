@@ -16,6 +16,11 @@ def render() -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>配置文件编辑器 - NoteManager</title>
 <style>
+.kv-rows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.kv-row { display: grid; grid-template-columns: 110px 1fr 28px; gap: 6px; align-items: center; }
+.kv-row input { width: 100%; box-sizing: border-box; }
+.hint-inline { font-size: 12px; color: #888; font-weight: normal; }
+button.small { padding: 3px 8px; font-size: 12px; }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -160,15 +165,13 @@ textarea {
         <div class="hint">支持 {file} / {dir}；直接以 argv 执行，不经过 shell。</div>
       </div>
     </div>
-    <h3>图片 / 资源文件</h3>
-    <div class="grid">
-      <div class="field">
-        <label>按扩展名选择编辑器（每行一条：<code>扩展名 命令</code>）</label>
-        <textarea id="image-editors" rows="4" spellcheck="false"
-          placeholder=".drawio drawio&#10;.svg inkscape&#10;.png gimp {file}"></textarea>
-        <div class="hint">渲染页图片悬浮按钮「编辑」按文件扩展名查这里；先试完整后缀（.drawio.svg）再试普通后缀（.svg）。
-          没写的格式用系统默认程序打开。保存后需重启生效。</div>
-      </div>
+    <h3>图片 / 资源文件 <span class="hint-inline">（改了立即生效，不用重启）</span></h3>
+    <div class="field">
+      <label>按扩展名选择编辑器</label>
+      <div id="image-editors" class="kv-rows"></div>
+      <button id="image-editors-add" type="button" class="secondary small">添加一行</button>
+      <div class="hint">渲染页图片悬浮按钮「编辑」按文件扩展名查这里；先试完整后缀（.drawio.svg）再试普通后缀（.svg）。
+        没写的格式用系统默认程序打开。命令写法同上（{file} / {dir}）。</div>
     </div>
   </div>
 
@@ -233,8 +236,7 @@ textarea {
     saving: false,
     editorOriginal: null,
     editorInitialText: '',
-    imageEditorsOriginal: undefined,
-    imageEditorsInitialText: ''
+    imageEditorsOriginal: undefined
   };
 
   function setStatus(msg, kind) {
@@ -346,27 +348,51 @@ textarea {
     return text;
   }
 
-  /* image_editors：配置里是 {".drawio": "drawio" | ["app", "{file}"]}，表单是每行“扩展名 命令” */
-  function imageEditorsText(value) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
-    return Object.keys(value).map(function (k) {
-      var v = value[k];
-      return k + ' ' + (Array.isArray(v) ? v.map(shellQuote).join(' ') : String(v));
-    }).join('\n');
-  }
-  function imageEditorsValue(text) {
-    if (text === state.imageEditorsInitialText) return state.imageEditorsOriginal;
-    var out = {};
-    String(text || '').split('\n').forEach(function (line) {
-      line = line.trim();
-      if (!line || line.charAt(0) === '#') return;
-      var m = /^(\S+)\s+(.+)$/.exec(line);
-      if (!m) throw new Error('图片编辑器这一行缺少命令：' + line);
-      var ext = m[1].toLowerCase();
-      if (ext.charAt(0) !== '.') ext = '.' + ext;
-      out[ext] = m[2].trim();
+  /* image_editors：配置里是 {".drawio": "drawio" | ["app", "{file}"]}，表单是若干“扩展名 | 命令”行；
+     没改过的值原样写回（保留数组形式）。 */
+  function imageEditorsRow(ext, cmd) {
+    var row = document.createElement('div');
+    row.className = 'kv-row';
+    row.innerHTML = '<input class="kv-key" type="text" placeholder=".png" value="' + htmlAttr(ext) + '">' +
+      '<input class="kv-val" type="text" placeholder="gimp {file}" value="' + htmlAttr(cmd) + '">' +
+      '<button type="button" class="secondary small kv-del" title="删除这一行">×</button>';
+    row.querySelector('.kv-del').addEventListener('click', function () {
+      row.parentNode.removeChild(row);
+      imageEditorsEl.dispatchEvent(new Event('input', {bubbles: true}));
     });
-    return Object.keys(out).length ? out : undefined;
+    return row;
+  }
+  function htmlAttr(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  }
+  function renderImageEditors(value) {
+    imageEditorsEl.innerHTML = '';
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      Object.keys(value).forEach(function (k) {
+        imageEditorsEl.appendChild(imageEditorsRow(k, editorTextFromValue(value[k])));
+      });
+    }
+    if (!imageEditorsEl.children.length) {
+      imageEditorsEl.appendChild(imageEditorsRow('', ''));
+    }
+  }
+  function imageEditorsValue() {
+    var out = {};
+    Array.prototype.forEach.call(imageEditorsEl.querySelectorAll('.kv-row'), function (row) {
+      var ext = (row.querySelector('.kv-key').value || '').trim().toLowerCase();
+      var cmd = (row.querySelector('.kv-val').value || '').trim();
+      if (!ext && !cmd) return;
+      if (!ext) throw new Error('图片编辑器：扩展名不能为空');
+      if (!cmd) throw new Error('图片编辑器 ' + ext + '：命令不能为空');
+      if (ext.charAt(0) !== '.') ext = '.' + ext;
+      out[ext] = editorValueFromText(cmd);
+    });
+    if (!Object.keys(out).length) return undefined;
+    if (JSON.stringify(out) === JSON.stringify(state.imageEditorsOriginal || {})) return state.imageEditorsOriginal;
+    return out;
+  }
+  function imageEditorsUnchanged() {
+    return JSON.stringify(imageEditorsValue()) === JSON.stringify(state.imageEditorsOriginal || undefined);
   }
 
   function getDirs() {
@@ -485,7 +511,7 @@ textarea {
       if (!cmd) throw new Error('自定义编辑器命令不能为空');
       data.editor = editorValueFromText(cmd);
     }
-    var imageEditors = imageEditorsValue(imageEditorsEl.value);
+    var imageEditors = imageEditorsValue();
     if (imageEditors) data.image_editors = imageEditors;
     return data;
   }
@@ -506,8 +532,7 @@ textarea {
     state.editorOriginal = data ? data.editor : null;
     state.editorInitialText = editorTextFromValue(state.editorOriginal);
     state.imageEditorsOriginal = data ? data.image_editors : undefined;
-    state.imageEditorsInitialText = imageEditorsText(state.imageEditorsOriginal);
-    imageEditorsEl.value = state.imageEditorsInitialText;
+    renderImageEditors(state.imageEditorsOriginal);
 
     renderDirs(Array.isArray(data.directories) ? data.directories : []);
     updateDefaultOptions(data.default_project || '');
@@ -521,6 +546,16 @@ textarea {
     toggleEditorCustom();
     socketEl.disabled = transportSel.value === 'tcp';
   }
+
+  document.getElementById('image-editors-add').addEventListener('click', function () {
+    var empty = Array.prototype.filter.call(imageEditorsEl.querySelectorAll('.kv-row'), function (r) {
+      return !r.querySelector('.kv-key').value && !r.querySelector('.kv-val').value;
+    })[0];
+    var row = empty;
+    if (!row) row = imageEditorsEl.appendChild(imageEditorsRow('', ''));
+    row.querySelector('.kv-key').focus();
+    imageEditorsEl.dispatchEvent(new Event('input', {bubbles: true}));
+  });
 
   function toggleEditorCustom() {
     editorCustomWrap.style.display = editorMode.value === 'custom' ? '' : 'none';
@@ -565,7 +600,8 @@ textarea {
         renderMessages(d);
         renderPending(d);
         onSuccess(d);
-        setStatus(d.changed ? '已保存。修改需要重启 daemon 后生效。' : '内容没有变化。', 'ok');
+        var needRestart = !!(d.pending_fields && d.pending_fields.length) || !!d.restart_required;
+        setStatus(d.changed ? (needRestart ? '已保存。端口/目录等修改需要重启 daemon 后生效。' : '已保存，已生效（编辑器设置不需重启）。') : '内容没有变化。', 'ok');
       })
       .catch(function (e) {
         setStatus(e && e.message ? e.message : '保存失败', 'error');
@@ -594,7 +630,7 @@ textarea {
       state.editorOriginal = data.editor;
       state.editorInitialText = editorTextFromValue(data.editor);
       state.imageEditorsOriginal = data.image_editors;
-      state.imageEditorsInitialText = imageEditorsText(data.image_editors);
+      renderImageEditors(data.image_editors);
       state.formDirty = false;
       state.rawDirty = false;
       rawEditor.value = text;
