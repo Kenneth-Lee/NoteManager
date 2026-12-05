@@ -201,3 +201,50 @@ def open_in_editor(editor_config, file_path: str | Path) -> dict:
         return {"ok": False, "error": err}
     assert command is not None
     return launch_editor(command, file_path)
+
+
+def _default_opener_tokens() -> list[str]:
+    """系统默认打开方式（没给该扩展名配置编辑器时的退路）。"""
+    if os.name == "nt":
+        return ["cmd", "/c", "start", "", "{file}"]
+    if sys.platform == "darwin":
+        return ["open", "{file}"]
+    return ["xdg-open", "{file}"]
+
+
+def build_asset_command(image_editors_cfg, file_path: str | Path) -> tuple[list[str], str | None]:
+    """按扩展名选编辑器：``image_editors`` 是 {".drawio": "drawio" | ["app", "{file}"], ".svg": …}。
+
+    匹配先试完整后缀（``.drawio.svg``）再试普通后缀（``.svg``）；都没有就用系统默认程序。
+    返回 (argv, 用了哪种来源的说明)。
+    """
+    path = Path(file_path).expanduser().resolve()
+    name = path.name.lower()
+    candidates = []
+    dot = name.find(".")
+    if dot >= 0:
+        candidates.append(name[dot:])            # 全部后缀，如 .drawio.svg
+    candidates.append(path.suffix.lower())        # 普通后缀
+    cfg = image_editors_cfg if isinstance(image_editors_cfg, dict) else {}
+    for ext in candidates:
+        if ext in cfg:
+            tokens, err = _parse_editor_config(cfg[ext])
+            if err:
+                return None, f"image_editors[{ext!r}] {err}"
+            command = _substitute(tokens, str(path))
+            if not Path(command[0]).is_file() and shutil.which(command[0]) is None:
+                return None, f"找不到编辑器命令: {command[0]}（image_editors[{ext!r}]）"
+            return command, f"image_editors[{ext!r}]"
+    tokens = _default_opener_tokens()
+    return _substitute(tokens, str(path)), "系统默认程序"
+
+
+def open_asset(image_editors_cfg, file_path: str | Path) -> dict:
+    """用配置的外部编辑器（或系统默认程序）打开一个图片/资源文件。"""
+    command, source = build_asset_command(image_editors_cfg, file_path)
+    if isinstance(source, str) and command is None:
+        return {"ok": False, "error": source}
+    assert command is not None
+    result = launch_editor(command, file_path)
+    result["via"] = source
+    return result

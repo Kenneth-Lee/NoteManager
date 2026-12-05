@@ -24,6 +24,29 @@ _SUPPRESS_LOCK = threading.Lock()
 _SUPPRESSED_UNTIL: dict[str, float] = {}
 
 
+def _is_asset_event(project_root: str | Path, fpath: str | Path) -> bool:
+    """工程内的非文档资源（图片、drawio 等被 _ASSET_EXTENSIONS 收录的文件）发生变化。
+    不在监控范围（被忽略、.NoteManager 内、保留的运行时 _static 文件）返回 False。"""
+    from notemanager.builder import _ASSET_EXTENSIONS, _is_reserved_runtime_static
+
+    try:
+        root = Path(project_root).resolve()
+        p = Path(fpath).resolve()
+        rel = p.relative_to(root)
+    except (OSError, ValueError):
+        return False
+    parts = rel.parts
+    if any(part in SKIP_DIRS for part in parts):
+        return False
+    if p.suffix.lower() not in _ASSET_EXTENSIONS or p.suffix.lower() in INCLUDE_EXTENSIONS:
+        return False
+    if is_ignored_path(root, p):
+        return False
+    if _is_reserved_runtime_static(rel):
+        return False
+    return True
+
+
 def suppress_path(path: str | Path, seconds: float = 2.0) -> None:
     """Suppress watcher-triggered rebuild for a path in a short time window."""
     abs_path = str(Path(path).resolve())
@@ -91,10 +114,15 @@ class NoteEventHandler(FileSystemEventHandler):
                     self._pending.clear()
                     self._timer = None
 
-                from notemanager.builder import update_file, remove_file
+                from notemanager.builder import update_file, remove_file, sync_project_asset
 
                 for fpath, etype in pending.items():
                     try:
+                        if _is_asset_event(self.project_root, fpath):
+                            # 资源文件（图片、drawio……）变了：同步到 html 目录并通知页面刷新即可，
+                            # 不重建笔记——外部编辑器保存一张图/drawio 后页面自动更新。
+                            sync_project_asset(self.project_root, fpath, deleted=(etype == "deleted"))
+                            continue
                         if etype == "deleted":
                             remove_file(self.project_root, fpath)
                         else:

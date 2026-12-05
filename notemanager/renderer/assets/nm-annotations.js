@@ -16,9 +16,9 @@
         return el;
     }
 
-    function parseProjectImage(img) {
+    function parseProjectUrl(src) {
         try {
-            var u = new URL(img.currentSrc || img.src, window.location.href);
+            var u = new URL(src, window.location.href);
             if (u.origin !== window.location.origin) return null;
             var m = u.pathname.match(/^\/p\/(\d+)\/(.+)$/);
             if (!m || parseInt(m[1], 10) !== project) return null;
@@ -30,6 +30,40 @@
         } catch (e) {
             return null;
         }
+    }
+    function parseProjectImage(img) {
+        return parseProjectUrl(img.currentSrc || img.src);
+    }
+    /* “编辑”：按扩展名调用配置的外部编辑器（image_editors），没配置就用系统默认程序。
+       保存后由 daemon 的文件监控重建页面。 */
+    function openExternal(info, statusEl) {
+        fetch('/api/open_asset', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({project: project, path: info.rel})})
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (statusEl) {
+                    statusEl.textContent = data.ok ? ('已用 ' + (data.editor || '系统程序') + ' 打开，保存后页面自动刷新') : ('打开失败：' + (data.error || ''));
+                    setTimeout(function () { statusEl.textContent = ''; }, 4000);
+                }
+            })
+            .catch(function () { if (statusEl) statusEl.textContent = '打开失败：网络错误'; });
+    }
+    function addEditButton(actions, info) {
+        var edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'nm-annotate-btn nm-image-edit-btn';
+        edit.textContent = '编辑';
+        edit.title = '用外部编辑器打开这个文件（按扩展名在配置 image_editors 里选择；保存后自动刷新）';
+        edit.style.display = info.rel ? '' : 'none';
+        actions.appendChild(edit);
+        var status = document.createElement('span');
+        status.className = 'nm-image-edit-status';
+        actions.appendChild(status);
+        edit.addEventListener('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            openExternal(info, status);
+        });
     }
 
     function importSvgChildren(target, source) {
@@ -257,6 +291,7 @@
         if (img.complete) ready();
         else img.addEventListener('load', ready, {once: true});
 
+        addEditButton(actions, info);
         btn.style.display = info.rel ? '' : 'none';
         zoomBtn.addEventListener('click', function (event) {
             event.preventDefault();
@@ -1433,13 +1468,31 @@
         }
     });
 
-    function init() {
-        var panel = document.getElementById('nm-panel-render') || document.body;
-        panel.querySelectorAll('img').forEach(attach);
+    function init(root) {
+        var panel = root || document.getElementById('nm-panel-render') || document.body;
+        panel.querySelectorAll('img:not(.nm-annotated-media img)').forEach(attach);
     }
+    window.nmAnnotateImages = init;   // 派生产物刷新后由 __nmEnhanceRenderPanel 重跑
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
+        document.addEventListener('DOMContentLoaded', function () { init(); });
     } else {
         init();
     }
+
+    /* drawio 图（nm-drawio.js 渲染）：只有“编辑”按钮；标注暂不支持（它不是 <img>） */
+    function enhanceDrawio(root) {
+        var nodes = (root || document).querySelectorAll('.nm-drawio[data-nm-src]:not([data-nm-actions])');
+        Array.prototype.forEach.call(nodes, function (node) {
+            node.setAttribute('data-nm-actions', '1');
+            var info = parseProjectUrl(node.getAttribute('data-nm-src') || '');
+            if (!info) return;
+            var actions = document.createElement('span');
+            actions.className = 'nm-image-actions nm-drawio-actions';
+            addEditButton(actions, info);
+            node.appendChild(actions);
+        });
+    }
+    window.nmAnnotateDrawio = enhanceDrawio;
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { enhanceDrawio(document); });
+    else enhanceDrawio(document);
 })();

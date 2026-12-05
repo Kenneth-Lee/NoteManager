@@ -782,6 +782,7 @@ window.NM_PROFILE = (function () {{
 <script src="{prefix}_static/nm-external-editor.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-relations.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-annotations.js?v={asset_version}"></script>
+<script src="{prefix}_static/nm-drawio.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-refs.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-reading.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-command.js?v={asset_version}"></script>
@@ -851,6 +852,12 @@ if(typeof mermaid!=='undefined'){{
 function nmEnhanceRenderPanel(panel) {{
     if(typeof mermaid !== 'undefined' && typeof nmRenderMermaidNodes === 'function') {{
         try {{ nmRenderMermaidNodes(panel); }} catch (e) {{}}
+    }}
+    if(typeof nmRenderDrawioNodes === 'function') {{
+        try {{ nmRenderDrawioNodes(panel); }} catch (e) {{}}
+    }}
+    if(typeof nmAnnotateImages === 'function') {{
+        try {{ nmAnnotateImages(panel); nmAnnotateDrawio(panel); }} catch (e) {{}}
     }}
     if(typeof renderMathInElement !== 'undefined' && panel) {{
         try {{

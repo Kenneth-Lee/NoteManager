@@ -478,6 +478,8 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = self.daemon_ref.touch_web_client(str(data.get("client_id", "")))
         elif path == "/api/open_editor":
             resp = self.daemon_ref.open_editor(data)
+        elif path == "/api/open_asset":
+            resp = self.daemon_ref.open_asset(data)
         elif path == "/api/config_file":
             resp = self.daemon_ref.save_config_text(
                 data.get("text", ""),
@@ -1204,6 +1206,7 @@ def _pending_config_banner(daemon_ref) -> str:
         "directories": "监控目录",
         "default_project": "默认工程",
         "editor": "外部编辑器",
+        "image_editors": "图片/资源外部编辑器",
     }
     try:
         pending = daemon_ref.get_pending_config_changes()

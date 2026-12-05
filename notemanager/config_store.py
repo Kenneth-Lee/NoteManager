@@ -25,6 +25,7 @@ KNOWN_KEYS = {
     "directories",
     "default_project",
     "editor",
+    "image_editors",
     "port",
     "web_port",
     "transport",

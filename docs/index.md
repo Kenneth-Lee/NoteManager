@@ -12,6 +12,7 @@
 * [AI写的网页内置的源代码编辑器](web-source-editor.md)
 * [诊断即 quickfix 列表设计](quickfix-diagnostics.md)
 * [源文件编码（统一读取入口与逐文件隔离）](encoding.md)
+* [drawio 图与资源外部编辑器](drawio.md)
 * [冒号命令的视图名称空间设计](command-namespaces.md)
 * [源码评审设计（构建期记录与渲染部分仍有效；评注导入已被上者取代）](source-review.md)
 * [配置文件编辑器设计](config-file-editor.md)

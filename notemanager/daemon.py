@@ -812,6 +812,37 @@ class NoteManagerDaemon:
             logger.warning("外部编辑器打开失败: %s: %s", abs_path, result.get("error"))
         return result
 
+    def open_asset(self, payload: dict) -> dict:
+        """用外部编辑器打开工程里的一个资源文件（图片、drawio……），按扩展名分派。
+
+        payload: {"project": 序号, "path": 工程内相对路径}。路径限制在工程目录内。
+        """
+        try:
+            proj = int(payload.get("project", -1))
+            rel = str(payload.get("path", "") or "")
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "无效请求"}
+        dirs = self._managed_dirs()
+        if proj < 0 or proj >= len(dirs):
+            return {"ok": False, "error": "无效工程编号"}
+        root = Path(dirs[proj]).resolve()
+        try:
+            candidate = (root / rel).resolve()
+            candidate.relative_to(root)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "非法路径"}
+        if not candidate.is_file():
+            return {"ok": False, "error": f"文件不存在: {candidate}"}
+        if candidate.suffix.lower() in (".md", ".rst", ".txt") and candidate.suffix.lower() != ".txt":
+            return {"ok": False, "error": "源文件请用外部编辑器（源文件工具栏 / Ctrl+Alt+E）"}
+        result = editor_launcher.open_asset(self.config.get("image_editors"), candidate)
+        result["path"] = str(candidate)
+        if result.get("ok"):
+            logger.info("资源外部编辑器打开: %s（%s）", candidate, result.get("via"))
+        else:
+            logger.warning("资源外部编辑器打开失败: %s: %s", candidate, result.get("error"))
+        return result
+
     @staticmethod
     def _tokenize_search_query(query: str) -> list[str]:
         toks: list[str] = []

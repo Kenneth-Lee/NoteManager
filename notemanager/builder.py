@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import datetime
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -618,6 +619,41 @@ def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:
     return result
 
 
+_DRAWIO_IMG_RE = re.compile(r"<img\b[^>]*?\bsrc=\"([^\"]+\.drawio)\"[^>]*>", re.IGNORECASE)
+
+
+def _convert_drawio_images(body: str, source: str) -> str:
+    """``.drawio`` 不生成 <img>（浏览器显示不了），而是占位容器，页面加载后由 nm-drawio.js
+    用 draw.io 的只读渲染器（GraphViewer）直接画 XML——与 mermaid 同一思路，不导出、不依赖
+    外部程序。``.drawio.svg`` / ``.drawio.png` 自带图，仍走 <img>。带源码行号便于错误回灌。"""
+    src_lines = source.split("\n")
+
+    def line_of(src: str) -> int:
+        name = src.split("/")[-1]
+        for i, ln in enumerate(src_lines, 1):
+            if name and name in ln:
+                return i
+        return 0
+
+    def repl(m: re.Match) -> str:
+        src = m.group(1)
+        alt = re.search(r'\balt="([^"]*)"', m.group(0))
+        title = re.search(r'\btitle="([^"]*)"', m.group(0))
+        attrs = ' data-nm-src="' + src + '"'
+        if alt and alt.group(1):
+            attrs += ' data-nm-alt="' + alt.group(1) + '"'
+        if title and title.group(1):
+            attrs += ' title="' + title.group(1) + '"'
+        ln = line_of(src)
+        if ln:
+            attrs += " data-nm-line=%d" % ln
+        return '<div class="nm-drawio"' + attrs + '><div class="nm-drawio-placeholder">drawio 图：' + src + "</div></div>"
+
+    body = _DRAWIO_IMG_RE.sub(repl, body)
+    # 图片独占一段时 <p><div>…</div></p> 不合法，去掉外层段落
+    return re.sub(r"<p>(<div class=\"nm-drawio\"[\s\S]*?</div></div>)</p>", r"\1", body)
+
+
 def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
                 ref_candidates=None, label_titles=None, ref_targets=None,
                 keyword_fallback=True, page_flavor="project"):
@@ -635,6 +671,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
         rendered["body"], str(html_rel), ref_labels, ref_candidates,
         label_titles, ref_targets, keyword_fallback, diag,
     )
+    body = _convert_drawio_images(body, rendered.get("source", ""))
     review_lines: list[str] = []
     if diag is not None:
         # 引用记录按出现顺序与源码扫描位置配对，得到行号（见 source-review.md 2.2）
@@ -1056,6 +1093,7 @@ def _copy_static_assets(static_dir):
 
 # File extensions to copy as project assets
 _ASSET_EXTENSIONS = {
+    ".drawio",   # drawio 图：页面直接渲染 XML（nm-drawio.js），文件要能被 /p/N/ 访问到
     ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".ico",
     ".pdf", ".zip", ".tar", ".gz",
     ".css", ".js", ".woff", ".woff2", ".ttf", ".eot",
@@ -1086,6 +1124,8 @@ _RUNTIME_STATIC_TOP_LEVEL = {
     "katex.min.js",
     "katex-auto-render.min.js",
     "mermaid.min.js",
+    "drawio-viewer-static.min.js",
+    "nm-drawio.js",
     "highlight.min.js",
     "highlight-atom-one-dark.min.css",
     "hljs-cpp.min.js",
@@ -1130,6 +1170,36 @@ def _copy_project_assets(project_root, html_dir):
             dest = html_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, dest)
+
+
+def sync_project_asset(project_root, path, *, deleted: bool = False) -> bool:
+    """把一个资源文件同步到 html 目录（或删除对应副本）。返回是否有改动。"""
+    import shutil
+
+    root = Path(project_root).resolve()
+    html_dir = root / ".NoteManager" / "html"
+    if not html_dir.is_dir():
+        return False
+    try:
+        rel = Path(path).resolve().relative_to(root)
+    except (OSError, ValueError):
+        return False
+    if _is_reserved_runtime_static(rel):
+        return False
+    dest = html_dir / rel
+    try:
+        if deleted or not Path(path).exists():
+            if dest.is_file():
+                dest.unlink()
+                return True
+            return False
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.is_file() and dest.stat().st_mtime >= Path(path).stat().st_mtime and dest.stat().st_size == Path(path).stat().st_size:
+            return False
+        shutil.copy2(path, dest)
+        return True
+    except OSError:
+        return False
 
 
 def _project_id(project_root) -> str:
@@ -1950,12 +2020,18 @@ body.nm-cmd-open { overflow: hidden; }
 .nm-help-note { color: #888; font-size: 11px; line-height: 1.6; margin: 10px 0 0; }
 body.nm-note-open { overflow: hidden; }
 .nm-annotated-media { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+.nm-drawio { position: relative; max-width: 100%; margin: 8px 0; line-height: 1.4; }
+.nm-drawio-placeholder { color: #90a4ae; font-size: 12px; padding: 6px 10px; border: 1px dashed #cfd8dc; border-radius: 4px; }
+.nm-drawio.nm-drawio-error .nm-drawio-placeholder { color: #c62828; border-color: #ef9a9a; }
+.nm-drawio .mxgraph { max-width: 100%; }
 .nm-annotated-media > img { display: block; max-width: 100%; height: auto; }
 .nm-annotation-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
                        overflow: visible; }
 .nm-image-actions { position: absolute; right: 8px; bottom: 8px; z-index: 2; display: flex;
                     gap: 4px; opacity: 0; }
 .nm-annotated-media:hover .nm-image-actions, .nm-image-actions:focus-within { opacity: 1; }
+.nm-drawio:hover .nm-image-actions, .nm-drawio .nm-image-actions:focus-within { opacity: 1; }
+.nm-image-edit-status { font-size: 11px; color: #2e7d32; background: rgba(255,255,255,.92); border-radius: 4px; padding: 3px 6px; line-height: 1.4; }
 .nm-annotate-btn { position: static; z-index: 2;
                    border: 1px solid #bbdefb; background: rgba(255,255,255,.92); color: #1565c0;
                    border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
