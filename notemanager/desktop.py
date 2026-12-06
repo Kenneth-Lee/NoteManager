@@ -32,6 +32,7 @@ import time
 import traceback
 import webbrowser
 from pathlib import Path
+from typing import Iterable
 
 from notemanager import __version__
 from notemanager.config_store import write_text_atomic
@@ -170,6 +171,11 @@ def _load_state() -> dict:
         data["features"] = {}
     data.setdefault("schema", _OWNER_SCHEMA)
     data["app_version"] = __version__
+    if not data.get("executable"):
+        # 0.7.2 之前的清单不记归属；从记录的目标/命令反推是哪份安装写的
+        inferred = _infer_owner(data)
+        if inferred:
+            data["executable"] = inferred
     return data
 
 
@@ -178,9 +184,7 @@ def _save_state(state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     state["schema"] = _OWNER_SCHEMA
     state["app_version"] = __version__
-    # 归属：桌面集成指向“最后一次执行 desktop install 的那份安装”的解释器。
-    # pip/uv 安装与 Windows 安装程序可能并存，卸载时只删指向自己的集成。
-    state["executable"] = sys.executable or ""
+    # 归属（executable）只由 install 接管时写入；这里不碰，免得卸载/部分保存把归属改成当前解释器
     state["updated_at"] = _now()
     write_text_atomic(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
 
@@ -304,8 +308,11 @@ def _ensure_icon(*, dry_run: bool = False) -> Path:
     return target
 
 
-def _cleanup_icons(*, keep: Path | None) -> None:
-    """Remove our older icon files after the shortcut/menu were updated."""
+def _cleanup_icons(*, keep: Path | None, also_keep: Iterable[Path] = ()) -> None:
+    """Remove our older icon files after the shortcut/menu were updated.
+
+    ``also_keep``：还留在桌面上、不属于本安装的快捷方式正在引用的 ICO（见 _referenced_icons）。
+    """
     directory = _icon_dir()
     if not directory.is_dir():
         return
@@ -313,13 +320,34 @@ def _cleanup_icons(*, keep: Path | None) -> None:
         entries = list(directory.glob("notemanager-*.ico"))
     except OSError:
         return
+    protected = {p.resolve() for p in also_keep if p}
     for path in entries:
         if keep is not None and path.resolve() == keep.resolve():
+            continue
+        if path.resolve() in protected:
             continue
         try:
             path.unlink()
         except OSError:
             pass
+
+
+def _referenced_icons() -> set[Path]:
+    """还留在桌面 / Startup 上、不属于本安装的快捷方式正在引用的 ICO。
+
+    两份安装共用 icons 目录；升级或卸载时不能把对方 .lnk 正在用的图标删掉。"""
+    keep: set[Path] = set()
+    for shortcut in (_shortcut_path(), _startup_shortcut_path()):
+        if not shortcut.is_file():
+            continue
+        info = _read_shortcut(shortcut)
+        if _shortcut_owner(info) == OWNER_MINE:
+            continue
+        location = str((info or {}).get("icon", ""))
+        icon_path = location.rsplit(",", 1)[0].strip() if location else ""
+        if icon_path and Path(icon_path).is_file():
+            keep.add(Path(icon_path))
+    return keep
 
 
 def export_icon(output: str | Path) -> int:
@@ -428,20 +456,103 @@ def _normalized(path: str | Path) -> str:
     return os.path.normcase(os.path.normpath(os.path.expandvars(str(path))))
 
 
-def _shortcut_is_ours(info: dict | None) -> bool:
+# 一项桌面集成（快捷方式 / 右键菜单）与“当前这份安装”的关系。
+# 归属看它指向哪个解释器；NoteManagerOwned 标记只说明“是 NoteManager 做的”，不说明是哪份。
+OWNER_MINE = "mine"        # 本安装创建的：可以改、可以删
+OWNER_OTHER = "other"      # 另一份 NoteManager 安装创建的：不删；install 时接管
+OWNER_FOREIGN = "foreign"  # 不是 NoteManager 创建的：不碰，--force 才动
+
+
+def _interpreter_in_command(command: str) -> str:
+    """从 '"C:\\x\\pythonw.exe" -m …' 里取出解释器路径。"""
+    text = str(command or "").strip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        return text[1:end].strip() if end > 0 else ""
+    parts = text.split()
+    return parts[0] if parts else ""
+
+
+def _same_install(path_a: str | Path | None, path_b: str | Path | None) -> bool:
+    """两个解释器是否属于同一份安装：同一个文件，或同一个目录（python.exe / pythonw.exe 并排）。"""
+    if not path_a or not path_b:
+        return False
+    a, b = _normalized(path_a), _normalized(path_b)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return os.path.dirname(a) == os.path.dirname(b)
+
+
+def _is_my_interpreter(path: str | Path | None) -> bool:
+    if not path:
+        return False
+    mine = [p for p in (sys.executable, str(_pythonw_executable())) if p]
+    return any(_same_install(path, m) for m in mine)
+
+
+def _is_my_launcher(path: str | Path | None) -> bool:
+    """nmr 启动器（或它所在的目录）是否属于当前安装。
+
+    pip --user: %APPDATA%\\Python\\<ver>\\Scripts\\nmr.exe；venv: Scripts/；安装程序: python/nmr.cmd。
+    """
+    if not path:
+        return False
+    dirs = {os.path.dirname(_normalized(sys.executable))}
+    override = os.environ.get("NMR_LAUNCHER_DIR")
+    if override:
+        dirs.add(_normalized(override))
+    candidates: list[str | None] = []
+    try:
+        candidates.append(sysconfig.get_path("scripts"))
+        for scheme in sysconfig.get_scheme_names():
+            if scheme.endswith("_user"):
+                candidates.append(sysconfig.get_path("scripts", scheme))
+    except (KeyError, TypeError):
+        pass
+    candidates.append(str(Path(sys.executable).parent / "Scripts"))
+    dirs.update(_normalized(c) for c in candidates if c)
+    target = _normalized(path)
+    return target in dirs or os.path.dirname(target) in dirs
+
+
+def _shortcut_owner(info: dict | None) -> str:
     if not info:
-        return False
-    target = _normalized(info.get("target", ""))
-    if not target:
-        return False
-    candidates = {_normalized(_pythonw_executable())}
-    nmr = _find_nmr_launcher()
-    if nmr:
-        candidates.add(_normalized(nmr))
-    if target not in candidates:
-        return False
+        return OWNER_FOREIGN
     args = str(info.get("arguments", "")).lower()
-    return "notemanager.cli" in args or "notemanager" in args or "launch" in args
+    if not ("notemanager.cli" in args or "notemanager" in args or "launch" in args):
+        return OWNER_FOREIGN
+    target = str(info.get("target", ""))
+    if not target:
+        return OWNER_FOREIGN
+    nmr = _find_nmr_launcher()
+    if nmr and _normalized(target) == _normalized(nmr):
+        return OWNER_MINE
+    if _is_my_interpreter(target):
+        return OWNER_MINE
+    return OWNER_OTHER
+
+
+def _shortcut_is_ours(info: dict | None) -> bool:
+    return _shortcut_owner(info) == OWNER_MINE
+
+
+def _infer_owner(state: dict) -> str:
+    """清单没有 executable 时，从已记录的快捷方式目标 / 右键菜单命令反推归属。"""
+    features = state.get("features", {})
+    for name in (FEATURE_ICON, FEATURE_STARTUP):
+        record = features.get(name)
+        if isinstance(record, dict) and record.get("kind") == "lnk" and record.get("target"):
+            return str(record["target"])
+    menu = features.get(FEATURE_CONTEXT_MENU)
+    commands = menu.get("commands") if isinstance(menu, dict) else None
+    if isinstance(commands, dict):
+        for command in commands.values():
+            exe = _interpreter_in_command(str(command))
+            if exe:
+                return exe
+    return ""
 
 
 def _backup_path(path: Path) -> Path | None:
@@ -460,7 +571,12 @@ def _create_shortcut(icon: Path, *, force: bool = False, path: Path | None = Non
     shortcut.parent.mkdir(parents=True, exist_ok=True)
     if shortcut.exists():
         info = _read_shortcut(shortcut)
-        if not _shortcut_is_ours(info):
+        owner = _shortcut_owner(info)
+        if owner == OWNER_OTHER:
+            # 另一份 NoteManager 安装留下的：直接接管（最后一次 install 为准），不算冲突
+            print(f"提示: {shortcut} 原由另一份 NoteManager 安装创建"
+                  f"（→ {(info or {}).get('target', '')}），将改为指向当前安装。")
+        elif owner == OWNER_FOREIGN:
             if not force:
                 raise DesktopConflict(
                     f"桌面已存在 {shortcut}，且看起来不是 NoteManager 创建的；"
@@ -551,15 +667,22 @@ def _delete_shortcut(*, force: bool = False) -> list[str]:
     shortcut = _shortcut_path()
     if shortcut.is_file():
         info = _read_shortcut(shortcut)
-        if _shortcut_is_ours(info) or force:
+        owner = _shortcut_owner(info)
+        if owner == OWNER_MINE or force:
             try:
                 shortcut.unlink()
                 removed.append(str(shortcut))
             except OSError as e:
                 print(f"警告: 无法删除 {shortcut}: {e}", file=sys.stderr)
+        elif owner == OWNER_OTHER:
+            print(
+                f"跳过 {shortcut}：它由另一份 NoteManager 安装创建"
+                f"（→ {(info or {}).get('target', '')}），未删除。",
+                file=sys.stderr,
+            )
         else:
             print(
-                f"保留用户修改过的快捷方式（不是 NoteManager 创建的）: {shortcut}",
+                f"保留不是 NoteManager 创建的快捷方式: {shortcut}",
                 file=sys.stderr,
             )
     legacy = _remove_legacy_cmd()
@@ -688,6 +811,30 @@ def _context_menu_installed() -> list[str]:
     return list(_CONTEXT_EXTS)
 
 
+def _verb_owner(reg: "_Registry", key: str) -> str:
+    """一个 shell 动词与当前安装的关系：看标记，也看 command 指向哪个解释器。"""
+    if not reg.exists(key):
+        return OWNER_FOREIGN
+    if reg.get(key, _OWNER_VALUE) is None:
+        return OWNER_FOREIGN
+    cmd_key = key + r"\command"
+    if reg.exists(cmd_key):
+        command = reg.get(cmd_key, "")
+        if command and command[0]:
+            if _is_my_interpreter(_interpreter_in_command(command[0])):
+                return OWNER_MINE
+            return OWNER_OTHER
+    # 有标记、没有 command：本安装留下的残留，清掉是安全的
+    return OWNER_MINE
+
+
+def _context_menu_command() -> str:
+    reg = _Registry()
+    open_key, _temp_key = _context_verbs()
+    command = reg.get(open_key + r"\command", "")
+    return command[0] if command and command[0] else ""
+
+
 def _install_context_menu(icon: Path, *, dry_run: bool, force: bool) -> dict:
     reg = _Registry()
     open_key, temp_key = _context_verbs()
@@ -743,6 +890,12 @@ def _uninstall_context_menu(*, dry_run: bool, force: bool) -> dict:
     for key in keys:
         if not reg.exists(key):
             continue
+        owner = _verb_owner(reg, key)
+        if owner == OWNER_OTHER and not force:
+            skipped.append(key)
+            action = "[dry-run] 将跳过" if dry_run else "跳过"
+            print(f"{action} HKCU\\{key}：它由另一份 NoteManager 安装创建{'，未删除' if not dry_run else ''}。", file=sys.stderr)
+            continue
         marker = reg.get(key, _OWNER_VALUE)
         if marker is None and not force:
             skipped.append(key)
@@ -758,10 +911,11 @@ def _uninstall_context_menu(*, dry_run: bool, force: bool) -> dict:
     if not dry_run:
         _shchange_notify()
     for key in skipped:
-        print(
-            f"保留不是 NoteManager 创建的注册表项: HKCU\\{key}",
-            file=sys.stderr,
-        )
+        if reg.get(key, _OWNER_VALUE) is None and reg.exists(key):
+            print(
+                f"保留不是 NoteManager 创建的注册表项: HKCU\\{key}",
+                file=sys.stderr,
+            )
     return {"removed": removed, "skipped": skipped}
 
 
@@ -889,12 +1043,7 @@ def _find_nmr_launcher() -> Path | None:
 def _install_path(*, dry_run: bool) -> dict:
     on_path = shutil.which("nmr")
     if on_path:
-        mine = Path(sys.executable).resolve().parent if sys.executable else None
-        try:
-            theirs = Path(on_path).resolve().parent != mine and Path(on_path).resolve().parent != (mine / "Scripts") if mine else False
-        except OSError:
-            theirs = False
-        if theirs:
+        if not _is_my_launcher(on_path):
             print(f"提示: PATH 里的 nmr 属于另一份安装（{on_path}），本安装不重复添加；"
                   "要切换到本安装，请先在那份安装里执行 desktop uninstall --features path。")
         else:
@@ -979,39 +1128,56 @@ def _install_startup_feature(state: dict, *, dry_run: bool, force: bool) -> None
     state.setdefault("features", {})[FEATURE_STARTUP] = record
 
 
-def _uninstall_startup_feature(state: dict, *, dry_run: bool) -> None:
+def _uninstall_startup_feature(state: dict, *, dry_run: bool) -> str:
     path = _startup_shortcut_path()
     if dry_run:
+        if path.is_file() and _shortcut_owner(_read_shortcut(path)) == OWNER_OTHER:
+            print(f"[dry-run] 将跳过登录自启快捷方式（另一份安装的）: {path}")
+            return "skipped-other"
         print(f"[dry-run] 将删除登录自启快捷方式: {path}")
-        return
+        return "removed"
     if path.is_file():
-        info = _read_shortcut(path)
-        if _shortcut_is_ours(info):
+        owner = _shortcut_owner(_read_shortcut(path))
+        if owner == OWNER_MINE:
             try:
                 path.unlink()
                 print(f"已删除: {path}")
             except OSError as e:
                 print(f"警告: 无法删除 {path}: {e}", file=sys.stderr)
+        elif owner == OWNER_OTHER:
+            print(f"跳过 {path}：它由另一份 NoteManager 安装创建，未删除。")
         else:
             print(f"跳过 {path}：看起来不是 NoteManager 创建的。")
     else:
         print("没有找到登录自启快捷方式。")
-    _drop_feature_state(state, FEATURE_STARTUP)
+    # 只有真的不在了才从清单里移除；还在（被跳过）就留着，status 才说实话
+    if not path.is_file():
+        _drop_feature_state(state, FEATURE_STARTUP)
+        return "removed"
+    return "skipped-other" if _shortcut_owner(_read_shortcut(path)) == OWNER_OTHER else "skipped-foreign"
 
 
 def _uninstall_icon_feature(
     state: dict, *, dry_run: bool, force: bool
-) -> None:
+) -> str:
+    shortcut = _shortcut_path()
     if dry_run:
-        print(f"[dry-run] 将删除快捷方式: {_shortcut_path()}")
+        if shortcut.is_file() and not force and _shortcut_owner(_read_shortcut(shortcut)) == OWNER_OTHER:
+            print(f"[dry-run] 将跳过快捷方式（另一份安装的）: {shortcut}")
+            return "skipped-other"
+        print(f"[dry-run] 将删除快捷方式: {shortcut}")
         print(f"[dry-run] 将删除旧启动入口: {_legacy_cmd_path()}")
-        return
+        return "removed"
     removed = _delete_shortcut(force=force)
     for path in removed:
         print(f"已删除: {path}")
-    if not removed:
+    if not removed and not _shortcut_path().is_file():
         print("没有找到 NoteManager 创建的快捷方式。")
+    # .lnk 还在（被跳过）就留在清单里；.cmd 回退入口按内容判断，不是我们的删不掉也不该记
+    if _shortcut_path().is_file():
+        return "skipped-other" if _shortcut_owner(_read_shortcut(_shortcut_path())) == OWNER_OTHER else "skipped-foreign"
     _drop_feature_state(state, FEATURE_ICON)
+    return "removed" if removed else "absent"
 
 
 def _install_context_menu_feature(
@@ -1029,12 +1195,18 @@ def _install_context_menu_feature(
 
 def _uninstall_context_menu_feature(
     state: dict, *, dry_run: bool, force: bool
-) -> None:
+) -> str:
     record = _uninstall_context_menu(dry_run=dry_run, force=force)
-    if not dry_run:
+    if any(_verb_owner(_Registry(), k) == OWNER_OTHER for k in record["skipped"]):
+        return "skipped-other"
+    if dry_run:
+        return "removed"
+    if not _Registry().exists(_context_verbs()[0]):
         _drop_feature_state(state, FEATURE_CONTEXT_MENU)
     if not record["removed"] and not record["skipped"]:
         print("没有找到 NoteManager 右键菜单项。")
+        return "absent"
+    return "removed" if record["removed"] else "skipped-foreign"
 
 
 def _install_path_feature(state: dict, *, dry_run: bool) -> None:
@@ -1055,6 +1227,7 @@ def _uninstall_path_feature(
         "not-found",
     }:
         print(f"未移除 PATH: {record.get('reason')}")
+    return "removed" if record.get("removed") else "absent"
 
 
 def install(features: list[str], *, dry_run: bool = False, force: bool = False) -> int:
@@ -1064,7 +1237,7 @@ def install(features: list[str], *, dry_run: bool = False, force: bool = False) 
     errors: list[str] = []
     installed: list[str] = []
     owner = str(state.get("executable") or "")
-    if state.get("features") and owner and sys.executable and owner != sys.executable:
+    if state.get("features") and owner and not _same_install(owner, sys.executable):
         print(f"提示: 桌面集成当前指向另一份安装（{owner}），将改为指向当前安装（{sys.executable}）。")
     needs_icon = FEATURE_ICON in ordered or FEATURE_CONTEXT_MENU in ordered or FEATURE_STARTUP in ordered
     icon = _ensure_icon(dry_run=dry_run) if needs_icon else None
@@ -1087,9 +1260,11 @@ def install(features: list[str], *, dry_run: bool = False, force: bool = False) 
             errors.append(f"{feature}: {e}")
     if not dry_run and installed:
         state["last_install_at"] = _now()
+        # 接管：从此桌面集成指向本安装（最后一次 install 为准）
+        state["executable"] = sys.executable or owner
         _save_state(state)
         if needs_icon and icon is not None and not errors:
-            _cleanup_icons(keep=icon)
+            _cleanup_icons(keep=icon, also_keep=_referenced_icons())
     if errors:
         for error in errors:
             print(f"错误: {error}", file=sys.stderr)
@@ -1135,22 +1310,29 @@ def uninstall(
         print("没有指定要卸载的功能。")
         return 1
     owner = str(state.get("executable") or "")
-    if state.get("features") and owner and sys.executable and owner != sys.executable and not force:
-        print(f"桌面集成指向另一份安装（{owner}），不是当前安装（{sys.executable}）创建的，未删除。"
-              "要删除请在那份安装里执行卸载，或加 --force。", file=sys.stderr)
-        return 1
+    foreign_manifest = bool(state.get("features")) and bool(owner) and not _same_install(owner, sys.executable)
+    if foreign_manifest:
+        if force:
+            print(f"提示: 桌面集成指向另一份安装（{owner}），--force 会连同属于它的项一起删除。", file=sys.stderr)
+        else:
+            print(f"提示: 桌面集成指向另一份安装（{owner}）；只移除属于当前安装（{sys.executable}）的项，其余保留。", file=sys.stderr)
     errors: list[str] = []
+    skipped_other: list[str] = []
     # Remove menu/shortcut before the icon file they reference.
     for feature in ordered:
         try:
             if feature == FEATURE_CONTEXT_MENU:
-                _uninstall_context_menu_feature(state, dry_run=dry_run, force=force)
+                outcome = _uninstall_context_menu_feature(state, dry_run=dry_run, force=force)
             elif feature == FEATURE_ICON:
-                _uninstall_icon_feature(state, dry_run=dry_run, force=force)
+                outcome = _uninstall_icon_feature(state, dry_run=dry_run, force=force)
             elif feature == FEATURE_PATH:
-                _uninstall_path_feature(state, dry_run=dry_run)
+                outcome = _uninstall_path_feature(state, dry_run=dry_run)
             elif feature == FEATURE_STARTUP:
-                _uninstall_startup_feature(state, dry_run=dry_run)
+                outcome = _uninstall_startup_feature(state, dry_run=dry_run)
+            else:  # pragma: no cover - parse_features guarantees a known name
+                outcome = "absent"
+            if outcome == "skipped-other":
+                skipped_other.append(feature)
         except DesktopError as e:
             errors.append(f"{feature}: {e}")
         except OSError as e:
@@ -1161,7 +1343,7 @@ def uninstall(
     remaining = set(state.get("features", {}))
     _save_state(state)
     if not remaining:
-        _cleanup_icons(keep=None)
+        _cleanup_icons(keep=None, also_keep=_referenced_icons())
         try:
             _state_path().unlink(missing_ok=True)
         except OSError:
@@ -1175,13 +1357,17 @@ def uninstall(
             print(f"错误: {error}", file=sys.stderr)
         print("卸载未完全完成，请查看上面的错误。")
         return 1
+    if skipped_other:
+        print(f"以下项属于另一份安装，未删除: {', '.join(skipped_other)}。要一并删除请加 --force。", file=sys.stderr)
+        return 1
     print("卸载完成。")
     return 0
 
 
 def _status_icon(state: dict) -> dict:
     shortcut = _shortcut_path()
-    info = _read_shortcut(shortcut)
+    info = _read_shortcut(shortcut) if shortcut.is_file() else None
+    owner = _shortcut_owner(info) if info else OWNER_FOREIGN
     legacy = _legacy_cmd_path()
     legacy_ours = False
     if legacy.is_file():
@@ -1191,23 +1377,43 @@ def _status_icon(state: dict) -> dict:
             ).lower()
         except OSError:
             legacy_ours = False
-    installed = _shortcut_is_ours(info) or legacy_ours
     return {
-        "installed": installed,
+        "installed": owner == OWNER_MINE or legacy_ours,
+        "owner": owner,
+        "target": str((info or {}).get("target", "")),
         "shortcut": str(shortcut),
+        "exists": shortcut.is_file(),
         "shortcut_exists": shortcut.is_file(),
-        "shortcut_matches": _shortcut_is_ours(info),
+        "shortcut_matches": owner == OWNER_MINE,
         "legacy_cmd": str(legacy),
         "legacy_cmd_ours": legacy_ours,
     }
 
 
 def _status_context_menu() -> dict:
+    reg = _Registry()
     installed = _context_menu_installed()
+    owner = _verb_owner(reg, _context_verbs()[0]) if installed else OWNER_FOREIGN
+    command = _context_menu_command() if installed else ""
     return {
-        "installed": len(installed) == len(_CONTEXT_EXTS),
+        "installed": len(installed) == len(_CONTEXT_EXTS) and owner == OWNER_MINE,
+        "owner": owner,
+        "command": command,
+        "exists": bool(installed),
         "extensions": installed,
         "missing": [ext for ext in _CONTEXT_EXTS if ext not in installed],
+    }
+
+
+def _status_startup() -> dict:
+    path = _startup_shortcut_path()
+    info = _read_shortcut(path) if path.is_file() else None
+    owner = _shortcut_owner(info) if info else OWNER_FOREIGN
+    return {
+        "installed": path.is_file() and owner == OWNER_MINE,
+        "owner": owner,
+        "path": str(path),
+        "exists": path.is_file(),
     }
 
 
@@ -1220,8 +1426,18 @@ def _status_path(state: dict) -> dict:
         value = ""
     on_path = shutil.which("nmr")
     in_user_path = bool(entry and _path_contains(value, entry)) if value else False
+    launcher = (Path(entry) / "nmr.cmd") if entry else (Path(on_path) if on_path else None)
+    if _is_my_launcher(launcher):
+        launcher_owner = OWNER_MINE
+    else:
+        launcher_owner = OWNER_OTHER if (entry or on_path) else OWNER_FOREIGN
+    # 没有记录在清单里的 PATH 条目不算“已安装的集成项”，只是环境里碰巧有 nmr
+    owner = launcher_owner if entry else OWNER_FOREIGN
     return {
         "installed": in_user_path,
+        "owner": owner,
+        "launcher_owner": launcher_owner,
+        "exists": bool(entry),
         "entry": entry,
         "in_user_path": in_user_path,
         "nmr": on_path or "",
@@ -1234,10 +1450,12 @@ def status(as_json: bool = False) -> int:
     report = {
         "app_version": __version__,
         "state_file": str(_state_path()),
+        "owner": str(state.get("executable") or ""),
         "features": {
             FEATURE_ICON: _status_icon(state),
             FEATURE_CONTEXT_MENU: _status_context_menu(),
             FEATURE_PATH: _status_path(state),
+            FEATURE_STARTUP: _status_startup(),
         },
     }
     if as_json:
@@ -1247,37 +1465,64 @@ def status(as_json: bool = False) -> int:
     icon = report["features"][FEATURE_ICON]
     menu = report["features"][FEATURE_CONTEXT_MENU]
     path = report["features"][FEATURE_PATH]
+    startup = report["features"][FEATURE_STARTUP]
     print(f"NoteManager 桌面集成（{__version__}）")
+    items = {"快捷方式": icon, "右键菜单": menu, "登录自启": startup, "用户 PATH": path}
+    present = {k: v["owner"] for k, v in items.items() if v["owner"] != OWNER_FOREIGN or v.get("exists")}
+    mine = [k for k, v in present.items() if v == OWNER_MINE]
+    other = [k for k, v in present.items() if v == OWNER_OTHER]
+    if mine and not other:
+        print("  归属: 本安装")
+    elif other and not mine:
+        points_to = icon["target"] or _interpreter_in_command(menu["command"]) or report["owner"]
+        print(f"  归属: 另一份安装（{points_to}）")
+    elif mine and other:
+        print(f"  归属: 混合——本安装: {', '.join(mine)}；另一份安装: {', '.join(other)}")
+
+    def _line(name: str, item: dict, points_to: str = "") -> None:
+        if item["owner"] == OWNER_OTHER:
+            print(f"  {name}: 由另一份安装创建" + (f" → {points_to}" if points_to else ""))
+        elif item["owner"] == OWNER_FOREIGN and item.get("exists"):
+            print(f"  {name}: 存在，但不是 NoteManager 创建的")
+        else:
+            print(f"  {name}: {'已安装' if item['installed'] else '未安装'}")
+
     if icon["shortcut_matches"]:
         print("  快捷方式: 已安装（.lnk）")
     elif icon["legacy_cmd_ours"]:
         print("  快捷方式: 旧版 .cmd（运行 install 可升级为带图标的 .lnk）")
     else:
-        print(f"  快捷方式: {'已安装' if icon['installed'] else '未安装'}")
+        _line("快捷方式", icon, icon["target"])
     if icon["shortcut_exists"]:
         print(f"    {icon['shortcut']}")
-    print(
-        "  右键菜单: "
-        + ("已安装" if menu["installed"] else "未安装")
-        + (
-            f"（{', '.join(menu['extensions'])}）"
-            if menu["extensions"]
-            else ""
+    if menu["owner"] == OWNER_OTHER:
+        print(f"  右键菜单: 由另一份安装创建 → {_interpreter_in_command(menu['command'])}")
+    else:
+        print(
+            "  右键菜单: "
+            + ("已安装" if menu["installed"] else "未安装")
+            + (
+                f"（{', '.join(menu['extensions'])}）"
+                if menu["extensions"]
+                else ""
+            )
         )
-    )
     if menu["missing"]:
         print(f"    缺少: {', '.join(menu['missing'])}")
+    _line("登录自启", startup)
+    if startup["exists"]:
+        print(f"    {startup['path']}")
+    whose = "（另一份安装的）" if path["launcher_owner"] == OWNER_OTHER else ""
     if path["entry"]:
         print(
             "  用户 PATH: "
             + ("已包含 " if path["in_user_path"] else "未包含 ")
-            + path["entry"]
+            + path["entry"] + whose
         )
     elif path["nmr"]:
-        print(f"  nmr: {path['nmr']}")
+        print(f"  nmr: {path['nmr']}{whose}")
     print(f"  安装清单: {report['state_file']}")
     return 0
-
 
 # ---------------------------------------------------------------------------
 # context-menu invocation

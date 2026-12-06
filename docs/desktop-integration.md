@@ -70,12 +70,28 @@ sparse package 提供包标识；这不适合 pip 安装的纯 Python 工具。
 - 不使用 `setx`（会截断 1024 字符以上的 PATH）；
 - 安装前已存在的条目不会在卸载时删除；新增的条目记录在安装清单里。
 
-## 安装清单与卸载
+## 安装清单、归属与卸载
 
 `~/.NoteManager/desktop/install.json` 记录已安装功能及其路径、注册表根键、
-PATH 条目。卸载时：
+PATH 条目，以及 `executable`（最后一次执行 `install` 的那份安装的解释器）。
 
-- 只删除带 `NoteManagerOwned` 标记的注册表树；
+pip/uv 安装与 Windows 安装程序可能并存。**每一项的归属由它指向哪个解释器决定**
+（`.lnk` 的目标、注册表 `command` 里的 pythonw 路径）；`NoteManagerOwned` 标记只
+说明"是 NoteManager 做的"，不说明是哪份。据此：
+
+- `install`：发现项由另一份安装创建时**提示并接管**（最后一次 install 为准），不算冲突；
+  只有确实不是 NoteManager 的同名项才要求 `--force`（原项会备份）。
+- `uninstall`：只删属于当前安装的项；另一份安装的项**跳过并说明**，返回 1，不需要
+  `--force` 就能精确卸载自己的部分（例如只卸 `context-menu`）。`--force` 才连同另一份
+  的一起删。顶层只按清单给提示，不做整体拒绝。
+- 0.7.2 之前的清单没有 `executable`，从记录的快捷方式目标 / 右键菜单命令反推归属。
+- `status` 对每一项报告归属（已安装 / 由另一份安装创建 → 路径 / 未安装），并显示登录自启。
+- 两份安装共用 `icons/` 目录：清理旧图标时会保留仍被其他 `.lnk` 引用的文件。
+- 只有真的删掉了才从清单移除；被跳过的项留在清单里，`status` 才说实话。
+
+卸载时：
+
+- 只删除带 `NoteManagerOwned` 标记、且 `command` 指向本解释器的注册表树；
 - 只删除目标/参数匹配 NoteManager 的 `.lnk`；
 - 只移除安装时新增的 PATH 条目；
 - 所有功能都移除后，再删除 ICO 和安装清单；
@@ -84,5 +100,7 @@ PATH 条目。卸载时：
 ## 测试
 
 `tests/test_desktop.py` 覆盖功能解析、图标导出、PATH 拼接、快捷方式识别，
-以及 Windows 上的临时桌面 + 测试注册表根键安装/卸载往返。
+以及 Windows 上的临时桌面 + 测试注册表根键安装/卸载往返；归属规则有一组用例：
+接管另一份安装的快捷方式、旧清单下跳过另一份的项（`--force` 才删）、混合状态下
+只动自己的项、清理图标时保留仍被引用的文件。
 `tests/test_view_temp_flag.py` 覆盖 `view --temp` 的 daemon 分流。

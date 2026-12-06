@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import sys
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -289,3 +291,242 @@ def test_find_nmr_launcher_supports_bundled_cmd(tmp_path, monkeypatch):
     monkeypatch.setenv("NMR_LAUNCHER_DIR", str(tmp_path / "other"))
     (tmp_path / "other").mkdir(); (tmp_path / "other" / "nmr.cmd").write_text("")
     assert D._find_nmr_launcher() == tmp_path / "other" / "nmr.cmd"
+
+
+def test_install_path_recognises_own_user_scripts(monkeypatch, tmp_path, capsys):
+    """pip --user：python.exe 和 nmr.exe 不在同一目录，但仍是同一份安装，不能误报“另一份”。"""
+    user_scripts = tmp_path / "Roaming" / "Python" / "Python314" / "Scripts"
+    nmr = user_scripts / "nmr.exe"
+    nmr.parent.mkdir(parents=True)
+    nmr.write_bytes(b"")
+    fake_exe = tmp_path / "Python314" / "python.exe"
+    fake_exe.parent.mkdir()
+    fake_exe.write_bytes(b"")
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    monkeypatch.setattr(desktop.sysconfig, "get_scheme_names", lambda: ["nt_user"])
+    monkeypatch.setattr(
+        desktop.sysconfig, "get_path",
+        lambda name, scheme=None: str(user_scripts if (scheme or "").endswith("_user") else fake_exe.parent / "Scripts"),
+    )
+    monkeypatch.setattr(desktop, "_read_user_path", lambda: (r"C:\Windows", 2))
+
+    monkeypatch.setattr(desktop.shutil, "which", lambda name: str(nmr))
+    assert desktop._is_my_launcher(nmr)
+    record = desktop._install_path(dry_run=False)
+    assert record == {"added": False, "entry": str(user_scripts), "reason": "already-on-path"}
+    assert "另一份" not in capsys.readouterr().out
+
+    other = tmp_path / "Other" / "nmr.exe"
+    monkeypatch.setattr(desktop.shutil, "which", lambda name: str(other))
+    assert not desktop._is_my_launcher(other)
+    desktop._install_path(dry_run=False)
+    assert "另一份" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# 归属规则：每一项看它指向哪个解释器。另一份安装的项不删（install 时接管），
+# 0.7.2 之前的清单没有 executable 也要能判断。
+
+OTHER_PYTHONW = r"C:\Other Install\pythonw.exe"
+OTHER_ARGS = "-m notemanager.cli launch"
+OTHER_INVOKE = f'"{OTHER_PYTHONW}" -m notemanager.cli desktop invoke open "%1"'
+
+
+def _make_lnk(path: Path, target: str, arguments: str) -> Path:
+    """造一个指向任意目标的 .lnk（desktop._create_shortcut 只会指向本解释器）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    script = (
+        "$ws = New-Object -ComObject WScript.Shell\n"
+        f"$s = $ws.CreateShortcut({desktop._ps_quote(str(path))})\n"
+        f"$s.TargetPath = {desktop._ps_quote(target)}\n"
+        f"$s.Arguments = {desktop._ps_quote(arguments)}\n"
+        "$s.Save()\n"
+    )
+    desktop._run_powershell(script)
+    assert path.is_file(), path
+    return path
+
+
+def _write_manifest(features: dict, executable: str | None = None) -> None:
+    data: dict = {"schema": "1", "app_version": "0.7.1", "features": features}
+    if executable:
+        data["executable"] = executable
+    path = desktop._state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _fake_windows(monkeypatch, tmp_path: Path) -> Path:
+    fake_desktop = tmp_path / "Desktop"
+    fake_desktop.mkdir()
+    monkeypatch.setattr(desktop, "HOME_NM_DIR", tmp_path / "home")
+    monkeypatch.setattr(desktop, "windows_desktop_dir", lambda: fake_desktop)
+    return fake_desktop
+
+
+def _test_registry(monkeypatch) -> tuple[desktop._Registry, str, str]:
+    test_root = r"Software\NoteManagerTest_" + uuid.uuid4().hex
+    monkeypatch.setattr(desktop, "_STAR_ROOT", test_root + r"\*")
+    monkeypatch.setattr(desktop, "_SFA_ROOT", test_root + r"\SystemFileAssociations")
+    return desktop._Registry(), test_root, desktop._context_verbs()[0]
+
+
+def test_ownership_helpers_classify_items(monkeypatch):
+    monkeypatch.setattr(desktop.shutil, "which", lambda name: None)
+    mine = str(desktop._pythonw_executable())
+    ours = {"target": mine, "arguments": OTHER_ARGS}
+    other = {"target": OTHER_PYTHONW, "arguments": OTHER_ARGS}
+    foreign = {"target": r"C:\Windows\notepad.exe", "arguments": ""}
+    assert desktop._shortcut_owner(ours) == desktop.OWNER_MINE
+    assert desktop._shortcut_owner(other) == desktop.OWNER_OTHER
+    assert desktop._shortcut_owner(foreign) == desktop.OWNER_FOREIGN
+    assert desktop._shortcut_owner(None) == desktop.OWNER_FOREIGN
+    assert desktop._shortcut_is_ours(ours)
+    assert not desktop._shortcut_is_ours(other)
+
+    assert desktop._interpreter_in_command(OTHER_INVOKE) == OTHER_PYTHONW
+    assert desktop._interpreter_in_command("python.exe -m x") == "python.exe"
+    assert desktop._interpreter_in_command("") == ""
+
+    # python.exe / pythonw.exe 并排算同一份安装；别的目录算另一份
+    assert desktop._same_install(sys.executable, mine)
+    assert desktop._same_install(r"C:\A\python.exe", r"c:\a\pythonw.exe")
+    assert not desktop._same_install(sys.executable, OTHER_PYTHONW)
+    assert not desktop._same_install("", mine)
+    assert desktop._is_my_interpreter(mine)
+    assert not desktop._is_my_interpreter(OTHER_PYTHONW)
+
+
+def test_load_state_infers_owner_from_legacy_manifest(monkeypatch, tmp_path):
+    monkeypatch.setattr(desktop, "HOME_NM_DIR", tmp_path)
+    # 0.7.1 写的清单：没有 executable，但记录了各项指向谁
+    _write_manifest({
+        "icon": {"kind": "lnk", "target": OTHER_PYTHONW},
+        "context-menu": {"commands": {"open": OTHER_INVOKE}},
+    })
+    assert desktop._load_state()["executable"] == OTHER_PYTHONW
+    _write_manifest({"context-menu": {"commands": {"open": OTHER_INVOKE}}})
+    assert desktop._load_state()["executable"] == OTHER_PYTHONW
+    _write_manifest({"path": {"added": False, "entry": r"C:\X"}})
+    assert desktop._load_state().get("executable", "") == ""
+
+
+def test_save_state_keeps_recorded_owner(monkeypatch, tmp_path):
+    monkeypatch.setattr(desktop, "HOME_NM_DIR", tmp_path)
+    _write_manifest({}, executable=OTHER_PYTHONW)
+    desktop._save_state(desktop._load_state())   # 卸载路径也会保存，归属不能被改成当前解释器
+    assert desktop._load_state()["executable"] == OTHER_PYTHONW
+
+
+def test_cleanup_icons_keeps_icons_referenced_by_other_install(monkeypatch, tmp_path):
+    fake_desktop = _fake_windows(monkeypatch, tmp_path)
+    icons = desktop._icon_dir()
+    icons.mkdir(parents=True)
+    old = icons / "notemanager-0.7.1-aaaa.ico"
+    new = icons / "notemanager-0.7.2-bbbb.ico"
+    old.write_bytes(b"old")
+    new.write_bytes(b"new")
+    (fake_desktop / "NoteManager.lnk").write_bytes(b"")
+    # 桌面上的 .lnk 是另一份安装的，还在引用旧图标
+    monkeypatch.setattr(desktop, "_read_shortcut", lambda p: {
+        "target": OTHER_PYTHONW, "arguments": OTHER_ARGS,
+        "icon": f"{old},0", "working_directory": "",
+    })
+    assert desktop._referenced_icons() == {old}
+    desktop._cleanup_icons(keep=new, also_keep=desktop._referenced_icons())
+    assert old.exists() and new.exists()
+    # 那个 .lnk 没了，旧图标才可以清
+    (fake_desktop / "NoteManager.lnk").unlink()
+    desktop._cleanup_icons(keep=new, also_keep=desktop._referenced_icons())
+    assert not old.exists() and new.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows desktop/registry integration")
+def test_install_takes_over_shortcut_from_other_install(monkeypatch, tmp_path, capsys):
+    _fake_windows(monkeypatch, tmp_path)
+    shortcut = _make_lnk(tmp_path / "Desktop" / "NoteManager.lnk", OTHER_PYTHONW, OTHER_ARGS)
+    _write_manifest({"icon": {"kind": "lnk", "target": OTHER_PYTHONW}})
+
+    assert desktop.install([desktop.FEATURE_ICON]) == 0
+    assert "另一份" in capsys.readouterr().out
+    assert desktop._shortcut_owner(desktop._read_shortcut(shortcut)) == desktop.OWNER_MINE
+    state = desktop._load_state()
+    assert state["executable"] == sys.executable
+    assert state["features"][desktop.FEATURE_ICON]["target"] == str(desktop._pythonw_executable())
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows desktop/registry integration")
+def test_uninstall_skips_items_owned_by_other_install(monkeypatch, tmp_path, capsys):
+    """0.7.1 清单 + 另一份安装的项：不删、不清图标、清单不说谎、status 说是谁的；--force 才删。"""
+    _fake_windows(monkeypatch, tmp_path)
+    registry, test_root, open_key = _test_registry(monkeypatch)
+    shortcut = _make_lnk(tmp_path / "Desktop" / "NoteManager.lnk", OTHER_PYTHONW, OTHER_ARGS)
+    registry.set(open_key, "AppliesTo", desktop._CONTEXT_APPLIES_TO)
+    registry.set(open_key, desktop._OWNER_VALUE, "0.7.1")
+    registry.set(open_key + r"\command", "", OTHER_INVOKE)
+    _write_manifest({
+        "icon": {"kind": "lnk", "target": OTHER_PYTHONW},
+        "context-menu": {"commands": {"open": OTHER_INVOKE}},
+    })
+    ico = desktop._icon_dir() / "notemanager-0.7.1-old.ico"
+    ico.parent.mkdir(parents=True)
+    ico.write_bytes(b"x")
+    features = [desktop.FEATURE_ICON, desktop.FEATURE_CONTEXT_MENU]
+    try:
+        assert desktop.uninstall(features, yes=True) == 1
+        assert "另一份安装" in capsys.readouterr().err
+        assert shortcut.is_file()
+        assert registry.exists(open_key)
+        assert ico.exists()
+        assert set(desktop._load_state()["features"]) == {"icon", "context-menu"}
+
+        assert desktop.status() == 0
+        out = capsys.readouterr().out
+        assert "归属: 另一份安装" in out
+        assert out.count("由另一份安装创建") == 2
+
+        assert desktop.uninstall(features, yes=True, force=True) == 0
+        assert not shortcut.exists()
+        assert not registry.exists(open_key)
+        assert not desktop._state_path().exists()
+        assert not ico.exists()
+    finally:
+        registry.delete_tree(test_root)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows desktop/registry integration")
+def test_uninstall_in_mixed_state_only_touches_own_items(monkeypatch, tmp_path, capsys):
+    """A 装了图标+菜单，B 只接管了图标（Setup 里只勾 desktopicon）。
+
+    A 卸 all：B 的图标留着、A 的菜单删掉、不需要 --force、归属不被 A 的保存改写。
+    """
+    _fake_windows(monkeypatch, tmp_path)
+    registry, test_root, open_key = _test_registry(monkeypatch)
+    real_exe = sys.executable
+    try:
+        assert desktop.install([desktop.FEATURE_ICON, desktop.FEATURE_CONTEXT_MENU]) == 0
+        # B（另一份安装）只接管图标
+        monkeypatch.setattr(sys, "executable", OTHER_PYTHONW)
+        assert desktop.install([desktop.FEATURE_ICON]) == 0
+        monkeypatch.setattr(sys, "executable", real_exe)
+        state = desktop._load_state()
+        assert state["executable"] == OTHER_PYTHONW            # 最后一次 install 为准
+        assert desktop._shortcut_owner(desktop._read_shortcut(desktop._shortcut_path())) == desktop.OWNER_OTHER
+        assert desktop._verb_owner(registry, open_key) == desktop.OWNER_MINE
+
+        capsys.readouterr()
+        assert desktop.status() == 0
+        out = capsys.readouterr().out
+        assert "归属: 混合——本安装: 右键菜单；另一份安装: 快捷方式" in out
+
+        assert desktop.uninstall([desktop.FEATURE_ICON, desktop.FEATURE_CONTEXT_MENU], yes=True) == 1
+        assert desktop._shortcut_path().is_file()              # B 的图标：留
+        assert not registry.exists(open_key)                   # A 的菜单：删
+        state = desktop._load_state()
+        assert desktop.FEATURE_ICON in state["features"]
+        assert desktop.FEATURE_CONTEXT_MENU not in state["features"]
+        assert state["executable"] == OTHER_PYTHONW
+        assert desktop._icon_dir().is_dir()                    # B 的 .lnk 还在用图标
+    finally:
+        monkeypatch.setattr(sys, "executable", real_exe)
+        registry.delete_tree(test_root)

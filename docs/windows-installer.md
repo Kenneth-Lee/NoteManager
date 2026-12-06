@@ -35,11 +35,13 @@ installer/
 
 ## 3. 与 pip/uv 安装、`nmr desktop install` 的关系
 
-桌面集成只有一套机制（`desktop.py`），安装程序和 pip 用户都走它。归属规则：
+桌面集成只有一套机制（`desktop.py`），安装程序和 pip 用户都走它。归属看每一项指向
+哪个解释器（详见 docs/desktop-integration.md）：
 
-- `install.json` 记录解释器路径；`desktop install` 发现集成指向另一份安装时**提示并改为指向
-  当前安装**（最后一次为准，显式）；
-- `desktop uninstall` 发现集成指向别处时**不删**（提示是哪份安装的，`--force` 才删）；
+- `install.json` 记录解释器路径；`desktop install` 发现项由另一份安装创建时**提示并接管**
+  （最后一次为准，显式）；
+- `desktop uninstall` 只删属于当前安装的项，另一份的项跳过并说明（`--force` 才删）；
+  因此 Setup 卸载时不会拆掉 pip 版的集成，pip 版也不需要 `--force` 就能卸自己的部分；
 - `path` 功能发现 PATH 里的 `nmr` 属于另一份安装时不重复添加，提示先卸载那份的 path 功能。
 
 因此两份安装并存不会互相破坏，只是“谁最后集成就指向谁”。README 建议：二选一，不要同时装。
