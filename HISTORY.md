@@ -1,6 +1,6 @@
 # 版本历史
 
-## 未发布
+## 0.7.2（2016-12-6）
 
 - Windows 安装程序（installer/）：自带私有 Python（embeddable，哈希校验）+ 离线 wheel，
   `build_installer.py` 跨平台生成 staging，Inno Setup 脚本每用户安装；桌面集成全部交给
