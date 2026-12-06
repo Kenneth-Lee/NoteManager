@@ -258,3 +258,26 @@ def test_console_shows_pending_config_banner(config_home):
     assert "启动参数由启动命令决定" in html
     assert "当前运行 19832" in html and "配置文件 19999" in html
     assert "Web 端口" in html
+
+
+def test_directories_in_file_are_reset_to_runtime_on_any_program_write(config_home, tmp_path):
+    """directories 归运行时所有：手改文件里的目录是错误使用；程序任何一次写配置
+    （add/remove/default、配置页保存）都把它重置为运行中的列表，避免与随后的 nmr add 冲突。"""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(); b.mkdir()
+    _write_config(config_home, {"directories": [str(a)], "port": 19832, "web_port": 19833})
+    daemon = NoteManagerDaemon(port=19832, web_port=19833)
+    daemon._observers = {str(a): None}
+    # 用户手改：文件里多了 b
+    _write_config(config_home, {"directories": [str(a), str(b)], "port": 19832, "web_port": 19833})
+    assert daemon.get_pending_config_changes()["file_edited"] is True
+    # 之后程序写一次（设默认工程）：文件里的目录被重置为运行中的
+    daemon._resolve_project_index = lambda project, dirs: 0
+    assert daemon.handle_default({"project": str(a)})["ok"]
+    saved = json.loads((config_home / "config.json").read_text(encoding="utf-8"))
+    assert saved["directories"] == [str(a)], saved
+    assert daemon.get_pending_config_changes()["file_edited"] is False   # 是 nmrd 自己写的
+    # 配置页保存带来的目录同样被覆盖，并在 warnings 里说明
+    r = daemon.save_config_text(json.dumps({"directories": [str(a), str(b)], "port": 19832, "web_port": 19833}))
+    assert r["ok"] and any("directories 已按运行实例重置" in w for w in r["warnings"]), r
+    assert json.loads((config_home / "config.json").read_text(encoding="utf-8"))["directories"] == [str(a)]

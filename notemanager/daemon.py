@@ -227,11 +227,15 @@ def _backup_config() -> Path | None:
     return config_store.backup_file(CONFIG_FILE, CONFIG_BACKUP_FILE)
 
 
-def _mutate_config_file(mutator) -> dict | None:
+def _mutate_config_file(mutator, runtime_dirs: list[str] | None = None) -> dict | None:
     """Read the current file, apply *mutator*, and write it back atomically.
 
     Runtime operations (add/remove/default) use this instead of writing their
     possibly stale in-memory config, so a config-editor save is not clobbered.
+
+    ``runtime_dirs``：监控目录归运行时所有（只在控制台/命令增减）。用户手改了文件里的
+    directories 属于错误使用，程序任何一次写配置都把它重置为运行中的列表——否则下一次
+    ``nmr add`` 会把手改的目录一起留在文件里，与运行实例冲突。
     """
     with config_store.CONFIG_WRITE_LOCK:
         try:
@@ -239,6 +243,8 @@ def _mutate_config_file(mutator) -> dict | None:
         except (OSError, config_store.ConfigValidationError) as e:
             logger.error("读取配置文件失败，未写入: %s", e)
             return None
+        if runtime_dirs is not None and current.get("directories") != runtime_dirs:
+            current["directories"] = list(runtime_dirs)
         updated = mutator(current)
         if updated is None:
             updated = current
@@ -1230,7 +1236,9 @@ class NoteManagerDaemon:
         with self._lock:
             if dir_str not in self.config["directories"]:
                 self.config["directories"].append(dir_str)
-        _mutate_config_file(lambda cfg: _cfg_add_directory(cfg, dir_str))
+        with self._lock:
+            _mutate_config_file(lambda cfg: _cfg_add_directory(cfg, dir_str), runtime_dirs=list(self.config["directories"]))
+        self._refresh_config_sha()
 
         logger.info("已添加监控: %s", path)
         self._notify_change("directories_changed")
@@ -1366,7 +1374,8 @@ class NoteManagerDaemon:
             observer = self._observers.pop(path, None)
             if path in self.config["directories"]:
                 self.config["directories"].remove(path)
-        _mutate_config_file(lambda cfg: _cfg_remove_directory(cfg, path))
+        _mutate_config_file(lambda cfg: _cfg_remove_directory(cfg, path), runtime_dirs=[d for d in self.config.get("directories", []) if d != path])
+        self._refresh_config_sha()
 
         if observer:
             observer.stop()
@@ -1503,6 +1512,12 @@ class NoteManagerDaemon:
         return {"fields": fields, "changed": bool(fields), "error": None, "file_edited": file_edited,
                 "running": running, "file": {k: cfg.get(k) for k in config_store.STARTUP_KEYS}}
 
+    def _refresh_config_sha(self) -> None:
+        try:
+            _txt, self._config_file_sha = config_store.read_text(CONFIG_FILE)
+        except OSError:
+            pass
+
     def _write_config_file(self, text: str) -> dict:
         """写回 config.json（备份 + 原子写），并记下指纹。"""
         backup_path = None
@@ -1635,6 +1650,13 @@ class NoteManagerDaemon:
         if editor_warning:
             warnings.append(editor_warning)
         warnings.extend(self._port_warnings(data))
+        # directories 归运行时所有：页面/原始 JSON 里带来的目录若与运行中不同，视为错误使用，直接覆盖
+        with self._lock:
+            runtime_dirs = list(self.config.get("directories") or [])
+        if isinstance(data.get("directories"), list) and data["directories"] != runtime_dirs:
+            data["directories"] = runtime_dirs
+            text = config_store.dump_config(data)
+            warnings.append("监控目录以运行中的为准（只在控制台/命令增减），配置里的 directories 已按运行实例重置。")
 
         with config_store.CONFIG_WRITE_LOCK:
             try:
@@ -1869,7 +1891,8 @@ class NoteManagerDaemon:
             return {"ok": False, "error": f"未找到工程: {project}"}
 
         self.config["default_project"] = dirs[idx]
-        _mutate_config_file(lambda cfg: _cfg_set_default(cfg, dirs[idx]))
+        _mutate_config_file(lambda cfg: _cfg_set_default(cfg, dirs[idx]), runtime_dirs=list(self.config["directories"]))
+        self._refresh_config_sha()
         self._notify_change("default_changed")
         return {"ok": True, "message": f"已设置默认工程: [{idx}] {Path(dirs[idx]).name}"}
 
@@ -3968,7 +3991,9 @@ class NoteManagerDaemon:
             else:
                 logger.warning("目录不存在，移除: %s", directory)
                 self.config["directories"].remove(directory)
-                _mutate_config_file(lambda cfg: _cfg_remove_directory(cfg, directory))
+                _mutate_config_file(lambda cfg: _cfg_remove_directory(cfg, directory),
+                                    runtime_dirs=[d for d in self.config.get("directories", []) if d != directory])
+                self._refresh_config_sha()
 
         self._startup_complete_event.set()
         logger.info("Daemon 就绪")

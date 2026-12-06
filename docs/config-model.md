@@ -17,7 +17,7 @@
 |---|---|---|---|
 | 启动参数 `STARTUP_KEYS` | `port` `web_port` `transport` `socket_path` | 写文件；与运行值不同 → 提示“重启后生效” | 同左 |
 | 即时生效 `LIVE_KEYS` | `editor` `image_editors` `default_project` | 改内存 + 写文件，**无提示** | 套用到内存 |
-| 运行时状态 `STATE_KEYS` | `directories` | 只通过控制台 / `nmr add` `remove` 在线增删（本就写回文件）；**配置页不呈现** | 不对账（构建慢、同步问题多）：提示“目录请用控制台增减，或重启按文件加载” |
+| 运行时状态 `STATE_KEYS` | `directories` | 只通过控制台 / `nmr add` `remove` 在线增删（本就写回文件）；**配置页不呈现** | 不对账（构建慢、同步问题多）：提示“目录请用控制台增减，或重启按文件加载”。目录归运行时所有：**程序任何一次写配置都把文件里的 `directories` 重置为运行中的列表**——手改目录被视为错误使用，随后的 `nmr add` 不会把手改的目录留在文件里 |
 
 CLI 启动覆盖（`nmr start --port`）：运行值来自命令行，文件只是记录。
 
