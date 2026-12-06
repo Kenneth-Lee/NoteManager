@@ -10,3 +10,6 @@ tags
 *.swp
 .cursor
 .atlas
+installer/stage/
+installer/cache/
+installer/out/

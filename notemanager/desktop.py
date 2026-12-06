@@ -42,9 +42,13 @@ HOME_NM_DIR = Path.home() / ".NoteManager"
 FEATURE_ICON = "icon"
 FEATURE_PATH = "path"
 FEATURE_CONTEXT_MENU = "context-menu"
-ALL_FEATURES = (FEATURE_ICON, FEATURE_CONTEXT_MENU, FEATURE_PATH)
+FEATURE_STARTUP = "startup"      # 登录自启：当前用户 Startup 目录里的 .lnk（透明、可用）
+ALL_FEATURES = (FEATURE_ICON, FEATURE_CONTEXT_MENU, FEATURE_PATH, FEATURE_STARTUP)
 
 _FEATURE_ALIASES = {
+    "startup": FEATURE_STARTUP,
+    "autostart": FEATURE_STARTUP,
+    "login": FEATURE_STARTUP,
     "icon": FEATURE_ICON,
     "shortcut": FEATURE_ICON,
     "desktop": FEATURE_ICON,
@@ -128,6 +132,25 @@ def _shortcut_path() -> Path:
     return windows_desktop_dir() / f"{APP_NAME}.lnk"
 
 
+def windows_startup_dir() -> Path:
+    """当前用户的 Startup 目录（CSIDL_STARTUP = 0x0007），登录自启的 .lnk 放这里。"""
+    if os.name == "nt":
+        try:
+            import ctypes as _ctypes
+
+            buf = _ctypes.create_unicode_buffer(260)
+            _ctypes.windll.shell32.SHGetFolderPathW(None, 0x0007, None, 0, buf)
+            if buf.value:
+                return Path(buf.value)
+        except Exception:
+            pass
+    return Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+
+
+def _startup_shortcut_path() -> Path:
+    return windows_startup_dir() / f"{APP_NAME}.lnk"
+
+
 def _legacy_cmd_path() -> Path:
     return windows_desktop_dir() / f"{APP_NAME}.cmd"
 
@@ -155,6 +178,9 @@ def _save_state(state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     state["schema"] = _OWNER_SCHEMA
     state["app_version"] = __version__
+    # 归属：桌面集成指向“最后一次执行 desktop install 的那份安装”的解释器。
+    # pip/uv 安装与 Windows 安装程序可能并存，卸载时只删指向自己的集成。
+    state["executable"] = sys.executable or ""
     state["updated_at"] = _now()
     write_text_atomic(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
 
@@ -429,8 +455,9 @@ def _backup_path(path: Path) -> Path | None:
         return None
 
 
-def _create_shortcut(icon: Path, *, force: bool = False) -> dict:
-    shortcut = _shortcut_path()
+def _create_shortcut(icon: Path, *, force: bool = False, path: Path | None = None) -> dict:
+    shortcut = path or _shortcut_path()
+    shortcut.parent.mkdir(parents=True, exist_ok=True)
     if shortcut.exists():
         info = _read_shortcut(shortcut)
         if not _shortcut_is_ours(info):
@@ -835,12 +862,18 @@ def _find_nmr_launcher() -> Path | None:
     exe = Path(sys.executable) if sys.executable else None
     if exe is None:
         return None
+    # 安装程序（installer/build_installer.py）的私有 Python 旁放的是 nmr.cmd
     candidates = [
         exe.with_name("nmr.exe"),
         exe.with_name("nmr"),
+        exe.with_name("nmr.cmd"),
         exe.parent / "Scripts" / "nmr.exe",
         exe.parent / "Scripts" / "nmr",
+        exe.parent / "Scripts" / "nmr.cmd",
     ]
+    override = os.environ.get("NMR_LAUNCHER_DIR")
+    if override:
+        candidates.insert(0, Path(override) / "nmr.cmd")
     try:
         scripts = sysconfig.get_path("scripts")
     except (KeyError, TypeError):
@@ -856,7 +889,16 @@ def _find_nmr_launcher() -> Path | None:
 def _install_path(*, dry_run: bool) -> dict:
     on_path = shutil.which("nmr")
     if on_path:
-        print(f"nmr 已在 PATH 中: {on_path}")
+        mine = Path(sys.executable).resolve().parent if sys.executable else None
+        try:
+            theirs = Path(on_path).resolve().parent != mine and Path(on_path).resolve().parent != (mine / "Scripts") if mine else False
+        except OSError:
+            theirs = False
+        if theirs:
+            print(f"提示: PATH 里的 nmr 属于另一份安装（{on_path}），本安装不重复添加；"
+                  "要切换到本安装，请先在那份安装里执行 desktop uninstall --features path。")
+        else:
+            print(f"nmr 已在 PATH 中: {on_path}")
         return {"added": False, "entry": str(Path(on_path).parent), "reason": "already-on-path"}
     launcher = _find_nmr_launcher()
     if launcher is None:
@@ -925,6 +967,38 @@ def _install_icon_feature(state: dict, *, dry_run: bool, force: bool) -> None:
     print(f"已安装桌面启动入口: {record.get('path')}")
 
 
+def _install_startup_feature(state: dict, *, dry_run: bool, force: bool) -> None:
+    path = _startup_shortcut_path()
+    if dry_run:
+        print(f"[dry-run] 将创建登录自启快捷方式: {path}")
+        return
+    try:
+        record = _create_shortcut(_ensure_icon(), force=force, path=path)
+    except DesktopPowerShellError as e:
+        raise DesktopError(str(e)) from e
+    state.setdefault("features", {})[FEATURE_STARTUP] = record
+
+
+def _uninstall_startup_feature(state: dict, *, dry_run: bool) -> None:
+    path = _startup_shortcut_path()
+    if dry_run:
+        print(f"[dry-run] 将删除登录自启快捷方式: {path}")
+        return
+    if path.is_file():
+        info = _read_shortcut(path)
+        if _shortcut_is_ours(info):
+            try:
+                path.unlink()
+                print(f"已删除: {path}")
+            except OSError as e:
+                print(f"警告: 无法删除 {path}: {e}", file=sys.stderr)
+        else:
+            print(f"跳过 {path}：看起来不是 NoteManager 创建的。")
+    else:
+        print("没有找到登录自启快捷方式。")
+    _drop_feature_state(state, FEATURE_STARTUP)
+
+
 def _uninstall_icon_feature(
     state: dict, *, dry_run: bool, force: bool
 ) -> None:
@@ -989,7 +1063,10 @@ def install(features: list[str], *, dry_run: bool = False, force: bool = False) 
     state = _load_state()
     errors: list[str] = []
     installed: list[str] = []
-    needs_icon = FEATURE_ICON in ordered or FEATURE_CONTEXT_MENU in ordered
+    owner = str(state.get("executable") or "")
+    if state.get("features") and owner and sys.executable and owner != sys.executable:
+        print(f"提示: 桌面集成当前指向另一份安装（{owner}），将改为指向当前安装（{sys.executable}）。")
+    needs_icon = FEATURE_ICON in ordered or FEATURE_CONTEXT_MENU in ordered or FEATURE_STARTUP in ordered
     icon = _ensure_icon(dry_run=dry_run) if needs_icon else None
     for feature in ordered:
         try:
@@ -999,6 +1076,8 @@ def install(features: list[str], *, dry_run: bool = False, force: bool = False) 
                 _install_context_menu_feature(state, dry_run=dry_run, force=force)
             elif feature == FEATURE_PATH:
                 _install_path_feature(state, dry_run=dry_run)
+            elif feature == FEATURE_STARTUP:
+                _install_startup_feature(state, dry_run=dry_run, force=force)
             installed.append(feature)
         except DesktopConflict as e:
             errors.append(f"{feature}: {e}")
@@ -1055,6 +1134,11 @@ def uninstall(
     if not ordered:
         print("没有指定要卸载的功能。")
         return 1
+    owner = str(state.get("executable") or "")
+    if state.get("features") and owner and sys.executable and owner != sys.executable and not force:
+        print(f"桌面集成指向另一份安装（{owner}），不是当前安装（{sys.executable}）创建的，未删除。"
+              "要删除请在那份安装里执行卸载，或加 --force。", file=sys.stderr)
+        return 1
     errors: list[str] = []
     # Remove menu/shortcut before the icon file they reference.
     for feature in ordered:
@@ -1065,6 +1149,8 @@ def uninstall(
                 _uninstall_icon_feature(state, dry_run=dry_run, force=force)
             elif feature == FEATURE_PATH:
                 _uninstall_path_feature(state, dry_run=dry_run)
+            elif feature == FEATURE_STARTUP:
+                _uninstall_startup_feature(state, dry_run=dry_run)
         except DesktopError as e:
             errors.append(f"{feature}: {e}")
         except OSError as e:

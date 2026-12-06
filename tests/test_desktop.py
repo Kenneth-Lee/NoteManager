@@ -274,3 +274,18 @@ def test_install_and_uninstall_roundtrip(monkeypatch, tmp_path: Path) -> None:
         assert not (tmp_path / "home" / "desktop" / "install.json").exists()
     finally:
         registry.delete_tree(test_root)
+
+
+def test_find_nmr_launcher_supports_bundled_cmd(tmp_path, monkeypatch):
+    """安装程序的私有 Python 旁放的是 nmr.cmd；path 功能要能找到它（pip 安装是 Scripts/nmr.exe）。"""
+    import notemanager.desktop as D
+    fake_py = tmp_path / "python.exe"
+    fake_py.write_text("")
+    (tmp_path / "nmr.cmd").write_text("@echo off")
+    monkeypatch.setattr(D.sys, "executable", str(fake_py))
+    monkeypatch.setattr(D.shutil, "which", lambda name: None)
+    assert D.FEATURE_STARTUP in D.ALL_FEATURES
+    assert D._find_nmr_launcher() == tmp_path / "nmr.cmd"
+    monkeypatch.setenv("NMR_LAUNCHER_DIR", str(tmp_path / "other"))
+    (tmp_path / "other").mkdir(); (tmp_path / "other" / "nmr.cmd").write_text("")
+    assert D._find_nmr_launcher() == tmp_path / "other" / "nmr.cmd"

@@ -166,6 +166,10 @@ nmr check <文件>            # 检查一个文件有没有语法错误
 ### Windows 桌面集成（desktop）
 
 `nmr desktop` 现在按功能安装/卸载，全部只影响当前用户，不需要管理员权限：
+`startup`（登录自启）也是其中一个功能。有 Python 的用户用 `pipx install notemanager`（隔离
+venv）再 `nmr desktop install`；没有 Python 的用户用 Windows 安装程序（`installer/`，自带私有
+Python，不碰系统环境），两者**二选一**，不要同时装。桌面集成只有一套机制，归属规则见
+`docs/windows-installer.md`。
 
 ```bash
 nmr desktop install                         # 安装图标 + 右键菜单 + 用户 PATH（默认 all）

@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- Windows 安装程序（installer/）：自带私有 Python（embeddable，哈希校验）+ 离线 wheel，
+  `build_installer.py` 跨平台生成 staging，Inno Setup 脚本每用户安装；桌面集成全部交给
+  `nmr desktop install`。`desktop.py` 新增 `startup` 功能（登录自启）与归属规则：集成记
+  归属解释器，另一份安装的 `desktop uninstall` 不删、`path` 不重复添加。见 docs/windows-installer.md。
+
 - 配置模型（docs/config-model.md）：nmrd 内存是真相、config.json 是副本；键分三类——启动参数
   （重启生效）、即时键（editor / image_editors / default_project，改即生效无提示）、运行时状态
   （directories 在线增删）。配置编辑器保存即套用并回报“已生效 / 重启后生效”；新增 ``nmr reload``
