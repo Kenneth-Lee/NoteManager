@@ -16,6 +16,8 @@ installer/
   build_installer.py   跨平台：下载/校验 embeddable Python → pip download 依赖 wheel → 构建并解压
                        我们的 wheel → 写启动器 → staging 自检 → （有 ISCC 时）编译
   notemanager.iss      Inno Setup 6 脚本：每用户安装到 %LOCALAPPDATA%\Programs\NoteManager
+  ChineseSimplified.isl  简体中文语言文件（随仓库携带：Inno Setup 6.x 安装包不自带，维护者
+                       Zhenghan Yang/Kira，https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation ）
   stage/ cache/ out/   生成物（gitignore）
 ```
 
@@ -65,5 +67,7 @@ Windows 构建机（或 GitHub Actions `windows-latest`，自带 ISCC）：`buil
 ## 5. 待办
 
 - [ ] GitHub Actions 工作流（tag 触发：build → stage → iscc → 上传 artifact）
-- [ ] Inno 脚本在 Windows 上实跑：语言文件、图标、任务勾选、静默安装参数
+- [x] Inno 脚本在 Windows 上编译通过（6.7.3）：语言文件随仓库携带；`{userprofile}` 不是 Inno 常量，
+      已改为 `{%USERPROFILE}`
+- [ ] Inno 脚本真机实跑：图标、任务勾选、静默安装参数、SmartScreen、卸载
 - [ ] 代码签名（可选；没有签名 SmartScreen 会拦一次）

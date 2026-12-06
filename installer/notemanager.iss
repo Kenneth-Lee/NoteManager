@@ -34,7 +34,10 @@ Uninstallable=yes
 CloseApplications=yes
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+; 简体中文语言文件随仓库携带（installer/ChineseSimplified.isl，维护者 Zhenghan Yang/Kira，
+; https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation ）：Inno Setup 6.x 的安装包
+; 并不自带它，用 compiler: 路径在干净机器 / CI 上会编译失败
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
@@ -51,15 +54,15 @@ Source: "..\README.md"; DestDir: "{app}"; DestName: "README.md"; Flags: skipifso
 
 [Icons]
 ; 开始菜单：图形入口（无控制台窗口）
-Name: "{group}\{#AppName}"; Filename: "{app}\python\{#AppExe}"; Parameters: "-m notemanager.cli launch"; WorkingDir: "{userprofile}"; IconFilename: "{app}\notemanager.ico"
-Name: "{group}\{#AppName} 控制台"; Filename: "{app}\python\nmr.cmd"; Parameters: "status"; WorkingDir: "{userprofile}"; IconFilename: "{app}\notemanager.ico"
+Name: "{group}\{#AppName}"; Filename: "{app}\python\{#AppExe}"; Parameters: "-m notemanager.cli launch"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\notemanager.ico"
+Name: "{group}\{#AppName} 控制台"; Filename: "{app}\python\nmr.cmd"; Parameters: "status"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\notemanager.ico"
 Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
 
 [Run]
 ; 安装后用私有解释器做桌面集成（与 pip 用户同一套机制；归属规则见 desktop.py）
 Filename: "{app}\python\python.exe"; Parameters: "-m notemanager.cli desktop install --features {code:GetFeatures}"; StatusMsg: "正在设置桌面集成…"; Flags: runhidden
 ; 结束页可选“启动 NoteManager”
-Filename: "{app}\python\{#AppExe}"; Parameters: "-m notemanager.cli launch"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{userprofile}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\python\{#AppExe}"; Parameters: "-m notemanager.cli launch"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{%USERPROFILE}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 ; 只卸载指向本安装的集成（指向别处的 desktop uninstall 会拒绝，加 --force 才删）
