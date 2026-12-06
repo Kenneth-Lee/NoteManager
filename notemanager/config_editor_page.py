@@ -101,28 +101,19 @@ textarea {
   </div>
   <div class="path" id="config-path">~/.NoteManager/config.json</div>
   <div class="runtime" id="runtime">加载中…</div>
-  <div class="notice">
-    保存后不会立即生效。执行 <code>nmr start --restart</code> 重启 daemon 后生效；
-    重启时显式传入的 <code>--port</code> / <code>--web-port</code> 会覆盖文件中的值。
-    如果修改了 Web 端口，重启后请访问新地址。
-  </div>
   <div id="pending-config" class="pending-config" style="display:none"></div>
 
   <div class="card">
     <h2>工程</h2>
     <div class="field">
-      <label>默认工程 <span class="hint-inline">（控制台打开时默认选中的工程；改了立即生效）</span></label>
-      <div class="hint" style="margin:0 0 6px">监控目录不在这里改：用控制台的“添加目录 / 移除”，或 <code>nmr add / remove</code>——它们是在线生效的。</div>
-      <select id="default-project"></select>
-    </div>
-    <div class="field" style="display:none">
       <label>默认工程</label>
       <select id="default-project"></select>
     </div>
   </div>
 
   <div class="card">
-    <h2>网络<span class="badge">修改后需要重启</span></h2>
+    <h2>网络</h2>
+    <div class="hint">仅作为重启后的默认配置；当前运行值见上方“运行”，由启动命令决定。重启用 <code>nmr start --restart</code>（显式传入的 <code>--port</code> / <code>--web-port</code> 优先于这里）。</div>
     <div class="grid">
       <div class="field">
         <label>TCP 端口</label>
@@ -164,7 +155,7 @@ textarea {
         <div class="hint">支持 {file} / {dir}；直接以 argv 执行，不经过 shell。</div>
       </div>
     </div>
-    <h3>图片 / 资源文件 <span class="hint-inline">（改了立即生效，不用重启）</span></h3>
+    <h3>图片 / 资源文件</h3>
     <div class="field">
       <label>按扩展名选择编辑器</label>
       <div id="image-editors" class="kv-rows"></div>
@@ -279,8 +270,8 @@ textarea {
     }
     var labels = fields.map(function (f) { return PENDING_LABELS[f] || f; });
     pendingEl.className = 'pending-config';
-    pendingEl.textContent = '配置文件与当前运行实例不一致：' + labels.join('、') +
-      '。运行实例尚未重启，这些修改不会生效。执行 nmr start --restart 后生效。';
+    pendingEl.textContent = '网络参数由启动命令决定，与配置文件不同：' + labels.join('、') +
+      '。要让配置文件的值生效，执行 nmr start --restart。';
     pendingEl.style.display = '';
   }
 
@@ -311,9 +302,6 @@ textarea {
     clearMessages();
     var warnings = (d && d.warnings) || [];
     for (var i = 0; i < warnings.length; i++) addMessage(warnings[i], 'warn');
-    if (d && d.applied && d.applied.length) {
-      addMessage('已生效（不需重启）：' + d.applied.map(function (k) { return PENDING_LABELS[k] || k; }).join('、'), 'ok');
-    }
     (d && d.notes || []).forEach(function (n) { addMessage(n, 'info'); });
     if (d && d.pending_fields && d.pending_fields.length) {
       addMessage('重启 daemon 后生效：' + d.pending_fields.map(function (f) { return PENDING_LABELS[f] || f; }).join('、') + '（nmr start --restart）', 'info');
@@ -521,10 +509,9 @@ textarea {
       .then(function (d) {
         if (!d.ok) throw new Error(d.error || '应用失败');
         clearMessages();
-        (d.applied || []).forEach(function (k) { addMessage('已生效：' + (PENDING_LABELS[k] || k), 'ok'); });
         (d.notes || []).forEach(function (n) { addMessage(n, 'info'); });
-        if (d.pending && d.pending.length) addMessage('重启后生效：' + d.pending.map(function (f) { return PENDING_LABELS[f] || f; }).join('、'), 'info');
-        if (!d.applied.length && !d.pending.length) addMessage('配置文件与运行实例一致，没有变化。', 'info');
+        if (d.pending && d.pending.length) addMessage('网络参数重启后生效：' + d.pending.map(function (f) { return PENDING_LABELS[f] || f; }).join('、'), 'info');
+        if (!d.applied.length && !d.pending.length) addMessage('已应用，没有变化。', 'info');
         setStatus('已应用配置文件。', 'ok');
         return fetch('/api/config_file').then(function (r) { return r.json(); });
       })
@@ -577,9 +564,8 @@ textarea {
         onSuccess(d);
         var needRestart = !!(d.pending_fields && d.pending_fields.length);
         var bits = [];
-        if (d.applied && d.applied.length) bits.push('已生效：' + d.applied.length + ' 项');
-        if (needRestart) bits.push('重启后生效：' + d.pending_fields.length + '项');
-        setStatus(d.changed ? ('已保存。' + (bits.length ? bits.join('；') : '无运行时变化。')) : '内容没有变化。', 'ok');
+        if (needRestart) bits.push('网络参数重启后生效：' + d.pending_fields.map(function (f) { return PENDING_LABELS[f] || f; }).join('、'));
+        setStatus(d.changed ? ('已保存。' + bits.join('；')) : '内容没有变化。', 'ok');
       })
       .catch(function (e) {
         setStatus(e && e.message ? e.message : '保存失败', 'error');
