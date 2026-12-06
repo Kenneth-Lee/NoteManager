@@ -11,6 +11,8 @@
   私有解释器执行 ``nmr desktop install``——与 pip/uv 用户走同一套机制，互不踩脚（归属规则见
   desktop.py）。
 
+构建机只需要一个带 pip 的 Python（3.10+）；不需要额外安装 build 等打包工具。
+
 用法（Windows 构建机或 CI；Linux/macOS 也能跑到 staging 完成，只是没有 iscc 不能编译）：
 
     python installer/build_installer.py            # staging + 尝试编译
@@ -73,7 +75,32 @@ def log(msg: str) -> None:
 
 def run(cmd: list[str], **kw) -> None:
     log("$ " + " ".join(str(c) for c in cmd))
-    subprocess.run(cmd, check=True, **kw)
+    try:
+        subprocess.run(cmd, check=True, **kw)
+    except subprocess.CalledProcessError as e:
+        # 子命令自己的输出已经原样打在终端上了，这里只收尾，不再叠一屏 traceback
+        raise SystemExit(f"命令失败（退出码 {e.returncode}）：{' '.join(str(c) for c in cmd)}") from None
+    except OSError as e:
+        raise SystemExit(f"无法启动命令 {cmd[0]}：{e}") from None
+
+
+def check_prerequisites() -> None:
+    """开工前先确认工具链，别等下载完十几兆才发现缺东西。"""
+    if sys.version_info < (3, 10):
+        raise SystemExit(f"需要 Python 3.10+，当前是 {sys.version.split()[0]}（{sys.executable}）")
+    try:
+        probe = subprocess.run(
+            [sys.executable, "-m", "pip", "--version"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+    except OSError as e:
+        raise SystemExit(f"无法启动 pip：{e}") from None
+    if probe.returncode != 0:
+        raise SystemExit(
+            f"这个 Python 没有 pip（{sys.executable}），构建脚本依赖 pip 下载依赖和打包。"
+            "换一个带 pip 的 Python，或先 python -m ensurepip。"
+        )
+    log(f"构建解释器: {sys.executable}（{sys.version.split()[0]}），{probe.stdout.strip()}")
 
 
 def sha256_of(path: Path) -> str:
@@ -129,10 +156,11 @@ def download_wheels(wheel_dir: Path) -> list[Path]:
 
 
 def build_own_wheel(dist_dir: Path) -> Path:
+    """用 pip wheel 打包本体：pip 是脚本本来就依赖的，构建机不必再装 build 包。"""
     dist_dir.mkdir(parents=True, exist_ok=True)
     for old in dist_dir.glob("notemanager-*.whl"):
         old.unlink()
-    run([sys.executable, "-m", "build", "--wheel", "--outdir", str(dist_dir), str(ROOT)])
+    run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(dist_dir), str(ROOT)])
     wheels = sorted(dist_dir.glob("notemanager-*.whl"))
     if not wheels:
         raise SystemExit("没有构建出 notemanager 的 wheel")
@@ -191,15 +219,17 @@ def main() -> int:
     ap.add_argument("--fresh", action="store_true", help="清空 staging 后重来")
     ap.add_argument("--cache", default=str(HERE / "cache"), help="下载缓存目录")
     args = ap.parse_args()
+    check_prerequisites()
     if args.fresh and STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True, exist_ok=True)
     cache = Path(args.cache)
 
+    # 先打自己的 wheel：最快暴露工具链/网络问题，不用等大文件下载完
+    own = build_own_wheel(cache / "dist")
     zip_path = fetch_embeddable(cache)
     stage_python(zip_path)
     wheels = download_wheels(cache / "wheels")
-    own = build_own_wheel(cache / "dist")
     install_wheels(STAGE / "python", [*wheels, own])
     write_launchers(STAGE / "python")
     copy_assets()
