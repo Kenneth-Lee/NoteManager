@@ -13,6 +13,7 @@
 AppId={{NoteManager-Kenneth-Lee}}
 AppName={#AppName}
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
 AppPublisher=Kenneth Lee
 AppPublisherURL=https://github.com/Kenneth-Lee/NoteManager
 AppSupportURL=https://github.com/Kenneth-Lee/NoteManager/issues
