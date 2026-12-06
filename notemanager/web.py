@@ -1199,9 +1199,9 @@ def _inject_after_body_open(html: str, snippet: str) -> str:
 
 
 def _pending_config_banner(daemon_ref) -> str:
-    """控制台顶部的配置提示。按配置模型（docs/config-model.md）只有两种情况：
-    - 启动参数的期望值 ≠ 运行值 → 重启生效；
-    - 配置文件被手工改过还没 reload → 即时项/目录 reload 即生效，启动参数重启生效。"""
+    """控制台顶部的配置提示（docs/config-model.md）。只陈述事实，不唠叨：
+    - 启动参数：当前运行值由启动命令决定，配置文件里是另一个值 → 想让它生效就重启；
+    - 配置文件被手工改过：即时项点“应用”即生效；目录与启动参数需重启。"""
     labels_map = {
         "port": "TCP 端口",
         "web_port": "Web 端口",
@@ -1216,22 +1216,25 @@ def _pending_config_banner(daemon_ref) -> str:
         return (
             '<div class="pending-config error">配置文件无法解析：'
             f"{html_escape(str(pending['error']))}；"
-            '请到 <a href="/config">配置文件编辑器</a> 修复。'
-            '<button type="button" onclick="fetch(\'/api/config_reload\',{method:\'POST\'}).then(()=>location.reload())">重试</button></div>'
+            '请到 <a href="/config">配置文件编辑器</a> 修复。</div>'
         )
     fields = pending.get("fields") or []
-    labels = [labels_map.get(f, f) for f in fields]
     parts = []
+    if fields:
+        running = pending.get("running") or {}
+        file_vals = pending.get("file") or {}
+        details = "、".join(
+            f"{labels_map.get(f, f)}：当前运行 {html_escape(str(running.get(f)))}，配置文件 {html_escape(str(file_vals.get(f, '（缺省）')))}"
+            for f in fields
+        )
+        parts.append(
+            "启动参数由启动命令决定，与配置文件不同（" + details +
+            "）。要让配置文件的值生效，执行 <code>nmr start --restart</code>。"
+        )
     if pending.get("file_edited"):
         parts.append(
-            "配置文件被手工修改：<a href=\"#\" onclick=\"return nmConfigReload(this)\">应用（nmr reload）</a>"
-            "——即时项与监控目录立即生效"
-            + ("，启动参数仍需重启。" if fields else "。")
-        )
-    if fields:
-        parts.append(
-            "以下启动参数与运行实例不一致：<strong>" + html_escape("、".join(labels)) +
-            "</strong>，执行 <code>nmr start --restart</code> 后生效。"
+            "配置文件被手工修改：<a href=\"#\" onclick=\"return nmConfigReload(this)\">应用即时项（nmr reload）</a>"
+            "；监控目录与启动参数需重启（目录也可用控制台在线增减）。"
         )
     if not parts:
         return ""

@@ -111,12 +111,11 @@ textarea {
   <div class="card">
     <h2>工程</h2>
     <div class="field">
-      <label>监控目录</label>
-      <div id="dir-list"></div>
-      <button id="add-dir" class="secondary" type="button">添加目录</button>
-      <div class="hint">目录会按顺序恢复监控；不存在的目录启动时会被跳过。</div>
+      <label>默认工程 <span class="hint-inline">（控制台打开时默认选中的工程；改了立即生效）</span></label>
+      <div class="hint" style="margin:0 0 6px">监控目录不在这里改：用控制台的“添加目录 / 移除”，或 <code>nmr add / remove</code>——它们是在线生效的。</div>
+      <select id="default-project"></select>
     </div>
-    <div class="field">
+    <div class="field" style="display:none">
       <label>默认工程</label>
       <select id="default-project"></select>
     </div>
@@ -206,8 +205,6 @@ textarea {
   var pathEl = document.getElementById('config-path');
   var pendingEl = document.getElementById('pending-config');
   var runtimeEl = document.getElementById('runtime');
-  var dirList = document.getElementById('dir-list');
-  var addDirBtn = document.getElementById('add-dir');
   var defaultSel = document.getElementById('default-project');
   var portEl = document.getElementById('port');
   var webPortEl = document.getElementById('web-port');
@@ -402,22 +399,13 @@ textarea {
     return JSON.stringify(imageEditorsValue()) === JSON.stringify(state.imageEditorsOriginal || undefined);
   }
 
-  function getDirs() {
-    var out = [];
-    var seen = {};
-    var inputs = dirList.querySelectorAll('input.dir-input');
-    for (var i = 0; i < inputs.length; i++) {
-      var v = (inputs[i].value || '').trim();
-      if (!v || seen[v]) continue;
-      seen[v] = true;
-      out.push(v);
-    }
-    return out;
+  function runtimeDirs() {
+    var d = state.baseData || {};
+    return Array.isArray(d.directories) ? d.directories : [];
   }
-
   function updateDefaultOptions(preferred) {
     var current = preferred !== undefined ? preferred : defaultSel.value;
-    var dirs = getDirs();
+    var dirs = runtimeDirs();
     defaultSel.innerHTML = '';
     var empty = document.createElement('option');
     empty.value = '';
@@ -437,43 +425,6 @@ textarea {
     }
     defaultSel.value = current || '';
     if (defaultSel.value !== (current || '')) defaultSel.value = '';
-  }
-
-  function addDirRow(value) {
-    var row = document.createElement('div');
-    row.className = 'dir-row';
-    var input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'dir-input';
-    input.placeholder = '/path/to/notes';
-    input.value = value || '';
-    var remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'danger';
-    remove.textContent = '移除';
-    input.addEventListener('input', function () {
-      state.formDirty = true;
-      refreshDirtyLabel();
-      syncRawFromFormQuiet();
-    });
-    input.addEventListener('change', function () {
-      updateDefaultOptions();
-    });
-    remove.addEventListener('click', function () {
-      row.remove();
-      state.formDirty = true;
-      refreshDirtyLabel();
-      updateDefaultOptions();
-      syncRawFromFormQuiet();
-    });
-    row.appendChild(input);
-    row.appendChild(remove);
-    dirList.appendChild(row);
-  }
-
-  function renderDirs(dirs) {
-    dirList.innerHTML = '';
-    for (var i = 0; i < (dirs || []).length; i++) addDirRow(dirs[i]);
   }
 
   function readPort(el, label) {
@@ -497,7 +448,7 @@ textarea {
     delete data.editor;
     delete data.image_editors;
 
-    data.directories = getDirs();
+    // directories 不在表单里：原样保留（由控制台 / nmr add|remove 在线管理）
     if (defaultSel.value) data.default_project = defaultSel.value;
 
     var p = readPort(portEl, 'TCP 端口');
@@ -541,7 +492,6 @@ textarea {
     state.imageEditorsOriginal = data ? data.image_editors : undefined;
     renderImageEditors(state.imageEditorsOriginal);
 
-    renderDirs(Array.isArray(data.directories) ? data.directories : []);
     updateDefaultOptions(data.default_project || '');
     portEl.value = (data.port !== undefined && data.port !== null) ? data.port : '';
     webPortEl.value = (data.web_port !== undefined && data.web_port !== null) ? data.web_port : '';
@@ -773,13 +723,6 @@ textarea {
     toggleEditorCustom();
     state.formDirty = true;
     refreshDirtyLabel();
-    syncRawFromFormQuiet();
-  });
-  addDirBtn.addEventListener('click', function () {
-    addDirRow('');
-    state.formDirty = true;
-    refreshDirtyLabel();
-    updateDefaultOptions();
     syncRawFromFormQuiet();
   });
   formSaveBtn.addEventListener('click', saveForm);

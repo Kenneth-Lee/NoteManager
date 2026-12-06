@@ -140,12 +140,13 @@ def test_config_editor_page_has_structured_fields_and_restart_warning():
     from notemanager.web import _render_config_editor
     html = _render_config_editor()
     for field_id in (
-        "dir-list", "default-project", "port", "web-port", "transport",
+        "default-project", "port", "web-port", "transport",
         "socket-path", "editor-mode", "editor-command", "image-editors", "form-save",
     ):
         assert f'id="{field_id}"' in html
     # 原始 JSON 仍作为高级修复入口保留
     assert 'id="raw-editor"' in html
+    assert 'id="dir-list"' not in html and 'id="add-dir"' not in html   # 目录只在控制台增减
     assert 'id="raw-save"' in html
     assert "/api/config_file" in html
     assert "nmr start --restart" in html
@@ -205,42 +206,24 @@ def test_pending_config_error_for_invalid_json(config_home):
 
 
 def test_pending_config_detects_directory_file_change(config_home, tmp_path):
+    """directories 不在配置页、也不在线对账：手改后只提示“用控制台增减或重启”。"""
     existing = tmp_path / "project"
     existing.mkdir()
-    _write_config(config_home, {
-        "directories": [str(existing)], "port": 19832, "web_port": 19833,
-    })
+    another = tmp_path / "another"
+    another.mkdir()
+    _write_config(config_home, {"directories": [str(existing)], "port": 19832, "web_port": 19833})
     daemon = NoteManagerDaemon(port=19832, web_port=19833)
     daemon._observers = {str(existing): None}
     assert daemon.get_pending_config_changes()["fields"] == []
 
-    another = tmp_path / "another"
-    another.mkdir()
-    _write_config(config_home, {
-        "directories": [str(existing), str(another)],
-        "port": 19832, "web_port": 19833,
-    })
-    # 配置模型：手改目录不算“待重启”，而是“文件被手工修改”，reload 时在线对账
+    _write_config(config_home, {"directories": [str(existing), str(another)], "port": 19832, "web_port": 19833})
     pending = daemon.get_pending_config_changes()
     assert pending["fields"] == [] and pending["file_edited"] is True
     from notemanager.web import _pending_config_banner
     assert "配置文件被手工修改" in _pending_config_banner(daemon)
     result = daemon.reload_config()
-    assert result["ok"] and "directories" in result["applied"], result
-    import time
-    for _ in range(50):
-        if str(another.resolve()) in daemon._observers:
-            break
-        time.sleep(0.1)
-    assert str(another.resolve()) in daemon._observers
-    assert daemon.get_pending_config_changes()["file_edited"] is False
-    # reload 后再从文件删掉它：在线停止监控
-    _write_config(config_home, {
-        "directories": [str(existing)],
-        "port": 19832, "web_port": 19833,
-    })
-    daemon.reload_config()
-    assert str(another.resolve()) not in daemon._observers
+    assert result["ok"] and result["applied"] == [] and any("监控目录" in n for n in result["notes"]), result
+    assert str(another.resolve()) not in daemon._observers   # 不在线对账
 
 
 def test_apply_config_live_and_startup_keys(config_home):
@@ -272,6 +255,6 @@ def test_console_shows_pending_config_banner(config_home):
     daemon = NoteManagerDaemon(port=19832, web_port=19833)
     from notemanager.web import _render_panel
     html = _render_panel(daemon)
-    assert "以下启动参数与运行实例不一致" in html
-    assert "TCP 端口" in html
+    assert "启动参数由启动命令决定" in html
+    assert "当前运行 19832" in html and "配置文件 19999" in html
     assert "Web 端口" in html

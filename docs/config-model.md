@@ -17,17 +17,17 @@
 |---|---|---|---|
 | 启动参数 `STARTUP_KEYS` | `port` `web_port` `transport` `socket_path` | 写文件；与运行值不同 → 提示“重启后生效” | 同左 |
 | 即时生效 `LIVE_KEYS` | `editor` `image_editors` `default_project` | 改内存 + 写文件，**无提示** | 套用到内存 |
-| 运行时状态 `STATE_KEYS` | `directories` | 走 `add/remove`（在线增删，本就写回文件） | 对账：文件里多的目录在线添加（后台构建，进度看控制台）；少的停止监控 |
+| 运行时状态 `STATE_KEYS` | `directories` | 只通过控制台 / `nmr add` `remove` 在线增删（本就写回文件）；**配置页不呈现** | 不对账（构建慢、同步问题多）：提示“目录请用控制台增减，或重启按文件加载” |
 
-CLI 启动覆盖（`nmr start --port`）：运行值来自命令行，文件是期望值，自然进入“待重启”。
+CLI 启动覆盖（`nmr start --port`）：运行值来自命令行，文件只是记录。
 
-## 2. 不一致的提示（只有两种）
+## 2. 提示（只陈述事实，不唠叨）
 
-- **启动参数期望值 ≠ 运行值**：“以下启动参数与运行实例不一致：TCP 端口…，`nmr start --restart` 后生效。”
-- **配置文件被手工改过还没 reload**（文件指纹 ≠ nmrd 最后写入的指纹）：“配置文件被手工修改：应用（nmr reload）——即时项与监控目录立即生效，启动参数仍需重启。”
+- **启动参数与文件不同**：“启动参数由启动命令决定，与配置文件不同（TCP 端口：当前运行 19832，配置文件 19999）。要让配置文件的值生效，执行 `nmr start --restart`。”
+- **配置文件被手工改过还没 reload**（文件指纹 ≠ nmrd 最后写入的指纹）：“配置文件被手工修改：应用即时项（nmr reload）；监控目录与启动参数需重启。”
 
-不再出现“几乎改什么都建议重启”。配置编辑器表单保存的回复里带 `applied` / `pending_fields`，
-状态栏据此显示“已生效：N 项；重启后生效：M 项”。
+于是配置页能改的三项（`editor` / `image_editors` / `default_project`）全是即时的，几乎没有
+“改了要重启”的情况。配置编辑器表单保存的回复里带 `applied` / `pending_fields` / `notes`。
 
 ## 3. 入口
 
@@ -35,7 +35,7 @@ CLI 启动覆盖（`nmr start --port`）：运行值来自命令行，文件是�
 |---|---|
 | 配置编辑器表单“保存” | `POST /api/config_file`：写文件 + `apply_config` |
 | 配置编辑器“应用配置文件（reload）” / 控制台横幅“应用” | `POST /api/config_reload` → `reload_config` |
-| `nmr reload` | 同上，打印 已生效 / 重启后生效 / 目录对账说明 |
+| `nmr reload` | 同上，打印 已生效 / 重启后生效 / 目录提示 |
 | 原始 JSON 保存 | 写文件 + `apply_config`（等同手改后立刻 reload） |
 
 `Daemon.get_pending_config_changes()` 每次读文件比对启动参数，并比对指纹判断是否被手改；

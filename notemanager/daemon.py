@@ -1500,7 +1500,8 @@ class NoteManagerDaemon:
             file_edited = bool(sha) and sha != self._config_file_sha
         except OSError:
             pass
-        return {"fields": fields, "changed": bool(fields), "error": None, "file_edited": file_edited}
+        return {"fields": fields, "changed": bool(fields), "error": None, "file_edited": file_edited,
+                "running": running, "file": {k: cfg.get(k) for k in config_store.STARTUP_KEYS}}
 
     def _write_config_file(self, text: str) -> dict:
         """写回 config.json（备份 + 原子写），并记下指纹。"""
@@ -1512,26 +1513,6 @@ class NoteManagerDaemon:
             return {"ok": False, "error": f"保存配置失败: {e}"}
         self._config_file_sha = config_store.sha256_text(text)
         return {"ok": True, "backup_path": str(backup_path) if backup_path else ""}
-
-    def _reconcile_directories(self, file_dirs: list[str]) -> list[str]:
-        """文件里的 directories 与运行中的对账：多的在线添加（异步构建），少的停止监控。"""
-        notes: list[str] = []
-        with self._lock:
-            runtime_dirs = [str(d) for d in self._observers.keys()]
-        wanted = [Path(d).resolve() for d in file_dirs if isinstance(d, str) and d]
-        wanted_str = [str(d) for d in wanted]
-        for d in wanted_str:
-            if d not in runtime_dirs:
-                if not Path(d).is_dir():
-                    notes.append(f"目录不存在，未添加: {d}")
-                    continue
-                threading.Thread(target=self._add_directory_impl, args=(d,), daemon=True).start()
-                notes.append(f"正在添加监控（后台构建）: {d}")
-        for d in runtime_dirs:
-            if d not in wanted_str:
-                self.remove_directory(d)
-                notes.append(f"已停止监控: {d}")
-        return notes
 
     def apply_config(self, data: dict, *, source: str = "editor") -> dict:
         """把一份完整的配置数据套用到运行实例（程序修改与 nmr reload 共用）。
@@ -1554,12 +1535,14 @@ class NoteManagerDaemon:
             if desired[key] != running[key]:
                 pending.append(key)
         if isinstance(data.get("directories"), list):
-            file_dirs = [str(d) for d in data["directories"] if isinstance(d, str) and d]
+            # directories 由控制台 / nmr add|remove 在线管理，配置页不呈现；手改了文件里的目录
+            # 不做对账（构建慢、同步问题多），明确告诉用户重启或用命令增减
+            file_dirs = sorted(str(Path(d).resolve()) for d in data["directories"] if isinstance(d, str) and d and Path(d).is_dir())
             with self._lock:
                 runtime_dirs = sorted(str(d) for d in self._observers.keys())
-            if sorted(str(Path(d).resolve()) for d in file_dirs if Path(d).is_dir()) != runtime_dirs:
-                notes.extend(self._reconcile_directories(file_dirs))
-                applied.append("directories")
+            if file_dirs != runtime_dirs:
+                notes.append("配置文件里的监控目录与运行中的不同：目录请用控制台或 nmr add/remove 增减（在线生效），"
+                             "或 nmr start --restart 按文件重新加载。")
         logger.info("配置已套用（%s）: 即时=%s 待重启=%s %s", source, applied, pending, notes)
         return {"applied": applied, "pending": pending, "notes": notes}
 
