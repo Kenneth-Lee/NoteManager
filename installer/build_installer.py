@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -199,6 +200,15 @@ def copy_assets() -> None:
         shutil.copy2(ico, STAGE / "notemanager.ico")
 
 
+def app_version() -> str:
+    """从 notemanager/__init__.py 读 __version__（不 import：构建解释器未必装了本包）。"""
+    text = (ROOT / "notemanager" / "__init__.py").read_text(encoding="utf-8")
+    match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.M)
+    if not match:
+        raise SystemExit("无法从 notemanager/__init__.py 读取 __version__")
+    return match.group(1)
+
+
 def compile_inno() -> None:
     iscc = shutil.which("iscc") or shutil.which("ISCC")
     if not iscc:
@@ -210,7 +220,12 @@ def compile_inno() -> None:
     if not iscc:
         log("没有找到 Inno Setup（ISCC），跳过编译。安装 Windows 版 Inno Setup 6 后重跑，或看 docs/windows-installer.md。")
         return
-    run([iscc, str(HERE / "notemanager.iss")])
+    version = app_version()
+    run([iscc, f"/DAppVersion={version}", str(HERE / "notemanager.iss")])
+    setup = HERE / "out" / f"NoteManager-Setup-{version}.exe"
+    if not setup.is_file():
+        raise SystemExit(f"ISCC 返回成功但没有找到产物: {setup}")
+    log(f"安装程序: {setup}（{setup.stat().st_size / 1024 / 1024:.1f} MB）")
 
 
 def main() -> int:

@@ -53,10 +53,14 @@ python installer/build_installer.py            # staging；Windows 上有 Inno S
 python installer/build_installer.py --no-compile
 ```
 
-Windows 构建机（或 GitHub Actions `windows-latest`，自带 ISCC）：`iscc /DAppVersion=0.7.1
-installer/notemanager.iss`。CI 可做的验证：静默安装到临时目录 `/VERYSILENT /DIR=…` 后运行
-`python\nmr.cmd status`。真机体验（SmartScreen“未知发布者”提示、首次启动、卸载）需要在
-Windows 上人工过一遍。
+Windows 构建机（或 GitHub Actions `windows-latest`，自带 ISCC）：`build_installer.py` 会从
+`notemanager/__init__.py` 读 `__version__` 并以 `/DAppVersion=…` 传给 ISCC，产物
+`installer/out/NoteManager-Setup-<版本>.exe`。需要 **Inno Setup 6.5 以上**（简体中文语言文件
+6.5 起随官方安装包自带）；`winget install --id JRSoftware.InnoSetup -e` 默认装到当前用户，
+脚本会去 `%LOCALAPPDATA%\Programs\Inno Setup 6\` 找，不必改 PATH。手工编译等价于：
+`iscc /DAppVersion=0.7.2 installer/notemanager.iss`。CI 可做的验证：静默安装到临时目录
+`/VERYSILENT /DIR=…` 后运行 `python\nmr.cmd status`。真机体验（SmartScreen“未知发布者”提示、
+首次启动、卸载）需要在 Windows 上人工过一遍。
 
 ## 5. 待办
 
