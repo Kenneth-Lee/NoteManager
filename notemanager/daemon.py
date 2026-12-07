@@ -1900,10 +1900,39 @@ class NoteManagerDaemon:
     # ---- quickfix 列表（docs/quickfix-diagnostics.md）----
     # 临时列表存内存，daemon 重启即消失；目标解析在这里做，因为只有 daemon 知道全部工程。
     def _quickfix_lists(self) -> dict:
+        """临时 quickfix 列表。落盘在 ~/.NoteManager/quickfix/<id>.json，daemon 重启不丢——
+        用户正按清单逐条修改，重启一次就“列表加载失败”是不可接受的。"""
         lst = getattr(self, "_quickfix_registry", None)
         if lst is None:
             lst = self._quickfix_registry = {}
+            store = self._quickfix_store_dir()
+            if store.is_dir():
+                for f in sorted(store.glob("*.json")):
+                    try:
+                        data = json.loads(f.read_text(encoding="utf-8"))
+                        if isinstance(data, dict) and data.get("id"):
+                            lst[str(data["id"])] = data
+                    except (OSError, ValueError):
+                        continue
         return lst
+
+    def _quickfix_store_dir(self) -> Path:
+        d = Path.home() / ".NoteManager" / "quickfix"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _save_quickfix_list(self, entry: dict) -> None:
+        try:
+            f = self._quickfix_store_dir() / f"{entry['id']}.json"
+            f.write_text(json.dumps(entry, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError as e:
+            logging.getLogger(__name__).warning("临时 quickfix 列表落盘失败: %s", e)
+
+    def _drop_quickfix_list_file(self, qid: str) -> None:
+        try:
+            (self._quickfix_store_dir() / f"{qid}.json").unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _managed_dirs(self) -> list[str]:
         with self._lock:
@@ -1934,6 +1963,8 @@ class NoteManagerDaemon:
                     break
             snapshot_line_text(records, contents)
             qid = time.strftime("%Y%m%d-%H%M%S") + f"-{len(self._quickfix_lists()) + 1}"
+            while qid in self._quickfix_lists():
+                qid = qid.rsplit("-", 1)[0] + f"-{int(qid.rsplit('-', 1)[1]) + 1}"
             self._quickfix_lists()[qid] = {
                 "id": qid,
                 "base": str(cmd.get("base", "") or ""),
@@ -1942,6 +1973,7 @@ class NoteManagerDaemon:
                 "ctx": {str(i): r.context() for i, r in enumerate(records)},
                 "created": time.time(),
             }
+            self._save_quickfix_list(self._quickfix_lists()[qid])
             return {"ok": True, "id": qid, "count": len(records),
                     "unmatched": [r.to_quickfix() for r in records if r.anchor and r.anchor_match == "none"],
                     "relocated": sum(1 for r in records if r.anchor and r.anchor_match in ("exact", "similar"))}
@@ -1954,6 +1986,7 @@ class NoteManagerDaemon:
             qid = str(cmd.get("id", "") or "")
             if qid in self._quickfix_lists():
                 del self._quickfix_lists()[qid]
+                self._drop_quickfix_list_file(qid)
                 return {"ok": True}
             return {"ok": False, "error": f"没有这个临时列表: {qid}"}
         if op == "resolve":

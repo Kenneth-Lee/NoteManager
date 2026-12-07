@@ -10,7 +10,8 @@
   校正/未命中条数，工程外文件也校正；目标主要是文档时在 Web UI 打开；quickfix 页面把
   “锚点行已改、指纹找不到”从“已过期”改为**已处理**（灰掉打勾、不导航、`:cn` 走下一条），
   `x` / 点行恢复，done/undone 存 sessionStorage；重定位两遍（唯一文本先定、净偏移作先验），
-  记录 key 用清单序号不用行号；
+  记录 key 用清单序号不用行号；临时列表落盘 `~/.NoteManager/quickfix/`，daemon 重启不丢；
+  页面加载失败时显示服务端给出的原因而不是裸 HTTP 码；
   `nmr skill install [--project|--dir]` 复制到 `.agents/skills/nmr`（不绑定 agent，提示各 agent
   位置，发现旧 skill 目录提示删除）；`cli.build_parser()`
   独立出来，测试检查 SKILL.md 里写的命令和选项都真的存在。见 docs/agent-skill.md。

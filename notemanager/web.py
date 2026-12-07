@@ -392,7 +392,7 @@ class WebHandler(BaseHTTPRequestHandler):
             qid = path[len("/api/quickfix/"):]
             lst = self.daemon_ref.get_quickfix_list(urllib.parse.unquote(qid))
             if lst is None:
-                self._send_json({"ok": False, "error": "临时列表不存在（daemon 重启后失效）"}, status=404)
+                self._send_json({"ok": False, "error": f"临时列表 {urllib.parse.unquote(qid)} 不存在（已被丢弃，或不是这台 daemon 注册的）"}, status=404)
                 return
             resp = {"ok": True, **lst}
         elif path == "/api/config_file":

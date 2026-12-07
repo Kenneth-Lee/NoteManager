@@ -3809,7 +3809,14 @@ window.nmRevealSidebarDir = function(id) {
     return Promise.resolve();
   }
   function fetchJson(url) {
-    return fetch(url, {cache: 'no-cache'}).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    return fetch(url, {cache: 'no-cache'}).then(function (r) {
+      if (r.ok) return r.json();
+      return r.text().then(function (txt) {
+        var msg = 'HTTP ' + r.status;
+        try { var j = JSON.parse(txt); if (j && j.error) msg = j.error; } catch (e) {}
+        throw new Error(msg);
+      });
+    });
   }
   function postJson(url, body) {
     return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})

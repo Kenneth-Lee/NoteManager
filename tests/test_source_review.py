@@ -669,3 +669,30 @@ def test_anchor_corrects_line_number():
 def test_quickfix_file_with_anchor_still_detected():
     from notemanager.review import looks_like_quickfix_list
     assert looks_like_quickfix_list("# 注释\na.md:3:1: error: x | text\n")
+
+
+def test_adhoc_quickfix_list_survives_daemon_restart(tmp_path, monkeypatch):
+    """临时 quickfix 列表落盘：daemon 重启不丢（用户正按清单逐条修改）；drop 删文件；id 不撞号。"""
+    import json as _j
+    import time as _time
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)  # type: ignore[attr-defined]
+    from notemanager.daemon import NoteManagerDaemon
+    src = tmp_path / "n.rst"
+    src.write_text("a\n要改的一行\nb\n", encoding="utf-8")
+    d1 = NoteManagerDaemon()
+    r = d1.handle_quickfix({"op": "register", "text": "n.rst:?:1: error: 问题 | 要改的一行\n", "base": str(tmp_path)})
+    assert r["ok"] and r["relocated"] == 1, r
+    qid = r["id"]
+    store = tmp_path / ".NoteManager" / "quickfix"
+    assert (store / f"{qid}.json").is_file()
+    # 同一秒再注册：id 不撞
+    r2 = d1.handle_quickfix({"op": "register", "text": "n.rst:3:1: warn: 另一条\n", "base": str(tmp_path)})
+    assert r2["id"] != qid
+    # “重启”
+    d2 = NoteManagerDaemon()
+    got = d2.get_quickfix_list(qid)
+    assert got and got["lines"] == ["n.rst:2:1: error: 问题"] and got["ctx"]["0"] == ["a", "要改的一行", "b"]
+    assert {x["id"] for x in d2.handle_quickfix({"op": "list"})["lists"]} == {qid, r2["id"]}
+    assert d2.handle_quickfix({"op": "drop", "id": qid})["ok"]
+    assert not (store / f"{qid}.json").exists() and d2.get_quickfix_list(qid) is None
+    assert NoteManagerDaemon().get_quickfix_list(r2["id"]) is not None
