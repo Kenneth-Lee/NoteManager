@@ -171,6 +171,19 @@ venv）再 `nmr desktop install`；没有 Python 的用户用 Windows 安装程�
 Python，不碰系统环境），两者**二选一**，不要同时装。桌面集成只有一套机制，归属规则见
 `docs/windows-installer.md`。
 
+### 让 AI 助手使用 nmr
+
+随包带一个 Agent Skill（纯说明，`notemanager/skills/nmr/SKILL.md`）：AI 助手据此用
+`nmr view` 把 md/rst 展示给你看、用 `nmr check`/`nmr diag` 做渲染诊断 review、用
+`nmr search` 找笔记。安装：
+
+```bash
+nmr skill install            # ~/.agents/skills/nmr（Agent Skills 通用位置）
+nmr skill install --project  # 当前仓库 .agents/skills/nmr
+```
+
+不绑定具体 agent；不同 agent 可能要求的位置见命令结束时的提示或 `docs/agent-skill.md`。
+
 ```bash
 nmr desktop install                         # 安装图标 + 右键菜单 + 用户 PATH（默认 all）
 nmr desktop install --features icon          # 只安装桌面快捷方式

@@ -1,5 +1,11 @@
 # 版本历史
 
+## 未发布
+
+- nmr Agent Skill：随包 `notemanager/skills/nmr/SKILL.md`，`nmr skill install [--project|--dir]`
+  复制到 `.agents/skills/nmr`（不绑定 agent，给各 agent 位置提示）；`cli.build_parser()`
+  独立出来，测试检查 SKILL.md 里写的命令和选项都真的存在。见 docs/agent-skill.md。
+
 ## 0.7.2（2016-12-6）
 
 - Windows 安装程序（installer/）：自带私有 Python（embeddable，哈希校验）+ 离线 wheel，

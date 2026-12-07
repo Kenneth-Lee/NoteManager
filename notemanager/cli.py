@@ -229,6 +229,51 @@ def cmd_desktop(args):
     sys.exit(run_desktop(args))
 
 
+def cmd_skill(args):
+    """Install/uninstall the bundled nmr Agent Skill (pure instructions, no code)."""
+    import notemanager.skill_install as S
+
+    action = args.skill_action
+    if action == "install":
+        if args.dir:
+            target = Path(args.dir).expanduser().resolve() / S.SKILL_NAME
+        elif args.project:
+            target = S.project_target_dir()
+        else:
+            target = S.user_target_dir()
+        try:
+            info = S.install(target, dry_run=args.dry_run)
+        except S.SkillInstallError as e:
+            print(f"错误: {e}", file=sys.stderr)
+            return 1
+        if not args.dry_run:
+            verb = "已更新" if info.get("replaced") else "已安装"
+            print(f"{verb} nmr skill: {info['path']}")
+            if not args.quiet:
+                print("\n".join(S.AGENT_HINTS))
+        return 0
+    if action == "uninstall":
+        info = S.uninstall(Path(args.dir).expanduser().resolve() / S.SKILL_NAME if args.dir else None,
+                           dry_run=args.dry_run)
+        for p in info["removed"]:
+            print(f"已删除: {p}")
+        if not info["removed"] and not args.dry_run:
+            print("没有找到已安装的 nmr skill。")
+        return 0
+    if action == "status":
+        st = S.status()
+        if args.json:
+            print(json.dumps(st, ensure_ascii=False, indent=2))
+        else:
+            print(f"包内 skill: {st['bundled']}")
+            if not st["installed"]:
+                print("未安装到任何 agent skills 目录。")
+            for path, present in st["installed"].items():
+                print(f"{'存在' if present else '缺失'}  {path}")
+        return 0
+    return 1
+
+
 def cmd_stop(args):
     pid = is_daemon_running()
     if not pid:
@@ -1243,7 +1288,8 @@ def cmd_check(args):
     sys.exit(1)
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
+    """命令行解析器（单独成函数，测试用它核对 SKILL.md / 帮助文档里写的命令都存在）。"""
     parser = argparse.ArgumentParser(
         prog="notemanager",
         description="本地笔记管理工具",
@@ -1303,6 +1349,23 @@ def main():
     desktop_icon_p.add_argument(
         "--output", "-o", default="notemanager.ico", help="输出路径（默认当前目录 notemanager.ico）"
     )
+
+    skill_p = subparsers.add_parser(
+        "skill",
+        help="安装/卸载随包的 nmr Agent Skill（让 AI 助手会用 nmr 展示笔记与诊断）",
+    )
+    skill_sub = skill_p.add_subparsers(dest="skill_action")
+    skill_install_p = skill_sub.add_parser("install", help="复制到 ~/.agents/skills/nmr")
+    skill_install_p.add_argument("--project", action="store_true",
+                                 help="装到当前仓库的 .agents/skills/nmr（找不到仓库就用当前目录）")
+    skill_install_p.add_argument("--dir", metavar="DIR", help="装到指定目录下的 nmr/ 子目录")
+    skill_install_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
+    skill_install_p.add_argument("--quiet", "-q", action="store_true", help="不打印各 agent 位置提示")
+    skill_uninstall_p = skill_sub.add_parser("uninstall", help="删除已安装的 nmr skill 目录")
+    skill_uninstall_p.add_argument("--dir", metavar="DIR", help="只删指定目录下的 nmr/")
+    skill_uninstall_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
+    skill_status_p = skill_sub.add_parser("status", help="查看安装状态")
+    skill_status_p.add_argument("--json", action="store_true", help="以 JSON 输出")
 
     status_p = subparsers.add_parser("status", help="查看 daemon、项目与 Web 页面状态")
     status_p.add_argument("--json", action="store_true", help="以 JSON 输出完整状态")
@@ -1422,12 +1485,18 @@ def main():
         path = sys.argv[4] if len(sys.argv) > 4 else ""
         sys.exit(invoke_desktop(sys.argv[3], path))
 
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: list[str] | None = None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
     commands = {
         "start": cmd_start,
         "stop": cmd_stop,
         "launch": cmd_launch,
         "desktop": cmd_desktop,
+        "skill": cmd_skill,
         "status": cmd_status,
         "add": cmd_add,
         "remove": cmd_remove,
