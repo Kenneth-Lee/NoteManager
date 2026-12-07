@@ -638,3 +638,34 @@ def test_rst_double_colon_without_blank_line_gets_hint(tmp_path: Path):
     assert any("`::` 后面没有空行" in ln for ln in line9), d
     # 正确写法（`::` 后空行）不提示
     assert not any(ln.startswith("a.rst:10:") and "没有空行" in ln for ln in d.splitlines()), d
+
+
+def test_anchor_corrects_line_number():
+    """清单里的行号可以错/未知：锚点（| 之后）才是定位依据。"""
+    from notemanager.review import parse_quickfix, snapshot_line_text
+    src = ["", "def foo():", "    pass", "", "def foo():", "    return 1", "x = foo()"]
+    recs = parse_quickfix(
+        "m.py:2:1: error: 重复定义 | def foo():\n"
+        "m.py:?:1: warn: 调用处 | x = foo()\n"
+        "m.py:99:1: info: 相似 |     return 2\n"
+        "m.py:5:1: info: 无锚点 | 不存在的行\n"
+    )
+    contents = {"m.py": src}
+    snapshot_line_text(recs, contents)
+    # 多处相同：原行号 2 → 取离 2 最近的（2）
+    assert recs[0].line == 2 and recs[0].anchor_match == "exact"
+    # 行号未知：取第一个精确匹配
+    assert recs[1].line == 7 and recs[1].anchor_match == "exact"
+    # 行号错 + 文本相似：bigram Dice 兜底到第 6 行
+    assert recs[2].line == 6 and recs[2].anchor_match == "similar"
+    # 锚点找不到：行号原样、标记 none，不越界取指纹
+    assert recs[3].line == 5 and recs[3].anchor_match == "none"
+    assert recs[3].message == "无锚点" and recs[3].anchor == "不存在的行"
+    # 说明里的 “ | ” 就是锚点分隔符
+    r = parse_quickfix("a.md:1:1: info: 说明一 | 锚点一 | 再一个")[0]
+    assert r.message == "说明一 | 锚点一" and r.anchor == "再一个"
+
+
+def test_quickfix_file_with_anchor_still_detected():
+    from notemanager.review import looks_like_quickfix_list
+    assert looks_like_quickfix_list("# 注释\na.md:3:1: error: x | text\n")

@@ -104,7 +104,7 @@ def test_legacy_skill_hint(tmp_path):
     (root / "refer-to-code").mkdir()
     (root / "refer-to-code" / "SKILL.md").write_text("---\nname: refer-to-code\n---\n")
     hints = S.legacy_hints(root)
-    assert len(hints) == 1 and "nmr-check-markup" in hints[0]   # refer-to-code 是伙伴，不提示删
+    assert len(hints) == 2
     assert S.legacy_hints(tmp_path / "none") == []
 
 
@@ -113,7 +113,7 @@ def test_skill_md_covers_check_and_quickfix_sections():
     # 并入旧 skill 的两块内容必须都在
     assert "nmr check" in text and "--stdin --format mermaid" in text
     assert "LOC-" in text and ":行号:列号: 级别: 说明" in text and "nmr diag LOC-" in text
-    # 格式以 refer-to-code 为准，nmr 引用它而不是取代它
-    assert "以 refer-to-code" in text and "取代 refer-to-code" not in text
+    # refer-to-code 已并入：skill 自带格式定义（含锚点），并把它列为旧 skill
+    assert "原 refer-to-code，已并入" in text and "| 该行原文" in text
     assert "nmr-check-markup" not in text.split("---", 2)[1]
-    assert "nmr-check-markup" in S.LEGACY_SKILLS and "refer-to-code" not in S.LEGACY_SKILLS
+    assert set(S.LEGACY_SKILLS) == {"nmr-check-markup", "refer-to-code"}

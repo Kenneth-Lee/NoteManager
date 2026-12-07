@@ -5,6 +5,15 @@
     相对工程根的路径:行号:列号: 级别: 说明
 
 级别取 ``error`` / ``warn`` / ``info``（与 refer-to-code skill 约定一致）。
+
+可选的**行文本锚点**跟在说明后面（`` | `` 分隔）：
+
+    相对工程根的路径:行号:列号: 级别: 说明 | 该行原文
+
+AI 写清单时行号常数错，锚点才是定位依据：注册时 :func:`snapshot_line_text` 用锚点在文件里
+找那一行（精确匹配优先、原行号仲裁、其次 bigram 相似度），把 ``line`` 改正后再做三行指纹。
+行号不确定时可以写 ``?`` 或 ``0``，此时必须有锚点。vim 打开这种文件不受影响（锚点只是
+说明的一部分）。
 构建期由渲染器与引用解析器产生，经 ``ReviewSet`` 汇总后内嵌进产物并落盘；
 设计见 docs/source-review.md。
 """
@@ -19,7 +28,9 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 LEVELS = ("error", "warn", "info")
-_LINE_RE = re.compile(r"^(.*?):(\d+):(\d+):\s*(\w+):\s*(.*)$", re.S)
+_LINE_RE = re.compile(r"^(.*?):(\d+|\?|\*):(\d+):\s*(\w+):\s*(.*)$", re.S)
+_ANCHOR_SEP = " | "
+_ANCHOR_SIMILAR = 0.6
 
 
 @dataclass
@@ -34,6 +45,8 @@ class ReviewRecord:
     ctx_prev: str = ""             # 前一行文本：指纹的一部分，用来区分相同文本的多行
     ctx_next: str = ""             # 后一行文本
     stale: bool = False
+    anchor: str = ""               # 清单里给的行文本锚点（| 之后），注册时用来改正行号
+    anchor_match: str = ""         # exact | similar | none（只有给了锚点时才有值）
 
     def context(self) -> list[str]:
         """定位指纹：[前一行, 本行, 后一行]（去首尾空白）。"""
@@ -54,8 +67,12 @@ class ReviewRecord:
         if m:
             path, line, col, level, message = m.groups()
             level = lv_alias.get(level.lower(), level)
-            return cls(path=path or default_path, line=int(line), col=int(col or 1),
-                       level=level if level in LEVELS else "info", message=message, origin=origin)
+            anchor = ""
+            if _ANCHOR_SEP in message:
+                message, anchor = (s.strip() for s in message.rsplit(_ANCHOR_SEP, 1))
+            return cls(path=path or default_path, line=int(line) if line.isdigit() else 0,
+                       col=int(col or 1), level=level if level in LEVELS else "info",
+                       message=message, origin=origin, anchor=anchor)
         # 2. 省略列（vim 常见）：路径:行: [级别:] 说明；级别缺省为 warn
         m = re.match(r"^(.+?):(\d+):\s*(?:(error|warn|info|[ewi]):\s*)?(.*)$", text)
         if m and not re.match(r"^\d+$", m.group(1)):
@@ -216,14 +233,54 @@ def parse_quickfix(text: str) -> list[ReviewRecord]:
     return out
 
 
+def _bigrams(s: str) -> set[str]:
+    return {s[i:i + 2] for i in range(len(s) - 1)}
+
+
+def dice(a: str, b: str) -> float:
+    """bigram Dice 相似度（与页面端 locateLine 同一口径），短串退化为字符集比较。"""
+    if not a or not b:
+        return 0.0
+    ba, bb = _bigrams(a), _bigrams(b)
+    if not ba or not bb:
+        return 1.0 if a == b else 0.0
+    return 2 * len(ba & bb) / (len(ba) + len(bb))
+
+
+def locate_by_anchor(lines: list[str], anchor: str, line: int) -> tuple[int, str]:
+    """用行文本锚点找行：精确匹配（原行号 > 0 时取离它最近的）→ 相似度 ≥ 阈值的最佳者。
+
+    返回 (行号, 匹配方式)；找不到返回 (line, "none")。
+    """
+    a = anchor.strip()
+    if not a:
+        return line, ""
+    exact = [i + 1 for i, s in enumerate(lines) if s.strip() == a]
+    if exact:
+        if line > 0:
+            return min(exact, key=lambda n: abs(n - line)), "exact"
+        return exact[0], "exact"
+    best, best_score = 0, 0.0
+    for i, s in enumerate(lines):
+        score = dice(s.strip(), a)
+        if score > best_score:
+            best, best_score = i + 1, score
+    if best and best_score >= _ANCHOR_SIMILAR:
+        return best, "similar"
+    return line, "none"
+
+
 def snapshot_line_text(records: list[ReviewRecord], contents: dict[str, list[str]]) -> None:
     """按路径取源文件行文本快照（去首尾空白），供页面加载时做漂移检测。
 
     快照是三行：前一行、本行、后一行。只靠本行文本搜索会在多行相同时找错；三行一起
     作为指纹，再用原行号做仲裁（修改造成的偏移通常只有几行），见 docs/quickfix-diagnostics.md。
+    记录带锚点（``anchor``）时先按锚点改正 ``line``：AI 写的行号不可靠，锚点才是依据。
     """
     for r in records:
         lines = contents.get(r.path.replace("\\", "/"))
+        if lines and r.anchor:
+            r.line, r.anchor_match = locate_by_anchor(lines, r.anchor, r.line)
         if lines and 0 < r.line <= len(lines):
             r.line_text = lines[r.line - 1].strip()
             r.ctx_prev = lines[r.line - 2].strip() if r.line >= 2 else ""

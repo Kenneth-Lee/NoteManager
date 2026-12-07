@@ -1161,6 +1161,13 @@ def _cmd_diag_import(target: Path, args=None) -> None:
     for r in records:
         n[r.level] = n.get(r.level, 0) + 1
     print(f"已注册临时列表 {qid}：{len(records)} 条（error {n['error']} · warn {n['warn']} · info {n['info']}）")
+    unmatched = resp.get("unmatched") or []
+    if resp.get("relocated"):
+        print(f"行号按锚点校正：{resp['relocated']} 条")
+    if unmatched:
+        print(f"锚点在文件里找不到（行号按清单原样，可能定位不准）：{len(unmatched)} 条")
+        for line in unmatched[:5]:
+            print(f"  {line}")
     paths = []
     for r in records:
         if r.path not in paths:

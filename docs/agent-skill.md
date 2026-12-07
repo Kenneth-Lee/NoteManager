@@ -4,10 +4,10 @@
 
 让 AI 助手（pi、Claude Code、Codex 等）会**用 nmr 把结果展示给用户**，一份 skill 覆盖三块：
 展示 md/rst 与搜笔记；写完含 Mermaid/公式的文档后 `nmr check` 自检并默默修好；成批指出
-位置 / review 时，按 **refer-to-code** skill 的格式写清单，目标主要是文档的用
-`nmr diag` 在 Web UI 打开。它**并入**了 `nmr-check-markup`（自检），**引用而不取代**
-`refer-to-code`（格式与命名以它为准，nmr 直接吃它产出的 LOC 文件）；安装时若发现
-`nmr-check-markup` 旧目录会提示删除。skill 只是一份 `SKILL.md`
+位置 / review 时写 LOC 位置清单（§4，**并入并取代** `refer-to-code`：格式由本 skill 定义，
+行格式加了**行文本锚点** `| 该行原文`，行号可写 `?`），目标主要是文档的用 `nmr diag` 在
+Web UI 打开。它同时并入 `nmr-check-markup`（自检）。安装时若发现两个旧 skill 目录会提示
+删除——用户装一次 `nmr skill install` 就同时获得两套能力。skill 只是一份 `SKILL.md`
 （`notemanager/skills/nmr/`），不含代码；模型按说明通过 bash 调用 `nmr`。
 
 为什么是 skill 而不是 extension / MCP：零代码、不占上下文（任务匹配时才读）、随 nmr 发版、
@@ -47,12 +47,13 @@ nmr skill uninstall            # 按记录删除（只删 SKILL.md 里 name: nmr
 | 1 | 展示文件 | `nmr view X.md`（`--new`/`--id` 可选；只支持 md/rst/txt） |
 | 2 | 找笔记 | `nmr search 关键词` / `grep:正文` / `-p N` |
 | 3 | 写完 md/rst 自检 | `nmr check 文件 [--only mermaid|math]`、`--stdin --format …` 片段检查；修好不再提 |
-| 4 | 评审清单交给 nmr 展示 | 格式/命名按 refer-to-code（`LOC-<用途>-<时间戳>.txt`，`路径:行:列: 级别: 说明`）；目标主要是 md/rst/txt 时 `nmr diag LOC-….txt` 在 Web UI 打开 |
+| 4 | 成批位置 / review（原 refer-to-code） | 项目根 `LOC-<用途>-<时间戳>.txt`，每行 `路径:行:列: 级别: 说明 \| 该行原文`（行号可 `?`，锚点为准）；目标主要是 md/rst/txt 时 `nmr diag LOC-….txt` 在 Web UI 打开，回报校正/未命中条数 |
 | 5 | review 构建期诊断 | `nmr diag [文件] [--level error]` |
 | 6 | 全量重建 | `nmr rebuild -p N`（仅用户明确要求） |
 
-§4 的已知边界：Web UI 只能打开 md/rst/txt 目标；代码清单按 refer-to-code 原流程交付（vim），
+§4 的已知边界：Web UI 只能打开 md/rst/txt 目标，代码清单仍以 LOC 文件 + vim 交付；
 要让 `.py` 等也能在 Web UI 里看，需要“任意文本文件的只读源码临时页”，是可选的后续特性。
+锚点格式见 `docs/quickfix-diagnostics.md` §2.2a。
 
 "不要做"：`stop`/`remove`/`reload`/`default`/`main`、改配置、`searche`、`desktop`。
 

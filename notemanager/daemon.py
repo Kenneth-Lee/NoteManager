@@ -31,6 +31,7 @@ from notemanager.protocol import (
     use_unix_socket,
 )
 from notemanager.builder import full_build
+from notemanager.encoding import read_source_text, SourceDecodeError
 from notemanager.scan_manifest import (
     MANIFEST_VERSION,
     live_payload_and_files,
@@ -1917,18 +1918,20 @@ class NoteManagerDaemon:
             if not records:
                 return {"ok": False, "error": "清单里没有 quickfix 记录"}
             dirs = self._managed_dirs()
+            base = Path(str(cmd.get("base", "") or "."))   # CLI 的当前目录：外部/代码文件也按锚点校正行号
             contents: dict[str, list[str]] = {}
             for r in records:
                 if r.path in contents:
                     continue
-                for d in dirs:
-                    src = Path(d) / r.path
-                    if src.is_file():
-                        try:
-                            contents[r.path] = src.read_text(encoding="utf-8").split("\n")
-                        except (OSError, UnicodeDecodeError):
-                            pass
-                        break
+                for src in [Path(r.path) if Path(r.path).is_absolute() else None,
+                            *[Path(d) / r.path for d in dirs], base / r.path]:
+                    if src is None or not src.is_file():
+                        continue
+                    try:
+                        contents[r.path] = read_source_text(src)[0].split("\n")
+                    except (OSError, UnicodeDecodeError, SourceDecodeError):
+                        pass
+                    break
             snapshot_line_text(records, contents)
             qid = time.strftime("%Y%m%d-%H%M%S") + f"-{len(self._quickfix_lists()) + 1}"
             self._quickfix_lists()[qid] = {
@@ -1939,7 +1942,9 @@ class NoteManagerDaemon:
                 "ctx": {str(i): r.context() for i, r in enumerate(records)},
                 "created": time.time(),
             }
-            return {"ok": True, "id": qid, "count": len(records)}
+            return {"ok": True, "id": qid, "count": len(records),
+                    "unmatched": [r.to_quickfix() for r in records if r.anchor and r.anchor_match == "none"],
+                    "relocated": sum(1 for r in records if r.anchor and r.anchor_match in ("exact", "similar"))}
         if op == "list":
             return {"ok": True, "lists": [
                 {"id": v["id"], "count": len(v["lines"]),

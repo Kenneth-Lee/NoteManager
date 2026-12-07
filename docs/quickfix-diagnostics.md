@@ -67,6 +67,24 @@ daemon 缓存在服务时注入页面，两条路都在回答“这份清单属�
 更稳：skill 不用改输出格式，旧清单直接可用；而误判的代价很小——一篇只有 quickfix 行的
 笔记本来也不该是一篇笔记。
 
+### 2.2a 行文本锚点：行号可以错，锚点才是依据
+
+AI 写清单时行号常数错（原 refer-to-code skill、现 nmr skill §4）。记录行允许在说明后用
+` | ` 带上该行原文，行号不确定可写 `?`：
+
+```
+notemanager/cli.py:?:5: error: 未处理返回码 | resp = send_command({"cmd": "status"})
+```
+
+注册（`nmr diag <清单>`，daemon `register_quickfix`）时 `snapshot_line_text` 先按锚点找行
+——精确匹配（原行号 > 0 时取离它最近的）→ bigram Dice ≥ 0.6 的最佳者——改正 `line`，再做
+三行指纹；找不到则行号原样、`anchor_match = none`。daemon 回报 `relocated` / `unmatched`
+数量，CLI 打印“行号按锚点校正 N 条”“锚点在文件里找不到 …”，让 AI 知道锚点抄错了。
+文件内容按 监控目录 → CLI 当前目录（`base`）→ 绝对路径 的顺序取，所以工程外的代码文件
+也能校正。`| ` 之后只认最后一个分隔符（说明里可以有 ` | `，最后一个之后才是锚点）；
+vim 打开不受影响（锚点只是说明的一部分）。浏览器端的 `locateLine`/`relocate` 不变：
+它们处理的是注册之后的漂移。
+
 ### 2.3 目标笔记的解析
 
 记录里的路径相对某个工程根。解析发生在两个时刻：构建期为 quickfix 文件做一次（产出
