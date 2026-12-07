@@ -2912,10 +2912,11 @@ window.nmRevealSidebarDir = function(id) {
                     renderPanel.innerHTML = fresh.innerHTML;
                     if (doc.title) document.title = doc.title;
                     renderPanel.scrollTop = scrollTop;
-                    /* 页面的派生产物一并换新：评审记录（诊断列表 + gutter 标记）与
-                       标题→行号映射（保存后标题可能增删）。隐藏的面板同样更新，
-                       切过去就是新内容——刷新不依赖当前是什么布局。 */
-                    ['nm-review', 'nm-heading-map'].forEach(function (id) {
+                    /* 页面的派生产物一并换新：评审记录（诊断列表 + gutter 标记）、
+                       标题→行号映射（保存后标题可能增删）和内嵌源码（quickfix 记录按行内容
+                       重定位要读它；不换新的话，保存后新增/删除的行会让后面的记录全错位）。
+                       隐藏的面板同样更新，切过去就是新内容——刷新不依赖当前是什么布局。 */
+                    ['nm-review', 'nm-heading-map', 'nm-source-json'].forEach(function (id) {
                         var oldEl = document.getElementById(id);
                         var newEl = doc.getElementById(id);
                         if (oldEl && newEl) oldEl.textContent = newEl.textContent;

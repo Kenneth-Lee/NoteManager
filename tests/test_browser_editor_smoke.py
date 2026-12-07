@@ -3257,6 +3257,8 @@ window.addEventListener('load', function () {
         out.katexY = rp.textContent.indexOf('y') >= 0;
         out.titleAfter = document.title;
         out.status = (document.getElementById('nm-source-status') || {}).textContent;
+        // 内嵌源码也要换新：quickfix 记录按行内容重定位读它，不换会让保存后的记录错位
+        out.srcJsonAfter = ((document.getElementById('nm-source-json') || {}).textContent || '').indexOf('REFRESHED-CONTENT') >= 0;
         out.promiseResolved = p && typeof p.then === 'function';
         // 竞态防护回归：对已渲染好的面板再次调用增强入口（重复触发场景），
         // 不得把已生成的 svg 当源码重新解析出错误框。
@@ -3275,6 +3277,7 @@ window.addEventListener('load', function () {
     )
     assert result["before"] is False, result
     assert result["after"] is True, result
+    assert result["srcJsonAfter"], result   # 内嵌源码随派生产物换新，quickfix 重定位才准
     assert result["scroll"] == result["scrollSet"], result
     assert result["scrollSet"] > 0, result
     assert result["mermaidSvg"] is True, result
