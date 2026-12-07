@@ -3524,7 +3524,12 @@ window.nmRevealSidebarDir = function(id) {
     return 0;
   }
   function sortRecords(list) { return list.slice().sort(byLine); }
-  function keyOf(r) { return (r.path || '') + '|' + r.line + '|' + r.col + '|' + r.message; }
+  /* 记录 key：quickfix 清单用清单序号（行号会随重定位变化，不能进 key——当前项、done 集合
+     都靠 key 跨页保持）；笔记模式的构建期记录没有序号，沿用路径+行号+说明。 */
+  function keyOf(r) {
+    if (isListMode() || (r.seq !== undefined && r.seq !== null)) return (r.path || '') + '#' + (r.seq === undefined ? '' : r.seq) + '|' + r.col + '|' + r.message;
+    return (r.path || '') + '|' + r.line + '|' + r.col + '|' + r.message;
+  }
   /* 可导航的记录 = 本笔记显示中的记录（带行号、未过期）。级别开关只是显示开关：
      隐藏 info 时 j/cn 不走 info，显示时一起走；不是按级别硬排除。 */
   function navigable() {
@@ -3706,17 +3711,17 @@ window.nmRevealSidebarDir = function(id) {
      全文扫描打分：本行相似度 ×3 + 前后行相似度 − 离原行号的相对距离 ×0.5；
      本行相似度 < 0.5 的位置不考虑。相同文本的多行靠前后行区分，仍分不出时离原行号近者胜
      （修改造成的偏移通常只有几行，原行号是最强的先验）。找不到返回 0。 */
-  function locateLine(lines, rec) {
+  function locateLine(lines, rec, priorLine) {
     var ctx = rec.ctx || [rec.ctx_prev || '', rec.line_text || '', rec.ctx_next || ''];
     var p = normText(ctx[0]), t = normText(ctx[1] || rec.line_text), n = normText(ctx[2]);
     if (!t) return 0;
-    var N = lines.length, best = 0, bestScore = -Infinity;
+    var N = lines.length, best = 0, bestScore = -Infinity, ref = priorLine || rec.line;
     for (var i = 0; i < N; i++) {
       var sL = similarity(t, normText(lines[i]));
       if (sL < 0.5) continue;
       var sP = p ? similarity(p, normText(lines[i - 1])) : 0.5;   // 没有前文（文件开头）算中性
       var sN = n ? similarity(n, normText(lines[i + 1])) : 0.5;
-      var score = sL * 3 + sP + sN - Math.abs(i + 1 - rec.line) / Math.max(N, 1) * 0.5;
+      var score = sL * 3 + sP + sN - Math.abs(i + 1 - ref) / Math.max(N, 1) * 0.5;
       if (score > bestScore + 1e-9) { bestScore = score; best = i + 1; }
     }
     return best;
@@ -3748,6 +3753,41 @@ window.nmRevealSidebarDir = function(id) {
     } else setCurrent(rec);
     renderList(); badge(); applyMarks();
     return rec;
+  }
+  /* 两遍重定位：先给文本唯一的记录定位，用它们估出各处的净行偏移（用户改一处、后面全偏），
+     再给文本不唯一/相似的记录以“原行号 + 邻近偏移”为先验去找。只靠原行号仲裁，改到几十行
+     之后就偏到别处去了。 */
+  function relocateAll(list) {
+    var lines = sourceLines();
+    var todo = list.filter(function (r) { return !state.done[keyOf(r)] && !state.undone[keyOf(r)] && r.line && normText(r.line_text || (r.ctx && r.ctx[1])); });
+    if (!lines.length || !todo.length) { list.forEach(relocate); return; }
+    var stripped = lines.map(function (s) { return normText(s); });
+    var anchors = {};   /* 精确文本 → 记录数 */
+    todo.forEach(function (r) { var a = normText(r.line_text || (r.ctx && r.ctx[1])); anchors[a] = (anchors[a] || 0) + 1; });
+    var pinned = [];    /* 文件里唯一出现的精确匹配 {orig, found, rec} */
+    todo.forEach(function (r) {
+      var a = normText(r.line_text || (r.ctx && r.ctx[1]));
+      if (anchors[a] > 1) return;
+      var hits = [];
+      for (var i = 0; i < stripped.length; i++) if (stripped[i] === a) hits.push(i + 1);
+      if (hits.length === 1) pinned.push({orig: r.line, found: hits[0], rec: r});
+    });
+    function prior(line) {   /* 离 line 最近的已定位记录的偏移；没有就 0 */
+      var best = null;
+      for (var i = 0; i < pinned.length; i++) {
+        var d = Math.abs(pinned[i].orig - line);
+        if (!best || d < best.d) best = {d: d, shift: pinned[i].found - pinned[i].orig};
+      }
+      return best ? line + best.shift : line;
+    }
+    todo.forEach(function (r) {
+      var k = keyOf(r);
+      var pin = pinned.filter(function (x) { return x.rec === r; })[0];
+      if (pin) { r.relocated = pin.found !== r.line; r.line = pin.found; return; }
+      var found = locateLine(lines, r, prior(r.line));
+      if (found) { r.relocated = found !== r.line; r.line = found; return; }
+      r.done = true; state.done[k] = 1; state.doneDirty = true;
+    });
   }
   function relocate(rec) {
     var k = keyOf(rec);
@@ -3828,7 +3868,7 @@ window.nmRevealSidebarDir = function(id) {
     return p.then(function () {
       /* 漂移检测只对本笔记的记录：其他笔记的行文本在它们自己的页面里比 */
       restoreDoneSets();
-      state.records.forEach(function (r) { if (relMatchesCurrent(r.path)) relocate(r); });
+      relocateAll(state.records.filter(function (r) { return relMatchesCurrent(r.path); }));
       persistDoneSets();
       /* 浏览器端运行时记录（本会话内已发生的渲染错误）并入 */
       state.runtime.forEach(function (r) {

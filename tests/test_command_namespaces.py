@@ -270,7 +270,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["s0"].endswith(":a.rst:6"), r   # 默认当前 = 清单第一条（进入页面时光标不强制移动）
     assert r["s0b"].endswith(":a.rst:6") and r["s0b"].startswith("6:"), r   # cp 从别的文件回来：同文件直接定位光标
     assert r["s1"].endswith(":sub/b.md:4"), r
-    assert r["stored"] and r["stored"].endswith("sub/b.md|4|1|别的笔记"), r
+    assert r["stored"] and r["stored"].endswith("sub/b.md#1|1|别的笔记"), r
     assert r["s2"].endswith(":sub/b.md:4"), r
     assert r["s3"].endswith(":a.rst:3") and r["s3"].startswith("3:"), r
 
@@ -430,7 +430,43 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "error" not in r, r
     assert r["recs"] == ["2:done", "4:todo"], r          # 锚点行改了 → 已处理；没改的照旧
     assert r["nav0"] == [4] and r["rows"] == ["done", "open"], r
-    assert r["stored"] == json.dumps(["a.rst|2|1|要修的一行"], ensure_ascii=False), r
+    assert r["stored"] == json.dumps(["a.rst#0|1|要修的一行"], ensure_ascii=False), r
     assert r["afterUndo"] == ["2:todo", "4:todo"] and r["nav1"] == [2, 4], r   # x 恢复后行号照旧、可导航
-    assert r["undone"] == json.dumps(["a.rst|2|1|要修的一行"], ensure_ascii=False), r
+    assert r["undone"] == json.dumps(["a.rst#0|1|要修的一行"], ensure_ascii=False), r
     assert r["afterMark"] == ["2:todo", "4:done"], r     # 手动标记完成也行
+
+
+def test_quickfix_relocation_uses_neighbour_shift_as_prior(tmp_path: Path):
+    """改到几十行之后原行号已不可信：文本不唯一的记录以“原行号 + 邻近唯一记录的净偏移”为先验，
+    而不是直接取离原行号最近的那个（那会跳回前面去）。"""
+    old = ["U1", "B", "x = 1", "C", "B", "x = 1", "C", "U2"]
+    new = ["插入 %d" % i for i in range(10)] + old
+    src = "\n".join(new) + "\n"
+    ui = _make_project(tmp_path, src, ext=".rst")
+    page = ui / "a.html"
+    lines = ["a.rst:1:1: info: 唯一一", "a.rst:3:1: error: 第一个 x", "a.rst:6:1: error: 第二个 x", "a.rst:8:1: info: 唯一二"]
+    def ctx(n): return [(old[n - 2] if n >= 2 else "").strip(), old[n - 1].strip(), (old[n] if n < len(old) else "").strip()]
+    qf_dir = ui / "_index" / "quickfix"; qf_dir.mkdir(parents=True, exist_ok=True)
+    (qf_dir / "LOC-s.json").write_text(json.dumps({"lines": lines, "paths": [], "counts": {}}, ensure_ascii=False), encoding="utf-8")
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", 0)); body = json.loads(handler.rfile.read(length) or b"{}")
+        cs = [ctx(s["line"]) for s in body.get("records") or []]
+        resp = json.dumps({"ok": True, "targets": {"a.rst": {"kind": "current", "project": 0, "url": "/p/0/a.html"}}, "contexts": cs}).encode("utf-8")
+        handler.send_response(200); handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(resp))); handler.end_headers(); handler.wfile.write(resp)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.recs = window.nmDiag.state.records.map(function (r) { return r.line + ':' + (r.done ? 'done' : 'ok'); });
+    out.nav = window.nmDiag.actionable().map(function (r) { return r.seq + '@' + r.line; });
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script, suffix="?qf=file:LOC-s.txt&nm_path=a.rst", api_handler=api_handler)
+    assert "error" not in r, r
+    assert r["recs"] == ["11:ok", "13:ok", "16:ok", "18:ok"], r   # 两条 x 文本、前后行都相同，只靠净偏移先验区分
+    assert r["nav"] == ["1@13", "2@16"], r   # info 默认隐藏，但顺序仍是清单顺序
