@@ -604,6 +604,9 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-item.warn {{ border-left-color: #ef6c00; }} .nm-review-item.warn .nm-review-lvl {{ color: #ef6c00; }}
 .nm-review-item.info {{ border-left-color: #90a4ae; }} .nm-review-item.info .nm-review-lvl {{ color: #607d8b; }}
 .nm-review-item.stale {{ opacity: 0.55; }}
+.nm-review-item.done {{ opacity: 0.55; }}
+.nm-review-item.done .nm-review-loc::after {{ content: ' ✓已处理'; color: #7fbf7f; font-size: 11px; }}
+.nm-review-item.done .nm-review-msg {{ text-decoration: line-through; }}
 .nm-review-group {{ font-size: 12px; font-weight: 600; color: #8d6e4f; margin: 10px 0 4px; letter-spacing: 0.02em; }}
 .nm-review-item.other {{ border-left-style: dashed; }}
 .nm-review-toggle {{ cursor: pointer; user-select: none; }}

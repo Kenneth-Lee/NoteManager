@@ -384,3 +384,53 @@ def test_pure_source_mode_cross_file_keeps_source_tab(tmp_path: Path):
         try: proc.wait(timeout=5)
         except Exception: proc.kill()
         srv.shutdown(); srv.server_close()
+
+
+def test_quickfix_anchored_line_edited_becomes_done_and_x_toggles(tmp_path: Path):
+    """清单是边定位边改的：用户修完某一条，锚点行本身变了、指纹找不到——这不是过期，是“已处理”。
+    记录标 done（不导航、不打标记、列表灰掉），x / 点行可恢复；done 集合随列表存 sessionStorage。"""
+    src = "A\n这一行已经改好了\nB\nC\n"
+    ui = _make_project(tmp_path, src, ext=".rst")
+    page = ui / "a.html"
+    old = ["A", "fix me", "B", "C"]                 # 清单按旧文件生成
+    lines = ["a.rst:2:1: error: 要修的一行", "a.rst:4:1: warn: 还没修的一行"]
+    ctxs = [["A", "fix me", "B"], ["B", "C", ""]]
+    qf_dir = ui / "_index" / "quickfix"; qf_dir.mkdir(parents=True, exist_ok=True)
+    (qf_dir / "LOC-d.json").write_text(json.dumps({"lines": lines, "paths": [], "counts": {}}, ensure_ascii=False), encoding="utf-8")
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", 0)); body = json.loads(handler.rfile.read(length) or b"{}")
+        recs = body.get("records") or []
+        cs = [(ctxs[[r.get("line") for r in [{"line": 2}, {"line": 4}]].index(s.get("line"))] if s.get("line") in (2, 4) else None) for s in recs]
+        resp = json.dumps({"ok": True, "targets": {"a.rst": {"kind": "current", "project": 0, "url": "/p/0/a.html"}}, "contexts": cs}).encode("utf-8")
+        handler.send_response(200); handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(resp))); handler.end_headers(); handler.wfile.write(resp)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var S = window.nmDiag.state, R = S.records;
+    out.recs = R.map(function (r) { return r.line + ':' + (r.done ? 'done' : r.stale ? 'stale' : 'todo'); });
+    out.nav0 = window.nmDiag.actionable().map(function (r) { return r.line; });
+    out.rows = Array.prototype.map.call(document.querySelectorAll('.nm-review-item'), function (el) { return el.className.indexOf('done') >= 0 ? 'done' : 'open'; });
+    out.stored = sessionStorage.getItem('nm-qf-done');
+    window.nmDiag.toggleDone(R[0]);
+    out.afterUndo = R.map(function (r) { return r.line + ':' + (r.done ? 'done' : r.stale ? 'stale' : 'todo'); });
+    out.nav1 = window.nmDiag.actionable().map(function (r) { return r.line; });
+    out.undone = sessionStorage.getItem('nm-qf-undone');
+    window.nmDiag.toggleDone(R[1]);
+    out.afterMark = R.map(function (r) { return r.line + ':' + (r.done ? 'done' : 'todo'); });
+    out.explain = (document.querySelector('.nm-review-nav-pos') || {}).textContent || '';
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script, suffix="?qf=file:LOC-d.txt&nm_path=a.rst", api_handler=api_handler)
+    assert "error" not in r, r
+    assert r["recs"] == ["2:done", "4:todo"], r          # 锚点行改了 → 已处理；没改的照旧
+    assert r["nav0"] == [4] and r["rows"] == ["done", "open"], r
+    assert r["stored"] == json.dumps(["a.rst|2|1|要修的一行"], ensure_ascii=False), r
+    assert r["afterUndo"] == ["2:todo", "4:todo"] and r["nav1"] == [2, 4], r   # x 恢复后行号照旧、可导航
+    assert r["undone"] == json.dumps(["a.rst|2|1|要修的一行"], ensure_ascii=False), r
+    assert r["afterMark"] == ["2:todo", "4:done"], r     # 手动标记完成也行

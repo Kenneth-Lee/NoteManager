@@ -3470,6 +3470,7 @@ window.nmRevealSidebarDir = function(id) {
 (function () {
   var LINE_RE = /^(.*?):(\\d+):(\\d+):\\s*(\\w+):\\s*([\\s\\S]*)$/;
   var state = {qf: '', records: [], targets: null, currentPath: '', hiddenLevels: {error: false, warn: false, info: true}, loaded: false,
+                done: {}, undone: {}, doneDirty: false,
                runtime: [], currentKey: '', lastLine: 0};
   function $(id) { return document.getElementById(id); }
   function param(name) {
@@ -3528,7 +3529,7 @@ window.nmRevealSidebarDir = function(id) {
      隐藏 info 时 j/cn 不走 info，显示时一起走；不是按级别硬排除。 */
   function navigable() {
     var pool = isListMode() ? state.records : currentRecords();   // quickfix：整份列表一路走过去，不分文件
-    var list = pool.filter(function (r) { return r.line && !r.stale && !state.hiddenLevels[r.level]; });
+    var list = pool.filter(function (r) { return r.line && !r.stale && !r.done && !state.hiddenLevels[r.level]; });
     /* quickfix 的顺序就是清单里的顺序（用户自己排的，如 nmr check 的输出）；笔记模式按行号 */
     return isListMode() ? list.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); }) : sortRecords(list);
   }
@@ -3540,6 +3541,15 @@ window.nmRevealSidebarDir = function(id) {
     var hiddenLevels = [];
     ['error', 'warn', 'info'].forEach(function (lv) { if (state.hiddenLevels[lv] && all.some(function (r) { return r.level === lv; })) hiddenLevels.push(lv); });
     var pos = document.querySelector('.nm-review-nav-pos');
+    var doneN = (isListMode() ? state.records : currentRecords()).filter(function (r) { return r.done; }).length;
+    if (pos && !all.length && doneN) {
+      var old0 = pos.textContent;
+      pos.textContent = '全部处理完：' + doneN + ' 条已处理（x 可恢复当前条）';
+      pos.classList.add('nm-review-nav-hint');
+      clearTimeout(explainNoTarget._t);
+      explainNoTarget._t = setTimeout(function () { pos.textContent = old0; pos.classList.remove('nm-review-nav-hint'); }, 4000);
+      return null;
+    }
     if (pos && hiddenLevels.length) {
       var old = pos.textContent;
       pos.textContent = all.length + ' 条记录被级别开关隐藏（点 ' + hiddenLevels.join('/') + ' 按钮或 :filter ' + hiddenLevels.join(' ') + ' 显示）';
@@ -3711,13 +3721,44 @@ window.nmRevealSidebarDir = function(id) {
     }
     return best;
   }
+  /* “已处理”：清单是边定位边改的，用户修完这一条，锚点行本身变了、指纹找不到——这不是
+     失效，是完成了。记录标 done（灰掉、不再导航），x 可恢复（恢复后行号照旧，不再重定位）。
+     done / undone 都随列表存 sessionStorage，跨页不丢。 */
+  var DONE_KEY = 'nm-qf-done', UNDONE_KEY = 'nm-qf-undone';
+  function loadSet(key) {
+    var o = {};
+    try { var v = sessionStorage.getItem(key); if (v) JSON.parse(v).forEach(function (k) { o[k] = 1; }); } catch (e) {}
+    return o;
+  }
+  function persistSet(key, set) {
+    try { var a = Object.keys(set); if (a.length) sessionStorage.setItem(key, JSON.stringify(a)); else sessionStorage.removeItem(key); } catch (e) {}
+  }
+  function restoreDoneSets() { state.done = loadSet(DONE_KEY); state.undone = loadSet(UNDONE_KEY); state.doneDirty = false; }
+  function persistDoneSets() { if (state.doneDirty) { persistSet(DONE_KEY, state.done); persistSet(UNDONE_KEY, state.undone); state.doneDirty = false; } }
+  function toggleDone(rec) {
+    if (!rec) return null;
+    var k = keyOf(rec);
+    if (state.done[k]) { delete state.done[k]; state.undone[k] = 1; rec.done = false; rec.stale = false; }
+    else { state.done[k] = 1; delete state.undone[k]; rec.done = true; }
+    state.doneDirty = true; persistDoneSets();
+    if (rec.done) {   // 标记完成 → 当前项推进到清单里的下一条未处理
+      var act = actionable();
+      var nxt = isListMode() ? act.filter(function (r) { return (r.seq || 0) > (rec.seq || 0); })[0] : act.filter(function (r) { return r.line >= rec.line; })[0];
+      if (nxt) setCurrent(nxt); else state.currentKey = keyOf(rec);
+    } else setCurrent(rec);
+    renderList(); badge(); applyMarks();
+    return rec;
+  }
   function relocate(rec) {
+    var k = keyOf(rec);
+    if (state.done[k]) { rec.done = true; return; }
+    if (state.undone[k]) return;   // 用户说这条还没处理完：行号照旧
     if (!rec.line || !normText(rec.line_text || (rec.ctx && rec.ctx[1]))) return;
     var lines = sourceLines();
     if (!lines.length) return;
     var found = locateLine(lines, rec);
     if (found) { rec.relocated = found !== rec.line; rec.line = found; return; }
-    rec.stale = true;
+    rec.done = true; state.done[k] = 1; state.doneDirty = true;
   }
 
   function loadNoteMode() {
@@ -3786,13 +3827,16 @@ window.nmRevealSidebarDir = function(id) {
     var p = isListMode() ? loadListMode() : loadNoteMode();
     return p.then(function () {
       /* 漂移检测只对本笔记的记录：其他笔记的行文本在它们自己的页面里比 */
+      restoreDoneSets();
       state.records.forEach(function (r) { if (relMatchesCurrent(r.path)) relocate(r); });
+      persistDoneSets();
       /* 浏览器端运行时记录（本会话内已发生的渲染错误）并入 */
       state.runtime.forEach(function (r) {
         state.records.push(mk({path: r.path, line: r.line, col: r.col, level: r.level, message: r.message, origin: 'runtime'}));
       });
       state.records.sort(byLine);
       if (isListMode()) restoreLevels();
+      state.records.forEach(function (r) { if (state.done[keyOf(r)]) r.done = true; });
       var persisted = takePersistedCurrent();
       if (persisted) { state.currentKey = persisted; state.lastLine = 0; }
       reconcileCurrent();
@@ -3862,7 +3906,7 @@ window.nmRevealSidebarDir = function(id) {
   function row(rec, clickable, onClick) {
     var el = document.createElement('div');
     el.className = 'nm-review-item ' + rec.level + (clickable ? ' has-line' : '') +
-      (rec.stale ? ' stale' : '') +
+      (rec.stale ? ' stale' : '') + (rec.done ? ' done' : '') +
       (relMatchesCurrent(rec.path) ? '' : ' other') +
       (state.currentKey && keyOf(rec) === state.currentKey ? ' current' : '');
     var loc = document.createElement('span'); loc.className = 'nm-review-loc';
@@ -3875,7 +3919,7 @@ window.nmRevealSidebarDir = function(id) {
     if (t && t.kind === 'project') where = '[工程 ' + t.project + '] ';
     else if (t && t.kind === 'external') where = '[外部] ';
     msg.textContent = (rec.origin === 'adhoc' ? '[临时] ' : rec.origin === 'file' ? '[清单] ' : '') +
-      where + (rec.stale ? '[已过期] ' : '') + (relMatchesCurrent(rec.path) ? '' : (rec.path ? rec.path + ' — ' : '')) + rec.message;
+      where + (rec.done ? '[已处理] ' : rec.stale ? '[已过期] ' : '') + (relMatchesCurrent(rec.path) ? '' : (rec.path ? rec.path + ' — ' : '')) + rec.message;
     el.appendChild(loc); el.appendChild(lvl); el.appendChild(msg);
     if (clickable && onClick) { el.title = '点击定位'; el.addEventListener('click', onClick); }
     return el;
@@ -3945,12 +3989,12 @@ window.nmRevealSidebarDir = function(id) {
         '：共 ' + list.length + ' 条，' + state.records.filter(function (r) { return r.path && !relMatchesCurrent(r.path); }).length + ' 条在其他笔记';
       host.appendChild(info);
       state.records.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); }).filter(visible).forEach(function (rec) {
-        host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { setCurrent(rec); locate(rec); }));
+        host.appendChild(row(rec, !!(rec.line && !rec.stale), rec.done ? (function (r) { return function () { setCurrent(r); toggleDone(r); }; })(rec) : function () { setCurrent(rec); locate(rec); }));
       });
     } else {
       // 单一序列按源码行排列，不分级别；级别只是显示开关（info 默认隐藏）
       cur.filter(visible).forEach(function (rec) {
-        host.appendChild(row(rec, !!(rec.line && !rec.stale), function () { goto(rec); }));
+        host.appendChild(row(rec, !!(rec.line && !rec.stale), rec.done ? (function (r) { return function () { setCurrent(r); toggleDone(r); }; })(rec) : function () { goto(rec); }));
       });
     }
     if (!list.length) {
@@ -3971,7 +4015,7 @@ window.nmRevealSidebarDir = function(id) {
     var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
     if (!tab) return;
     var old = tab.querySelector('.nm-tab-badge'); if (old) old.parentNode.removeChild(old);
-    var n = currentRecords().filter(function (r) { return r.level === 'error' && !r.stale; }).length;
+    var n = currentRecords().filter(function (r) { return r.level === 'error' && !r.stale && !r.done; }).length;
     if (n > 0) { var b = document.createElement('span'); b.className = 'nm-tab-badge'; b.textContent = String(n); tab.appendChild(b); }
   }
   function applyMarks() {
@@ -3988,7 +4032,7 @@ window.nmRevealSidebarDir = function(id) {
     applyMarks.markedLines = [];
     var marks = {};
     state.records.forEach(function (rec) {
-      if (rec.level === 'info' || !rec.line || rec.stale || !relMatchesCurrent(rec.path)) return;
+      if (rec.level === 'info' || !rec.line || rec.stale || rec.done || !relMatchesCurrent(rec.path)) return;
       var l = rec.line - 1;
       if (l >= cm.lineCount()) return;
       if (!marks[l] || rec.level === 'error') marks[l] = rec;
@@ -4043,6 +4087,7 @@ window.nmRevealSidebarDir = function(id) {
        分屏里 :set 是编辑器自己的命令，走名称空间会绕回 CodeMirror） */
     setLevels: runSet,
     levelSpec: levelSpec,
+    toggleDone: toggleDone,
     current: currentRecord,
     actionable: actionable,
     state: state,
@@ -4121,6 +4166,13 @@ window.nmRevealSidebarDir = function(id) {
       var t = ev.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.closest && t.closest('.CodeMirror, .cm-editor'))) && !inList) return;
       var k = ev.key;
+      if (k === 'x') {   // 切换当前条的“已处理”
+        ev.preventDefault(); ev.stopPropagation();
+        if ('stopImmediatePropagation' in ev) ev.stopImmediatePropagation();
+        var cur0 = currentRecord() || (state.records.filter(function (r) { return state.currentKey && keyOf(r) === state.currentKey; })[0]);
+        toggleDone(cur0);
+        return;
+      }
       var handled = (k === 'j' || k === 'n' || k === 'ArrowDown') ? 1 : (k === 'k' || k === 'p' || k === 'ArrowUp') ? -1 : (k === 'Enter' ? 0 : null);
       if (handled === null) return;
       ev.preventDefault(); ev.stopPropagation();
