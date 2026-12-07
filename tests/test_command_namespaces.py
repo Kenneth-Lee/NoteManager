@@ -470,3 +470,50 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "error" not in r, r
     assert r["recs"] == ["11:ok", "13:ok", "16:ok", "18:ok"], r   # 两条 x 文本、前后行都相同，只靠净偏移先验区分
     assert r["nav"] == ["1@13", "2@16"], r   # info 默认隐藏，但顺序仍是清单顺序
+
+
+def test_diag_split_resizable_and_collapsible(tmp_path: Path):
+    """诊断分屏：中间分隔条拖动调宽度（比例记 localStorage，双击恢复），诊断面板可收起成竖条再展开。"""
+    ui = _make_project(tmp_path, "标题\n====\n\n正文一二三\n\n.. note:: 提示\n", ext=".rst")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    window.nmSetDiagSplit(true);
+    var w = document.getElementById('nm-panel-warnings'), sp = document.getElementById('nm-diag-splitter');
+    out.splitter = !!sp;
+    out.flexDefault = getComputedStyle(w).flexBasis;
+    out.ratio0 = localStorage.getItem('nm-diag-width');
+    // 模拟拖动：面板容器宽 1000，指针在 x=700 → 诊断占 30%
+    var panels = document.querySelector('.nm-tab-panels');
+    panels.getBoundingClientRect = function () { return {left: 0, right: 1000, width: 1000}; };
+    sp.dispatchEvent(new PointerEvent('pointerdown', {pointerId: 1, clientX: 600, bubbles: true}));
+    sp.dispatchEvent(new PointerEvent('pointermove', {pointerId: 1, clientX: 700, bubbles: true}));
+    sp.dispatchEvent(new PointerEvent('pointerup', {pointerId: 1, clientX: 700, bubbles: true}));
+    out.ratio1 = localStorage.getItem('nm-diag-width');
+    out.flexAfter = getComputedStyle(w).flexBasis;
+    sp.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+    out.ratioReset = localStorage.getItem('nm-diag-width');
+    window.nmSetDiagCollapsed(true);
+    out.collapsed = document.body.classList.contains('nm-diag-collapsed');
+    out.stripShown = getComputedStyle(document.getElementById('nm-diag-strip')).display;
+    out.listHidden = getComputedStyle(document.getElementById('nm-review-list')).display;
+    out.collapseBtn = !!document.getElementById('nm-diag-collapse-btn');
+    window.nmSetDiagCollapsed(false);
+    out.expanded = !document.body.classList.contains('nm-diag-collapsed') && getComputedStyle(document.getElementById('nm-review-list')).display !== 'none';
+    window.nmSetDiagSplit(false);
+    out.btnHiddenOff = getComputedStyle(document.getElementById('nm-diag-collapse-btn')).display === 'none';
+    out.splitterOff = getComputedStyle(sp).display === 'none';
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script)
+    assert "error" not in r, r
+    assert r["splitter"] and r["collapseBtn"], r
+    assert r["ratio0"] == "38" and r["flexDefault"] == "38%", r
+    assert r["ratio1"] == "30" and r["flexAfter"] == "30%", r
+    assert r["ratioReset"] == "38", r
+    assert r["collapsed"] and r["stripShown"] == "block" and r["listHidden"] == "none", r
+    assert r["expanded"] and r["btnHiddenOff"] and r["splitterOff"], r

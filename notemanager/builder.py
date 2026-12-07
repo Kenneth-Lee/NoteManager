@@ -2871,6 +2871,7 @@ window.nmRevealSidebarDir = function(id) {
                 hookCM();
             }
             body.classList.toggle('nm-split-diag', !!on);
+            if (!on) body.classList.remove('nm-diag-collapsed'); else ensureDiagLayoutControls();
             var dbgBtn = document.getElementById('nm-diag-split-btn');
             if (dbgBtn) dbgBtn.classList.toggle('active', !!on);
             layoutChanged();
@@ -2885,6 +2886,57 @@ window.nmRevealSidebarDir = function(id) {
             }
         }
         window.nmSetDiagSplit = setDiagSplit;
+        /* ---- 诊断分屏的布局控制：中间一条可拖动的分隔条调宽度（诊断列表占 --nm-diag-w），
+           诊断面板可整个收起成一条竖条（看代码要宽度时用）。比例记在 localStorage。 */
+        var DIAG_W_KEY = 'nm-diag-width';
+        function diagWidth() {
+            var v = parseFloat((function () { try { return localStorage.getItem(DIAG_W_KEY); } catch (e) { return ''; } })() || '');
+            return isNaN(v) ? 38 : Math.min(80, Math.max(15, v));   /* 百分比，默认诊断列表 38% */
+        }
+        function applyDiagWidth(pct) {
+            body.style.setProperty('--nm-diag-w', pct + '%');
+            try { localStorage.setItem(DIAG_W_KEY, String(pct)); } catch (e) {}
+        }
+        function refreshCMLater() {
+            setTimeout(function () { if (window.__nmCM && window.__nmCM.refresh) window.__nmCM.refresh(); }, 60);
+        }
+        function ensureDiagLayoutControls() {
+            var panels = document.querySelector('.nm-tab-panels');
+            if (!panels || !warningsPanel) return;
+            if (!document.getElementById('nm-diag-splitter')) {
+                var sp = document.createElement('div'); sp.id = 'nm-diag-splitter'; sp.title = '拖动调整源码与诊断的宽度；双击恢复默认';
+                sp.addEventListener('pointerdown', function (ev) {
+                    ev.preventDefault(); try { sp.setPointerCapture(ev.pointerId); } catch (e) {} sp.classList.add('dragging');
+                  var move = function (e) {
+                    var rect = panels.getBoundingClientRect();
+                    var pct = (rect.right - e.clientX) / rect.width * 100;
+                    applyDiagWidth(Math.min(80, Math.max(15, pct))); layoutChanged();
+                  };
+                  var up = function () { sp.classList.remove('dragging'); sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); refreshCMLater(); };
+                  sp.addEventListener('pointermove', move); sp.addEventListener('pointerup', up);
+                });
+                sp.addEventListener('dblclick', function () { applyDiagWidth(38); layoutChanged(); refreshCMLater(); });
+                panels.insertBefore(sp, warningsPanel);
+            }
+            if (!document.getElementById('nm-diag-collapse-btn')) {
+                var cb = document.createElement('button'); cb.type = 'button'; cb.id = 'nm-diag-collapse-btn';
+                cb.className = 'nm-diag-split-btn'; cb.textContent = '«'; cb.title = '收起诊断列表（给源码让出宽度；点右侧竖条展开）';
+                cb.addEventListener('click', function () { setDiagCollapsed(true); });
+                var strip = document.createElement('div'); strip.id = 'nm-diag-strip'; strip.title = '展开诊断列表';
+                strip.textContent = '诊断列表 »';
+                strip.addEventListener('click', function () { setDiagCollapsed(false); });
+                warningsPanel.insertBefore(cb, warningsPanel.firstChild);
+                warningsPanel.insertBefore(strip, warningsPanel.firstChild);
+            }
+            applyDiagWidth(diagWidth());
+        }
+        function setDiagCollapsed(on) {
+            body.classList.toggle('nm-diag-collapsed', !!on);
+            layoutChanged(); refreshCMLater();
+            if (!on) { renderDiagListSafe(); if (window.__nmCM && window.__nmCM.focus) window.__nmCM.focus(); }
+        }
+        function renderDiagListSafe() { try { if (window.nmDiag && window.nmDiag.reload) window.nmDiag.reload(); } catch (e) {} }
+        window.nmSetDiagCollapsed = setDiagCollapsed;
         /* ---- 分屏保存后的渲染面板局部刷新：build_complete 到达时（suppress 窗口内），
            fetch 同页新产物替换 #nm-panel-render 内容，保持滚动，重跑前端增强
            （mermaid/KaTeX），同步滚动锚点置脏重算。编辑会话不被整页 reload 打断。 */

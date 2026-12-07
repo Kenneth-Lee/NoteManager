@@ -453,8 +453,26 @@ body[data-nm-view="split"] #nm-open-external {{ display: none !important; }}
 body.nm-split-diag .nm-tab-panels {{ display: flex; }}
 body.nm-split-diag .nm-tab-panel {{ position: static; }}
 body.nm-split-diag #nm-panel-source, body.nm-split-diag #nm-panel-warnings {{ display: flex !important;
-    flex: 1 1 0; min-width: 0; height: 100%; flex-direction: column; }}
-body.nm-split-diag #nm-panel-warnings {{ border-left: 1px solid #e0e0e0; }}
+    flex: 1 1 0; min-width: 0; height: 100%; flex-direction: column; position: relative; }}
+/* 宽度：诊断列表占 --nm-diag-w（平台脚本按拖动设置，默认 38%），源码占其余 */
+body.nm-split-diag #nm-panel-source {{ flex: 1 1 auto; }}
+body.nm-split-diag #nm-panel-warnings {{ flex: 0 0 var(--nm-diag-w, 38%); border-left: none; }}
+#nm-diag-splitter {{ display: none; }}
+body.nm-split-diag #nm-diag-splitter {{ display: block; flex: 0 0 7px; cursor: col-resize; background: #e0e0e0;
+    border-left: 1px solid #fff; border-right: 1px solid #fff; position: relative; }}
+body.nm-split-diag #nm-diag-splitter:hover, body.nm-split-diag #nm-diag-splitter.dragging {{ background: #90caf9; }}
+#nm-diag-splitter::after {{ content: ''; position: absolute; top: 50%; left: 1px; width: 3px; height: 24px;
+    margin-top: -12px; border-left: 1px solid #9e9e9e; border-right: 1px solid #9e9e9e; }}
+/* 收起：诊断面板变成一条竖条，内容隐藏；点竖条展开 */
+#nm-diag-collapse-btn {{ position: absolute; top: 4px; right: 6px; z-index: 2; padding: 0 6px; line-height: 18px; }}
+#nm-diag-strip {{ display: none; }}
+body:not(.nm-split-diag) #nm-diag-collapse-btn, body:not(.nm-split-diag) #nm-diag-strip {{ display: none !important; }}
+body.nm-diag-collapsed #nm-panel-warnings {{ flex: 0 0 22px !important; min-width: 22px; overflow: hidden; background: #e3f2fd; cursor: pointer; }}
+body.nm-diag-collapsed #nm-panel-warnings > *:not(#nm-diag-strip) {{ display: none !important; }}
+body.nm-diag-collapsed #nm-diag-strip {{ display: block; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    writing-mode: vertical-rl; text-orientation: mixed; font-size: 12px; color: #1565c0; padding: 6px 2px;
+    white-space: nowrap; overflow: hidden; }}
+body.nm-diag-collapsed #nm-diag-splitter {{ display: none; }}
 body.nm-split-diag #nm-panel-render {{ display: none !important; }}
 body.nm-split-diag .nm-review-list {{ flex: 1 1 auto; min-height: 0; overflow: auto; }}
 body.nm-split-diag #nm-panel-warnings > pre {{ display: none; }}
