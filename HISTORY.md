@@ -1,6 +1,6 @@
 # 版本历史
 
-## 未发布
+## 0.7.3（2026-12-7)
 
 - 随包 Agent Skill（`notemanager/skills/`）：`refer-to-code`（通用位置清单：文档评审 / 代码
   分析，vim quickfix 格式）+ `nmr`（展示、自检——并入原 nmr-check-markup、复用 refer-to-code
