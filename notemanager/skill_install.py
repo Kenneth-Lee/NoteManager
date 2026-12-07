@@ -1,8 +1,9 @@
-"""把随包的 nmr skill 装到 Agent Skills 目录，让 AI 助手会用 nmr 展示笔记与诊断。
+"""把随包的 Agent Skill 装到 Agent Skills 目录。
 
-skill 本体是 ``notemanager/skills/nmr/SKILL.md``（纯说明，不含代码）。``nmr skill install``
-只做一件事：把那个目录复制到 ``~/.agents/skills/nmr/``（``--project`` 则是
-``<当前仓库>/.agents/skills/nmr/``），并在 ``~/.NoteManager/skill/install.json`` 记下去向；
+随包两个 skill（纯说明，不含代码）：``refer-to-code`` 定义通用的位置清单格式（vim quickfix
++ 行文本锚点），``nmr`` 引用它并教 AI 用 nmr 展示笔记、自检渲染、``nmr diag`` 打开清单。
+``nmr skill install`` 把它们复制到 ``~/.agents/skills/<name>/``（``--project`` 则是
+``<当前仓库>/.agents/skills/<name>/``），并在 ``~/.NoteManager/skill/install.json`` 记下去向；
 ``nmr skill uninstall`` 按记录删。``.agents/skills`` 是 Agent Skills 的通用位置（pi、
 Claude Code、Codex 等都认），但不同 agent 可能要求别处，命令结束时给出提示，由用户自己处理。
 
@@ -20,11 +21,18 @@ from pathlib import Path
 from .config_store import write_text_atomic
 
 HOME_NM_DIR = Path.home() / ".NoteManager"
-SKILL_NAME = "nmr"
+# 随包的 skill，按安装顺序：refer-to-code 定义通用的位置清单格式，nmr 引用它并加 nmr diag 一步
+SKILLS = ("refer-to-code", "nmr")
+SKILL_NAME = "nmr"   # 兼容：主 skill 名
 
 
-def bundled_skill_dir() -> Path:
-    return Path(__file__).resolve().parent / "skills" / SKILL_NAME
+def bundled_skill_dir(name: str = SKILL_NAME) -> Path:
+    return Path(__file__).resolve().parent / "skills" / name
+
+
+def bundled_skill_names() -> list[str]:
+    root = Path(__file__).resolve().parent / "skills"
+    return [n for n in SKILLS if (root / n / "SKILL.md").is_file()]
 
 
 def _state_path() -> Path:
@@ -50,39 +58,46 @@ def _save_state(state: dict) -> None:
     write_text_atomic(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
 
 
-def user_target_dir() -> Path:
-    return Path.home() / ".agents" / "skills" / SKILL_NAME
-
-
-def project_target_dir(cwd: Path | None = None) -> Path:
-    """当前仓库的 .agents/skills/nmr；不在 git 仓库里就用当前目录。"""
+def skills_root(project: bool = False, cwd: Path | None = None) -> Path:
+    """skill 根目录：~/.agents/skills，或当前仓库/当前目录的 .agents/skills。"""
+    if not project:
+        return Path.home() / ".agents" / "skills"
     cur = (cwd or Path.cwd()).resolve()
     for cand in [cur, *cur.parents]:
         if (cand / ".git").exists():
-            return cand / ".agents" / "skills" / SKILL_NAME
-    return cur / ".agents" / "skills" / SKILL_NAME
+            return cand / ".agents" / "skills"
+    return cur / ".agents" / "skills"
 
 
-def is_ours(skill_dir: Path) -> bool:
-    """目录里的 SKILL.md 是不是我们的（frontmatter name: nmr），避免删别人的东西。"""
+def user_target_dir(name: str = SKILL_NAME) -> Path:
+    return skills_root() / name
+
+
+def project_target_dir(cwd: Path | None = None, name: str = SKILL_NAME) -> Path:
+    return skills_root(project=True, cwd=cwd) / name
+
+
+def is_ours(skill_dir: Path, name: str | None = None) -> bool:
+    """目录里的 SKILL.md 是不是我们的（frontmatter name: <skill 名>），避免删别人的东西。"""
     md = skill_dir / "SKILL.md"
     if not md.is_file():
         return False
+    want = name or skill_dir.name
     try:
         head = md.read_text(encoding="utf-8", errors="replace")[:600]
     except OSError:
         return False
-    return head.startswith("---") and f"name: {SKILL_NAME}" in head
+    return head.startswith("---") and f"name: {want}" in head
 
 
-def install(target: Path, *, dry_run: bool = False) -> dict:
-    src = bundled_skill_dir()
+def install_one(target: Path, name: str, *, dry_run: bool = False) -> dict:
+    src = bundled_skill_dir(name)
     if not (src / "SKILL.md").is_file():
         raise SkillInstallError(f"安装包里缺少 skill: {src}")
     existed = target.exists()
-    if existed and not is_ours(target) and not dry_run:
+    if existed and not is_ours(target, name) and not dry_run:
         raise SkillInstallError(
-            f"{target} 已存在且看起来不是 nmr 的 skill（SKILL.md 没有 name: nmr），不覆盖；"
+            f"{target} 已存在且看起来不是 {name} 的 skill（SKILL.md 没有 name: {name}），不覆盖；"
             "请先手动处理该目录"
         )
     if dry_run:
@@ -92,31 +107,46 @@ def install(target: Path, *, dry_run: bool = False) -> dict:
         shutil.rmtree(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, target)
-    state = _load_state()
-    state["skills"][str(target)] = {"installed_at": _now()}
-    _save_state(state)
     return {"path": str(target), "replaced": existed}
 
 
-def uninstall(target: Path | None, *, dry_run: bool = False) -> dict:
+def install(root: Path, *, names: list[str] | None = None, dry_run: bool = False) -> dict:
+    """把随包 skill 装到 root/<name>/。返回 {"installed": {name: info}}。"""
+    result: dict = {"installed": {}}
+    state = _load_state()
+    for name in (names or bundled_skill_names()):
+        target = root / name
+        info = install_one(target, name, dry_run=dry_run)
+        if not dry_run:
+            state["skills"][str(target)] = {"name": name, "installed_at": _now()}
+        result["installed"][name] = info
+    if not dry_run:
+        _save_state(state)
+    return result
+
+
+def uninstall(root: Path | None = None, *, dry_run: bool = False) -> dict:
+    """按记录删除；给了 root 只删该根目录下的。只删 SKILL.md 是我们的目录。"""
     state = _load_state()
     recorded = state.get("skills", {})
-    targets = [target] if target is not None else [Path(p) for p in recorded]
     removed: list[str] = []
-    for t in targets:
-        if not t.exists():
-            recorded.pop(str(t), None)
+    for p in list(recorded):
+        t = Path(p)
+        if root is not None and t.parent != root:
             continue
-        if not is_ours(t):
-            print(f"跳过 {t}：不是 nmr 的 skill。", file=sys.stderr)
-            recorded.pop(str(t), None)
+        if not t.exists():
+            recorded.pop(p, None)
+            continue
+        if not is_ours(t, recorded[p].get("name") if isinstance(recorded[p], dict) else None):
+            print(f"跳过 {t}：不是 nmr 安装的 skill。", file=sys.stderr)
+            recorded.pop(p, None)
             continue
         if dry_run:
             print(f"[dry-run] 将删除 {t}")
         else:
             shutil.rmtree(t)
             removed.append(str(t))
-        recorded.pop(str(t), None)
+        recorded.pop(p, None)
     if not dry_run:
         _save_state(state)
     return {"removed": removed}
@@ -125,25 +155,24 @@ def uninstall(target: Path | None, *, dry_run: bool = False) -> dict:
 def status() -> dict:
     state = _load_state()
     return {
-        "bundled": str(bundled_skill_dir()),
+        "bundled": {n: str(bundled_skill_dir(n)) for n in bundled_skill_names()},
         "installed": {p: Path(p).exists() for p in state.get("skills", {})},
-        "user_default": str(user_target_dir()),
+        "user_root": str(skills_root()),
     }
 
 
-# 旧 skill：功能已并入 nmr（check 自检 → §3，review 清单 → §4）。存在时提示用户删除。
+# 旧 skill：功能已由随包 skill 取代。存在时提示用户删除（或由 install 覆盖升级）。
 LEGACY_SKILLS = {
     "nmr-check-markup": "nmr check 自检已并入 nmr skill（§3）",
-    "refer-to-code": "成批位置清单已并入 nmr skill（§4，行格式加了行文本锚点，并可用 nmr diag 在 Web UI 打开）",
 }
 
 
-def legacy_hints(skills_root: Path | None = None) -> list[str]:
-    root = skills_root or (Path.home() / ".agents" / "skills")
+def legacy_hints(root: Path | None = None) -> list[str]:
+    root = root or skills_root()
     hints = []
     for name, why in LEGACY_SKILLS.items():
         if (root / name / "SKILL.md").is_file():
-            hints.append(f"提示：{root / name} 与 nmr skill 重叠（{why}），建议删除以免触发冲突。")
+            hints.append(f"提示：{root / name} 与随包 skill 重叠（{why}），建议删除以免触发冲突。")
     return hints
 
 

@@ -175,12 +175,13 @@ Python，不碰系统环境），两者**二选一**，不要同时装。桌面�
 
 随包带一个 Agent Skill（纯说明，`notemanager/skills/nmr/SKILL.md`）：AI 助手据此用
 `nmr view` 把 md/rst 展示给你看、`nmr search` 找笔记、写完含 Mermaid/公式的文档用
-`nmr check` 自检并默默修好、成批指出位置 / review 时写带行文本锚点的 LOC 清单（并入并取代
-`nmr-check-markup`、`refer-to-code` 两个 skill），目标主要是文档的用 `nmr diag` 在 Web UI 打开。安装：
+`nmr check` 自检并默默修好（并入原 `nmr-check-markup`）；成批指出位置 / review 时复用
+**refer-to-code** skill 的清单格式（随包一起安装：vim quickfix 格式 + 行文本锚点，既用于文档
+评审也用于代码分析），目标主要是文档的用 `nmr diag` 在 Web UI 打开。安装：
 
 ```bash
-nmr skill install            # ~/.agents/skills/nmr（Agent Skills 通用位置）
-nmr skill install --project  # 当前仓库 .agents/skills/nmr
+nmr skill install            # ~/.agents/skills/{refer-to-code,nmr}（Agent Skills 通用位置）
+nmr skill install --project  # 当前仓库 .agents/skills/
 ```
 
 不绑定具体 agent；不同 agent 可能要求的位置见命令结束时的提示或 `docs/agent-skill.md`。

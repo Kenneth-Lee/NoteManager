@@ -230,43 +230,39 @@ def cmd_desktop(args):
 
 
 def cmd_skill(args):
-    """Install/uninstall the bundled nmr Agent Skill (pure instructions, no code)."""
+    """Install/uninstall the bundled Agent Skills (refer-to-code + nmr; pure instructions, no code)."""
     import notemanager.skill_install as S
 
     action = args.skill_action
+    root = (Path(getattr(args, "dir", None)).expanduser().resolve() if getattr(args, "dir", None)
+            else S.skills_root(project=bool(getattr(args, "project", False))))
     if action == "install":
-        if args.dir:
-            target = Path(args.dir).expanduser().resolve() / S.SKILL_NAME
-        elif args.project:
-            target = S.project_target_dir()
-        else:
-            target = S.user_target_dir()
         try:
-            info = S.install(target, dry_run=args.dry_run)
+            info = S.install(root, dry_run=args.dry_run)
         except S.SkillInstallError as e:
             print(f"错误: {e}", file=sys.stderr)
             return 1
         if not args.dry_run:
-            verb = "已更新" if info.get("replaced") else "已安装"
-            print(f"{verb} nmr skill: {info['path']}")
+            for name, i in info["installed"].items():
+                print(f"{'已更新' if i.get('replaced') else '已安装'} {name} skill: {i['path']}")
             if not args.quiet:
-                print("\n".join(S.legacy_hints(target.parent)))
+                print("\n".join(S.legacy_hints(root)))
                 print("\n".join(S.AGENT_HINTS))
         return 0
     if action == "uninstall":
-        info = S.uninstall(Path(args.dir).expanduser().resolve() / S.SKILL_NAME if args.dir else None,
-                           dry_run=args.dry_run)
+        info = S.uninstall(root, dry_run=args.dry_run)
         for p in info["removed"]:
             print(f"已删除: {p}")
         if not info["removed"] and not args.dry_run:
-            print("没有找到已安装的 nmr skill。")
+            print("没有找到已安装的 skill。")
         return 0
     if action == "status":
         st = S.status()
         if args.json:
             print(json.dumps(st, ensure_ascii=False, indent=2))
         else:
-            print(f"包内 skill: {st['bundled']}")
+            for name, path in st["bundled"].items():
+                print(f"包内 {name} skill: {path}")
             if not st["installed"]:
                 print("未安装到任何 agent skills 目录。")
             for path, present in st["installed"].items():
@@ -1360,17 +1356,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     skill_p = subparsers.add_parser(
         "skill",
-        help="安装/卸载随包的 nmr Agent Skill（让 AI 助手会用 nmr 展示笔记与诊断）",
+        help="安装/卸载随包的 Agent Skill：refer-to-code（位置清单格式）+ nmr（展示、自检、nmr diag）",
     )
     skill_sub = skill_p.add_subparsers(dest="skill_action")
-    skill_install_p = skill_sub.add_parser("install", help="复制到 ~/.agents/skills/nmr")
+    skill_install_p = skill_sub.add_parser("install", help="复制到 ~/.agents/skills/<name>")
     skill_install_p.add_argument("--project", action="store_true",
-                                 help="装到当前仓库的 .agents/skills/nmr（找不到仓库就用当前目录）")
-    skill_install_p.add_argument("--dir", metavar="DIR", help="装到指定目录下的 nmr/ 子目录")
+                                 help="装到当前仓库的 .agents/skills/（找不到仓库就用当前目录）")
+    skill_install_p.add_argument("--dir", metavar="DIR", help="装到指定目录（skills 根目录）")
     skill_install_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
     skill_install_p.add_argument("--quiet", "-q", action="store_true", help="不打印各 agent 位置提示")
-    skill_uninstall_p = skill_sub.add_parser("uninstall", help="删除已安装的 nmr skill 目录")
-    skill_uninstall_p.add_argument("--dir", metavar="DIR", help="只删指定目录下的 nmr/")
+    skill_uninstall_p = skill_sub.add_parser("uninstall", help="删除已安装的随包 skill 目录")
+    skill_uninstall_p.add_argument("--dir", metavar="DIR", help="只删指定 skills 根目录下的")
     skill_uninstall_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
     skill_status_p = skill_sub.add_parser("status", help="查看安装状态")
     skill_status_p.add_argument("--json", action="store_true", help="以 JSON 输出")

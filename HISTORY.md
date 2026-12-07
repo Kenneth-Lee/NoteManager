@@ -2,8 +2,10 @@
 
 ## 未发布
 
-- nmr Agent Skill：随包 `notemanager/skills/nmr/SKILL.md`，并入并取代 nmr-check-markup
-  （`nmr check` 自检）与 refer-to-code（LOC 清单）；quickfix 记录新增**行文本锚点**
+- 随包 Agent Skill（`notemanager/skills/`）：`refer-to-code`（通用位置清单：文档评审 / 代码
+  分析，vim quickfix 格式）+ `nmr`（展示、自检——并入原 nmr-check-markup、复用 refer-to-code
+  格式写清单再 `nmr diag` 打开），`nmr skill install` 两个一起装、覆盖升级用户旧的 refer-to-code；
+  quickfix 记录新增**行文本锚点**
   `路径:行:列: 级别: 说明 | 该行原文`（行号可 `?`），`nmr diag` 注册时按锚点校正行号并回报
   校正/未命中条数，工程外文件也校正；目标主要是文档时在 Web UI 打开；quickfix 页面把
   “锚点行已改、指纹找不到”从“已过期”改为**已处理**（灰掉打勾、不导航、`:cn` 走下一条），
