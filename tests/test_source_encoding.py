@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from test_browser_editor_smoke import _make_project
 
 from notemanager.encoding import SourceDecodeError, read_source_text
@@ -77,3 +79,20 @@ def test_nmr_check_reports_docutils_markup_warnings(tmp_path: Path):
     good = tmp_path / "good.rst"
     good.write_text("标题\n=====\n\n:ref:`x` 与 ``代码`` ，以及 ``:dtag:`标签`` 角色。\n", encoding="utf-8")
     assert check_file(good) == []
+
+
+def test_oversized_source_is_skipped_not_read(tmp_path: Path, monkeypatch):
+    """超大源文件不当笔记读取：抛 SourceTooLargeError（SourceDecodeError 子类），构建走逐文件隔离出占位页。"""
+    import notemanager.encoding as E
+    big = tmp_path / "big.log.md"
+    big.write_text("x" * 5000, encoding="utf-8")
+    monkeypatch.setattr(E, "MAX_SOURCE_BYTES", 1024)
+    with pytest.raises(E.SourceTooLargeError) as ei:
+        read_source_text(big)
+    assert isinstance(ei.value, SourceDecodeError) and "4.9 KB" in str(ei.value) or "MB" in str(ei.value)
+    (tmp_path / "ok.md").write_text("# ok\n\n正文\n", encoding="utf-8")
+    from notemanager.builder import full_build
+    full_build(tmp_path)
+    html = (tmp_path / ".NoteManager" / "html" / "big.log.html").read_text(encoding="utf-8")
+    assert "超过上限" in html
+    assert (tmp_path / ".NoteManager" / "html" / "ok.html").is_file()

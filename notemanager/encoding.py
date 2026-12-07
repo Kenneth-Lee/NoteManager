@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import codecs
+import os
 from pathlib import Path
 
 _BOM_UTF32_LE = b"\xff\xfe\x00\x00"
@@ -29,12 +30,34 @@ class SourceDecodeError(Exception):
         )
 
 
+# 单个源文件的大小上限。构建要同时持有原文、分行、索引等多份副本，一个几百 MB 的
+# .txt/.log 被当成笔记读进来，内存会被几个这样的文件吃光（Windows 用户反馈过 90 GB 提交）。
+# 超限抛 SourceTooLargeError（SourceDecodeError 的子类，走同样的逐文件隔离：占位页 + 诊断）。
+MAX_SOURCE_BYTES = int(os.environ.get("NMR_MAX_SOURCE_BYTES") or 64 * 1024 * 1024)
+
+
+class SourceTooLargeError(SourceDecodeError):
+    """源文件超过 MAX_SOURCE_BYTES，不当笔记读取。"""
+
+    def __init__(self, path: Path | str, size: int):
+        self.path = str(path)
+        self.head = b""
+        self.size = size
+        super(SourceDecodeError, self).__init__(
+            f"文件 {size / 1048576:.1f} MB 超过上限 {MAX_SOURCE_BYTES / 1048576:.0f} MB，未当作笔记读取；"
+            f"如确需处理，设置环境变量 NMR_MAX_SOURCE_BYTES：{path}"
+        )
+
+
 def read_source_text(path: Path | str) -> tuple[str, str | None]:
     """读取源文件文本，返回 ``(文本, 警告或 None)``。
 
-    无法识别编码时抛 ``SourceDecodeError``；IO 错误原样抛出。
+    无法识别编码时抛 ``SourceDecodeError``；超过大小上限抛 ``SourceTooLargeError``；IO 错误原样抛出。
     """
     p = Path(path)
+    size = p.stat().st_size
+    if size > MAX_SOURCE_BYTES:
+        raise SourceTooLargeError(p, size)
     raw = p.read_bytes()
     if not raw:
         return "", None

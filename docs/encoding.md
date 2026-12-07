@@ -24,3 +24,10 @@ v0.6.0 之前 Windows 上添加 `d:\work` 报“构建失败：'utf-8' codec can
 position 0”，而命令行添加不报错。两条路径在代码上本就共用 `_add_directory_impl →
 full_build`，差异来自环境（文件/目录不同），不是重复逻辑；真正的架构问题是读源码没有统一
 入口——引用解析与索引器各自 `except UnicodeDecodeError: continue` 静默跳过，只有构建器炸。
+
+## 大小上限
+
+`read_source_text` 对单个源文件有上限 `MAX_SOURCE_BYTES`（默认 64 MB，环境变量
+`NMR_MAX_SOURCE_BYTES` 可调）。超限抛 `SourceTooLargeError`（`SourceDecodeError` 的子类），
+走同一条逐文件隔离路径：占位页 + 诊断 error，不把文件读进内存（Windows 用户反馈过 nmrd 提交内存达 90 GB，
+最可能是巨型文本文件被当成笔记读入；这类资源问题由系统工具排查，nmr 不另做报表）。
