@@ -3732,7 +3732,12 @@ window.nmRevealSidebarDir = function(id) {
     var rec = currentRecord();
     if (!rec) return null;
     if (isDiagPage() && window.nmSetDiagSplit) window.nmSetDiagSplit(true);   // Enter = 进源码查看这条
-    return locate(rec);
+    var r = locate(rec);
+    /* 诊断分屏里 Enter：光标落到源码那一行并把焦点交给编辑器，接着就能改 */
+    if (r && (document.body.classList.contains('nm-split-diag') || document.body.classList.contains('nm-split')) && window.__nmCM) {
+      try { window.__nmCM.focus(); } catch (e) {}
+    }
+    return r;
   }
   function addRuntime(rec) {
     /* 浏览器端真实发生的渲染错误（如 mermaid）：按 key 去重，跨派生产物刷新保留 */
@@ -4264,7 +4269,7 @@ window.nmRevealSidebarDir = function(id) {
       var view = window.NmEx ? window.NmEx.currentView() : document.body.getAttribute('data-nm-view');
       var inList = !!(host && (ev.target === host || (host.compareDocumentPosition && (host.compareDocumentPosition(ev.target) & 8) === 8)));
       var pageLevel = view === 'warnings';
-      if (!pageLevel && !(view === 'split' && inList)) return;
+      if (!pageLevel && !((view === 'split' || view === 'split-diag') && inList)) return;
       var t = ev.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.closest && t.closest('.CodeMirror, .cm-editor'))) && !inList) return;
       var k = ev.key;

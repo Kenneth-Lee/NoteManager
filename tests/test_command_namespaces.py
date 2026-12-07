@@ -574,3 +574,50 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["mlBefore"] >= 220 and r["collapsed"] and r["mlAfter"] == 0, r
     assert r["showVisible"] == "block" and r["stored"] == "1" and r["expanded"], r
     assert 26 <= r["curLine"] <= 29 and r["scrollTop"] > 0 and r["curIn"], r
+
+
+def test_diag_split_list_keys_and_enter_jump_to_source(tmp_path: Path):
+    """诊断分屏里列表获得焦点后：j/k 在列表里移动，Enter 把光标落到源码对应行并聚焦编辑器。"""
+    lines = ["a.rst:5:1: error: 第一处", "a.rst:9:1: warn: 第二处", "a.rst:12:1: error: 第三处"]
+    src = "标题\n====\n\n" + "\n".join("正文第 %d 行" % (i + 1) for i in range(12)) + "\n"
+    ui = _make_project(tmp_path, src, ext=".rst")
+    page = ui / "a.html"
+    qf_dir = ui / "_index" / "quickfix"; qf_dir.mkdir(parents=True, exist_ok=True)
+    (qf_dir / "LOC-e.json").write_text(json.dumps({"lines": lines, "paths": [], "counts": {}}, ensure_ascii=False), encoding="utf-8")
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", 0)); body = json.loads(handler.rfile.read(length) or b"{}")
+        cs = [["正文第 %d 行" % (s["line"] - 4), "正文第 %d 行" % (s["line"] - 3), "正文第 %d 行" % (s["line"] - 2)] for s in body.get("records") or []]
+        resp = json.dumps({"ok": True, "targets": {"a.rst": {"kind": "current", "project": 0, "url": "/p/0/a.html"}}, "contexts": cs}).encode("utf-8")
+        handler.send_response(200); handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(resp))); handler.end_headers(); handler.wfile.write(resp)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    window.nmSetDiagSplit(true);
+    setTimeout(function () {
+      try {
+        var host = document.getElementById('nm-review-list');
+        host.focus();
+        function key(k) { host.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true})); }
+        function cursor() { var c = window.__nmCM.getCursor(); return c.line + 1; }
+        out.view = window.NmEx.currentView();
+        out.cur0 = window.nmDiag.current().line;
+        key('j'); out.cur1 = window.nmDiag.current().line; out.cursor1 = cursor();   // 只移动当前项
+        key('Enter'); out.cursor2 = cursor(); out.focused = document.activeElement && document.activeElement.closest && !!document.activeElement.closest('.CodeMirror');
+        key('k'); key('k'); out.cur3 = window.nmDiag.current().line;
+        host.focus(); key('Enter'); out.cursor3 = cursor();
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 300);
+  } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script, suffix="?qf=file:LOC-e.txt&nm_path=a.rst", api_handler=api_handler)
+    assert "error" not in r, r
+    assert r["view"] == "split", r   # 诊断分屏在 NmEx 里登记为 split
+    assert r["cur0"] == 5 and r["cur1"] == 9 and r["cursor1"] == 9, r     # 源码可见：j 同时把光标带过去
+    assert r["cursor2"] == 9 and r["focused"], r                           # Enter：光标在该行并把焦点交给编辑器
+    assert r["cur3"] == 5 and r["cursor3"] == 5, r

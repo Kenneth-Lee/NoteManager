@@ -14,7 +14,7 @@
   页面加载失败时显示服务端给出的原因而不是裸 HTTP 码；分屏保存后的局部刷新也换新内嵌源码
   （否则 quickfix 记录按旧源码重定位，改到后面全错位）；诊断分屏可拖动分隔条调宽度（记住
   比例）、可把诊断列表收成竖条；左侧文件树侧边栏可收起（记住状态）；分屏里 `:cn` 走到列表
-  看不见的记录时列表自动滚到它；
+  看不见的记录时列表自动滚到它；诊断分屏里列表有焦点时 j/k/Enter 可用，Enter 落到源码行并聚焦编辑器；
   `nmr skill install [--project|--dir]` 复制到 `.agents/skills/nmr`（不绑定 agent，提示各 agent
   位置，发现旧 skill 目录提示删除）；`cli.build_parser()`
   独立出来，测试检查 SKILL.md 里写的命令和选项都真的存在。见 docs/agent-skill.md。
