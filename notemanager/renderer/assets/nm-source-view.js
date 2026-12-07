@@ -463,6 +463,7 @@
         typeof CodeMirror.Vim.defineEx !== 'function') return;
     /* help 不在只读源码表里（它是跨视图共享），但只读编辑器的 ex 对话框仍要认识它 */
     CodeMirror.Vim.defineEx('help', 'h', function () { openHelpProject(''); });
+    CodeMirror.Vim.defineEx('sidebar', 'sb', function (cm, params) { runSidebar(params.argString); });
     CodeMirror.Vim.defineEx('vimhelp', 'vimhelp', function () { openHelpProject(''); });
 
     SHARED_EX_HANDLERS.forEach(function (h) {
@@ -600,6 +601,14 @@
     openHelpProject(String(args || '').trim());
     return null;
   }, {usage: '打开内置帮助，可带主题'});
+  /* :sidebar / :sb：切换左侧文件树侧边栏（可带 on|off|toggle），所有视图可用 */
+  function runSidebar(args) {
+    if (!window.nmToggleSidebar) return {message: '本页没有侧边栏', error: true};
+    var a = String(args || '').trim().toLowerCase();
+    window.nmToggleSidebar(a === 'on' ? false : a === 'off' ? true : undefined);
+    return null;
+  }
+  NmEx.define('*', ['sidebar', 'sb'], runSidebar, {usage: '切换侧边栏（:sidebar on|off）'});
   SHARED_EX_HANDLERS.forEach(function (h) { NmEx.define('source', h.names, h.run); });
   /* 编辑器全量命令登记后覆盖这些名字；Vim 键位未开时编辑器委托回退到这里（导航类命令
      不该依赖 Vim）：按名字找只读实现。 */
@@ -615,6 +624,7 @@
       if (SHARED_EX_HANDLERS[i].names.indexOf(name) >= 0) return SHARED_EX_HANDLERS[i].run(args || '') || null;
     }
     if (name === 'help' || name === 'vimhelp' || name === 'h') { openHelpProject(String(args || '').trim()); return null; }
+    if (name === 'sidebar' || name === 'sb') return runSidebar(args);
     return null;
   };
   function runEx(text) { return NmEx.run(NmEx.currentView(), text); }

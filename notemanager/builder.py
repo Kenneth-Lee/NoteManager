@@ -4467,6 +4467,15 @@ window.nmRevealSidebarDir = function(id) {
     }
     hide.addEventListener('click', function () { apply(true); show.focus(); });
     show.addEventListener('click', function () { apply(false); hide.focus(); });
+    window.nmToggleSidebar = function (on) { apply(typeof on === 'boolean' ? on : !document.body.classList.contains('nm-sidebar-collapsed')); };
+    /* 热键 Ctrl/⌘+Alt+B（与 Ctrl/⌘+Alt+S 分屏、Ctrl/⌘+Alt+1/2/3 页签同一族） */
+    document.addEventListener('keydown', function (event) {
+        if (event.repeat || event.shiftKey) return;
+        if (!(event.ctrlKey || event.metaKey) || !event.altKey) return;
+        if (String(event.code || event.key || '').replace(/^Key/, '').toLowerCase() !== 'b') return;
+        event.preventDefault(); event.stopPropagation();
+        window.nmToggleSidebar();
+    }, true);
     (document.querySelector('.nm-sidebar-crumbs') || sidebar).appendChild(hide);
     document.body.appendChild(show);
     var want = false;

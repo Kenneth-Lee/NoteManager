@@ -540,6 +540,15 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.stored = localStorage.getItem('nm-sidebar-collapsed');
     document.getElementById('nm-sidebar-show').click();
     out.expanded = !document.body.classList.contains('nm-sidebar-collapsed') && parseInt(getComputedStyle(main).marginLeft, 10) === out.mlBefore;
+    // 热键 Ctrl/⌘+Alt+B 切换；命令 :sidebar / :sb on|off 在各视图都可用
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', code: 'KeyB', ctrlKey: true, altKey: true, bubbles: true}));
+    out.hotkey = document.body.classList.contains('nm-sidebar-collapsed');
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', code: 'KeyB', ctrlKey: true, altKey: true, bubbles: true}));
+    out.hotkey2 = !document.body.classList.contains('nm-sidebar-collapsed');
+    out.cmd = window.NmEx.run('render', 'sidebar off');
+    out.cmdOff = document.body.classList.contains('nm-sidebar-collapsed');
+    out.cmdSb = window.NmEx.run('source', 'sb on');
+    out.cmdOn = !document.body.classList.contains('nm-sidebar-collapsed');
     window.nmSetDiagSplit(true);
     setTimeout(function () {
       try {
@@ -573,6 +582,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["nrec"] == 30, r
     assert r["mlBefore"] >= 220 and r["collapsed"] and r["mlAfter"] == 0, r
     assert r["showVisible"] == "block" and r["stored"] == "1" and r["expanded"], r
+    assert r["hotkey"] and r["hotkey2"] and r["cmdOff"] and r["cmdOn"] and r["cmd"] is None, r
     assert 26 <= r["curLine"] <= 29 and r["scrollTop"] > 0 and r["curIn"], r
 
 
