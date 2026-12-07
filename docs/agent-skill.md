@@ -51,9 +51,10 @@ nmr skill uninstall            # 按记录删除（只删 SKILL.md 里 name: nmr
 | 5 | review 构建期诊断 | `nmr diag [文件] [--level error]` |
 | 6 | 全量重建 | `nmr rebuild -p N`（仅用户明确要求） |
 
-§4 的已知边界：Web UI 只能打开 md/rst/txt 目标，代码清单仍以 LOC 文件 + vim 交付；
-要让 `.py` 等也能在 Web UI 里看，需要“任意文本文件的只读源码临时页”，是可选的后续特性。
-锚点格式见 `docs/quickfix-diagnostics.md` §2.2a。
+§4 的清单是标准 vim quickfix 格式（格式要求，与 nmr 无关）；nmr 只处理 md/rst/txt 目标，
+这些用 `nmr diag` 在 Web UI 里逐条定位。记录不以行号为准：清单是边定位边改的，改完前面的
+条目后面的行号就偏了——注册时按锚点校正行号，之后页面按行内容把记录找回来
+（`docs/quickfix-diagnostics.md` §2.2a）。
 
 "不要做"：`stop`/`remove`/`reload`/`default`/`main`、改配置、`searche`、`desktop`。
 
