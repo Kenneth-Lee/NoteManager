@@ -2,8 +2,8 @@
 
 ## 未发布
 
-- nmr Agent Skill：随包 `notemanager/skills/nmr/SKILL.md`，一份 skill 并入 nmr-check-markup
-  （`nmr check` 自检）与 refer-to-code（quickfix 清单 + `nmr diag` 在 Web UI 打开）；
+- nmr Agent Skill：随包 `notemanager/skills/nmr/SKILL.md`，并入 nmr-check-markup（`nmr check`
+  自检）；评审清单格式引用 refer-to-code，目标主要是文档时用 `nmr diag` 在 Web UI 打开；
   `nmr skill install [--project|--dir]` 复制到 `.agents/skills/nmr`（不绑定 agent，提示各 agent
   位置，发现旧 skill 目录提示删除）；`cli.build_parser()`
   独立出来，测试检查 SKILL.md 里写的命令和选项都真的存在。见 docs/agent-skill.md。

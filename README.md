@@ -176,7 +176,7 @@ Python，不碰系统环境），两者**二选一**，不要同时装。桌面�
 随包带一个 Agent Skill（纯说明，`notemanager/skills/nmr/SKILL.md`）：AI 助手据此用
 `nmr view` 把 md/rst 展示给你看、`nmr search` 找笔记、写完含 Mermaid/公式的文档用
 `nmr check` 自检并默默修好、成批 review 时生成 quickfix 清单并用 `nmr diag` 在 Web UI 打开
-（并入并取代 `nmr-check-markup`、`refer-to-code` 两个 skill）。安装：
+（并入 `nmr-check-markup`；清单格式仍以 `refer-to-code` 为准）。安装：
 
 ```bash
 nmr skill install            # ~/.agents/skills/nmr（Agent Skills 通用位置）

@@ -134,8 +134,9 @@ def status() -> dict:
 # 旧 skill：功能已并入 nmr（check 自检 → §3，review 清单 → §4）。存在时提示用户删除。
 LEGACY_SKILLS = {
     "nmr-check-markup": "nmr check 自检已并入 nmr skill（§3）",
-    "refer-to-code": "成批位置清单已并入 nmr skill（§4，并可用 nmr diag 在 Web UI 打开）",
 }
+# 与 nmr skill 配合（不是替代）的 skill：nmr 吃它产出的清单。
+COMPANION_SKILLS = ("refer-to-code",)
 
 
 def legacy_hints(skills_root: Path | None = None) -> list[str]:

@@ -99,10 +99,12 @@ def test_project_target_uses_git_root(tmp_path):
 
 def test_legacy_skill_hint(tmp_path):
     root = tmp_path / "skills"
-    (root / "refer-to-code").mkdir(parents=True)
+    (root / "nmr-check-markup").mkdir(parents=True)
+    (root / "nmr-check-markup" / "SKILL.md").write_text("---\nname: nmr-check-markup\n---\n")
+    (root / "refer-to-code").mkdir()
     (root / "refer-to-code" / "SKILL.md").write_text("---\nname: refer-to-code\n---\n")
     hints = S.legacy_hints(root)
-    assert len(hints) == 1 and "refer-to-code" in hints[0]
+    assert len(hints) == 1 and "nmr-check-markup" in hints[0]   # refer-to-code 是伙伴，不提示删
     assert S.legacy_hints(tmp_path / "none") == []
 
 
@@ -111,4 +113,7 @@ def test_skill_md_covers_check_and_quickfix_sections():
     # 并入旧 skill 的两块内容必须都在
     assert "nmr check" in text and "--stdin --format mermaid" in text
     assert "LOC-" in text and ":行号:列号: 级别: 说明" in text and "nmr diag LOC-" in text
-    assert "refer-to-code" in text and "nmr-check-markup" not in text.split("---", 2)[1]
+    # 格式以 refer-to-code 为准，nmr 引用它而不是取代它
+    assert "以 refer-to-code" in text and "取代 refer-to-code" not in text
+    assert "nmr-check-markup" not in text.split("---", 2)[1]
+    assert "nmr-check-markup" in S.LEGACY_SKILLS and "refer-to-code" not in S.LEGACY_SKILLS
