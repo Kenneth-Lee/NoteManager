@@ -131,6 +131,22 @@ def status() -> dict:
     }
 
 
+# 旧 skill：功能已并入 nmr（check 自检 → §3，review 清单 → §4）。存在时提示用户删除。
+LEGACY_SKILLS = {
+    "nmr-check-markup": "nmr check 自检已并入 nmr skill（§3）",
+    "refer-to-code": "成批位置清单已并入 nmr skill（§4，并可用 nmr diag 在 Web UI 打开）",
+}
+
+
+def legacy_hints(skills_root: Path | None = None) -> list[str]:
+    root = skills_root or (Path.home() / ".agents" / "skills")
+    hints = []
+    for name, why in LEGACY_SKILLS.items():
+        if (root / name / "SKILL.md").is_file():
+            hints.append(f"提示：{root / name} 与 nmr skill 重叠（{why}），建议删除以免触发冲突。")
+    return hints
+
+
 AGENT_HINTS = (
     "提示：.agents/skills 是 Agent Skills 的通用位置，不同 agent 可能要求的位置不同：",
     "  pi            ~/.agents/skills 或 项目/.agents/skills（本次安装位置即可）",

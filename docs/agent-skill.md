@@ -2,8 +2,11 @@
 
 ## 1. 目的
 
-让 AI 助手（pi、Claude Code、Codex 等）会**用 nmr 把结果展示给用户**：展示一个 md/rst、
-检查能不能渲染、review 渲染诊断、搜笔记、按需重建。skill 只是一份 `SKILL.md`
+让 AI 助手（pi、Claude Code、Codex 等）会**用 nmr 把结果展示给用户**，一份 skill 覆盖三块：
+展示 md/rst 与搜笔记；写完含 Mermaid/公式的文档后 `nmr check` 自检并默默修好；成批指出
+位置 / review 时生成 quickfix 清单并用 `nmr diag` 在 Web UI 打开。它**并入了**原来的
+`nmr-check-markup`（自检）和 `refer-to-code`（清单格式与命名）两个 skill，安装时若发现旧
+skill 目录会提示删除。skill 只是一份 `SKILL.md`
 （`notemanager/skills/nmr/`），不含代码；模型按说明通过 bash 调用 `nmr`。
 
 为什么是 skill 而不是 extension / MCP：零代码、不占上下文（任务匹配时才读）、随 nmr 发版、
@@ -37,12 +40,19 @@ nmr skill uninstall            # 按记录删除（只删 SKILL.md 里 name: nmr
 
 | 用户意图 | 命令 |
 |---|---|
-| 先确认环境 | `nmr status` → 没起则 `nmr start` |
-| 展示文件 | `nmr view X.md`（`--new`/`--id` 可选） |
-| 检查能否渲染 | `nmr check X.md` |
-| review 诊断 | `nmr diag [文件] [--level error]`；quickfix 清单 `nmr diag 清单.json` |
-| 找笔记 | `nmr search 关键词` / `grep:正文` / `-p N` |
-| 全量重建 | `nmr rebuild -p N`（仅用户明确要求） |
+| 节 | 用户意图 | 命令 / 产出 |
+|---|---|---|
+| 0 | 先确认环境 | `nmr status` → 没起则 `nmr start` |
+| 1 | 展示文件 | `nmr view X.md`（`--new`/`--id` 可选；只支持 md/rst/txt） |
+| 2 | 找笔记 | `nmr search 关键词` / `grep:正文` / `-p N` |
+| 3 | 写完 md/rst 自检 | `nmr check 文件 [--only mermaid|math]`、`--stdin --format …` 片段检查；修好不再提 |
+| 4 | 成批位置 / review | 写 `LOC-<用途>-<时间戳>.txt`（`路径:行:列: 级别: 说明`，相对项目根）→ `nmr diag LOC-….txt` 在 Web UI 打开 |
+| 5 | review 构建期诊断 | `nmr diag [文件] [--level error]` |
+| 6 | 全量重建 | `nmr rebuild -p N`（仅用户明确要求） |
+
+§4 的已知边界：Web UI 只能打开 md/rst/txt 目标；清单里 `.py` 等代码位置仍可在 vim 里用，
+但 Web UI 打不开——要完全取代 refer-to-code 的代码场景，需要“任意文本文件的只读源码临时页”，
+是后续特性。
 
 "不要做"：`stop`/`remove`/`reload`/`default`/`main`、改配置、`searche`、`desktop`。
 

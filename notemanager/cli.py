@@ -250,6 +250,7 @@ def cmd_skill(args):
             verb = "已更新" if info.get("replaced") else "已安装"
             print(f"{verb} nmr skill: {info['path']}")
             if not args.quiet:
+                print("\n".join(S.legacy_hints(target.parent)))
                 print("\n".join(S.AGENT_HINTS))
         return 0
     if action == "uninstall":

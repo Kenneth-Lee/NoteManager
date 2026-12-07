@@ -52,7 +52,7 @@ def test_skill_md_commands_exist_in_cli():
                 continue
             assert cmd in commands, f"SKILL.md 写了不存在的命令: nmr {cmd}"
             seen.add(cmd)
-            for flag in re.findall(r"(--?[a-zA-Z][\w-]*)", rest):
+            for flag in re.findall(r"(?<![\w-])(--?[a-zA-Z][\w-]*)", rest):
                 if flag in {"--"}:
                     continue
                 assert flag in _flags(cmd), f"SKILL.md 写了不存在的选项: nmr {cmd} {flag}"
@@ -95,3 +95,20 @@ def test_project_target_uses_git_root(tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
     assert S.project_target_dir(plain) == plain / ".agents" / "skills" / "nmr"
+
+
+def test_legacy_skill_hint(tmp_path):
+    root = tmp_path / "skills"
+    (root / "refer-to-code").mkdir(parents=True)
+    (root / "refer-to-code" / "SKILL.md").write_text("---\nname: refer-to-code\n---\n")
+    hints = S.legacy_hints(root)
+    assert len(hints) == 1 and "refer-to-code" in hints[0]
+    assert S.legacy_hints(tmp_path / "none") == []
+
+
+def test_skill_md_covers_check_and_quickfix_sections():
+    text = SKILL_MD.read_text(encoding="utf-8")
+    # 并入旧 skill 的两块内容必须都在
+    assert "nmr check" in text and "--stdin --format mermaid" in text
+    assert "LOC-" in text and ":行号:列号: 级别: 说明" in text and "nmr diag LOC-" in text
+    assert "refer-to-code" in text and "nmr-check-markup" not in text.split("---", 2)[1]
