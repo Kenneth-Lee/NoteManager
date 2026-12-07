@@ -517,3 +517,60 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["ratioReset"] == "38", r
     assert r["collapsed"] and r["stripShown"] == "block" and r["listHidden"] == "none", r
     assert r["expanded"] and r["btnHiddenOff"] and r["splitterOff"], r
+
+
+def test_sidebar_collapsible_and_cn_scrolls_list(tmp_path: Path):
+    """侧边栏可收起（crumbs 里的 «，浮动的 » 展开，状态记住）；分屏里从源码 :cn 走到列表看不见的记录时，列表滚到它。"""
+    lines = ["a.rst:%d:1: error: 第 %d 条" % (i + 3, i + 1) for i in range(30)]
+    src = "标题\n====\n\n" + "\n".join("正文第 %d 行" % (i + 1) for i in range(30)) + "\n"
+    ui = _make_project(tmp_path, src, ext=".rst")
+    page = ui / "a.html"
+    qf_dir = ui / "_index" / "quickfix"; qf_dir.mkdir(parents=True, exist_ok=True)
+    (qf_dir / "LOC-l.json").write_text(json.dumps({"lines": lines, "paths": [], "counts": {}}, ensure_ascii=False), encoding="utf-8")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var main = document.querySelector('.nm-main');
+    out.mlBefore = parseInt(getComputedStyle(main).marginLeft, 10);
+    document.getElementById('nm-sidebar-toggle').click();
+    out.collapsed = document.body.classList.contains('nm-sidebar-collapsed');
+    out.mlAfter = parseInt(getComputedStyle(main).marginLeft, 10);
+    out.showVisible = getComputedStyle(document.getElementById('nm-sidebar-show')).display;
+    out.stored = localStorage.getItem('nm-sidebar-collapsed');
+    document.getElementById('nm-sidebar-show').click();
+    out.expanded = !document.body.classList.contains('nm-sidebar-collapsed') && parseInt(getComputedStyle(main).marginLeft, 10) === out.mlBefore;
+    window.nmSetDiagSplit(true);
+    setTimeout(function () {
+      try {
+        out.hasList0 = !!document.getElementById('nm-review-list'); out.panels = Array.prototype.map.call(document.querySelectorAll('.nm-tab-panel'), function (p) { return p.id; }).join(',');
+        var list = document.getElementById('nm-review-list');
+        list.style.maxHeight = '120px';
+        var S = window.nmDiag.state;
+        window.nmDiag.state.currentKey = null;
+        for (var i = 0; i < 25; i++) window.nmDiag.next();
+        try { var x = new XMLHttpRequest(); x.open('GET', '_index/quickfix/LOC-l.json', false); x.send(); out.xhr = x.status + ':' + x.responseText.slice(0, 40); } catch (e) { out.xhr = String(e); }
+        out.nrec = S.records.length; out.ck = S.currentKey; out.err = S.error || ''; out.loaded = S.loaded; out.qf = S.qf; out.view = window.NmEx ? window.NmEx.currentView() : '';
+        var cur = document.querySelector('.nm-review-item.current');
+        var lr = list.getBoundingClientRect(), cr = cur.getBoundingClientRect();
+        out.scrollTop = Math.round(list.scrollTop);
+        out.curIn = cr.top >= lr.top - 1 && cr.bottom <= lr.bottom + 1;
+        out.curLine = window.nmDiag.current().line;
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 300);
+  } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+}, 1500); });
+</script>"""
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", 0)); body = json.loads(handler.rfile.read(length) or b"{}")
+        cs = [["正文第 %d 行" % (s["line"] - 2), "正文第 %d 行" % (s["line"] - 1), "正文第 %d 行" % s["line"]] for s in body.get("records") or []]
+        resp = json.dumps({"ok": True, "targets": {"a.rst": {"kind": "current", "project": 0, "url": "/p/0/a.html"}}, "contexts": cs}).encode("utf-8")
+        handler.send_response(200); handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(resp))); handler.end_headers(); handler.wfile.write(resp)
+    r = _run_browser(page, script, suffix="?qf=file:LOC-l.txt&nm_path=a.rst", api_handler=api_handler)
+    assert "error" not in r, r
+    assert r["nrec"] == 30, r
+    assert r["mlBefore"] >= 220 and r["collapsed"] and r["mlAfter"] == 0, r
+    assert r["showVisible"] == "block" and r["stored"] == "1" and r["expanded"], r
+    assert 26 <= r["curLine"] <= 29 and r["scrollTop"] > 0 and r["curIn"], r

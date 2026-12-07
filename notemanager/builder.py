@@ -3645,7 +3645,8 @@ window.nmRevealSidebarDir = function(id) {
     }
     setCurrent(rec);
     if (isDiagPage()) { renderList(); scrollCurrentIntoView(); return rec; }   // 浏览列表：随便移，Enter 才跳
-    return locate(rec);
+    locate(rec); scrollCurrentIntoView();   // 源码可见时也要让列表里的当前项滚进视野（分屏里列表在旁边）
+    return rec;
   }
   function explainEnd(dir) {
     var pos = document.querySelector('.nm-review-nav-pos');
@@ -3873,7 +3874,7 @@ window.nmRevealSidebarDir = function(id) {
   }
   function postJson(url, body) {
     return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
-      .then(function (r) { return r.json(); });
+      .then(function (r) { return r.text().then(function (txt) { try { return txt ? JSON.parse(txt) : {}; } catch (e) { return {}; } }); });
   }
   function loadListMode() {
     var qf = state.qf;
@@ -4103,6 +4104,7 @@ window.nmRevealSidebarDir = function(id) {
       host.appendChild(empty);
     }
     renderSummaryText(cur);
+    scrollCurrentIntoView();   /* 当前项始终在视野里：分屏里从源码 :cn 走到看不见的记录也能看到它 */
   }
   function renderSummaryText(scope) {
     var el = document.querySelector('.nm-warnings-panel > .nm-review-summary');
@@ -4442,6 +4444,29 @@ window.nmRevealSidebarDir = function(id) {
             setTimeout(function () { window.__nmCM.focus(); }, 0);
         }
     });
+})();
+
+/* Collapsible sidebar: width 0 and a floating button to bring it back (给源码/诊断让宽度)。 */
+(function initSidebarCollapse() {
+    var sidebar = document.querySelector('.nm-sidebar');
+    if (!sidebar || document.getElementById('nm-sidebar-toggle')) return;
+    var KEY = 'nm-sidebar-collapsed';
+    var hide = document.createElement('button'); hide.type = 'button'; hide.id = 'nm-sidebar-toggle';
+    hide.className = 'nm-sidebar-toggle'; hide.textContent = '«'; hide.title = '收起侧边栏（给内容让出宽度）';
+    var show = document.createElement('button'); show.type = 'button'; show.id = 'nm-sidebar-show';
+    show.className = 'nm-sidebar-show'; show.textContent = '»'; show.title = '展开侧边栏';
+    function apply(on) {
+        document.body.classList.toggle('nm-sidebar-collapsed', !!on);
+        try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}
+        setTimeout(function () { if (window.__nmCM && window.__nmCM.refresh) window.__nmCM.refresh(); }, 60);
+    }
+    hide.addEventListener('click', function () { apply(true); show.focus(); });
+    show.addEventListener('click', function () { apply(false); hide.focus(); });
+    (document.querySelector('.nm-sidebar-crumbs') || sidebar).appendChild(hide);
+    document.body.appendChild(show);
+    var want = false;
+    try { want = localStorage.getItem(KEY) === '1'; } catch (e) {}
+    if (want) apply(true);
 })();
 
 /* Resizable sidebar.  Width is global per browser and survives navigation. */

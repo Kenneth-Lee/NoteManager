@@ -420,6 +420,16 @@ body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
 .section-number {{ color: #666; margin-right: 0.5em; }}
 /* Main content area with tabs */
 .nm-main {{ margin-left: var(--nm-sidebar-width); height: 100vh; display: flex; flex-direction: column; }}
+/* 侧边栏收起： crumbs 里的「«」收起，左上角浮动「»」展开；状态记在 localStorage */
+.nm-sidebar-toggle {{ margin-left: auto; border: 1px solid #d0d7de; background: #fff; color: #546e7a; border-radius: 4px;
+    padding: 0 7px; line-height: 18px; cursor: pointer; }}
+.nm-sidebar-toggle:hover {{ background: #e3f2fd; color: #1565c0; }}
+.nm-sidebar-show {{ display: none; position: fixed; top: 8px; left: 6px; z-index: 70; border: 1px solid #bbdefb;
+    background: #e3f2fd; color: #1565c0; border-radius: 4px; padding: 0 8px; line-height: 22px; cursor: pointer; }}
+.nm-sidebar-show:hover {{ background: #bbdefb; }}
+body.nm-sidebar-collapsed .nm-sidebar, body.nm-sidebar-collapsed .nm-sidebar-resizer {{ display: none; }}
+body.nm-sidebar-collapsed .nm-main {{ margin-left: 0; }}
+body.nm-sidebar-collapsed .nm-sidebar-show {{ display: block; }}
 .nm-tabs {{ display: flex; align-items: center; justify-content: space-between;
            border-bottom: 1px solid #e0e0e0; background: #fafafa; padding: 0 20px; flex: 0 0 auto; }}
 .nm-tabs-left {{ display: flex; align-items: center; gap: 0; }}
