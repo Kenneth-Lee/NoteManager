@@ -602,21 +602,28 @@ def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:
     沿管线传递；导出等不需要评注的调用可关闭。
     """
     content, enc_warning = read_source_text(fi.path)
-    # quickfix 文件（docs/quickfix-diagnostics.md 2.2）：内容全是 quickfix 行的 .txt，
-    # 不渲染正文页，只产出索引；页面本身即列表模式的诊断页。
-    if fi.ext == ".txt" and looks_like_quickfix_list(content):
-        rel = str(fi.rel_path).replace(os.sep, "/")
-        return {"body": f'<p class="nm-quickfix-note">quickfix 清单 {rel}，'
-                       f'{len(parse_quickfix(content))} 条记录；见「诊断」页签。</p>',
-                "toc": "", "warnings": [], "dtags": [], "title": fi.path.stem,
-                "source": content, "review": None, "quickfix_file": rel}
+    # quickfix 文件（docs/quickfix-diagnostics.md 2.2）：内容全是 quickfix 行的 .txt。
+    # 它仍然是一个普通的 .txt 笔记——照常渲染成正文页（能读、能复制、能编辑），只是额外
+    # 产出索引并让页面自动进入 quickfix 列表模式。以前会整个接管渲染（正文只剩一行提示），
+    # 用户看来就是“我的 txt 被当成另一种东西了”。
+    is_quickfix = fi.ext == ".txt" and looks_like_quickfix_list(content)
+    qf_rel = str(fi.rel_path).replace(os.sep, "/") if is_quickfix else ""
+    if is_quickfix and enc_warning:
+        enc_warning = None   # 这类文件不产生构建期评审记录，编码警告没地方放；内容按原文显示
     diag = ReviewSet(source_rel=str(fi.rel_path).replace(os.sep, "/")) if with_review else None
+    if is_quickfix:
+        diag = None   # 清单不产生构建期评审记录：它的“诊断”就是 quickfix 列表本身
     if enc_warning:
         (diag or ReviewSet()).add("warn", enc_warning, line=1)
     if fi.ext == ".rst":
         result = render_rst(content, str(fi.rel_path), diag)
     elif fi.ext == ".txt":
-        result = render_txt(content, str(fi.rel_path), diag)
+        result = render_txt(content, str(fi.rel_path), None if is_quickfix else diag)
+        if is_quickfix:
+            n_records = len(parse_quickfix(content))
+            result["body"] = (f'<p class="nm-quickfix-note">这是一份 quickfix 清单（{n_records} 条记录）：'
+                              f'下面是原文；「诊断」页签里可逐条跳转处理。</p>' + result["body"])
+            result["quickfix_file"] = qf_rel
     else:
         result = render_md(content, str(fi.rel_path), diag)
     result["title"] = _resolve_page_title(content, fi, result.get("body", ""))

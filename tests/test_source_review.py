@@ -321,8 +321,9 @@ def test_diag_split_sse_build_complete_refreshes_review_artifacts(tmp_path):
 
 
 def test_quickfix_file_recognition_and_index(tmp_path: Path):
-    """quickfix 文件（内容全是 quickfix 行的 .txt）：不渲染正文、写 _index/quickfix 索引、
-    页面 meta 标记 quickfix_file 以便自动进入列表模式。普通 .txt 笔记不受影响。"""
+    """quickfix 文件（内容全是 quickfix 行的 .txt）：仍然照常渲染成正文页（原文可读可复制），
+    正文顶部加一行说明；额外写 _index/quickfix 索引、页面 meta 标记 quickfix_file 以便自动进入
+    列表模式。不产生构建期评审记录。普通 .txt 笔记不受影响。"""
     from notemanager.review import looks_like_quickfix_list
 
     assert looks_like_quickfix_list("# 注释\n\nsub/a.md:3:1: error: 有问题\nsub/a.md:9: warn: 另一条\n")
@@ -340,6 +341,9 @@ def test_quickfix_file_recognition_and_index(tmp_path: Path):
     assert idx["paths"] == ["sub/a.md"]
     page = (html_dir / "LOC-x.html").read_text(encoding="utf-8")
     assert '"quickfix_file": "LOC-x.txt"' in page and "nm-quickfix-note" in page
+    # 正文就是原文（以前整个被一行提示取代）
+    assert "sub/a.md:3:1: error: 第一段有问题" in page and "<pre" in page, page[-2000:]
+    assert (html_dir / "plain.html").read_text(encoding="utf-8").count("普通笔记") >= 1
     # 构建期评审记录只给普通笔记
     assert (html_dir / "_diag" / "sub" / "a.txt").exists()
     assert not (html_dir / "_diag" / "LOC-x.txt").exists()
