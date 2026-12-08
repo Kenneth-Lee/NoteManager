@@ -1,0 +1,142 @@
+/* WebUI 里跑 nmr 自己的子命令：`:nmr status`、`:nmr rebuild -p 0`、`:nmr diag 清单.txt` …
+   daemon 起一个真正的 nmr 子进程，输出逐行经 SSE（cli_output / cli_done）推回本页，
+   显示在一个对话框里；对话框上有“终止”按钮。设计见 docs/web-cli.md。 */
+(function () {
+  'use strict';
+  if (!window.NmEx || document.getElementById('nm-cli-dialog')) return;
+
+  function splitArgs(text) {
+    var out = [], cur = '', q = null;
+    var s = String(text || '');
+    for (var i = 0; i < s.length; i++) {
+      var ch = s[i];
+      if (q) { if (ch === q) { q = null; } else { cur += ch; } continue; }
+      if (ch === '"' || ch === "'") { q = ch; continue; }
+      if (/\s/.test(ch)) { if (cur) { out.push(cur); cur = ''; } continue; }
+      cur += ch;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  var state = { job: null, awaiting: false, buffer: [], dialog: null, out: null, killBtn: null, title: null, closeBtn: null };
+
+  function ensureDialog() {
+    if (state.dialog) return state.dialog;
+    var overlay = document.createElement('div');
+    overlay.id = 'nm-cli-dialog'; overlay.className = 'nm-cli-overlay';
+    overlay.innerHTML =
+      '<div class="nm-cli-box" role="dialog" aria-label="nmr 命令输出">' +
+      '<div class="nm-cli-head"><span class="nm-cli-title"></span>' +
+      '<span class="nm-cli-status"></span>' +
+      '<button type="button" class="nm-cli-kill" title="终止这个命令（连同它的子进程）">终止</button>' +
+      '<button type="button" class="nm-cli-close" title="关闭（Esc）">×</button></div>' +
+      '<pre class="nm-cli-out"></pre>' +
+      '<div class="nm-cli-foot">输出随命令实时追加；关闭窗口不会终止命令，终止请用“终止”。</div>' +
+      '</div>';
+    document.body.appendChild(overlay);
+    state.dialog = overlay;
+    state.out = overlay.querySelector('.nm-cli-out');
+    state.title = overlay.querySelector('.nm-cli-title');
+    state.status = overlay.querySelector('.nm-cli-status');
+    state.killBtn = overlay.querySelector('.nm-cli-kill');
+    state.closeBtn = overlay.querySelector('.nm-cli-close');
+    state.killBtn.addEventListener('click', function () { if (state.job != null) post('/api/cli_kill', { job: state.job }); });
+    state.closeBtn.addEventListener('click', function () { closeDialog(); });
+    overlay.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { ev.preventDefault(); closeDialog(); } });
+    return overlay;
+  }
+
+  function closeDialog() {
+    if (!state.dialog) return;
+    if (state.job != null && state.killBtn && !state.killBtn.disabled) {
+      if (!window.confirm('命令仍在运行。关闭窗口不会终止它，确定关闭？（输出不再显示）')) return;
+    }
+    state.dialog.classList.remove('open');
+  }
+
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.text().then(function (t) { try { return t ? JSON.parse(t) : {}; } catch (e) { return {}; } }); });
+  }
+
+  function appendLine(line) {
+    var atEnd = state.out.scrollHeight - state.out.scrollTop - state.out.clientHeight < 24;
+    state.out.textContent += line + '\n';
+    if (atEnd) state.out.scrollTop = state.out.scrollHeight;
+  }
+
+  function setStatus(text, running) {
+    state.status.textContent = text;
+    state.killBtn.disabled = !running;
+    state.killBtn.style.display = running ? '' : 'none';
+  }
+
+  function run(argsText) {
+    hookEvents();   /* 命令可能在引导脚本刚建好 EventSource 的瞬间就发出，先把监听挂上 */
+    var argv = splitArgs('nmr ' + String(argsText || '').trim());
+    if (argv.length === 1) argv.push('--help');
+    ensureDialog();
+    state.dialog.classList.add('open');
+    state.title.textContent = argv.join(' ');
+    state.out.textContent = '';
+    setStatus('运行中…', true);
+    state.job = null; state.awaiting = true; state.buffer = [];   /* 输出可能比 POST 的响应先到，先攒着 */
+    var clientId = window.NM_CLIENT_ID || '';
+    return post('/api/cli', { argv: argv, client_id: clientId })
+      .then(function (r) {
+        if (!r || r.ok === false) {
+          appendLine('错误: ' + ((r && r.error) || '无法启动'));
+          setStatus('失败', false);
+          return { message: (r && r.error) || '无法启动', error: true };
+        }
+        state.awaiting = false; state.job = r.job;
+        state.buffer.forEach(function (d) { if (d.job === r.job) appendLine(d.line || ''); });
+        state.buffer = [];
+        return null;
+      })
+      .catch(function (e) {
+        appendLine('错误: ' + e); setStatus('失败', false);
+        return { message: String(e), error: true };
+      });
+  }
+
+  function onOutput(data) {
+    if (!state.dialog) return;
+    if (state.awaiting) { state.buffer.push(data); return; }
+    if (data.job !== state.job) return;
+    appendLine(data.line || '');
+  }
+  function onDone(data) {
+    if (state.awaiting) { setTimeout(function () { onDone(data); }, 50); return; }
+    if (data.job !== state.job || !state.dialog) return;
+    state.job = null;
+    setStatus(data.killed ? '已终止' : ('退出码 ' + data.code), false);
+  }
+
+  /* EventSource 由页面引导脚本稍后建立（重连时还会换对象），等它出现再挂监听 */
+  var hooked = null;
+  function hookEvents() {
+    var es = window.NM_EVENT_SOURCE;
+    if (es && es !== hooked) {
+      hooked = es;
+      es.addEventListener('cli_output', function (e) { try { onOutput(JSON.parse(e.data)); } catch (err) {} });
+      es.addEventListener('cli_done', function (e) { try { onDone(JSON.parse(e.data)); } catch (err) {} });
+    }
+    setTimeout(hookEvents, 500);
+  }
+  hookEvents();
+  window.__nmCliRun = run;
+  NmEx.define('*', ['nmr'], function (args) {
+    var text = String(args || '').trim();
+    var toks = splitArgs('nmr ' + text).slice(1);
+    if (toks.some(function (tk) { return tk === '|' || tk === ';' || tk === '>' || tk === '>>' || tk === '<' || tk === '&&'; })) {
+      return { message: '页面里只能运行 nmr 的子命令，不支持管道和重定向', error: true };
+    }
+    if (/^\s*(stop|remove|reload|desktop)\b/.test(text) && !window.confirm('这条命令会改变正在运行的 NoteManager 本身：\n\nnmr ' + text + '\n\n确定执行？')) {
+      return { message: '已取消' };
+    }
+    run(text);
+    return null;
+  }, { usage: '在本页运行 nmr 子命令，输出显示在对话框里（如 :nmr status、:nmr rebuild -p 0）' });
+})();

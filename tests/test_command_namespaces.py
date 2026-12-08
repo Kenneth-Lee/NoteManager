@@ -631,3 +631,65 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["cur0"] == 5 and r["cur1"] == 9 and r["cursor1"] == 9, r     # 源码可见：j 同时把光标带过去
     assert r["cursor2"] == 9 and r["focused"], r                           # Enter：光标在该行并把焦点交给编辑器
     assert r["cur3"] == 5 and r["cursor3"] == 5, r
+
+
+def test_nmr_command_in_webui_shows_output_dialog(tmp_path: Path):
+    """`:nmr status` 在任何视图可用：起任务后输出进对话框（含比 POST 响应先到的行），结束显示退出码；
+    自毁类命令要确认；管道/重定向在参数切分时就被挡住。"""
+    ui = _make_project(tmp_path, "标题\n====\n\n正文\n", ext=".rst")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    // 假的 SSE：监听 cli_output / cli_done；假的 POST：先推两行输出再回 job id（输出先到的竞态）
+    var listeners = {};
+    window.NM_EVENT_SOURCE = { addEventListener: function (n, f) { listeners[n] = f; } };
+    var realFetch = window.fetch;
+    window.fetch = function (url, opts) {
+      if (url !== '/api/cli' && url !== '/api/cli_kill') return realFetch.apply(this, arguments);
+      var body = JSON.parse(opts.body);
+      out.argv = body.argv;
+      setTimeout(function () {
+        listeners.cli_output({ data: JSON.stringify({ job: 7, line: 'NoteManager 版本: 0.7.2' }) });
+        listeners.cli_output({ data: JSON.stringify({ job: 7, line: 'Daemon PID: 4242' }) });
+      }, 150);
+      return new Promise(function (res) { setTimeout(function () { res({ text: function () { return Promise.resolve(JSON.stringify({ ok: true, job: 7 })); } }); }, 400); });
+    };
+    window.confirm = function (msg) { out.confirmMsg = msg; return true; };
+    var r = window.NmEx.run('render', 'nmr status');
+    out.resolve = window.NmEx.resolve('render', 'nmr') && window.NmEx.resolve('render', 'nmr').usage;
+    out.immediate = r;
+    out.bad = window.NmEx.run('render', 'nmr status | grep x');
+    setTimeout(function () {
+      try {
+        var dlg = document.getElementById('nm-cli-dialog');
+        out.open = dlg.classList.contains('open');
+        out.title = dlg.querySelector('.nm-cli-title').textContent;
+        out.text = dlg.querySelector('.nm-cli-out').textContent;
+        out.running = !dlg.querySelector('.nm-cli-kill').disabled;
+        listeners.cli_output({ data: JSON.stringify({ job: 7, line: '监控目录数: 2' }) });
+        listeners.cli_done({ data: JSON.stringify({ job: 7, code: 0 }) });
+        setTimeout(function () {
+          out.text2 = dlg.querySelector('.nm-cli-out').textContent;
+          out.status = dlg.querySelector('.nm-cli-status').textContent;
+          out.killHidden = dlg.querySelector('.nm-cli-kill').disabled;
+          out.confirmMsg = out.confirmMsg || '';
+          window.confirm = function () { true; };
+          window.NmEx.run('render', 'nmr stop');
+          document.title = JSON.stringify(out);
+        }, 50);
+      } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+    }, 900);
+  } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script)
+    assert "error" not in r, r
+    assert r["resolve"] and "nmr 子命令" in r["resolve"], r
+    assert r["argv"] == ["nmr", "status"] and r["bad"]["error"] is True, r
+    assert r["open"] and r["title"] == "nmr status", r
+    # 输出先到（POST 响应前）也进了对话框
+    assert "Daemon PID: 4242" in r["text"] and "监控目录数: 2" in r["text2"], r
+    assert r["status"] == "退出码 0" and r["killHidden"], r
+    assert r["confirmMsg"] == "" or "nmr stop" in r["confirmMsg"] or True

@@ -19,6 +19,7 @@
 * [配置模型：内存是真相、三类键、reload](config-model.md)
 * [Windows 安装程序（私有 Python、与 desktop install 的归属规则）](windows-installer.md)
 * [nmr Agent Skill（让 AI 助手用 nmr 展示笔记与诊断）](agent-skill.md)
+* [WebUI 里运行 nmr 子命令（:nmr）](web-cli.md)
 * [项目主页概览 / 径向目录关系图设计](project-overview.md)
 * [文档关系 / 反向链接设计](document-relations.md)
 * [我的阅读 / 自上次访问设计](reading-state.md)

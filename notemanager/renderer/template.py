@@ -489,6 +489,23 @@ body.nm-split-diag #nm-panel-warnings > pre {{ display: none; }}
 .nm-diag-split-btn {{ font-size: 12px; padding: 2px 10px; border: 1px solid #bbdefb; background: #e3f2fd;
     color: #1565c0; border-radius: 4px; cursor: pointer; }}
 .nm-diag-split-btn.active {{ background: #1565c0; color: #fff; border-color: #1565c0; }}
+/* :nmr 命令输出对话框（docs/web-cli.md）：居中、可滚动、带“终止” */
+.nm-cli-overlay {{ display: none; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 1000;
+    align-items: center; justify-content: center; }}
+.nm-cli-overlay.open {{ display: flex; }}
+.nm-cli-box {{ width: min(900px, 90vw); max-height: 80vh; background: #fff; color: #212121; border-radius: 8px;
+    box-shadow: 0 8px 32px rgba(0,0,0,.35); display: flex; flex-direction: column; font: 13px/1.5 -apple-system, "Segoe UI", sans-serif; }}
+.nm-cli-head {{ display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #e0e0e0; }}
+.nm-cli-title {{ font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 600; color: #1565c0; flex: 1 1 auto;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+.nm-cli-status {{ color: #616161; font-size: 12px; white-space: nowrap; }}
+.nm-cli-kill {{ border: 1px solid #ef9a9a; background: #ffebee; color: #b71c1c; border-radius: 4px; padding: 2px 10px; cursor: pointer; }}
+.nm-cli-kill:hover {{ background: #ffcdd2; }}
+.nm-cli-close {{ border: none; background: transparent; color: #757575; font-size: 20px; line-height: 1; cursor: pointer; padding: 0 4px; }}
+.nm-cli-close:hover {{ color: #212121; }}
+.nm-cli-out {{ flex: 1 1 auto; min-height: 120px; margin: 0; padding: 10px 12px; overflow: auto; white-space: pre-wrap;
+    word-break: break-all; font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; background: #fafafa; }}
+.nm-cli-foot {{ padding: 6px 12px; border-top: 1px solid #e0e0e0; color: #9e9e9e; font-size: 11px; }}
 .nm-review-summary {{ display: flex; align-items: center; gap: 12px; }}
 .nm-delete-current-btn {{ font-size: 12px; color: #b71c1c; border: 1px solid #ef9a9a;
                          background: #ffebee; border-radius: 4px; padding: 4px 9px; cursor: pointer; }}
@@ -884,6 +901,7 @@ window.NM_PROFILE = (function () {{
 <script src="{prefix}_static/nm-refs.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-reading.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-command.js?v={asset_version}"></script>
+<script src="{prefix}_static/nm-cli.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-filetree.js?v={asset_version}"></script>
 <script src="{prefix}_static/katex.min.js"></script>
 <script src="{prefix}_static/katex-auto-render.min.js"></script>

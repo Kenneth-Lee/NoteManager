@@ -1,5 +1,11 @@
 # 版本历史
 
+## 未发布
+
+- WebUI 里运行 nmr 子命令：任何视图 ``:nmr <子命令>``，daemon 起真正的 nmr 子进程（不在进程内
+  调 cli.main，避免回连 daemon 与锁纠缠），输出逐行经 SSE 推回发起页面、显示在对话框里，
+  带“终止”；只允许 nmr 自己的命令，自毁类命令先确认。见 docs/web-cli.md。
+
 ## 0.7.3（2026-12-7)
 
 - 随包 Agent Skill（`notemanager/skills/`）：`refer-to-code`（通用位置清单：文档评审 / 代码

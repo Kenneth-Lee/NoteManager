@@ -79,3 +79,38 @@ def test_stale_banner_injection_and_helpers():
     assert injected.endswith("<main>hi</main></body></html>")
     # 没有 body 的片段保持原样
     assert web._inject_after_body_open("<div>x</div>", banner) == "<div>x</div>"
+
+
+def test_cli_in_webui_runs_nmr_subprocess_and_streams_output():
+    """:nmr 子命令：daemon 起真正的 nmr 子进程（不调 cli.main），输出逐行经 SSE 推给发起页面；
+    只允许 nmr/notemanager 自己的命令，不解释管道/重定向；kill 能终止。"""
+    import time as _t
+    from notemanager.daemon import NoteManagerDaemon
+    d = NoteManagerDaemon()
+    for bad in (["ls"], ["nmr", "status", "|", "grep"], ["nmr", "status", ">", "out.txt"], ["nmr", "x\ny"], []):
+        r = d.handle_cli({"argv": bad, "client_id": ""})
+        assert r["ok"] is False and "error" in r, (bad, r)
+    sent = []
+    import notemanager.web as W
+    orig = W.broadcaster.send_to
+    W.broadcaster.send_to = lambda cid, ev, data=None: (sent.append((ev, dict(data or {}))), True)[1]
+    try:
+        r = d.handle_cli({"argv": ["nmr", "status", "--json"], "client_id": "page-1"})
+        assert r["ok"] and r["job"] >= 1, r
+        job = d._cli_jobs[r["job"]]
+        for _ in range(100):
+            if job.get("code") is not None:
+                break
+            _t.sleep(0.1)
+        assert job["code"] == 0, job["lines"][-5:]
+        text = "\n".join(job["lines"])
+        assert '"pid"' in text and '"directories"' in text, text[-300:]
+        kinds = [ev for ev, _ in sent]
+        assert kinds[0] == "cli_output" and kinds[-1] == "cli_done" and sent[-1][1]["code"] == 0, kinds
+        assert all(sent[i][1]["job"] == r["job"] for i in range(len(sent)))
+        # 结束后再 kill：已结束
+        assert d.handle_cli_kill({"job": r["job"]})["already"] is True
+        assert d.handle_cli_kill({"job": 9999})["ok"] is False
+        # 长命令被 kill：sleep 不在 nmr 里，用 rebuild 之类不好造；这里验证 kill 路径不抛错即可
+    finally:
+        W.broadcaster.send_to = orig

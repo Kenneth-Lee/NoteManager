@@ -510,6 +510,12 @@ class NoteManagerDaemon:
         self._add_job_lock = threading.Lock()
         self._add_jobs: dict[int, dict] = {}
         self._add_next_id = 1
+        # WebUI 里跑 `nmr …`（docs/web-cli.md）：daemon 替页面起一个真正的 nmr 子进程，
+        # 逐行把输出经 SSE 推回发起的页面；不在进程内调 cli.main()——那会经 socket 回连
+        # daemon，和 API 线程持有的锁纠缠。每个任务留最近 N 行给页面重连后补看。
+        self._cli_job_lock = threading.Lock()
+        self._cli_jobs: dict[int, dict] = {}
+        self._cli_next_id = 1
         self._add_active_job_id: int | None = None
         self._web_lock = threading.RLock()
         self._web_state_path = HOME_NM_DIR / "web_state.json"
@@ -1796,6 +1802,131 @@ class NoteManagerDaemon:
                 "stale_projects": stale_projects,
             },
         }
+
+    # ---- WebUI 里的 `:nmr …`（docs/web-cli.md） ----
+    _CLI_MAX_JOBS = 20
+    _CLI_KEEP_LINES = 400
+    _CLI_PROGRAMS = ("nmr", "notemanager")
+
+    @staticmethod
+    def validate_cli_argv(argv: list) -> list[str]:
+        """只允许 `nmr`/`notemanager` 自己的子命令：不做 shell，不解释管道/重定向。"""
+        args = [str(a) for a in (argv or [])]
+        if not args or args[0] not in NoteManagerDaemon._CLI_PROGRAMS:
+            raise ValueError("只能运行 nmr（或 notemanager）自己的子命令，例如 :nmr status")
+        args = args[1:]
+        if any(("\n" in a) or ("\r" in a) or ("\x00" in a) for a in args):
+            raise ValueError("参数里有不允许的字符")
+        if any(a in ("|", ";", "&&", ">", ">>", "<") for a in args):
+            raise ValueError("页面里只能运行 nmr 的子命令，不支持管道和重定向")
+        return args
+
+    def handle_cli(self, cmd: dict) -> dict:
+        """起一个 `python -m notemanager.cli <args>` 子进程；输出经 SSE cli_output/cli_done 推给 client_id。"""
+        from notemanager.web import broadcaster
+        try:
+            args = self.validate_cli_argv(cmd.get("argv") or [])
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        client_id = str(cmd.get("client_id", "") or "")
+        cwd = str(cmd.get("cwd", "") or "")
+        if not cwd:
+            # 没指定就按发起页面的工程目录：`:nmr view 学习笔记/x.md` 这类相对路径才对得上
+            client = broadcaster.get_client(client_id) if client_id else None
+            if client is not None:
+                with self._lock:
+                    dirs = list(self._observers.keys())
+                if client.project is not None and 0 <= client.project < len(dirs):
+                    cwd = dirs[client.project]
+        if cwd and not Path(cwd).is_dir():
+            cwd = ""
+        with self._cli_job_lock:
+            # 只保留最近 N 个已结束的任务；运行中的不动
+            finished = [k for k, v in self._cli_jobs.items() if v.get("proc") is not None and v["proc"].poll() is not None]
+            for k in sorted(finished)[:-self._CLI_MAX_JOBS:]:
+                self._cli_jobs.pop(k, None)
+            job_id = self._cli_next_id
+            self._cli_next_id += 1
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        env.setdefault("NMR_NO_COLOR", "1")
+        popen_kwargs = {}
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "notemanager.cli", *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                cwd=cwd or None,
+                env=env,
+                **popen_kwargs,
+            )
+        except OSError as e:
+            return {"ok": False, "error": f"无法启动 nmr: {e}"}
+        job = {"id": job_id, "argv": args, "proc": proc, "lines": [], "client_id": client_id,
+               "started": time.time(), "code": None, "killed": False}
+        with self._cli_job_lock:
+            self._cli_jobs[job_id] = job
+
+        def reader() -> None:
+            assert proc.stdout is not None
+            try:
+                for raw in iter(proc.stdout.readline, b""):
+                    line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                    job["lines"].append(line)
+                    if len(job["lines"]) > self._CLI_KEEP_LINES:
+                        del job["lines"][: len(job["lines"]) - self._CLI_KEEP_LINES]
+                    if client_id:
+                        try:
+                            broadcaster.send_to(client_id, "cli_output", {"job": job_id, "line": line})
+                        except Exception:
+                            pass
+            finally:
+                code = proc.wait()
+                job["code"] = code
+                job["ended"] = time.time()
+                try:
+                    if client_id:
+                        broadcaster.send_to(client_id, "cli_done", {"job": job_id, "code": code, "killed": job["killed"]})
+                except Exception:
+                    pass
+
+        threading.Thread(target=reader, daemon=True).start()
+        return {"ok": True, "job": job_id, "argv": args}
+
+    def handle_cli_kill(self, cmd: dict) -> dict:
+        job_id = int(cmd.get("job") or 0)
+        with self._cli_job_lock:
+            job = self._cli_jobs.get(job_id)
+        if not job:
+            return {"ok": False, "error": f"没有这个任务: {job_id}"}
+        proc = job["proc"]
+        if proc.poll() is not None:
+            return {"ok": True, "already": True, "code": proc.returncode}
+        job["killed"] = True
+        try:
+            if os.name == "nt":
+                # /T 连子进程（如 nmr check 起的 node）一起结束
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            else:
+                import signal
+                os.killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+        except Exception as e:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            return {"ok": True, "warning": str(e)}
+        return {"ok": True}
 
     def handle_search(self, cmd: dict) -> dict:
         """Handle CLI 'search' command: send it to the main/specified page."""
@@ -3892,6 +4023,10 @@ class NoteManagerDaemon:
             return self.stop_daemon()
         if action == "status":
             return self.get_status()
+        if action == "cli":
+            return self.handle_cli(cmd)
+        if action == "cli_kill":
+            return self.handle_cli_kill(cmd)
         # Avoid empty _observers while config directories are still being restored.
         if not self._startup_complete_event.wait(timeout=600):
             return {"ok": False, "error": "Daemon 启动超时（恢复监控目录未完成）"}

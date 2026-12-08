@@ -442,6 +442,11 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = self.daemon_ref.handle_quickfix({"op": "register", "text": data.get("text", "")})
         elif path == "/api/quickfix/temp_url":
             resp = self.daemon_ref.handle_quickfix({"op": "temp_url", "file": data.get("file", "")})
+        elif path == "/api/cli":
+            resp = self.daemon_ref.handle_cli({"argv": data.get("argv") or [], "client_id": data.get("client_id", ""),
+                                               "cwd": data.get("cwd", "")})
+        elif path == "/api/cli_kill":
+            resp = self.daemon_ref.handle_cli_kill({"job": data.get("job", 0)})
         elif path == "/api/add":
             directory = data.get("directory", "")
             resp = self.daemon_ref.add_directory(directory)
