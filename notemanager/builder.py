@@ -1523,20 +1523,28 @@ def _write_status(
 
 _DEFAULT_CSS = """\
 /* NoteManager default stylesheet */
+/* 排版参数走 CSS 变量（docs/appearance.md）：用户外观配置在服务时以 :root{--nm-…} 注入，
+   这里的 var() 回退值就是内置默认，必须与 config_store.APPEARANCE_DEFAULTS 一致。 */
 body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: var(--nm-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+    font-size: var(--nm-font-size, 16px);
     margin: 0;
-    line-height: 1.6;
+    line-height: var(--nm-line-height, 1.6);
     color: #333;
 }
-.nm-content { max-width: 900px; position: relative; }
+.nm-content { max-width: var(--nm-content-width, 900px); position: relative; }
 pre {
+    font-size: var(--nm-code-size, 13px);
+    line-height: 1.5;
+    font-family: var(--nm-code-family, ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas, monospace);
     background: #f5f5f5;
     padding: 12px;
     border-radius: 4px;
     overflow-x: auto;
 }
 code {
+    font-family: var(--nm-code-family, ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas, monospace);
+    font-size: var(--nm-code-size, 13px);
     background: #f5f5f5;
     padding: 2px 4px;
     border-radius: 2px;
@@ -1642,7 +1650,7 @@ img { max-width: 100%; }
 .nm-tree-highlight { background: #fff3cd; border-radius: 3px; }
 
 /* Project overview / topic map */
-.nm-overview { max-width: 900px; }
+.nm-overview { max-width: var(--nm-content-width, 900px); }
 .nm-overview-title { margin: 0 0 4px; font-size: 26px; }
 .nm-overview-stats { color: #777; font-size: 13px; margin-bottom: 18px; }
 .nm-getting-started { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 18px; padding: 10px 14px;

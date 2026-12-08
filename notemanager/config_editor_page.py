@@ -16,6 +16,18 @@ def render() -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>配置文件编辑器 - NoteManager</title>
 <style>
+.ap-layout { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+.ap-field { margin-bottom: 10px; }
+.ap-field label { display: flex; justify-content: space-between; font-size: 12px; color: #666; margin-bottom: 2px; }
+.ap-field label output { color: #1565c0; font-family: 'SFMono-Regular', Consolas, monospace; }
+.ap-field input[type=range] { width: 100%; }
+.ap-field select, .ap-field input[type=text] { width: 100%; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; }
+.ap-color { display: flex; gap: 6px; align-items: center; }
+.ap-color input[type=color] { width: 36px; height: 26px; padding: 0; border: 1px solid #ccc; }
+.ap-actions { display: flex; gap: 8px; margin-top: 8px; }
+.ap-preview { border: 1px solid #ddd; border-radius: 6px; background: #fff; min-height: 420px; width: 100%; }
+.ap-preview-wrap { position: relative; }
+.ap-preview-tip { font-size: 11px; color: #999; margin-top: 4px; }
 .kv-rows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
 .kv-row { display: grid; grid-template-columns: 110px 1fr 28px; gap: 6px; align-items: center; }
 .kv-row input { width: 100%; box-sizing: border-box; }
@@ -162,6 +174,47 @@ textarea {
       <button id="image-editors-add" type="button" class="secondary small">添加一行</button>
       <div class="hint">渲染页图片悬浮按钮「编辑」按文件扩展名查这里；先试完整后缀（.drawio.svg）再试普通后缀（.svg）。
         没写的格式用系统默认程序打开。命令写法同上（{file} / {dir}）。</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>外观</h2>
+    <div class="hint">全局一份，保存后立即生效（所有打开的页面同步变化，不用重建）。右侧示例随改动实时变化；
+      <code>恢复默认</code> 把所有项清回内置值。标题按正文字号比例缩放，界面外壳（侧栏、按钮）不随之变化。</div>
+    <div class="ap-layout">
+      <div>
+        <div class="ap-field"><label>正文字号 <output id="ap-font-size-out"></output></label>
+          <input id="ap-font-size" type="range" min="14" max="22" step="1"></div>
+        <div class="ap-field"><label>行高 <output id="ap-line-height-out"></output></label>
+          <input id="ap-line-height" type="range" min="1.4" max="2.2" step="0.05"></div>
+        <div class="ap-field"><label>正文字体</label>
+          <select id="ap-font-family">
+            <option value="sans">系统无衬线（默认）</option>
+            <option value="serif">系统衬线</option>
+            <option value="mono">等宽</option>
+            <option value="custom">自定义…</option>
+          </select>
+          <input id="ap-font-family-custom" type="text" placeholder='字体串，如 "Source Han Sans", sans-serif' style="display:none;margin-top:4px">
+        </div>
+        <div class="ap-field"><label>正文宽度 <output id="ap-content-width-out"></output></label>
+          <label class="hint-inline"><input id="ap-content-width-on" type="checkbox"> 限制宽度并居中（不勾选 = 铺满）</label>
+          <input id="ap-content-width" type="range" min="720" max="1200" step="10"></div>
+        <div class="ap-field"><label>代码字号 <output id="ap-code-size-out"></output></label>
+          <input id="ap-code-size" type="range" min="12" max="20" step="1"></div>
+        <div class="ap-field"><label>源码编辑器字号 <output id="ap-editor-size-out"></output></label>
+          <input id="ap-editor-size" type="range" min="12" max="20" step="1"></div>
+        <div class="ap-field"><label>页面背景色</label>
+          <div class="ap-color"><input id="ap-bg-picker" type="color"><input id="ap-bg-color" type="text" placeholder="跟主题"></div></div>
+        <div class="ap-field"><label>正文文字色</label>
+          <div class="ap-color"><input id="ap-text-picker" type="color"><input id="ap-text-color" type="text" placeholder="跟主题"></div></div>
+        <div class="ap-actions">
+          <button id="ap-reset" type="button" class="secondary small">恢复默认</button>
+        </div>
+      </div>
+      <div class="ap-preview-wrap">
+        <iframe id="ap-preview" class="ap-preview" title="外观示例"></iframe>
+        <div class="ap-preview-tip">示例由真实渲染管线生成（标题、段落、列表、代码、表格、公式）。拖动左侧控件即时预览，保存才写入配置。</div>
+      </div>
     </div>
   </div>
 
@@ -425,8 +478,118 @@ textarea {
     return n;
   }
 
+  /* ---- 外观（docs/appearance.md）：全局一份、即时生效；右侧示例由真实渲染管线生成，控件改动即时反映到示例 ---- */
+  var AP_DEFAULTS = {font_size: 16, line_height: 1.6, font_family: 'sans', content_width: 0, code_size: 13, editor_size: 13, bg_color: '', text_color: ''};
+  var AP_FONTS = {
+    sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+    serif: 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, serif',
+    mono: 'ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas, monospace'
+  };
+  var ap = {
+    fontSize: document.getElementById('ap-font-size'), fontSizeOut: document.getElementById('ap-font-size-out'),
+    lineHeight: document.getElementById('ap-line-height'), lineHeightOut: document.getElementById('ap-line-height-out'),
+    fontFamily: document.getElementById('ap-font-family'), fontFamilyCustom: document.getElementById('ap-font-family-custom'),
+    contentWidth: document.getElementById('ap-content-width'), contentWidthOut: document.getElementById('ap-content-width-out'),
+    contentWidthOn: document.getElementById('ap-content-width-on'),
+    codeSize: document.getElementById('ap-code-size'), codeSizeOut: document.getElementById('ap-code-size-out'),
+    editorSize: document.getElementById('ap-editor-size'), editorSizeOut: document.getElementById('ap-editor-size-out'),
+    bgColor: document.getElementById('ap-bg-color'), bgPicker: document.getElementById('ap-bg-picker'),
+    textColor: document.getElementById('ap-text-color'), textPicker: document.getElementById('ap-text-picker'),
+    preview: document.getElementById('ap-preview')
+  };
+  var AP_COLOR_RE = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[a-zA-Z]{3,20})$/;
+  var AP_FONT_RE = /^[A-Za-z0-9_,"' \-]+$/;
+  var apPreviewDoc = null;
+  function apNum(el, lo, hi, dflt) {
+    var v = parseFloat(el.value);
+    if (isNaN(v)) return dflt;
+    return Math.min(hi, Math.max(lo, Math.round(v * 100) / 100));
+  }
+  function apReadForm() {
+    var out = {};
+    var fs = apNum(ap.fontSize, 14, 22, AP_DEFAULTS.font_size); if (fs !== AP_DEFAULTS.font_size) out.font_size = fs;
+    var lh = apNum(ap.lineHeight, 1.4, 2.2, AP_DEFAULTS.line_height); if (lh !== AP_DEFAULTS.line_height) out.line_height = lh;
+    var ff = ap.fontFamily.value === 'custom' ? (ap.fontFamilyCustom.value || '').trim() : ap.fontFamily.value;
+    if (ff && ff !== AP_DEFAULTS.font_family && (AP_FONTS[ff] || AP_FONT_RE.test(ff))) out.font_family = ff;
+    if (ap.contentWidthOn.checked) out.content_width = apNum(ap.contentWidth, 720, 1200, 900);
+    var cs = apNum(ap.codeSize, 12, 20, AP_DEFAULTS.code_size); if (cs !== AP_DEFAULTS.code_size) out.code_size = cs;
+    var es = apNum(ap.editorSize, 12, 20, AP_DEFAULTS.editor_size); if (es !== AP_DEFAULTS.editor_size) out.editor_size = es;
+    var bg = (ap.bgColor.value || '').trim(); if (bg && AP_COLOR_RE.test(bg)) out.bg_color = bg;
+    var tc = (ap.textColor.value || '').trim(); if (tc && AP_COLOR_RE.test(tc)) out.text_color = tc;
+    return out;
+  }
+  function apApply(vars) {
+    /* 把参数写到示例 iframe 的根上（和页面服务时注入的 :root 变量同名） */
+    apRefreshOutputs();
+    if (!apPreviewDoc) return;
+    var rs = apPreviewDoc.documentElement.style;
+    function set(name, value) { if (value) rs.setProperty(name, value); else rs.removeProperty(name); }
+    set('--nm-font-size', vars.font_size ? vars.font_size + 'px' : '');
+    set('--nm-line-height', vars.line_height ? String(vars.line_height) : '');
+    set('--nm-font-family', vars.font_family ? (AP_FONTS[vars.font_family] || vars.font_family) : '');
+    set('--nm-content-width', vars.content_width ? vars.content_width + 'px' : '');
+    set('--nm-code-size', vars.code_size ? vars.code_size + 'px' : '');
+    set('--nm-editor-size', vars.editor_size ? vars.editor_size + 'px' : '');
+    var body = apPreviewDoc.body;
+    if (body) {
+      if (vars.bg_color) body.style.setProperty('background', vars.bg_color, 'important'); else body.style.removeProperty('background');
+      if (vars.text_color) body.style.setProperty('color', vars.text_color, 'important'); else body.style.removeProperty('color');
+    }
+  }
+  function apRefreshOutputs() {
+    ap.fontSizeOut.textContent = ap.fontSize.value + ' px';
+    ap.lineHeightOut.textContent = ap.lineHeight.value;
+    ap.contentWidthOut.textContent = ap.contentWidthOn.checked ? ap.contentWidth.value + ' px 居中' : '铺满';
+    ap.contentWidth.disabled = !ap.contentWidthOn.checked;
+    ap.codeSizeOut.textContent = ap.codeSize.value + ' px';
+    ap.editorSizeOut.textContent = ap.editorSize.value + ' px';
+    ap.fontFamilyCustom.style.display = ap.fontFamily.value === 'custom' ? '' : 'none';
+    var bg = (ap.bgColor.value || '').trim(), tc = (ap.textColor.value || '').trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(bg)) ap.bgPicker.value = bg;
+    if (/^#[0-9a-fA-F]{6}$/.test(tc)) ap.textPicker.value = tc;
+  }
+  function apFillForm(a) {
+    a = a || {};
+    ap.fontSize.value = a.font_size || AP_DEFAULTS.font_size;
+    ap.lineHeight.value = a.line_height || AP_DEFAULTS.line_height;
+    var ff = a.font_family || AP_DEFAULTS.font_family;
+    if (AP_FONTS[ff] || ff === AP_DEFAULTS.font_family) { ap.fontFamily.value = ff; ap.fontFamilyCustom.value = ''; }
+    else { ap.fontFamily.value = 'custom'; ap.fontFamilyCustom.value = ff; }
+    ap.contentWidthOn.checked = !!a.content_width;
+    ap.contentWidth.value = a.content_width || 900;
+    ap.contentWidth.disabled = !a.content_width;
+    ap.codeSize.value = a.code_size || AP_DEFAULTS.code_size;
+    ap.editorSize.value = a.editor_size || AP_DEFAULTS.editor_size;
+    ap.bgColor.value = a.bg_color || '';
+    ap.textColor.value = a.text_color || '';
+    apApply(apReadForm());
+  }
+  function apOnInput() {
+    apApply(apReadForm());
+    state.formDirty = true;
+    refreshDirtyLabel();
+    syncRawFromFormQuiet();
+  }
+  [ap.fontSize, ap.lineHeight, ap.fontFamily, ap.fontFamilyCustom, ap.contentWidth, ap.contentWidthOn, ap.codeSize, ap.editorSize,
+   ap.bgColor, ap.textColor].forEach(function (el) { el.addEventListener('input', apOnInput); el.addEventListener('change', apOnInput); });
+  ap.bgPicker.addEventListener('input', function () { ap.bgColor.value = ap.bgPicker.value; apOnInput(); });
+  ap.textPicker.addEventListener('input', function () { ap.textColor.value = ap.textPicker.value; apOnInput(); });
+  document.getElementById('ap-reset').addEventListener('click', function () {
+    apFillForm({});
+    markDirty();
+    addMessage('外观已恢复默认值（尚未保存）。', 'info');
+  });
+  ap.preview.addEventListener('load', function () {
+    try { apPreviewDoc = ap.preview.contentDocument; } catch (e) { apPreviewDoc = null; }
+    apApply(apReadForm());
+  });
+  fetch('/api/appearance_sample').then(function (r) { return r.json(); }).then(function (d) {
+    if (d && d.url) ap.preview.src = d.url;
+  }).catch(function () {});
+
   function buildConfig() {
     var data = JSON.parse(JSON.stringify(state.baseData || {}));
+    delete data.appearance;
     delete data.directories;
     delete data.default_project;
     delete data.port;
@@ -459,6 +622,8 @@ textarea {
     }
     var imageEditors = imageEditorsValue();
     if (imageEditors) data.image_editors = imageEditors;
+    var appearance = apReadForm();
+    if (Object.keys(appearance).length) data.appearance = appearance;
     return data;
   }
 
@@ -479,6 +644,7 @@ textarea {
     state.editorInitialText = editorTextFromValue(state.editorOriginal);
     state.imageEditorsOriginal = data ? data.image_editors : undefined;
     renderImageEditors(state.imageEditorsOriginal);
+    apFillForm(data ? data.appearance : {});
 
     updateDefaultOptions(data.default_project || '');
     portEl.value = (data.port !== undefined && data.port !== null) ? data.port : '';

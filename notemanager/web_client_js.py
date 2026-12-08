@@ -86,6 +86,37 @@ CLIENT_BOOTSTRAP_JS = r"""
         });
     }
 
+    /* 外观变更（配置页保存后 daemon 广播）：把变量写到本页根上，不用刷新。
+       默认值与 config_store.APPEARANCE_DEFAULTS / CSS 的 var() 回退一致；字段缺省就删掉变量。 */
+    var NM_FONTS = {
+        sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+        serif: 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, serif',
+        mono: 'ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas, monospace'
+    };
+    function fontOf(v) { return NM_FONTS[v] || v; }
+    window.NM_APPLY_APPEARANCE = function (ap) {
+        ap = ap || {};
+        var rs = document.documentElement.style;
+        function set(name, value) { if (value === undefined || value === null || value === '') rs.removeProperty(name); else rs.setProperty(name, value); }
+        set('--nm-font-size', ap.font_size ? ap.font_size + 'px' : undefined);
+        set('--nm-line-height', ap.line_height || undefined);
+        set('--nm-font-family', ap.font_family ? fontOf(ap.font_family) : undefined);
+        set('--nm-content-width', ap.content_width ? ap.content_width + 'px' : undefined);
+        set('--nm-code-size', ap.code_size ? ap.code_size + 'px' : undefined);
+        set('--nm-code-family', ap.code_family ? fontOf(ap.code_family) : undefined);
+        set('--nm-editor-size', ap.editor_size ? ap.editor_size + 'px' : undefined);
+        set('--nm-page-bg', ap.bg_color || undefined);
+        set('--nm-text-color', ap.text_color || undefined);
+        /* 服务时注入的 <style id="nm-appearance"> 带 !important，会压过内联样式：先摘掉它，再以内联生效 */
+        var inj = document.getElementById('nm-appearance');
+        if (inj) inj.parentNode.removeChild(inj);
+        if (ap.bg_color) document.body.style.setProperty('background', 'var(--nm-page-bg)', 'important');
+        else document.body.style.removeProperty('background');
+        if (ap.text_color) document.body.style.setProperty('color', 'var(--nm-text-color)', 'important');
+        else document.body.style.removeProperty('color');
+        var cm = window.__nmCM;
+        if (cm && cm.refresh) { try { cm.refresh(); } catch (e) {} }
+    };
     window.NMPingActive = function () {
         try {
             fetch('/api/client_active', {
@@ -150,6 +181,9 @@ CLIENT_BOOTSTRAP_JS = r"""
         if (es) {
             es.addEventListener('init', handleInit);
             es.addEventListener('cli_view', handleCliView);
+            es.addEventListener('appearance_changed', function (e) {
+                try { window.NM_APPLY_APPEARANCE(JSON.parse(e.data).appearance); } catch (err) {}
+            });
         }
     }
 

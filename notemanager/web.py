@@ -396,6 +396,8 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": f"临时列表 {urllib.parse.unquote(qid)} 不存在（已被丢弃，或不是这台 daemon 注册的）"}, status=404)
                 return
             resp = {"ok": True, **lst}
+        elif path == "/api/appearance_sample":
+            resp = self.daemon_ref.appearance_sample_url()
         elif path == "/api/ping":
             # 页面里的 :nmr start -r 之后轮询 daemon 是否回来（HEAD 不被支持，GET 要一个最小的）
             resp = {"ok": True, "version": NOTEMANAGER_VERSION}
@@ -887,6 +889,19 @@ class WebHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache, must-revalidate")
         if last_modified:
             self.send_header("Last-Modified", last_modified)
+        data = None
+        if ext == ".html" and _appearance_style_cached():
+            # 用户外观（docs/appearance.md）在服务时注入：所有送出的 HTML（工程页/临时页/帮助页）
+            # 都走这里，产物不动；外观没改过时和以前一样直接发文件
+            try:
+                data = _appearance_inject(path.read_text(encoding="utf-8", errors="replace")).encode("utf-8")
+            except OSError:
+                data = None
+        if data is not None:
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         size = stat.st_size
         self.send_header("Content-Length", str(size))
         self.end_headers()
@@ -1075,6 +1090,37 @@ def _enrich_build_complete_event(data: dict) -> dict:
             data["project"] = i
             break
     return data
+
+
+_APPEARANCE_STYLE_CACHE = {"style": None, "sha": None}
+
+
+def _appearance_style_cached() -> str:
+    """daemon 当前外观的 <style>；按 config.json 指纹缓存，没改过外观就是空串。"""
+    d = WebHandler.daemon_ref
+    sha = getattr(d, "_config_file_sha", None)
+    if _APPEARANCE_STYLE_CACHE["sha"] != sha or _APPEARANCE_STYLE_CACHE["style"] is None:
+        try:
+            _APPEARANCE_STYLE_CACHE["style"] = d.appearance_style_html()
+        except Exception:
+            _APPEARANCE_STYLE_CACHE["style"] = ""
+        _APPEARANCE_STYLE_CACHE["sha"] = sha
+    return _APPEARANCE_STYLE_CACHE["style"]
+
+
+def invalidate_appearance_cache() -> None:
+    _APPEARANCE_STYLE_CACHE["sha"] = None
+
+
+def _appearance_inject(text: str) -> str:
+    """把用户外观（:root 变量）注入到 </head> 前：放在所有样式表之后，覆盖主题；产物不动，不用重建。"""
+    style = _appearance_style_cached()
+    if not style:
+        return text
+    i = text.find("</head>")
+    if i < 0:
+        return text
+    return text[:i] + style + text[i:]
 
 
 def notify_event(event_type: str, data: dict = None):

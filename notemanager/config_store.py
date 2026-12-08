@@ -27,12 +27,13 @@ CONFIG_WRITE_LOCK = threading.Lock()
 # - 即时生效：改内存即生效，不提示
 # - 运行时状态：可在线增删（directories），reload 时对账
 STARTUP_KEYS = ("port", "web_port", "transport", "socket_path")
-LIVE_KEYS = ("editor", "image_editors", "default_project")
+LIVE_KEYS = ("editor", "image_editors", "default_project", "appearance")
 STATE_KEYS = ("directories",)
 KEY_LABELS = {
     "port": "TCP 端口", "web_port": "Web 端口", "transport": "传输方式", "socket_path": "Socket 路径",
     "editor": "外部编辑器", "image_editors": "图片/资源外部编辑器", "default_project": "默认工程",
     "directories": "监控目录",
+    "appearance": "外观",
 }
 
 KNOWN_KEYS = {
@@ -44,7 +45,126 @@ KNOWN_KEYS = {
     "web_port",
     "transport",
     "socket_path",
+    "appearance",
 }
+
+
+# ---- 外观（docs/appearance.md）：少数关键排版参数，全局一份，即时生效 ----
+# 默认值与 CSS 里的 var() 回退值一致；配置里只写改过的字段。
+APPEARANCE_DEFAULTS = {
+    "font_size": 16,          # 正文字号 px，14–22
+    "line_height": 1.6,       # 行高，1.4–2.2
+    "font_family": "sans",    # sans | serif | mono | 自定义字体串
+    "content_width": 0,       # 正文最大宽度 px，720–1200；0 = 不限（铺满，默认）
+    "code_size": 13,          # 代码块字号 px，12–20（浏览器等宽默认 13px）
+    "code_family": "mono",    # mono | 自定义字体串
+    "editor_size": 13,        # 源码编辑器字号 px，12–20
+    "bg_color": "",           # 页面背景色，#rgb / #rrggbb / 颜色名；空 = 跟主题
+    "text_color": "",         # 正文文字色；空 = 跟主题
+}
+APPEARANCE_FONTS = {
+    "sans": '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+    "serif": 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, serif',
+    "mono": 'ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas, monospace',
+}
+_COLOR_RE = None
+
+
+def _is_color(value: str) -> bool:
+    global _COLOR_RE
+    if _COLOR_RE is None:
+        import re as _re
+        _COLOR_RE = _re.compile(r"^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[a-zA-Z]{3,20})$")
+    return bool(_COLOR_RE.match(value))
+
+
+def _is_font_stack(value: str) -> bool:
+    """自定义字体串：只允许字体名、逗号、引号、空格——不能带 ; { } url( 等，防止注入 CSS。"""
+    import re as _re
+    if not value or len(value) > 300:
+        return False
+    if any(ch in value for ch in ";{}<>\\@"):
+        return False
+    return bool(_re.match(r"^[A-Za-z0-9_,\"' \-]+$", value))
+
+
+def _clamp(value, lo: float, hi: float, default):
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    v = round(v, 2)
+    return type(default)(min(hi, max(lo, v))) if isinstance(default, int) else min(hi, max(lo, v))
+
+
+def normalize_appearance(data) -> dict:
+    """校验并归一化外观参数：非法值回默认，等于默认的字段不写。返回 dict。"""
+    out: dict = {}
+    if not isinstance(data, dict):
+        return out
+    d = APPEARANCE_DEFAULTS
+    cw = _clamp(data.get("content_width", 0), 0, 1200, 0)
+    if cw >= 720:
+        out["content_width"] = int(cw)
+    elif cw > 0:
+        out["content_width"] = 720
+    for key, lo, hi in (("font_size", 14, 22), ("line_height", 1.4, 2.2),
+                        ("code_size", 12, 20), ("editor_size", 12, 20)):
+        v = _clamp(data.get(key, d[key]), lo, hi, d[key])
+        if v != d[key]:
+            out[key] = v
+    ff = str(data.get("font_family") or "").strip()
+    if ff and ff != d["font_family"] and (ff in APPEARANCE_FONTS or _is_font_stack(ff)):
+        out["font_family"] = ff
+    cf = str(data.get("code_family") or "").strip()
+    if cf and cf != d["code_family"] and (cf in APPEARANCE_FONTS or _is_font_stack(cf)):
+        out["code_family"] = cf
+    for key in ("bg_color", "text_color"):
+        v = str(data.get(key) or "").strip()
+        if v and _is_color(v):
+            out[key] = v
+    return out
+
+
+def appearance_css_vars(appearance: dict) -> str:
+    """把外观参数变成 `:root{--nm-…: …}` 声明；没有改动的字段不出现（CSS 里有回退默认）。"""
+    ap = normalize_appearance(appearance)
+    decl = []
+    if "font_size" in ap:
+        decl.append(f"--nm-font-size: {ap['font_size']}px")
+        
+    if "line_height" in ap:
+        decl.append(f"--nm-line-height: {ap['line_height']}")
+    if "font_family" in ap:
+        decl.append(f"--nm-font-family: {APPEARANCE_FONTS.get(ap['font_family'], ap['font_family'])}")
+    if "content_width" in ap:
+        decl.append(f"--nm-content-width: {ap['content_width']}px")
+    if "code_size" in ap:
+        decl.append(f"--nm-code-size: {ap['code_size']}px")
+    if "code_family" in ap:
+        decl.append(f"--nm-code-family: {APPEARANCE_FONTS.get(ap['code_family'], ap['code_family'])}")
+    if "editor_size" in ap:
+        decl.append(f"--nm-editor-size: {ap['editor_size']}px")
+    if "bg_color" in ap:
+        decl.append(f"--nm-page-bg: {ap['bg_color']}")
+    if "text_color" in ap:
+        decl.append(f"--nm-text-color: {ap['text_color']}")
+    decl = [x for x in decl if x]
+    return ":root{" + ";".join(decl) + ";}" if decl else ""
+
+
+def appearance_style_html(appearance: dict) -> str:
+    """注入到页面 </head> 前的 <style>：变量 + 背景/文字色应用（空 = 不注入）。"""
+    css = appearance_css_vars(appearance)
+    if not css:
+        return ""
+    extra = ""
+    ap = normalize_appearance(appearance)
+    if "bg_color" in ap:
+        extra += "body{background:var(--nm-page-bg) !important;}"
+    if "text_color" in ap:
+        extra += "body{color:var(--nm-text-color);}.nm-content{color:var(--nm-text-color);}"
+    return f'<style id="nm-appearance">{css}{extra}</style>'
 
 
 class ConfigValidationError(ValueError):
@@ -141,6 +261,8 @@ def validate_config_data(data: dict) -> tuple[list[str], list[str]]:
             warnings.append("目录不存在（启动时会跳过）：" + "、".join(missing))
 
     default_project = data.get("default_project")
+    if "appearance" in data and not isinstance(data["appearance"], dict):
+        errors.append("appearance 必须是对象（字体、字号、行高、颜色等）")
     if default_project is not None and not isinstance(default_project, str):
         errors.append("default_project 必须是字符串")
     elif default_project and directories and default_project not in directories:

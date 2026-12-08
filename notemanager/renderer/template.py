@@ -521,6 +521,11 @@ body.nm-split-diag #nm-panel-warnings > pre {{ display: none; }}
 .nm-tab-panel {{ display: none; padding: 20px 20px 48px; overflow-y: auto; height: 100%;
                  box-sizing: border-box; overscroll-behavior: contain; }}
 .nm-tab-panel.active {{ display: block; position: absolute; top: 0; left: 0; right: 0; bottom: 0; }}
+/* 正文宽度（外观配置）：两侧留白把正文限制在 --nm-content-width 内居中；默认 100% = 铺满（和以前一样） */
+#nm-panel-render {{
+  padding-left: max(20px, calc((100% - var(--nm-content-width, 100%)) / 2));
+  padding-right: max(20px, calc((100% - var(--nm-content-width, 100%)) / 2));
+}}
 /* Split view: render + source side by side */
 body.nm-split .nm-tab-panels {{ display: flex; }}
 body.nm-split .nm-tab-panel {{ position: static; }}
@@ -611,7 +616,7 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
   height: 100% !important; min-height: 0; overflow: auto !important;
 }}
 #nm-editor-mount .CodeMirror {{
-  border: 1px solid #444; border-radius: 4px; font-size: 13px;
+  border: 1px solid #444; border-radius: 4px; font-size: var(--nm-editor-size, 13px);
   height: auto !important;
 }}
 #nm-editor-mount .CodeMirror-scroll {{ min-height: 320px; overflow-y: auto !important; }}

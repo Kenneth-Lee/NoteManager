@@ -29,6 +29,8 @@ CLI 启动覆盖（`nmr start --port`）：运行值来自命令行，文件只�
 于是配置页能改的三项（`editor` / `image_editors` / `default_project`）全是即时的，几乎没有
 “改了要重启”的情况。配置编辑器表单保存的回复里带 `applied` / `pending_fields` / `notes`。
 
+即时键里的 `appearance`（外观）见 [appearance.md](appearance.md)：配置编辑器里有带实时示例的卡片。
+
 ## 3. 入口
 
 | 动作 | 行为 |

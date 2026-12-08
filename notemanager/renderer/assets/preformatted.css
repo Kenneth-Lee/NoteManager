@@ -8,9 +8,11 @@
 .nm-exp-body .highlight pre,
 .nm-exp-body .highlight code,
 .nm-exp-body pre code {
-    font-family: ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas,
+    /* 用户外观配置（docs/appearance.md）可覆盖代码字体；默认是下面这套 CJK 等宽 */
+    font-family: var(--nm-code-family, ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas,
                  "Liberation Mono", "Noto Sans Mono CJK SC", "Source Han Mono SC",
-                 "WenQuanYi Micro Hei Mono", "Microsoft YaHei Mono", monospace;
+                 "WenQuanYi Micro Hei Mono", "Microsoft YaHei Mono", monospace);
+    font-size: var(--nm-code-size, 13px);
     white-space: pre;
     word-break: normal;
     overflow-wrap: normal;

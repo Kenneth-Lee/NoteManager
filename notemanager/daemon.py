@@ -1545,6 +1545,8 @@ class NoteManagerDaemon:
         applied: list[str] = []
         pending: list[str] = []
         notes: list[str] = []
+        if "appearance" in data:
+            data["appearance"] = config_store.normalize_appearance(data.get("appearance"))
         for key in config_store.LIVE_KEYS:
             new, cur = data.get(key), self.config.get(key)
             same = (new == cur) or (new in (None, "") and cur in (None, ""))   # 缺省与空串视为相同
@@ -1566,7 +1568,85 @@ class NoteManagerDaemon:
                 notes.append("配置文件里的监控目录与运行中的不同：目录请用控制台或 nmr add/remove 增减（在线生效），"
                              "或 nmr start --restart 按文件重新加载。")
         logger.info("配置已套用（%s）: 即时=%s 待重启=%s %s", source, applied, pending, notes)
+        if "appearance" in applied:
+            try:
+                from notemanager.web import invalidate_appearance_cache
+                invalidate_appearance_cache()
+            except Exception:
+                pass
+            self._broadcast_appearance()
         return {"applied": applied, "pending": pending, "notes": notes}
+
+    _APPEARANCE_SAMPLE = r"""外观示例
+========
+
+这是一段正文，用来看字号、行高、字体和颜色的效果。中文与 English 混排，包含
+``行内代码`` 和 *强调*。配置页左侧的控件改动会立刻反映到这里。
+
+第二级标题
+----------
+
+- 列表项一：看列表间距是否合适。
+- 列表项二：看行高对多行文本的影响，这一行故意写得长一些，看看换行之后的样子。
+- 列表项三。
+
+代码块
+~~~~~~
+
+.. code-block:: python
+
+    def greet(name: str) -> str:
+        # 注释也用代码字体
+        return f"你好, {name}!"
+
+表格
+~~~~
+
+=====  =====  =====
+名称   数值   说明
+=====  =====  =====
+字号   16px   正文字号
+行高   1.6    行与行的距离
+=====  =====  =====
+
+数学公式
+~~~~~~~~
+
+.. math::
+
+   E = mc^2, \qquad \int_0^1 x^2 \, dx = \frac{1}{3}
+"""
+
+    def appearance_sample_path(self) -> Path:
+        p = HOME_NM_DIR / "appearance-sample.rst"
+        try:
+            HOME_NM_DIR.mkdir(parents=True, exist_ok=True)
+            if not p.is_file() or p.read_text(encoding="utf-8") != self._APPEARANCE_SAMPLE:
+                p.write_text(self._APPEARANCE_SAMPLE, encoding="utf-8")
+        except OSError:
+            pass
+        return p
+
+    def appearance_sample_url(self) -> dict:
+        """配置页“外观”卡片的示例：走真实渲染管线的临时页（服务时同样注入外观变量）。"""
+        try:
+            return {"ok": True, "url": self._render_temp_view(self.appearance_sample_path())}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def appearance(self) -> dict:
+        return config_store.normalize_appearance(self.config.get("appearance"))
+
+    def appearance_style_html(self) -> str:
+        return config_store.appearance_style_html(self.config.get("appearance"))
+
+    def _broadcast_appearance(self) -> None:
+        """外观变了：让所有打开的页面把变量写到自己的根上（不用刷新）。"""
+        try:
+            from notemanager.web import notify_event
+            notify_event("appearance_changed", {"appearance": self.appearance()})
+        except Exception as e:
+            logger.debug("广播外观变更失败: %s", e)
 
     def reload_config(self) -> dict:
         """nmr reload：重读 config.json（手改的入口），按配置模型套用。"""
@@ -1664,6 +1744,18 @@ class NoteManagerDaemon:
             data["directories"] = runtime_dirs
             text = config_store.dump_config(data)
             warnings.append("监控目录以运行中的为准（只在控制台/命令增减），配置里的 directories 已按运行实例重置。")
+        norm_ap = config_store.normalize_appearance(data.get("appearance")) if "appearance" in data else None
+        if norm_ap is not None and (norm_ap != data.get("appearance") or not norm_ap):
+            if norm_ap:
+                data["appearance"] = norm_ap
+                warnings.append("外观参数已按范围归一化（超范围的取边界，非法颜色/字体已忽略）。")
+                text = config_store.dump_config(data)
+            else:
+                # 全部默认：文件里不留键（缺省即默认）；套用到运行实例时仍要清掉旧值
+                file_data = dict(data)
+                file_data.pop("appearance", None)
+                data["appearance"] = {}
+                text = config_store.dump_config(file_data)
 
         with config_store.CONFIG_WRITE_LOCK:
             try:
