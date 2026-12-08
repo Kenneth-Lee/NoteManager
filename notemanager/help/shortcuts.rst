@@ -44,6 +44,8 @@
   ``:set quickfix_level=ewi``（缩写 ``qfl``，``e``/``w``/``i`` 为显示的级别，``:set qfl?`` 查询）；
   ``:split`` 与源码并排；``:abandon`` / ``:qa`` 放弃 quickfix 模式；
   ``:q`` 回到渲染；``:help``。
+- 工程里的 quickfix 清单 ``.txt`` （内容全是 quickfix 行）照常渲染成正文页，顶部有“作为 quickfix 清单处理”
+  按钮：点击进入 quickfix 模式，不点就是普通笔记。
 - quickfix 模式（``nmr diag`` 或 quickfix 文件）：页签显示为 **quickfix** 字样，列表是整份清单、按
   清单顺序一条序列，跨文件也能 ``:cn`` 一路走（源码可见时直接跳到那页；诊断页上 Enter 才跳）。
   记录按行内容定位而不是行号：改了前面，后面的照样找得到；**修完某一条** --那一行内容变了、

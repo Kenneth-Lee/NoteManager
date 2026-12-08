@@ -711,3 +711,50 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["closedByEsc"], r                                           # Esc 关闭
     assert "daemon 已回来" in r["discStatus"] and "连接已断开" in r["discText"], r   # 断连后轮询到 daemon 回来
     assert r["confirmMsg"] == "" or "nmr stop" in r["confirmMsg"] or True
+
+
+def test_quickfix_file_page_renders_text_and_button_enters_list_mode(tmp_path: Path):
+    """工程里的清单 .txt：默认是普通笔记（正文 = 原文，不自动进列表模式）；点“作为 quickfix 清单处理”
+    才进入列表模式（页签改名 quickfix、URL 带 qf、分屏展示），不整页跳转。"""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.rst").write_text("标题\n====\n\n第一段\n\n第二段\n", encoding="utf-8")
+    (tmp_path / "LOC-b.txt").write_text("sub/a.rst:5:1: error: 第一段有问题\nsub/a.rst:7:1: warn: 第二段\n", encoding="utf-8")
+    ui = tmp_path / ".NoteManager" / "html"
+    from notemanager.builder import full_build
+    full_build(tmp_path)
+    page = ui / "LOC-b.html"
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", 0)); body = json.loads(handler.rfile.read(length) or b"{}")
+        cs = [["", "第一段", ""], ["", "第二段", ""]][: len(body.get("records") or [])]
+        resp = json.dumps({"ok": True, "targets": {"sub/a.rst": {"kind": "current", "project": 0, "url": "/p/0/sub/a.html"}}, "contexts": cs}).encode("utf-8")
+        handler.send_response(200); handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(resp))); handler.end_headers(); handler.wfile.write(resp)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.qf0 = window.nmDiag.state.qf; out.bodyQf0 = document.body.classList.contains('nm-qf');
+    out.btn = !!document.querySelector('[data-nm-qf-open="LOC-b.txt"]');
+    out.text = document.querySelector('#nm-panel-render pre') ? document.querySelector('#nm-panel-render pre').textContent.indexOf('第一段有问题') >= 0 : false;
+    document.querySelector('[data-nm-qf-open="LOC-b.txt"]').click();
+    setTimeout(function () {
+      try {
+        out.qf1 = window.nmDiag.state.qf; out.bodyQf1 = document.body.classList.contains('nm-qf');
+        out.url = location.search.indexOf('qf=file%3ALOC-b.txt') >= 0 || location.search.indexOf('qf=file:LOC-b.txt') >= 0;
+        out.tab = (document.querySelector('.nm-tab[data-tab="warnings"] .nm-tab-label') || {}).textContent;
+        out.nav = window.nmDiag.actionable().map(function (r) { return r.line; });
+        out.split = document.body.classList.contains('nm-split-diag');
+        out.stored = sessionStorage.getItem('nm-qf');
+      } catch (e) { out.error = String(e); }
+      document.title = JSON.stringify(out);
+    }, 1200);
+  } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script, api_handler=api_handler)
+    assert "error" not in r, r
+    assert r["qf0"] == "" and r["bodyQf0"] is False and r["btn"] and r["text"], r
+    assert r["qf1"] == "file:LOC-b.txt" and r["bodyQf1"] and r["url"] and r["tab"] == "quickfix", r
+    assert r["nav"] == [5, 7] and r["split"] and r["stored"] == "file:LOC-b.txt", r

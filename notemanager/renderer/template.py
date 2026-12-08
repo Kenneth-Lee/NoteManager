@@ -486,6 +486,8 @@ body.nm-diag-collapsed #nm-diag-splitter {{ display: none; }}
 body.nm-split-diag #nm-panel-render {{ display: none !important; }}
 body.nm-split-diag .nm-review-list {{ flex: 1 1 auto; min-height: 0; overflow: auto; }}
 body.nm-split-diag #nm-panel-warnings > pre {{ display: none; }}
+.nm-quickfix-note {{ padding: 8px 12px; margin: 0 0 12px; background: #fff8e1; border: 1px solid #ffe082; border-radius: 6px; color: #6d4c00; font-size: 13px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
+.nm-quickfix-note .nm-quickfix-hint {{ color: #9e7c2e; font-size: 12px; }}
 .nm-diag-split-btn {{ font-size: 12px; padding: 2px 10px; border: 1px solid #bbdefb; background: #e3f2fd;
     color: #1565c0; border-radius: 4px; cursor: pointer; }}
 .nm-diag-split-btn.active {{ background: #1565c0; color: #fff; border-color: #1565c0; }}

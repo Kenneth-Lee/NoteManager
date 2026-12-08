@@ -341,6 +341,7 @@ def test_quickfix_file_recognition_and_index(tmp_path: Path):
     assert idx["paths"] == ["sub/a.md"]
     page = (html_dir / "LOC-x.html").read_text(encoding="utf-8")
     assert '"quickfix_file": "LOC-x.txt"' in page and "nm-quickfix-note" in page
+    assert 'data-nm-qf-open="LOC-x.txt"' in page and "作为 quickfix 清单处理" in page
     # 正文就是原文（以前整个被一行提示取代）
     assert "sub/a.md:3:1: error: 第一段有问题" in page and "<pre" in page, page[-2000:]
     assert (html_dir / "plain.html").read_text(encoding="utf-8").count("普通笔记") >= 1

@@ -621,8 +621,13 @@ def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:
         result = render_txt(content, str(fi.rel_path), None if is_quickfix else diag)
         if is_quickfix:
             n_records = len(parse_quickfix(content))
-            result["body"] = (f'<p class="nm-quickfix-note">这是一份 quickfix 清单（{n_records} 条记录）：'
-                              f'下面是原文；「诊断」页签里可逐条跳转处理。</p>' + result["body"])
+            esc_rel = qf_rel.replace("&", "&amp;").replace('"', "&quot;")
+            result["body"] = (
+                f'<p class="nm-quickfix-note">这是一份 quickfix 清单（{n_records} 条记录）。'
+                f'<button type="button" class="nm-diag-split-btn" data-nm-qf-open="{esc_rel}" '
+                f'title="进入 quickfix 模式：列表逐条定位到源码，改完一条自动标记已处理（放弃可回到普通笔记）">'
+                f'作为 quickfix 清单处理</button>'
+                f'<span class="nm-quickfix-hint">下面是原文</span></p>' + result["body"])
             result["quickfix_file"] = qf_rel
     else:
         result = render_md(content, str(fi.rel_path), diag)
@@ -3942,7 +3947,9 @@ window.nmRevealSidebarDir = function(id) {
     var meta = embedded().meta || {};
     var stored = '';
     try { stored = sessionStorage.getItem(QF_KEY) || ''; } catch (e) {}
-    state.qf = param('qf') || (meta.quickfix_file ? 'file:' + meta.quickfix_file : '') || stored;
+    /* 页面本身是清单（meta.quickfix_file）不再自动进入列表模式：正文照常显示，由页面上的
+       “作为 quickfix 清单处理”按钮（enterListMode）或 ?qf= 进入。 */
+    state.qf = param('qf') || stored;
     try {
       if (state.qf) sessionStorage.setItem(QF_KEY, state.qf); else sessionStorage.removeItem(QF_KEY);
     } catch (e) {}
@@ -4197,10 +4204,34 @@ window.nmRevealSidebarDir = function(id) {
       if (++n < 40) setTimeout(waitCm, 500);
     })();
   }
+  /* 页面上的“作为 quickfix 清单处理”：本文件自己的索引（file:<相对路径>）进入列表模式，
+     不整页跳转——重载列表、改页签名、URL 换成带 qf 的、分屏展示列表 + 源码。 */
+  function enterListMode(rel) {
+    rel = String(rel || '').replace(/\\\\/g, '/').replace(/^\\/+/, '');
+    if (!rel) return false;
+    state.qf = 'file:' + rel;
+    try { sessionStorage.setItem(QF_KEY, state.qf); } catch (e) {}
+    try { history.replaceState(null, '', withQuery([['qf', state.qf]])); } catch (e) {}
+    document.body.classList.add('nm-qf');
+    return load().then(function () {
+      renderList(); badge(); applyMarks();
+      var wtab = document.querySelector('.nm-tab[data-tab="warnings"]');
+      if (wtab) wtab.click();
+      if (window.nmSetDiagSplit) window.nmSetDiagSplit(true);
+      return true;
+    });
+  }
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-nm-qf-open]') : null;
+    if (!btn) return;
+    ev.preventDefault();
+    enterListMode(btn.getAttribute('data-nm-qf-open'));
+  });
   window.nmDiag = {
     reload: function () {
       load().then(function () { renderList(); badge(); applyMarks(); });
     },
+    enterListMode: enterListMode,
     navigateUrl: navigateUrl,
     addRuntime: addRuntime,
     next: function () { return step(1); },

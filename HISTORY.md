@@ -3,7 +3,8 @@
 ## 未发布
 
 - 工程里的 quickfix 清单（内容全是 quickfix 行的 .txt）不再接管渲染：照常渲染成正文页（原文
-  可读可编辑），顶部一行说明，诊断页签仍是列表模式；仍写 `_index/quickfix` 索引。
+  可读可编辑），顶部有“作为 quickfix 清单处理”按钮：点了才进入 quickfix 模式（不自动进入，
+  `?qf=` 仍可直接进入）；仍写 `_index/quickfix` 索引。
 
 - 外观配置（docs/appearance.md）：`config.json` 的 `appearance`（即时键）——正文字号、行高、
   字体、正文宽度、代码字号、编辑器字号、背景色、文字色；配置编辑器“外观”卡片带真实渲染
