@@ -23,6 +23,7 @@ from notemanager.web_client_js import CLIENT_BOOTSTRAP_JS
 from notemanager.table_editor import TableError, parse_table, serialize_table
 from notemanager import config_editor_page
 from notemanager import __version__ as NOTEMANAGER_VERSION
+from notemanager import config_store
 
 logger = logging.getLogger(__name__)
 
@@ -849,7 +850,7 @@ class WebHandler(BaseHTTPRequestHandler):
                 injected = _inject_after_body_open(
                     text, _stale_banner_html(str(project_dir), reason)
                 )
-                data = injected.encode("utf-8")
+                data = _appearance_inject(injected).encode("utf-8")   # 过期提醒横幅与用户外观两条注入都要
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache, must-revalidate")
@@ -1113,35 +1114,50 @@ def _enrich_build_complete_event(data: dict) -> dict:
     return data
 
 
-_APPEARANCE_STYLE_CACHE = {"style": None, "sha": None}
+_APPEARANCE_STYLE_CACHE = {"style": None, "key": None}
 
 
 def _appearance_style_cached() -> str:
-    """daemon 当前外观的 <style>；按 config.json 指纹缓存，没改过外观就是空串。"""
+    """daemon 当前外观的 <style>；按 (daemon 实例, config.json 指纹) 缓存，没改过外观就是空串。"""
     d = WebHandler.daemon_ref
-    sha = getattr(d, "_config_file_sha", None)
-    if _APPEARANCE_STYLE_CACHE["sha"] != sha or _APPEARANCE_STYLE_CACHE["style"] is None:
+    key = (id(d), getattr(d, "_config_file_sha", None))
+    if _APPEARANCE_STYLE_CACHE["key"] != key or _APPEARANCE_STYLE_CACHE["style"] is None:
         try:
             _APPEARANCE_STYLE_CACHE["style"] = d.appearance_style_html()
         except Exception:
             _APPEARANCE_STYLE_CACHE["style"] = ""
-        _APPEARANCE_STYLE_CACHE["sha"] = sha
+        _APPEARANCE_STYLE_CACHE["key"] = key
     return _APPEARANCE_STYLE_CACHE["style"]
 
 
 def invalidate_appearance_cache() -> None:
-    _APPEARANCE_STYLE_CACHE["sha"] = None
+    _APPEARANCE_STYLE_CACHE["key"] = None
+    _APPEARANCE_STYLE_CACHE["style"] = None
+
+
+_PREFIX_RE = None
 
 
 def _appearance_inject(text: str) -> str:
-    """把用户外观（:root 变量）注入到 </head> 前：放在所有样式表之后，覆盖主题；产物不动，不用重建。"""
+    """把用户外观注入到 </head> 前：主题 <link>（在工程自己链接的主题之后，全局覆盖工程）+ :root 变量，
+    都放在所有样式表之后；产物不动，不用重建。资源前缀从页面里现成的 notemanager.css 链接推出来。"""
+    global _PREFIX_RE
     style = _appearance_style_cached()
     if not style:
         return text
     i = text.find("</head>")
     if i < 0:
         return text
-    return text[:i] + style + text[i:]
+    link = ""
+    try:
+        if _PREFIX_RE is None:
+            _PREFIX_RE = re.compile(r'href="([^"]*)_static/notemanager\.css')
+        m = _PREFIX_RE.search(text)
+        if m:
+            link = config_store.appearance_theme_html(WebHandler.daemon_ref.config.get("appearance"), m.group(1))
+    except Exception:
+        link = ""
+    return text[:i] + link + style + text[i:]
 
 
 def notify_event(event_type: str, data: dict = None):

@@ -64,7 +64,9 @@ APPEARANCE_DEFAULTS = {
     "bg_pattern": "",         # 背景纹理：dots / grid / lines / paper；空 = 无
     "bg_image": "",           # "uploaded" = 用上传的图片（~/.NoteManager/appearance-bg.*）
     "bg_opacity": 0.4,        # 背景图片/纹理的不透明度 0.1–1（叠在背景色/主题之上）
+    "theme": "",              # 页面主题：modern / paper；空 = 跟工程 .nmrui.json 的 render_theme
 }
+APPEARANCE_THEMES = {"modern": "notemanager-theme-modern.css", "paper": "notemanager-theme-paper.css"}
 # 背景纹理：纯 CSS 渐变，随 bg_opacity 半透明地叠在背景色/主题之上
 APPEARANCE_PATTERNS = {
     "dots": ("radial-gradient(circle, #8aa0b4 1px, transparent 1.2px)", "22px 22px"),
@@ -140,6 +142,9 @@ def normalize_appearance(data) -> dict:
         out["bg_pattern"] = pat
     if str(data.get("bg_image") or "").strip().lower() == "uploaded":
         out["bg_image"] = "uploaded"
+    theme = str(data.get("theme") or "").strip().lower()
+    if theme in APPEARANCE_THEMES:
+        out["theme"] = theme
     op = _clamp(data.get("bg_opacity", d["bg_opacity"]), 0.1, 1.0, d["bg_opacity"])
     if op != d["bg_opacity"] and ("bg_pattern" in out or "bg_image" in out):
         out["bg_opacity"] = op
@@ -188,6 +193,14 @@ def appearance_background_css(ap: dict) -> str:
         return ""
     return ("body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;"
             f"background:{','.join(layers)};{size_decl}opacity:{ap.get('bg_opacity', APPEARANCE_DEFAULTS['bg_opacity'])};}}")
+
+
+def appearance_theme_html(appearance: dict, prefix: str) -> str:
+    """全局主题：服务时注入一个 <link>（在工程自己链接的主题之后，所以全局覆盖工程）。"""
+    theme = normalize_appearance(appearance).get("theme")
+    if not theme:
+        return ""
+    return f'<link id="nm-appearance-theme" rel="stylesheet" href="{prefix}_static/{APPEARANCE_THEMES[theme]}">'
 
 
 def appearance_style_html(appearance: dict) -> str:

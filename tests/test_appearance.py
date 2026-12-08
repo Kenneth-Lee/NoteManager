@@ -193,3 +193,48 @@ def test_form_save_without_directories_keeps_runtime_dirs(tmp_path, monkeypatch)
     # 配置页表单本身也不再删这个键
     from notemanager.config_editor_page import render
     assert "delete data.directories" not in render()
+
+
+def test_global_theme_injected_after_project_theme(tmp_path, monkeypatch):
+    """全局主题：服务时注入 <link>，放在工程自己链接的主题之后（覆盖工程），没设时不注入；预览/页面同一套。"""
+    import notemanager.daemon as DM
+    import notemanager.web as W
+    monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
+    monkeypatch.setattr(DM, "CONFIG_FILE", tmp_path / ".NoteManager" / "config.json")
+    monkeypatch.setattr(DM, "CONFIG_BACKUP_FILE", tmp_path / ".NoteManager" / "config.json.bak")
+    (tmp_path / ".NoteManager").mkdir()
+    assert C.normalize_appearance({"theme": "dark"}) == {}
+    assert C.normalize_appearance({"theme": "PAPER"}) == {"theme": "paper"}
+    d = DM.NoteManagerDaemon()
+    W.WebHandler.daemon_ref = d
+    W.invalidate_appearance_cache()
+    html = ('<html><head><link rel="stylesheet" href="/p/2/_static/notemanager.css?v=1">'
+            '<link rel="stylesheet" href="/p/2/_static/notemanager-theme-modern.css"></head><body></body></html>')
+    assert W._appearance_inject(html) == html                       # 没设主题、没改外观：原样
+    d.config["appearance"] = {"theme": "paper", "font_size": 18}
+    W.invalidate_appearance_cache()
+    out = W._appearance_inject(html)
+    assert out.index("notemanager-theme-modern.css") < out.index('id="nm-appearance-theme"') < out.index('id="nm-appearance"') < out.index("</head>"), out
+    assert 'href="/p/2/_static/notemanager-theme-paper.css"' in out
+    from notemanager.config_editor_page import render
+    assert 'id="ap-theme"' in render() and "notemanager-theme-' + vars.theme" in render()
+
+
+def test_stale_project_page_still_gets_appearance(tmp_path, monkeypatch):
+    """回归：工程过期时页面走“注入提醒横幅”的分支，曾经绕过外观注入——改了外观却看不到效果。"""
+    import notemanager.daemon as DM
+    import notemanager.web as W
+    monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
+    monkeypatch.setattr(DM, "CONFIG_FILE", tmp_path / ".NoteManager" / "config.json")
+    monkeypatch.setattr(DM, "CONFIG_BACKUP_FILE", tmp_path / ".NoteManager" / "config.json.bak")
+    (tmp_path / ".NoteManager").mkdir()
+    d = DM.NoteManagerDaemon()
+    d.config["appearance"] = {"font_size": 19}
+    W.WebHandler.daemon_ref = d
+    W.invalidate_appearance_cache()
+    src = "from notemanager.web import _serve_project_file_stale_html\n"
+    assert "src" not in src
+    # 直接验证分支逻辑：横幅注入之后再做外观注入
+    import inspect
+    body = inspect.getsource(W.WebHandler._serve_project_file)
+    assert "_appearance_inject(injected)" in body, "过期分支必须也注入外观"

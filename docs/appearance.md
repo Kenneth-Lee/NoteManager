@@ -31,10 +31,19 @@
 | `bg_pattern` | 背景纹理：`dots` 点阵 / `grid` 网格 / `lines` 横线 / `paper` 纸面（纯 CSS 渐变） | 枚举 | 无 |
 | `bg_image` | 背景图片：`uploaded` = 用配置页上传的那张（`~/.NoteManager/appearance-bg.*`，页面经 `/api/appearance_bg?v=<mtime>` 取） | png/jpg/webp/gif，≤8 MB（svg 可带脚本，不收） | 无 |
 | `bg_opacity` | 纹理/图片这层的不透明度 | 0.1–1 | 0.4（没有纹理/图片时不写） |
+| `theme` | 页面主题：`modern` / `paper`；空 = 跟工程 `.nmrui.json` 的 `render_theme` | 枚举 | 跟工程 |
 
 `normalize_appearance` 是唯一的校验/归一化入口：超范围取边界，非法颜色/字体忽略，字体串
 禁止 `; { } < > @ \\`（防 CSS 注入）。保存路径 `save_config_text` 在写文件前归一化
 （文件里永远是干净的），`apply_config` 套用前再归一化一次并在变化时广播。
+
+## 2'. 全局主题
+
+主题原来只能按工程在 `.nmrui.json` 里指定（构建期 `<link>`）。全局外观里的 `theme` 在服务时
+再注入一个 `<link id="nm-appearance-theme">`，放在页面最后一张样式表之后——所以设了就覆盖
+工程自己的主题，没设就跟工程。资源前缀（`/p/N/`、`/temp/`…）从页面里现成的
+`notemanager.css` 链接推出来；两套主题 css 本来就随 `_static` 复制到每个工程，不用重建。
+页面内的即时更新（`NM_APPLY_APPEARANCE`）与配置页示例（`apApply`）同样换这个 `<link>`。
 
 ## 2a. 背景纹理 / 图片
 

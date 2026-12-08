@@ -183,6 +183,13 @@ textarea {
       <code>恢复默认</code> 把所有项清回内置值。标题按正文字号比例缩放，界面外壳（侧栏、按钮）不随之变化。</div>
     <div class="ap-layout">
       <div>
+        <div class="ap-field"><label>页面主题</label>
+          <select id="ap-theme">
+            <option value="">跟工程设置（默认）</option>
+            <option value="modern">现代</option>
+            <option value="paper">纸面</option>
+          </select>
+          <div class="hint">工程的 <code>.nmrui.json</code> 里的 <code>render_theme</code> 仍可按工程指定；这里设了就全局覆盖。</div></div>
         <div class="ap-field"><label>正文字号 <output id="ap-font-size-out"></output></label>
           <input id="ap-font-size" type="range" min="14" max="22" step="1"></div>
         <div class="ap-field"><label>行高 <output id="ap-line-height-out"></output></label>
@@ -563,6 +570,7 @@ textarea {
     bgPattern: document.getElementById('ap-bg-pattern'), bgOpacity: document.getElementById('ap-bg-opacity'),
     bgOpacityOut: document.getElementById('ap-bg-opacity-out'), bgFile: document.getElementById('ap-bg-file'),
     bgClear: document.getElementById('ap-bg-clear'), bgStatus: document.getElementById('ap-bg-status'),
+    theme: document.getElementById('ap-theme'),
     preview: document.getElementById('ap-preview')
   };
   var apState = { bgImage: false, bgV: 0 };
@@ -589,6 +597,7 @@ textarea {
     var es = apNum(ap.editorSize, 12, 20, AP_DEFAULTS.editor_size); if (es !== AP_DEFAULTS.editor_size) out.editor_size = es;
     var bg = (ap.bgColor.value || '').trim(); if (bg && AP_COLOR_RE.test(bg)) out.bg_color = bg;
     var tc = (ap.textColor.value || '').trim(); if (tc && AP_COLOR_RE.test(tc)) out.text_color = tc;
+    if (ap.theme.value === 'modern' || ap.theme.value === 'paper') out.theme = ap.theme.value;
     if (AP_PATTERNS[ap.bgPattern.value]) out.bg_pattern = ap.bgPattern.value;
     if (apState.bgImage) out.bg_image = 'uploaded';
     if (out.bg_pattern || out.bg_image) {
@@ -622,6 +631,14 @@ textarea {
   function apApply(vars) {
     apRefreshOutputs();
     if (!apPreviewDoc) return;
+    var oldLink = apPreviewDoc.getElementById('nm-appearance-theme');
+    if (oldLink) oldLink.parentNode.removeChild(oldLink);
+    if (vars.theme === 'modern' || vars.theme === 'paper') {
+      var prefix = '/temp/'; var links = apPreviewDoc.querySelectorAll('link[rel="stylesheet"]');
+      for (var li = 0; li < links.length; li++) { var mm = String(links[li].getAttribute('href') || '').match(/^(.*\/)_static\/notemanager\.css/); if (mm) { prefix = mm[1]; break; } }
+      var lk = apPreviewDoc.createElement('link'); lk.id = 'nm-appearance-theme'; lk.rel = 'stylesheet';
+      lk.href = prefix + '_static/notemanager-theme-' + vars.theme + '.css'; apPreviewDoc.head.appendChild(lk);
+    }
     var old = apPreviewDoc.getElementById('nm-appearance');
     if (old) old.parentNode.removeChild(old);
     var css = apCss(vars);
@@ -664,6 +681,7 @@ textarea {
     ap.bgColor.value = a.bg_color || '';
     ap.textColor.value = a.text_color || '';
     ap.bgPattern.value = AP_PATTERNS[a.bg_pattern] ? a.bg_pattern : '';
+    ap.theme.value = (a.theme === 'modern' || a.theme === 'paper') ? a.theme : '';
     ap.bgOpacity.value = a.bg_opacity || AP_DEFAULTS.bg_opacity;
     apState.bgImage = a.bg_image === 'uploaded';
     apApply(apReadForm());
@@ -677,7 +695,7 @@ textarea {
   apBuildFontSelect(ap.fontFamily, AP_BODY_FONT_CANDIDATES, {sans: '系统无衬线（默认）', serif: '系统衬线', mono: '等宽'}, ap.fontFamilyCustom);
   apBuildFontSelect(ap.codeFamily, AP_CODE_FONT_CANDIDATES, {mono: '系统等宽（默认）', sans: '无衬线'}, ap.codeFamilyCustom);
   [ap.fontSize, ap.lineHeight, ap.fontFamily, ap.fontFamilyCustom, ap.codeFamily, ap.codeFamilyCustom, ap.contentWidth, ap.contentWidthOn,
-   ap.codeSize, ap.editorSize, ap.bgColor, ap.textColor, ap.bgPattern, ap.bgOpacity].forEach(function (el) {
+   ap.codeSize, ap.editorSize, ap.bgColor, ap.textColor, ap.bgPattern, ap.bgOpacity, ap.theme].forEach(function (el) {
     el.addEventListener('input', apOnInput); el.addEventListener('change', apOnInput);
   });
   ap.bgPicker.addEventListener('input', function () { ap.bgColor.value = ap.bgPicker.value; apOnInput(); });

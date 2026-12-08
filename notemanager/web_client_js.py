@@ -123,6 +123,21 @@ CLIENT_BOOTSTRAP_JS = r"""
     };
     window.NM_APPLY_APPEARANCE = function (ap) {
         var css = window.NM_APPEARANCE_CSS(ap);
+        /* 全局主题：换一个 <link id="nm-appearance-theme">，放在最后一张样式表之后（覆盖工程自己链接的主题） */
+        var oldLink = document.getElementById('nm-appearance-theme');
+        if (oldLink) oldLink.parentNode.removeChild(oldLink);
+        var theme = ap && ap.theme;
+        if (theme === 'modern' || theme === 'paper') {
+            var prefix = '/p/0/';
+            var links = document.querySelectorAll('link[rel="stylesheet"]');
+            for (var li = 0; li < links.length; li++) {
+                var mm = String(links[li].href || '').match(/^(.*\/)_static\/notemanager\.css/);
+                if (mm) { prefix = mm[1].replace(/^https?:\/\/[^/]+/, ''); break; }
+            }
+            var lk = document.createElement('link'); lk.id = 'nm-appearance-theme'; lk.rel = 'stylesheet';
+            lk.href = prefix + '_static/notemanager-theme-' + theme + '.css';
+            document.head.appendChild(lk);
+        }
         var old = document.getElementById('nm-appearance');
         if (old) old.parentNode.removeChild(old);
         document.body.style.removeProperty('background');
