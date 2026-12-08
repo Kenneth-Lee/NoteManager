@@ -194,7 +194,7 @@
         }));
     }
 
-    function bezierPath(nodes) {
+    function bezierPath(nodes, closed) {
         if (!nodes.length) return '';
         var d = 'M ' + round2(nodes[0].x) + ' ' + round2(nodes[0].y);
         for (var i = 1; i < nodes.length; i++) {
@@ -203,6 +203,13 @@
             d += ' C ' + round2(prev.ox) + ' ' + round2(prev.oy) +
                  ' ' + round2(node.ix) + ' ' + round2(node.iy) +
                  ' ' + round2(node.x) + ' ' + round2(node.y);
+        }
+        if (closed && nodes.length > 1) {
+            var last = nodes[nodes.length - 1];
+            var first = nodes[0];
+            d += ' C ' + round2(last.ox) + ' ' + round2(last.oy) +
+                 ' ' + round2(first.ix) + ' ' + round2(first.iy) +
+                 ' ' + round2(first.x) + ' ' + round2(first.y) + ' Z';
         }
         return d;
     }
@@ -698,6 +705,10 @@
                 ellipse: '圈', rect: '框', arrow: '箭头', line: '线', text: '文字',
                 polyline: '折线', bezier: '曲线', callout: '标注'
             }[kind] || node.nodeName.toLowerCase();
+            if ((kind === 'polyline' || kind === 'bezier') &&
+                node.getAttribute('data-nm-closed') === '1') {
+                name = '闭合' + name;
+            }
             var box = null;
             if (kind === 'callout') {
                 box = {
@@ -750,7 +761,9 @@
             dash.value = state.dash ? 'dashed' : 'solid';
             ensureOption(fontSize, state.fontSize, state.fontSize + 'px');
             fontSize.value = String(state.fontSize);
-            var closed = kind === 'rect' || kind === 'ellipse' || isCallout;
+            var closedShape = (kind === 'polyline' || kind === 'bezier') &&
+                node.getAttribute('data-nm-closed') === '1';
+            var closed = kind === 'rect' || kind === 'ellipse' || isCallout || closedShape;
             var fill = styleNode.getAttribute('fill') || 'none';
             state.fillEnabled = closed && fill !== 'none';
             state.fillColor = fill !== 'none' ? fill : state.fillColor;
@@ -996,7 +1009,13 @@
             if (kind === 'polyline' || kind === 'bezier') {
                 node.setAttribute('stroke', state.color);
                 node.setAttribute('stroke-width', state.width);
-                node.setAttribute('fill', 'none');
+                var closedStroke = node.getAttribute('data-nm-closed') === '1';
+                node.setAttribute('fill', closedStroke && state.fillEnabled ? state.fillColor : 'none');
+                if (closedStroke && state.fillEnabled) {
+                    node.setAttribute('fill-opacity', state.fillOpacity / 100);
+                } else {
+                    node.removeAttribute('fill-opacity');
+                }
                 if (state.dash) node.setAttribute('stroke-dasharray', (state.width * 3) + ' ' + (state.width * 2));
                 else node.removeAttribute('stroke-dasharray');
                 return;
@@ -1282,15 +1301,27 @@
             node.setAttribute('points', pointListText(points));
         }
 
+        function cloneSvgAs(node, tag) {
+            var out = makeSvg(tag, {});
+            for (var i = 0; i < node.attributes.length; i++) {
+                var attr = node.attributes[i];
+                out.setAttribute(attr.name, attr.value);
+            }
+            return out;
+        }
+
         function bezierNodes(node) {
             var raw = node.getAttribute('data-nm-nodes');
             if (raw) return parseBezierNodes(raw);
             return [];
         }
 
-        function setBezierNodes(node, nodes) {
+        function setBezierNodes(node, nodes, closed) {
+            if (closed == null) closed = node.getAttribute('data-nm-closed') === '1';
+            if (closed) node.setAttribute('data-nm-closed', '1');
+            else node.removeAttribute('data-nm-closed');
             node.setAttribute('data-nm-nodes', bezierNodesText(nodes));
-            node.setAttribute('d', bezierPath(nodes));
+            node.setAttribute('d', bezierPath(nodes, closed));
         }
 
         function calloutInfo(node) {
@@ -1669,7 +1700,7 @@
                 pen.active = pen.nodes.length - 1;
                 setBezierNodes(pen.node, pen.nodes);
             }
-            setStatus('点击继续加点；双击或 Enter 完成，Esc 取消');
+            setStatus('点击继续加点；点击起点闭合；双击或 Enter 完成，Esc 取消');
         }
 
         function updatePenDrag(p) {
@@ -1720,8 +1751,30 @@
             return true;
         }
 
-        function smoothBezierNodes(nodes) {
+        function smoothBezierNodes(nodes, closed) {
             if (nodes.length < 2) return;
+            if (closed) {
+                var count = nodes.length;
+                for (var ci = 0; ci < count; ci++) {
+                    var cnode = nodes[ci];
+                    var cHasIn = Math.abs(cnode.ix - cnode.x) > 0.01 || Math.abs(cnode.iy - cnode.y) > 0.01;
+                    var cHasOut = Math.abs(cnode.ox - cnode.x) > 0.01 || Math.abs(cnode.oy - cnode.y) > 0.01;
+                    if (cHasIn || cHasOut) continue;
+                    var cprev = nodes[(ci - 1 + count) % count];
+                    var cnext = nodes[(ci + 1) % count];
+                    var ctx = cnext.x - cprev.x;
+                    var cty = cnext.y - cprev.y;
+                    var ctl = Math.sqrt(ctx * ctx + cty * cty) || 1;
+                    var cd1 = Math.sqrt(Math.pow(cnode.x - cprev.x, 2) + Math.pow(cnode.y - cprev.y, 2));
+                    var cd2 = Math.sqrt(Math.pow(cnext.x - cnode.x, 2) + Math.pow(cnext.y - cnode.y, 2));
+                    var chl = Math.max(4, Math.min(cd1, cd2) / 3);
+                    cnode.ox = cnode.x + ctx / ctl * chl;
+                    cnode.oy = cnode.y + cty / ctl * chl;
+                    cnode.ix = cnode.x - ctx / ctl * chl;
+                    cnode.iy = cnode.y - cty / ctl * chl;
+                }
+                return;
+            }
             for (var i = 0; i < nodes.length; i++) {
                 var node = nodes[i];
                 var hasIn = Math.abs(node.ix - node.x) > 0.01 || Math.abs(node.iy - node.y) > 0.01;
@@ -1760,12 +1813,24 @@
             hidePenPreview();
             if (pen.kind === 'polyline') {
                 if (pen.points.length < 2) { cancelPen(); return; }
-                setPolylinePoints(pen.node, pen.points);
+                if (pen.closed) {
+                    var polygon = cloneSvgAs(pen.node, 'polygon');
+                    polygon.setAttribute('data-nm-closed', '1');
+                    setPolylinePoints(polygon, pen.points);
+                    if (pen.node.parentNode) {
+                        pen.node.parentNode.replaceChild(polygon, pen.node);
+                    }
+                    pen.node = polygon;
+                } else {
+                    setPolylinePoints(pen.node, pen.points);
+                }
             } else {
                 if (pen.nodes.length < 2) { cancelPen(); return; }
-                smoothBezierNodes(pen.nodes);
-                setBezierNodes(pen.node, pen.nodes);
+                smoothBezierNodes(pen.nodes, pen.closed);
+                setBezierNodes(pen.node, pen.nodes, pen.closed);
             }
+            if (pen.closed) pen.node.setAttribute('data-nm-closed', '1');
+            applyStyleTo(pen.node);
             pen.node.removeAttribute('data-nm-editor-only');
             pen.node.style.pointerEvents = 'all';
             pen.node.style.cursor = 'move';
@@ -1774,7 +1839,7 @@
             state.shapes.push(node);
             activateSelect();
             selectShape(node, false);
-            setStatus('');
+            setStatus(pen.closed ? '已闭合；勾选「填充」即可填充' : '');
         }
 
         function cancelPen() {
@@ -2129,6 +2194,10 @@
                         var d = distanceToSegment(p, pts[i - 1], pts[i]);
                         if (d <= bestDist) { best = node; bestDist = d; }
                     }
+                    if (node.getAttribute('data-nm-closed') === '1' && pts.length > 2) {
+                        var closeD = distanceToSegment(p, pts[pts.length - 1], pts[0]);
+                        if (closeD <= bestDist) { best = node; bestDist = closeD; }
+                    }
                     return;
                 }
                 if (kind === 'bezier' || kind === 'path') {
@@ -2331,7 +2400,27 @@
             }
             if (state.tool === 'polyline' || state.tool === 'bezier') {
                 event.preventDefault();
-                startPen(state.tool, point(event));
+                var penPoint = point(event);
+                var pen = state.pen;
+                if (pen && pen.kind === state.tool) {
+                    var count = pen.kind === 'polyline' ? pen.points.length : pen.nodes.length;
+                    var first = pen.kind === 'polyline' ? pen.points[0] : pen.nodes[0];
+                    if (count >= 1 && first) {
+                        var cdx = penPoint.x - first.x;
+                        var cdy = penPoint.y - first.y;
+                        var closeTolerance = 14 * screenScale();
+                        if (cdx * cdx + cdy * cdy <= closeTolerance * closeTolerance) {
+                            if (count >= 3) {
+                                pen.closed = true;
+                                finishPen();
+                            } else {
+                                setStatus('至少需要 3 个点才能闭合');
+                            }
+                            return;
+                        }
+                    }
+                }
+                startPen(state.tool, penPoint);
                 capturePointer(event);
                 return;
             }
