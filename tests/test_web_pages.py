@@ -273,3 +273,30 @@ def test_stale_project_pages_carry_rebuild_banner(daemon, tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_appearance_bg_upload_route_answers_without_hang(daemon, tmp_path, monkeypatch):
+    """回归：上传背景图是原始字节 POST，处理完必须直接回应；曾经落回 JSON 分支再读一次请求体，
+    在空流上按 Content-Length 阻塞——客户端等响应、服务端等数据，界面停在“正在上传…”。"""
+    import notemanager.daemon as DM
+    monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
+    server = start_web_server(daemon, 0)
+    port = server.server_address[1]
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("POST", "/api/appearance_bg", body=png, headers={"Content-Type": "image/png"})
+        resp = conn.getresponse()          # 5 秒内拿不到就是又死等了
+        data = json.loads(resp.read())
+        assert resp.status == 200 and data["ok"], data
+        assert (tmp_path / ".NoteManager" / "appearance-bg.png").read_bytes() == png
+        conn.request("GET", "/api/appearance_bg_info")
+        info = json.loads(conn.getresponse().read())
+        assert info["exists"] and info["url"].startswith("/api/appearance_bg?v=")
+        conn.request("POST", "/api/appearance_bg_delete", body=b"{}",
+                     headers={"Content-Type": "application/json"})
+        assert json.loads(conn.getresponse().read())["ok"]
+        conn.request("GET", "/api/appearance_bg_info")
+        assert json.loads(conn.getresponse().read())["exists"] is False
+    finally:
+        conn.close()

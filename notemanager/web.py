@@ -273,10 +273,15 @@ class WebHandler(BaseHTTPRequestHandler):
             return
         ctype = self.headers.get("Content-Type", "")
         if path == "/api/appearance_bg":
+            # 原始字节（不是 JSON）：读完请求体就必须在这里回应并返回，不能落到下面按 JSON 再读一次
+            # ——那会在空流上按 Content-Length 阻塞等数据，客户端等响应，双方死等
             length = int(self.headers.get("Content-Length", 0) or 0)
             resp = self.daemon_ref.save_appearance_bg(self.rfile.read(length) if length else b"", ctype)
+            self._send_json(resp)
+            return
         elif path == "/api/appearance_bg_delete":
-            resp = self.daemon_ref.delete_appearance_bg()
+            self._send_json(self.daemon_ref.delete_appearance_bg())
+            return
         elif path == "/api/paste_image" and "multipart/form-data" in ctype.lower():
             self._handle_paste_image_post(ctype)
             return
