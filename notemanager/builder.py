@@ -2140,6 +2140,10 @@ body.nm-note-open { overflow: hidden; }
 .nm-annotate-opacity-wrap { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .nm-annotate-action-group { display: inline-flex; align-items: center; gap: 6px;
                             margin-left: auto; flex: 0 0 auto; }
+.nm-annotate-key { display: inline-block; margin-left: 3px; padding: 0 3px;
+                   border: 1px solid #cfd8dc; border-radius: 3px; background: #f5f7f8;
+                   color: #78909c; font-family: monospace; font-size: 10px; line-height: 14px; }
+.nm-annotate-actions button { white-space: nowrap; }
 .nm-annotate-opacity-value { font-size: 11px; color: #607d8b; min-width: 34px; display: inline-block; }
 .nm-annotate-info { flex: 0 0 170px; margin-left: auto; color: #607d8b; font-size: 12px;
                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

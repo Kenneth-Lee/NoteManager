@@ -515,8 +515,7 @@
             ['ellipse', '圈', '拖动绘制椭圆'],
             ['rect', '框', '拖动绘制矩形'],
             ['arrow', '箭头', '拖动绘制箭头'],
-            ['line', '直线', '拖动绘制直线'],
-            ['polyline', '折线', '点击添加顶点，双击或 Enter 完成'],
+            ['polyline', '折线', '点击添加顶点，双击或 Enter 完成；两个顶点就是直线'],
             ['bezier', '曲线', '点击添加节点，拖动拉出控制柄；双击或 Enter 完成'],
             ['callout', '标注', '从要标注的位置拖到空白处，生成云状文字标注'],
             ['text', '文字', '点击位置输入文字']
@@ -524,9 +523,17 @@
         var bar = document.createElement('div');
         bar.className = 'nm-annotate-toolbar';
         var toolHotkeys = {
-            select: 'V', ellipse: 'O', rect: 'R', arrow: 'A', line: 'L',
+            select: 'V', ellipse: 'O', rect: 'R', arrow: 'A',
             polyline: 'P', bezier: 'C', callout: 'N', text: 'T'
         };
+        function addKeyHint(button, key) {
+            if (!key) return;
+            var hint = document.createElement('span');
+            hint.className = 'nm-annotate-key';
+            hint.textContent = key;
+            button.appendChild(document.createTextNode(' '));
+            button.appendChild(hint);
+        }
         state.syncToolButtons = function (tool) {
             bar.querySelectorAll('.nm-annotate-tool').forEach(function (x) {
                 x.classList.toggle('active', x.dataset.tool === tool);
@@ -541,6 +548,7 @@
             var hotkey = toolHotkeys[pair[0]] || '';
             b.title = pair[2] + (hotkey ? '（' + hotkey + '）' : '');
             if (hotkey) b.setAttribute('aria-keyshortcuts', hotkey);
+            addKeyHint(b, hotkey);
             if (pair[0] === 'select') b.classList.add('active');
             b.addEventListener('click', function () {
                 state.setTool(pair[0]);
@@ -770,6 +778,7 @@
         editText.textContent = '改文字';
         editText.title = '修改文字（E）';
         editText.setAttribute('aria-keyshortcuts', 'E');
+        addKeyHint(editText, 'E');
         editText.addEventListener('click', function () { state.editText(); });
 
         var del = document.createElement('button');
@@ -778,6 +787,7 @@
         del.textContent = '删除';
         del.title = '删除选中图元（Delete / Backspace）';
         del.setAttribute('aria-keyshortcuts', 'Delete Backspace');
+        addKeyHint(del, 'Del');
         del.addEventListener('click', function () { state.deleteSelected(); });
 
         var clear = document.createElement('button');
@@ -786,6 +796,7 @@
         clear.textContent = '清空';
         clear.title = '清空所有标注（X）';
         clear.setAttribute('aria-keyshortcuts', 'X');
+        addKeyHint(clear, 'X');
         clear.addEventListener('click', function () {
             if (!state.shapes.length || window.confirm('清空所有标注？')) state.clear();
         });
@@ -811,9 +822,9 @@
             '<img class="nm-annotate-image" alt="">' +
             '<svg class="nm-annotate-svg" xmlns="http://www.w3.org/2000/svg"></svg></div></div>' +
             '<div class="nm-annotate-actions">' +
-            '<button type="button" class="nm-annotate-export-btn nm-annotate-action" title="导出 SVG（G）" aria-keyshortcuts="G">导出 SVG</button>' +
-            '<button type="button" class="nm-annotate-save" title="保存标注（S）" aria-keyshortcuts="S">保存标注</button>' +
-            '<button type="button" class="nm-annotate-cancel" title="取消（Esc）" aria-keyshortcuts="Escape">取消</button></div></div>';
+            '<button type="button" class="nm-annotate-export-btn nm-annotate-action" title="导出 SVG（G）" aria-keyshortcuts="G">导出 SVG <span class="nm-annotate-key">G</span></button>' +
+            '<button type="button" class="nm-annotate-save" title="保存标注（S）" aria-keyshortcuts="S">保存标注 <span class="nm-annotate-key">S</span></button>' +
+            '<button type="button" class="nm-annotate-cancel" title="取消（Esc）" aria-keyshortcuts="Escape">取消 <span class="nm-annotate-key">Esc</span></button></div></div>';
         document.body.appendChild(editor);
         document.body.classList.add('nm-note-open');
         var dialog = editor.querySelector('.nm-annotate-dialog');
@@ -2760,7 +2771,7 @@
         if (!event.ctrlKey && !event.metaKey && !event.altKey) {
             var singleKey = event.key.toLowerCase();
             var toolByKey = {
-                v: 'select', o: 'ellipse', r: 'rect', a: 'arrow', l: 'line',
+                v: 'select', o: 'ellipse', r: 'rect', a: 'arrow',
                 p: 'polyline', c: 'bezier', n: 'callout', t: 'text'
             };
             if (toolByKey[singleKey]) {
