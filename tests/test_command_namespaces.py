@@ -647,6 +647,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     window.NM_EVENT_SOURCE = { addEventListener: function (n, f) { listeners[n] = f; } };
     var realFetch = window.fetch;
     window.fetch = function (url, opts) {
+      if (url === '/api/ping') return Promise.resolve({ ok: true, status: 200, text: function () { return Promise.resolve('{"ok":true}'); } });
       if (url !== '/api/cli' && url !== '/api/cli_kill') return realFetch.apply(this, arguments);
       var body = JSON.parse(opts.body);
       out.argv = body.argv;
