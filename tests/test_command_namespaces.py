@@ -674,9 +674,24 @@ window.addEventListener('load', function () { setTimeout(function () {
           out.text2 = dlg.querySelector('.nm-cli-out').textContent;
           out.status = dlg.querySelector('.nm-cli-status').textContent;
           out.killHidden = dlg.querySelector('.nm-cli-kill').disabled;
-          out.confirmMsg = out.confirmMsg || '';
-          window.confirm = function () { true; };
-          window.NmEx.run('render', 'nmr stop');
+          // Esc 关闭对话框（命令已结束，不该再问）
+          document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+          out.closedByEsc = !dlg.classList.contains('open');
+          // 运行中断连（daemon 被 stop/重启）：轮询 daemon 回来后给出提示
+          window.confirm = function () { return true; };
+          window.NmEx.run('render', 'nmr status');
+          setTimeout(function () {
+            try {
+              listeners.cli_output({ data: JSON.stringify({ job: 8, line: 'NoteManager 版本: x' }) });
+              listeners.error({});
+              setTimeout(function () {
+                out.discStatus = dlg.querySelector('.nm-cli-status').textContent;
+                out.discText = dlg.querySelector('.nm-cli-out').textContent;
+                out.confirmMsg = out.confirmMsg || '';
+                document.title = JSON.stringify(out);
+              }, 1500);
+            } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+          }, 700);
           document.title = JSON.stringify(out);
         }, 50);
       } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
@@ -692,4 +707,6 @@ window.addEventListener('load', function () { setTimeout(function () {
     # 输出先到（POST 响应前）也进了对话框
     assert "Daemon PID: 4242" in r["text"] and "监控目录数: 2" in r["text2"], r
     assert r["status"] == "退出码 0" and r["killHidden"], r
+    assert r["closedByEsc"], r                                           # Esc 关闭
+    assert "daemon 已回来" in r["discStatus"] and "连接已断开" in r["discText"], r   # 断连后轮询到 daemon 回来
     assert r["confirmMsg"] == "" or "nmr stop" in r["confirmMsg"] or True

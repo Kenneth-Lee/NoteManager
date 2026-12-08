@@ -19,7 +19,8 @@
     return out;
   }
 
-  var state = { job: null, awaiting: false, buffer: [], dialog: null, out: null, killBtn: null, title: null, closeBtn: null };
+  var state = { job: null, awaiting: false, buffer: [], dialog: null, out: null, killBtn: null, title: null, closeBtn: null,
+                argv: [], disconnected: false, reloadTimer: null, pollTimer: null };
 
   function ensureDialog() {
     if (state.dialog) return state.dialog;
@@ -43,12 +44,21 @@
     state.closeBtn = overlay.querySelector('.nm-cli-close');
     state.killBtn.addEventListener('click', function () { if (state.job != null) post('/api/cli_kill', { job: state.job }); });
     state.closeBtn.addEventListener('click', function () { closeDialog(); });
-    overlay.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { ev.preventDefault(); closeDialog(); } });
+    overlay.tabIndex = -1;
+    // Esc 关闭：对话框打开期间监听全局 keydown（对话框本身不一定有焦点）
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape' || !state.dialog || !state.dialog.classList.contains('open')) return;
+      var t = ev.target && ev.target.tagName;
+      if (t === 'INPUT' || t === 'TEXTAREA' || (ev.target && ev.target.closest && ev.target.closest('.CodeMirror, .cm-editor'))) return;
+      ev.preventDefault(); ev.stopPropagation();
+      closeDialog();
+    }, true);
     return overlay;
   }
 
   function closeDialog() {
     if (!state.dialog) return;
+    if (state.reloadTimer) { clearTimeout(state.reloadTimer); state.reloadTimer = null; }   // Esc 取消自动刷新
     if (state.job != null && state.killBtn && !state.killBtn.disabled) {
       if (!window.confirm('命令仍在运行。关闭窗口不会终止它，确定关闭？（输出不再显示）')) return;
     }
@@ -78,11 +88,17 @@
     if (argv.length === 1) argv.push('--help');
     ensureDialog();
     state.dialog.classList.add('open');
+    try { state.dialog.focus(); } catch (e) {}
+    state.disconnected = false; state.argv = argv.slice(1);
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+    setStatus('运行中…', true);
+    return startJob(argv, window.NM_CLIENT_ID || '');
+  }
+
+  function startJob(argv, clientId) {
     state.title.textContent = argv.join(' ');
     state.out.textContent = '';
-    setStatus('运行中…', true);
     state.job = null; state.awaiting = true; state.buffer = [];   /* 输出可能比 POST 的响应先到，先攒着 */
-    var clientId = window.NM_CLIENT_ID || '';
     return post('/api/cli', { argv: argv, client_id: clientId })
       .then(function (r) {
         if (!r || r.ok === false) {
@@ -107,6 +123,41 @@
     if (data.job !== state.job) return;
     appendLine(data.line || '');
   }
+  /* SSE 断开（daemon 被 stop / 重启）：命令的 cli_done 永远到不了。轮询 daemon 是否回来：
+     回来了且是 start 类命令 → 几秒后刷新页面（Esc 取消）；没回来 → 提示手动 nmr start 后刷新。 */
+  function onDisconnected() {
+    if (!state.dialog || !state.dialog.classList.contains('open') || state.disconnected) return;
+    if (state.job == null && !state.awaiting) return;
+    state.disconnected = true; state.job = null; state.awaiting = false;
+    setStatus('连接断开：daemon 已停止或正在重启…', false);
+    appendLine('');
+    appendLine('── 与 daemon 的连接已断开（命令输出到此为止）──');
+    var isStart = state.argv[0] === 'start';
+    var tries = 0, maxTries = 120;   /* 大工程的 daemon 启动要恢复全部 watcher，几十秒 */
+    state.pollTimer = setInterval(function () {
+      tries++;
+      if (tries % 5 === 0) setStatus('等待 daemon 回来…（已等 ' + tries + ' 秒）', false);
+      fetch('/api/ping', { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        clearInterval(state.pollTimer); state.pollTimer = null;
+        if (isStart) {
+          setStatus('daemon 已回来，3 秒后刷新页面（Esc 取消）', false);
+          appendLine('daemon 已重启，页面即将刷新…');
+          state.reloadTimer = setTimeout(function () { window.location.reload(); }, 3000);
+        } else {
+          setStatus('daemon 已回来，刷新页面可继续', false);
+          appendLine('daemon 已回来。');
+        }
+      }).catch(function () {
+        if (tries >= maxTries) {
+          clearInterval(state.pollTimer); state.pollTimer = null;
+          setStatus('daemon 未恢复', false);
+          appendLine('daemon 没有回来：请在终端运行 nmr start，然后刷新页面。');
+        }
+      });
+    }, 1000);
+  }
+
   function onDone(data) {
     if (state.awaiting) { setTimeout(function () { onDone(data); }, 50); return; }
     if (data.job !== state.job || !state.dialog) return;
@@ -122,6 +173,7 @@
       hooked = es;
       es.addEventListener('cli_output', function (e) { try { onOutput(JSON.parse(e.data)); } catch (err) {} });
       es.addEventListener('cli_done', function (e) { try { onDone(JSON.parse(e.data)); } catch (err) {} });
+      es.addEventListener('error', function () { setTimeout(onDisconnected, 300); });
     }
     setTimeout(hookEvents, 500);
   }

@@ -22,6 +22,7 @@ import time
 from notemanager.web_client_js import CLIENT_BOOTSTRAP_JS
 from notemanager.table_editor import TableError, parse_table, serialize_table
 from notemanager import config_editor_page
+from notemanager import __version__ as NOTEMANAGER_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -395,6 +396,9 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": f"临时列表 {urllib.parse.unquote(qid)} 不存在（已被丢弃，或不是这台 daemon 注册的）"}, status=404)
                 return
             resp = {"ok": True, **lst}
+        elif path == "/api/ping":
+            # 页面里的 :nmr start -r 之后轮询 daemon 是否回来（HEAD 不被支持，GET 要一个最小的）
+            resp = {"ok": True, "version": NOTEMANAGER_VERSION}
         elif path == "/api/config_file":
             parsed = urllib.parse.urlparse(self.path)
             params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
