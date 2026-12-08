@@ -2125,17 +2125,21 @@ body.nm-note-open { overflow: hidden; }
 .nm-annotate-head h2 { font-size: 16px; margin: 0; }
 .nm-annotate-status { color: #c62828; font-size: 12px; flex: 1; }
 .nm-annotate-close { border: 0; background: transparent; color: #999; font-size: 20px; cursor: pointer; }
-.nm-annotate-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
-                       min-height: 32px; overflow-x: auto; }
+.nm-annotate-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+                       min-height: 32px; row-gap: 6px; }
 .nm-annotate-tool, .nm-annotate-action { border: 1px solid #cfd8dc; background: #fff; color: #455a64;
-                  border-radius: 4px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
+                  border-radius: 4px; padding: 3px 8px; font-size: 12px; cursor: pointer;
+                  white-space: nowrap; flex: 0 0 auto; }
 .nm-annotate-tool.active { background: #e3f2fd; border-color: #64b5f6; color: #1565c0; }
 .nm-annotate-action:hover, .nm-annotate-tool:hover { background: #f5f5f5; }
 .nm-annotate-color { width: 28px; height: 24px; padding: 0; border: 1px solid #cfd8dc; background: #fff; }
 .nm-annotate-width { border: 1px solid #cfd8dc; border-radius: 4px; padding: 2px 4px; font-size: 12px; }
-.nm-annotate-check { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: #455a64; }
+.nm-annotate-check { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: #455a64;
+                     white-space: nowrap; }
 .nm-annotate-opacity { width: 70px; }
-.nm-annotate-opacity-wrap { display: inline-flex; align-items: center; gap: 3px; }
+.nm-annotate-opacity-wrap { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.nm-annotate-action-group { display: inline-flex; align-items: center; gap: 6px;
+                            margin-left: auto; flex: 0 0 auto; }
 .nm-annotate-opacity-value { font-size: 11px; color: #607d8b; min-width: 34px; display: inline-block; }
 .nm-annotate-info { flex: 0 0 170px; margin-left: auto; color: #607d8b; font-size: 12px;
                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
