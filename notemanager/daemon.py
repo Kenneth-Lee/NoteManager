@@ -1637,14 +1637,71 @@ class NoteManagerDaemon:
     def appearance(self) -> dict:
         return config_store.normalize_appearance(self.config.get("appearance"))
 
+    def appearance_bg_path(self) -> Path | None:
+        for ext in ("png", "jpg", "jpeg", "webp", "gif"):
+            p = HOME_NM_DIR / f"appearance-bg.{ext}"
+            if p.is_file():
+                return p
+        return None
+
     def appearance_style_html(self) -> str:
-        return config_store.appearance_style_html(self.config.get("appearance"))
+        style = config_store.appearance_style_html(self.config.get("appearance"))
+        bg = self.appearance_bg_path()
+        if bg is not None and "/api/appearance_bg" in style:
+            # 图片换了要让它重新加载：URL 带 mtime，浏览器的缓存才会失效
+            style = style.replace("/api/appearance_bg", f"/api/appearance_bg?v={int(bg.stat().st_mtime)}")
+        return style
+
+    def save_appearance_bg(self, data: bytes, content_type: str) -> dict:
+        """配置页“外观”上传背景图：存到 ~/.NoteManager/appearance-bg.<ext>，页面用 /api/appearance_bg 取。"""
+        ext = _PASTE_IMAGE_TYPES.get((content_type or "").split(";")[0].strip().lower())
+        if not ext:
+            return {"ok": False, "error": "只支持 png / jpg / webp / gif 图片"}
+        if not data:
+            return {"ok": False, "error": "图片内容为空"}
+        if len(data) > 8 * 1024 * 1024:
+            return {"ok": False, "error": "图片超过 8 MB"}
+        try:
+            HOME_NM_DIR.mkdir(parents=True, exist_ok=True)
+            for old in self.appearance_bg_path(), *(HOME_NM_DIR / f"appearance-bg.{e}" for e in ("png", "jpg", "jpeg", "webp", "gif")):
+                if old is not None and old.is_file():
+                    old.unlink()
+            (HOME_NM_DIR / f"appearance-bg{ext}").write_bytes(data)
+        except OSError as e:
+            return {"ok": False, "error": f"保存背景图失败: {e}"}
+        self._touch_appearance()
+        return {"ok": True, "url": f"/api/appearance_bg?v={int(time.time())}"}
+
+    def delete_appearance_bg(self) -> dict:
+        p = self.appearance_bg_path()
+        if p is not None:
+            try:
+                p.unlink()
+            except OSError as e:
+                return {"ok": False, "error": str(e)}
+        if isinstance(self.config.get("appearance"), dict) and self.config["appearance"].get("bg_image"):
+            self.config["appearance"] = dict(self.config["appearance"], bg_image="")
+        self._touch_appearance()
+        return {"ok": True}
+
+    def _touch_appearance(self) -> None:
+        try:
+            from notemanager.web import invalidate_appearance_cache
+            invalidate_appearance_cache()
+        except Exception:
+            pass
+        self._broadcast_appearance()
+
 
     def _broadcast_appearance(self) -> None:
         """外观变了：让所有打开的页面把变量写到自己的根上（不用刷新）。"""
         try:
             from notemanager.web import notify_event
-            notify_event("appearance_changed", {"appearance": self.appearance()})
+            ap = self.appearance()
+            bg = self.appearance_bg_path()
+            if bg is not None:
+                ap["bg_v"] = int(bg.stat().st_mtime)
+            notify_event("appearance_changed", {"appearance": ap})
         except Exception as e:
             logger.debug("广播外观变更失败: %s", e)
 

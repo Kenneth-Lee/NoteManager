@@ -272,7 +272,12 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_error(403, "Forbidden")
             return
         ctype = self.headers.get("Content-Type", "")
-        if path == "/api/paste_image" and "multipart/form-data" in ctype.lower():
+        if path == "/api/appearance_bg":
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            resp = self.daemon_ref.save_appearance_bg(self.rfile.read(length) if length else b"", ctype)
+        elif path == "/api/appearance_bg_delete":
+            resp = self.daemon_ref.delete_appearance_bg()
+        elif path == "/api/paste_image" and "multipart/form-data" in ctype.lower():
             self._handle_paste_image_post(ctype)
             return
         if path == "/api/import_asset" and "multipart/form-data" in ctype.lower():
@@ -398,6 +403,17 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = {"ok": True, **lst}
         elif path == "/api/appearance_sample":
             resp = self.daemon_ref.appearance_sample_url()
+        elif path == "/api/appearance_bg_info":
+            bg = self.daemon_ref.appearance_bg_path()
+            resp = {"ok": True, "exists": bg is not None,
+                    "url": (f"/api/appearance_bg?v={int(bg.stat().st_mtime)}" if bg is not None else "")}
+        elif path == "/api/appearance_bg":
+            bg = self.daemon_ref.appearance_bg_path()
+            if bg is None:
+                self._send_error(404, "没有背景图")
+                return
+            self._send_file(bg)
+            return
         elif path == "/api/ping":
             # 页面里的 :nmr start -r 之后轮询 daemon 是否回来（HEAD 不被支持，GET 要一个最小的）
             resp = {"ok": True, "version": NOTEMANAGER_VERSION}

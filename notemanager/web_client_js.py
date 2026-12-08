@@ -86,34 +86,51 @@ CLIENT_BOOTSTRAP_JS = r"""
         });
     }
 
-    /* 外观变更（配置页保存后 daemon 广播）：把变量写到本页根上，不用刷新。
-       默认值与 config_store.APPEARANCE_DEFAULTS / CSS 的 var() 回退一致；字段缺省就删掉变量。 */
+    /* 外观变更（配置页保存后 daemon 广播）：重新生成一份 <style id="nm-appearance">（和服务时注入的
+       同一套规则），替换页面里旧的那份——两边永远一致。默认值与 config_store.APPEARANCE_DEFAULTS 一致。 */
     var NM_FONTS = {
         sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
         serif: 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, serif',
         mono: 'ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas, monospace'
     };
-    function fontOf(v) { return NM_FONTS[v] || v; }
-    window.NM_APPLY_APPEARANCE = function (ap) {
+    var NM_PATTERNS = {
+        dots: ['radial-gradient(circle, #8aa0b4 1px, transparent 1.2px)', '22px 22px'],
+        grid: ['linear-gradient(#9fb3c8 1px, transparent 1px), linear-gradient(90deg, #9fb3c8 1px, transparent 1px)', '28px 28px'],
+        lines: ['linear-gradient(180deg, transparent 97%, #9fb3c8 97%)', '100% 30px'],
+        paper: ['radial-gradient(circle at 20% 30%, rgba(160,140,100,.18) 0, transparent 40%), radial-gradient(circle at 75% 70%, rgba(120,140,170,.16) 0, transparent 45%), linear-gradient(180deg, rgba(0,0,0,.025), rgba(0,0,0,0))', '100% 100%']
+    };
+    window.NM_APPEARANCE_CSS = function (ap) {
         ap = ap || {};
-        var rs = document.documentElement.style;
-        function set(name, value) { if (value === undefined || value === null || value === '') rs.removeProperty(name); else rs.setProperty(name, value); }
-        set('--nm-font-size', ap.font_size ? ap.font_size + 'px' : undefined);
-        set('--nm-line-height', ap.line_height || undefined);
-        set('--nm-font-family', ap.font_family ? fontOf(ap.font_family) : undefined);
-        set('--nm-content-width', ap.content_width ? ap.content_width + 'px' : undefined);
-        set('--nm-code-size', ap.code_size ? ap.code_size + 'px' : undefined);
-        set('--nm-code-family', ap.code_family ? fontOf(ap.code_family) : undefined);
-        set('--nm-editor-size', ap.editor_size ? ap.editor_size + 'px' : undefined);
-        set('--nm-page-bg', ap.bg_color || undefined);
-        set('--nm-text-color', ap.text_color || undefined);
-        /* 服务时注入的 <style id="nm-appearance"> 带 !important，会压过内联样式：先摘掉它，再以内联生效 */
-        var inj = document.getElementById('nm-appearance');
-        if (inj) inj.parentNode.removeChild(inj);
-        if (ap.bg_color) document.body.style.setProperty('background', 'var(--nm-page-bg)', 'important');
-        else document.body.style.removeProperty('background');
-        if (ap.text_color) document.body.style.setProperty('color', 'var(--nm-text-color)', 'important');
-        else document.body.style.removeProperty('color');
+        function fontOf(v) { return NM_FONTS[v] || v; }
+        var decl = [];
+        if (ap.font_size) decl.push('--nm-font-size:' + ap.font_size + 'px');
+        if (ap.line_height) decl.push('--nm-line-height:' + ap.line_height);
+        if (ap.font_family) decl.push('--nm-font-family:' + fontOf(ap.font_family));
+        if (ap.content_width) decl.push('--nm-content-width:' + ap.content_width + 'px');
+        if (ap.code_size) decl.push('--nm-code-size:' + ap.code_size + 'px');
+        if (ap.code_family) decl.push('--nm-code-family:' + fontOf(ap.code_family));
+        if (ap.editor_size) decl.push('--nm-editor-size:' + ap.editor_size + 'px');
+        if (ap.bg_color) decl.push('--nm-page-bg:' + ap.bg_color);
+        if (ap.text_color) decl.push('--nm-text-color:' + ap.text_color);
+        var css = decl.length ? ':root{' + decl.join(';') + ';}' : '';
+        if (ap.bg_color) css += 'body{background:var(--nm-page-bg) !important;}';
+        if (ap.text_color) css += 'body{color:var(--nm-text-color);}.nm-content{color:var(--nm-text-color);}';
+        var layers = [], size = '';
+        if (ap.bg_image === 'uploaded') layers.push('url(/api/appearance_bg?v=' + (ap.bg_v || 0) + ') center/cover no-repeat');
+        if (NM_PATTERNS[ap.bg_pattern]) { layers.push(NM_PATTERNS[ap.bg_pattern][0]); size = 'background-size:' + NM_PATTERNS[ap.bg_pattern][1] + ';'; }
+        if (layers.length) css += "body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:" + layers.join(',') + ';' + size + 'opacity:' + (ap.bg_opacity || 0.4) + ';}';
+        return css;
+    };
+    window.NM_APPLY_APPEARANCE = function (ap) {
+        var css = window.NM_APPEARANCE_CSS(ap);
+        var old = document.getElementById('nm-appearance');
+        if (old) old.parentNode.removeChild(old);
+        document.body.style.removeProperty('background');
+        document.body.style.removeProperty('color');
+        if (css) {
+            var st = document.createElement('style'); st.id = 'nm-appearance'; st.textContent = css;
+            document.head.appendChild(st);
+        }
         var cm = window.__nmCM;
         if (cm && cm.refresh) { try { cm.refresh(); } catch (e) {} }
     };

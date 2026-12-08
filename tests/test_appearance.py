@@ -114,9 +114,9 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.bodyFont2 = getComputedStyle(body).fontSize; out.lineH2 = getComputedStyle(body).lineHeight;
     out.bg2 = getComputedStyle(body).backgroundColor; out.color2 = getComputedStyle(body).color;
     out.preFont2 = pre ? getComputedStyle(pre).fontSize : null; out.width2 = getComputedStyle(document.getElementById('nm-panel-render')).paddingLeft;
-    out.styleGone = !document.getElementById('nm-appearance');
+    out.styleGone = !!document.getElementById('nm-appearance');   // 新实现：换一份新的 style，而不是摘掉
     window.NM_APPLY_APPEARANCE({});
-    out.bodyFont3 = getComputedStyle(body).fontSize; out.bg3 = getComputedStyle(body).backgroundColor;
+    out.bodyFont3 = getComputedStyle(body).fontSize; out.bg3 = getComputedStyle(body).backgroundColor; out.styleGone3 = !document.getElementById('nm-appearance');
   } catch (e) { out.error = String(e); }
   document.title = JSON.stringify(out);
 }, 1500); });
@@ -129,4 +129,42 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["preFont2"] == "15px" and r["styleGone"], r
     import math
     assert r["width"] != "none" and float(r["width2"].replace("px", "")) > float(r["width"].replace("px", "")) > 20, r   # 内容更窄 → 两侧留白更大
-    assert r["bodyFont3"] == "16px" and r["bg3"] != "rgb(10, 20, 30)", r   # 复位：回到 CSS 回退默认
+    assert r["bodyFont3"] == "16px" and r["bg3"] != "rgb(10, 20, 30)" and r["styleGone3"], r   # 复位：回到 CSS 回退默认
+
+
+def test_background_pattern_image_and_opacity():
+    """背景纹理/图片：body::before 半透明叠加层；透明度只在有纹理/图片时才写；字体串防注入。"""
+    html = C.appearance_style_html({"bg_pattern": "grid", "bg_opacity": 0.7})
+    assert "body::before{" in html and "linear-gradient(#9fb3c8 1px" in html and "opacity:0.7" in html and "z-index:-1" in html, html
+    assert C.normalize_appearance({"bg_opacity": 0.7}) == {}                          # 没有纹理/图片：透明度无意义，不写
+    assert C.normalize_appearance({"bg_pattern": "nope", "bg_image": "x"}) == {}      # 非法值忽略
+    ap = C.normalize_appearance({"bg_image": "uploaded", "bg_opacity": 5, "bg_pattern": "DOTS"})
+    assert ap == {"bg_pattern": "dots", "bg_image": "uploaded", "bg_opacity": 1.0}, ap
+    html = C.appearance_style_html(ap)
+    assert "url(/api/appearance_bg)" in html and "radial-gradient" in html and "opacity:1.0" in html
+    assert "background-size:22px 22px" in html
+
+
+def test_appearance_bg_upload_serve_delete(tmp_path, monkeypatch):
+    import notemanager.daemon as DM
+    import notemanager.web as W
+    monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
+    monkeypatch.setattr(DM, "CONFIG_FILE", tmp_path / ".NoteManager" / "config.json")
+    events = []
+    orig = W.notify_event
+    W.notify_event = lambda ev, data=None: events.append(ev)
+    try:
+        d = DM.NoteManagerDaemon()
+        d.config["appearance"] = {"bg_image": "uploaded", "bg_color": "#eee"}
+        assert d.appearance_bg_path() is None
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+        assert d.save_appearance_bg(b"<svg/>", "image/svg+xml")["ok"] is False        # svg 可带脚本，不收
+        r = d.save_appearance_bg(png, "image/png")
+        assert r["ok"] and (tmp_path / ".NoteManager" / "appearance-bg.png").is_file(), r
+        style = d.appearance_style_html()
+        assert "/api/appearance_bg?v=" in style and "body::before" in style            # 带 mtime 让缓存失效
+        assert d.delete_appearance_bg()["ok"] and d.appearance_bg_path() is None
+        assert d.appearance().get("bg_image", "") == ""                               # 配置里的 bg_image 一并清掉
+        assert "appearance_changed" in events
+    finally:
+        W.notify_event = orig

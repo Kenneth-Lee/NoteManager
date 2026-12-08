@@ -187,24 +187,36 @@ textarea {
           <input id="ap-font-size" type="range" min="14" max="22" step="1"></div>
         <div class="ap-field"><label>行高 <output id="ap-line-height-out"></output></label>
           <input id="ap-line-height" type="range" min="1.4" max="2.2" step="0.05"></div>
-        <div class="ap-field"><label>正文字体</label>
-          <select id="ap-font-family">
-            <option value="sans">系统无衬线（默认）</option>
-            <option value="serif">系统衬线</option>
-            <option value="mono">等宽</option>
-            <option value="custom">自定义…</option>
-          </select>
+        <div class="ap-field"><label>正文字体 <span class="hint-inline">（只列出本机已安装的）</span></label>
+          <select id="ap-font-family"></select>
           <input id="ap-font-family-custom" type="text" placeholder='字体串，如 "Source Han Sans", sans-serif' style="display:none;margin-top:4px">
         </div>
         <div class="ap-field"><label>正文宽度 <output id="ap-content-width-out"></output></label>
           <label class="hint-inline"><input id="ap-content-width-on" type="checkbox"> 限制宽度并居中（不勾选 = 铺满）</label>
           <input id="ap-content-width" type="range" min="720" max="1200" step="10"></div>
+        <div class="ap-field"><label>代码字体</label>
+          <select id="ap-code-family"></select>
+          <input id="ap-code-family-custom" type="text" placeholder='自定义字体串' style="display:none;margin-top:4px"></div>
         <div class="ap-field"><label>代码字号 <output id="ap-code-size-out"></output></label>
           <input id="ap-code-size" type="range" min="12" max="20" step="1"></div>
         <div class="ap-field"><label>源码编辑器字号 <output id="ap-editor-size-out"></output></label>
           <input id="ap-editor-size" type="range" min="12" max="20" step="1"></div>
         <div class="ap-field"><label>页面背景色</label>
           <div class="ap-color"><input id="ap-bg-picker" type="color"><input id="ap-bg-color" type="text" placeholder="跟主题"></div></div>
+        <div class="ap-field"><label>背景纹理</label>
+          <select id="ap-bg-pattern">
+            <option value="">无</option>
+            <option value="dots">点阵</option>
+            <option value="grid">网格</option>
+            <option value="lines">横线</option>
+            <option value="paper">纸面</option>
+          </select></div>
+        <div class="ap-field"><label>背景图片（可选，叠在纹理之上）</label>
+          <div class="ap-color"><input id="ap-bg-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="font-size:11px">
+            <button id="ap-bg-clear" type="button" class="secondary small">清除</button></div>
+          <div class="hint" id="ap-bg-status"></div></div>
+        <div class="ap-field"><label>背景透明度 <output id="ap-bg-opacity-out"></output></label>
+          <input id="ap-bg-opacity" type="range" min="0.1" max="1" step="0.05"></div>
         <div class="ap-field"><label>正文文字色</label>
           <div class="ap-color"><input id="ap-text-picker" type="color"><input id="ap-text-color" type="text" placeholder="跟主题"></div></div>
         <div class="ap-actions">
@@ -479,26 +491,83 @@ textarea {
   }
 
   /* ---- 外观（docs/appearance.md）：全局一份、即时生效；右侧示例由真实渲染管线生成，控件改动即时反映到示例 ---- */
-  var AP_DEFAULTS = {font_size: 16, line_height: 1.6, font_family: 'sans', content_width: 0, code_size: 13, editor_size: 13, bg_color: '', text_color: ''};
+  var AP_DEFAULTS = {font_size: 16, line_height: 1.6, font_family: 'sans', content_width: 0, code_size: 13, code_family: 'mono', editor_size: 13,
+                     bg_color: '', text_color: '', bg_pattern: '', bg_image: '', bg_opacity: 0.4};
   var AP_FONTS = {
     sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
     serif: 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, serif',
     mono: 'ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo, Consolas, monospace'
   };
+  /* 候选字体：值写进配置的是“字体名, 回退”（config_store 允许的字体串）。浏览器不能枚举系统字体，
+     只能用测量法检测这些候选里哪些装了，只列出装了的；没装的用“自定义…”手填。 */
+  var AP_BODY_FONT_CANDIDATES = [
+    ['Microsoft YaHei', 'Microsoft YaHei, sans-serif'], ['PingFang SC', 'PingFang SC, sans-serif'],
+    ['Hiragino Sans GB', 'Hiragino Sans GB, sans-serif'], ['Noto Sans CJK SC', 'Noto Sans CJK SC, sans-serif'],
+    ['Source Han Sans SC', 'Source Han Sans SC, sans-serif'], ['Segoe UI', 'Segoe UI, sans-serif'],
+    ['Helvetica Neue', 'Helvetica Neue, sans-serif'], ['Roboto', 'Roboto, sans-serif'], ['Ubuntu', 'Ubuntu, sans-serif'],
+    ['Inter', 'Inter, sans-serif'], ['Arial', 'Arial, sans-serif'],
+    ['SimSun 宋体', 'SimSun, serif'], ['Songti SC', 'Songti SC, serif'], ['STSong 华文宋体', 'STSong, serif'],
+    ['Noto Serif CJK SC', 'Noto Serif CJK SC, serif'], ['Source Han Serif SC', 'Source Han Serif SC, serif'],
+    ['KaiTi 楷体', 'KaiTi, serif'], ['Kaiti SC', 'Kaiti SC, serif'], ['FangSong 仿宋', 'FangSong, serif'],
+    ['Georgia', 'Georgia, serif'], ['Times New Roman', 'Times New Roman, serif']
+  ];
+  var AP_CODE_FONT_CANDIDATES = [
+    ['Cascadia Code', 'Cascadia Code, monospace'], ['Cascadia Mono', 'Cascadia Mono, monospace'],
+    ['Consolas', 'Consolas, monospace'], ['SF Mono', 'SF Mono, monospace'], ['Menlo', 'Menlo, monospace'],
+    ['JetBrains Mono', 'JetBrains Mono, monospace'], ['Fira Code', 'Fira Code, monospace'],
+    ['Source Code Pro', 'Source Code Pro, monospace'], ['DejaVu Sans Mono', 'DejaVu Sans Mono, monospace'],
+    ['Noto Sans Mono CJK SC', 'Noto Sans Mono CJK SC, monospace'], ['Sarasa Mono SC', 'Sarasa Mono SC, monospace'],
+    ['Courier New', 'Courier New, monospace']
+  ];
+  var AP_PATTERNS = {
+    dots: ['radial-gradient(circle, #8aa0b4 1px, transparent 1.2px)', '22px 22px'],
+    grid: ['linear-gradient(#9fb3c8 1px, transparent 1px), linear-gradient(90deg, #9fb3c8 1px, transparent 1px)', '28px 28px'],
+    lines: ['linear-gradient(180deg, transparent 97%, #9fb3c8 97%)', '100% 30px'],
+    paper: ['radial-gradient(circle at 20% 30%, rgba(160,140,100,.18) 0, transparent 40%), radial-gradient(circle at 75% 70%, rgba(120,140,170,.16) 0, transparent 45%), linear-gradient(180deg, rgba(0,0,0,.025), rgba(0,0,0,0))', '100% 100%']
+  };
+  function apFontInstalled(family) {
+    var probe = 'WebKit 数据测试wwii11.';
+    var c = document.createElement('canvas').getContext('2d');
+    c.font = '16px monospace'; var a = c.measureText(probe).width;
+    c.font = '16px "' + family + '", monospace'; var b = c.measureText(probe).width;
+    if (a === b) return false;
+    c.font = '16px "' + family + '", serif'; var d = c.measureText(probe).width;
+    return a !== d || b !== d;
+  }
+  function apBuildFontSelect(sel, candidates, presets, customInput) {
+    sel.innerHTML = '';
+    Object.keys(presets).forEach(function (k) {
+      var o = document.createElement('option'); o.value = k; o.textContent = presets[k]; sel.appendChild(o);
+    });
+    var grp = document.createElement('optgroup'); grp.label = '本机已安装';
+    var installed = 0;
+    candidates.forEach(function (pair) {
+      if (!apFontInstalled(pair[0])) return;
+      installed++;
+      var o = document.createElement('option'); o.value = pair[1]; o.textContent = pair[0]; grp.appendChild(o);
+    });
+    if (installed) sel.appendChild(grp);
+    var oc = document.createElement('option'); oc.value = 'custom'; oc.textContent = '自定义…'; sel.appendChild(oc);
+  }
   var ap = {
     fontSize: document.getElementById('ap-font-size'), fontSizeOut: document.getElementById('ap-font-size-out'),
     lineHeight: document.getElementById('ap-line-height'), lineHeightOut: document.getElementById('ap-line-height-out'),
     fontFamily: document.getElementById('ap-font-family'), fontFamilyCustom: document.getElementById('ap-font-family-custom'),
+    codeFamily: document.getElementById('ap-code-family'), codeFamilyCustom: document.getElementById('ap-code-family-custom'),
     contentWidth: document.getElementById('ap-content-width'), contentWidthOut: document.getElementById('ap-content-width-out'),
     contentWidthOn: document.getElementById('ap-content-width-on'),
     codeSize: document.getElementById('ap-code-size'), codeSizeOut: document.getElementById('ap-code-size-out'),
     editorSize: document.getElementById('ap-editor-size'), editorSizeOut: document.getElementById('ap-editor-size-out'),
     bgColor: document.getElementById('ap-bg-color'), bgPicker: document.getElementById('ap-bg-picker'),
     textColor: document.getElementById('ap-text-color'), textPicker: document.getElementById('ap-text-picker'),
+    bgPattern: document.getElementById('ap-bg-pattern'), bgOpacity: document.getElementById('ap-bg-opacity'),
+    bgOpacityOut: document.getElementById('ap-bg-opacity-out'), bgFile: document.getElementById('ap-bg-file'),
+    bgClear: document.getElementById('ap-bg-clear'), bgStatus: document.getElementById('ap-bg-status'),
     preview: document.getElementById('ap-preview')
   };
+  var apState = { bgImage: false, bgV: 0 };
   var AP_COLOR_RE = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[a-zA-Z]{3,20})$/;
-  var AP_FONT_RE = /^[A-Za-z0-9_,"' \-]+$/;
+  var AP_FONT_RE = /^[A-Za-z0-9_,"' \\-]+$/;
   var apPreviewDoc = null;
   function apNum(el, lo, hi, dflt) {
     var v = parseFloat(el.value);
@@ -509,32 +578,54 @@ textarea {
     var out = {};
     var fs = apNum(ap.fontSize, 14, 22, AP_DEFAULTS.font_size); if (fs !== AP_DEFAULTS.font_size) out.font_size = fs;
     var lh = apNum(ap.lineHeight, 1.4, 2.2, AP_DEFAULTS.line_height); if (lh !== AP_DEFAULTS.line_height) out.line_height = lh;
-    var ff = ap.fontFamily.value === 'custom' ? (ap.fontFamilyCustom.value || '').trim() : ap.fontFamily.value;
-    if (ff && ff !== AP_DEFAULTS.font_family && (AP_FONTS[ff] || AP_FONT_RE.test(ff))) out.font_family = ff;
+    function fontVal(sel, custom, dflt) {
+      var v = sel.value === 'custom' ? (custom.value || '').trim() : sel.value;
+      return (v && v !== dflt && (AP_FONTS[v] || AP_FONT_RE.test(v))) ? v : '';
+    }
+    var ff = fontVal(ap.fontFamily, ap.fontFamilyCustom, AP_DEFAULTS.font_family); if (ff) out.font_family = ff;
+    var cf = fontVal(ap.codeFamily, ap.codeFamilyCustom, AP_DEFAULTS.code_family); if (cf) out.code_family = cf;
     if (ap.contentWidthOn.checked) out.content_width = apNum(ap.contentWidth, 720, 1200, 900);
     var cs = apNum(ap.codeSize, 12, 20, AP_DEFAULTS.code_size); if (cs !== AP_DEFAULTS.code_size) out.code_size = cs;
     var es = apNum(ap.editorSize, 12, 20, AP_DEFAULTS.editor_size); if (es !== AP_DEFAULTS.editor_size) out.editor_size = es;
     var bg = (ap.bgColor.value || '').trim(); if (bg && AP_COLOR_RE.test(bg)) out.bg_color = bg;
     var tc = (ap.textColor.value || '').trim(); if (tc && AP_COLOR_RE.test(tc)) out.text_color = tc;
+    if (AP_PATTERNS[ap.bgPattern.value]) out.bg_pattern = ap.bgPattern.value;
+    if (apState.bgImage) out.bg_image = 'uploaded';
+    if (out.bg_pattern || out.bg_image) {
+      var op = apNum(ap.bgOpacity, 0.1, 1, AP_DEFAULTS.bg_opacity);
+      if (op !== AP_DEFAULTS.bg_opacity) out.bg_opacity = op;
+    }
     return out;
   }
+  function apFontOf(v) { return AP_FONTS[v] || v; }
+  function apCss(a) {
+    /* 与页面侧 NM_APPEARANCE_CSS / config_store.appearance_style_html 同一套规则 */
+    var decl = [];
+    if (a.font_size) decl.push('--nm-font-size:' + a.font_size + 'px');
+    if (a.line_height) decl.push('--nm-line-height:' + a.line_height);
+    if (a.font_family) decl.push('--nm-font-family:' + apFontOf(a.font_family));
+    if (a.content_width) decl.push('--nm-content-width:' + a.content_width + 'px');
+    if (a.code_size) decl.push('--nm-code-size:' + a.code_size + 'px');
+    if (a.code_family) decl.push('--nm-code-family:' + apFontOf(a.code_family));
+    if (a.editor_size) decl.push('--nm-editor-size:' + a.editor_size + 'px');
+    if (a.bg_color) decl.push('--nm-page-bg:' + a.bg_color);
+    if (a.text_color) decl.push('--nm-text-color:' + a.text_color);
+    var css = decl.length ? ':root{' + decl.join(';') + ';}' : '';
+    if (a.bg_color) css += 'body{background:var(--nm-page-bg) !important;}';
+    if (a.text_color) css += 'body{color:var(--nm-text-color);}.nm-content{color:var(--nm-text-color);}';
+    var layers = [], size = '';
+    if (a.bg_image === 'uploaded') layers.push('url(/api/appearance_bg?v=' + apState.bgV + ') center/cover no-repeat');
+    if (AP_PATTERNS[a.bg_pattern]) { layers.push(AP_PATTERNS[a.bg_pattern][0]); size = 'background-size:' + AP_PATTERNS[a.bg_pattern][1] + ';'; }
+    if (layers.length) css += "body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:" + layers.join(',') + ';' + size + 'opacity:' + (a.bg_opacity || AP_DEFAULTS.bg_opacity) + ';}';
+    return css;
+  }
   function apApply(vars) {
-    /* 把参数写到示例 iframe 的根上（和页面服务时注入的 :root 变量同名） */
     apRefreshOutputs();
     if (!apPreviewDoc) return;
-    var rs = apPreviewDoc.documentElement.style;
-    function set(name, value) { if (value) rs.setProperty(name, value); else rs.removeProperty(name); }
-    set('--nm-font-size', vars.font_size ? vars.font_size + 'px' : '');
-    set('--nm-line-height', vars.line_height ? String(vars.line_height) : '');
-    set('--nm-font-family', vars.font_family ? (AP_FONTS[vars.font_family] || vars.font_family) : '');
-    set('--nm-content-width', vars.content_width ? vars.content_width + 'px' : '');
-    set('--nm-code-size', vars.code_size ? vars.code_size + 'px' : '');
-    set('--nm-editor-size', vars.editor_size ? vars.editor_size + 'px' : '');
-    var body = apPreviewDoc.body;
-    if (body) {
-      if (vars.bg_color) body.style.setProperty('background', vars.bg_color, 'important'); else body.style.removeProperty('background');
-      if (vars.text_color) body.style.setProperty('color', vars.text_color, 'important'); else body.style.removeProperty('color');
-    }
+    var old = apPreviewDoc.getElementById('nm-appearance');
+    if (old) old.parentNode.removeChild(old);
+    var css = apCss(vars);
+    if (css) { var st = apPreviewDoc.createElement('style'); st.id = 'nm-appearance'; st.textContent = css; apPreviewDoc.head.appendChild(st); }
   }
   function apRefreshOutputs() {
     ap.fontSizeOut.textContent = ap.fontSize.value + ' px';
@@ -544,24 +635,37 @@ textarea {
     ap.codeSizeOut.textContent = ap.codeSize.value + ' px';
     ap.editorSizeOut.textContent = ap.editorSize.value + ' px';
     ap.fontFamilyCustom.style.display = ap.fontFamily.value === 'custom' ? '' : 'none';
+    ap.codeFamilyCustom.style.display = ap.codeFamily.value === 'custom' ? '' : 'none';
+    ap.bgOpacityOut.textContent = Math.round(parseFloat(ap.bgOpacity.value) * 100) + '%';
+    ap.bgOpacity.disabled = !(AP_PATTERNS[ap.bgPattern.value] || apState.bgImage);
     var bg = (ap.bgColor.value || '').trim(), tc = (ap.textColor.value || '').trim();
     if (/^#[0-9a-fA-F]{6}$/.test(bg)) ap.bgPicker.value = bg;
     if (/^#[0-9a-fA-F]{6}$/.test(tc)) ap.textPicker.value = tc;
+    ap.bgClear.disabled = !apState.bgImage;
+    ap.bgStatus.textContent = apState.bgImage ? '已使用上传的图片（保存后生效；换一张直接再选文件）。' : '未使用图片。选一张 png/jpg/webp/gif（≤8 MB）会立刻上传并预览。';
+  }
+  function apSetFontSelect(sel, custom, value, dflt) {
+    if (!value || value === dflt) { sel.value = dflt; custom.value = ''; return; }
+    if (AP_FONTS[value]) { sel.value = value; custom.value = ''; return; }
+    var found = Array.prototype.some.call(sel.options, function (o) { return o.value === value; });
+    if (found) { sel.value = value; custom.value = ''; }
+    else { sel.value = 'custom'; custom.value = value; }
   }
   function apFillForm(a) {
     a = a || {};
     ap.fontSize.value = a.font_size || AP_DEFAULTS.font_size;
     ap.lineHeight.value = a.line_height || AP_DEFAULTS.line_height;
-    var ff = a.font_family || AP_DEFAULTS.font_family;
-    if (AP_FONTS[ff] || ff === AP_DEFAULTS.font_family) { ap.fontFamily.value = ff; ap.fontFamilyCustom.value = ''; }
-    else { ap.fontFamily.value = 'custom'; ap.fontFamilyCustom.value = ff; }
+    apSetFontSelect(ap.fontFamily, ap.fontFamilyCustom, a.font_family || '', AP_DEFAULTS.font_family);
+    apSetFontSelect(ap.codeFamily, ap.codeFamilyCustom, a.code_family || '', AP_DEFAULTS.code_family);
     ap.contentWidthOn.checked = !!a.content_width;
     ap.contentWidth.value = a.content_width || 900;
-    ap.contentWidth.disabled = !a.content_width;
     ap.codeSize.value = a.code_size || AP_DEFAULTS.code_size;
     ap.editorSize.value = a.editor_size || AP_DEFAULTS.editor_size;
     ap.bgColor.value = a.bg_color || '';
     ap.textColor.value = a.text_color || '';
+    ap.bgPattern.value = AP_PATTERNS[a.bg_pattern] ? a.bg_pattern : '';
+    ap.bgOpacity.value = a.bg_opacity || AP_DEFAULTS.bg_opacity;
+    apState.bgImage = a.bg_image === 'uploaded';
     apApply(apReadForm());
   }
   function apOnInput() {
@@ -570,19 +674,51 @@ textarea {
     refreshDirtyLabel();
     syncRawFromFormQuiet();
   }
-  [ap.fontSize, ap.lineHeight, ap.fontFamily, ap.fontFamilyCustom, ap.contentWidth, ap.contentWidthOn, ap.codeSize, ap.editorSize,
-   ap.bgColor, ap.textColor].forEach(function (el) { el.addEventListener('input', apOnInput); el.addEventListener('change', apOnInput); });
+  apBuildFontSelect(ap.fontFamily, AP_BODY_FONT_CANDIDATES, {sans: '系统无衬线（默认）', serif: '系统衬线', mono: '等宽'}, ap.fontFamilyCustom);
+  apBuildFontSelect(ap.codeFamily, AP_CODE_FONT_CANDIDATES, {mono: '系统等宽（默认）', sans: '无衬线'}, ap.codeFamilyCustom);
+  [ap.fontSize, ap.lineHeight, ap.fontFamily, ap.fontFamilyCustom, ap.codeFamily, ap.codeFamilyCustom, ap.contentWidth, ap.contentWidthOn,
+   ap.codeSize, ap.editorSize, ap.bgColor, ap.textColor, ap.bgPattern, ap.bgOpacity].forEach(function (el) {
+    el.addEventListener('input', apOnInput); el.addEventListener('change', apOnInput);
+  });
   ap.bgPicker.addEventListener('input', function () { ap.bgColor.value = ap.bgPicker.value; apOnInput(); });
   ap.textPicker.addEventListener('input', function () { ap.textColor.value = ap.textPicker.value; apOnInput(); });
+  ap.bgFile.addEventListener('change', function () {
+    var f = ap.bgFile.files && ap.bgFile.files[0];
+    if (!f) return;
+    ap.bgStatus.textContent = '正在上传…';
+    var fr = new FileReader();
+    fr.onload = function () {
+      fetch('/api/appearance_bg', {method: 'POST', headers: {'Content-Type': f.type || 'application/octet-stream'}, body: fr.result})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d.ok) { ap.bgStatus.textContent = '上传失败：' + (d.error || ''); return; }
+          apState.bgImage = true; apState.bgV = Date.now();
+          apOnInput();
+        })
+        .catch(function (e) { ap.bgStatus.textContent = '上传失败：' + e; });
+    };
+    fr.readAsArrayBuffer(f);
+    ap.bgFile.value = '';
+  });
+  ap.bgClear.addEventListener('click', function () {
+    apState.bgImage = false;
+    apOnInput();
+    fetch('/api/appearance_bg_delete', {method: 'POST'}).catch(function () {});
+  });
   document.getElementById('ap-reset').addEventListener('click', function () {
+    apState.bgImage = false;
     apFillForm({});
-    markDirty();
+    state.formDirty = true; refreshDirtyLabel(); syncRawFromFormQuiet();
     addMessage('外观已恢复默认值（尚未保存）。', 'info');
   });
   ap.preview.addEventListener('load', function () {
     try { apPreviewDoc = ap.preview.contentDocument; } catch (e) { apPreviewDoc = null; }
     apApply(apReadForm());
   });
+  fetch('/api/appearance_bg_info').then(function (r) { return r.json(); }).then(function (d) {
+    if (d && d.exists) { apState.bgImage = true; apState.bgV = parseInt(String(d.url).replace(/.*v=/, ''), 10) || 0; }
+    apRefreshOutputs();
+  }).catch(function () {});
   fetch('/api/appearance_sample').then(function (r) { return r.json(); }).then(function (d) {
     if (d && d.url) ap.preview.src = d.url;
   }).catch(function () {});

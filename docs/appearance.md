@@ -28,10 +28,30 @@
 | `editor_size` | 源码编辑器字号 | 12–20 | 13 |
 | `bg_color` | 页面背景色 | `#rgb` / `#rrggbb` / 颜色名 | 跟主题 |
 | `text_color` | 正文文字色 | 同上 | 跟主题 |
+| `bg_pattern` | 背景纹理：`dots` 点阵 / `grid` 网格 / `lines` 横线 / `paper` 纸面（纯 CSS 渐变） | 枚举 | 无 |
+| `bg_image` | 背景图片：`uploaded` = 用配置页上传的那张（`~/.NoteManager/appearance-bg.*`，页面经 `/api/appearance_bg?v=<mtime>` 取） | png/jpg/webp/gif，≤8 MB（svg 可带脚本，不收） | 无 |
+| `bg_opacity` | 纹理/图片这层的不透明度 | 0.1–1 | 0.4（没有纹理/图片时不写） |
 
 `normalize_appearance` 是唯一的校验/归一化入口：超范围取边界，非法颜色/字体忽略，字体串
 禁止 `; { } < > @ \\`（防 CSS 注入）。保存路径 `save_config_text` 在写文件前归一化
 （文件里永远是干净的），`apply_config` 套用前再归一化一次并在变化时广播。
+
+## 2a. 背景纹理 / 图片
+
+纹理和图片都是 `body::before` 的一层：`position:fixed; inset:0; z-index:-1`，画在主题背景之上、
+所有内容之下，`opacity` 取 `bg_opacity`——所以是半透明地叠在背景色/主题配色上，面板本身没有
+底色，透过来就是。纹理是四种纯 CSS 渐变（`config_store.APPEARANCE_PATTERNS`），图片是用户上传的
+一张（`POST /api/appearance_bg` 原始字节；`GET /api/appearance_bg_info` 告诉配置页有没有）。
+换图后 URL 的 `?v=<mtime>` 变化让浏览器缓存失效。页面内的即时更新（`NM_APPEARANCE_CSS`）和
+服务时注入（`appearance_style_html`）、配置页示例（`apCss`）三处是同一套规则，改一处要同步三处。
+
+## 2b. 字体选择
+
+浏览器不能枚举系统字体，只能检测：用 canvas 量一段中西文混合文本在 `"某字体", monospace`
+和 `monospace` 下的宽度，不同就是装了。配置页对一组候选（正文：微软雅黑/苹方/Noto/思源/
+宋体/楷体/仿宋/Segoe UI/Georgia…；代码：Cascadia/Consolas/SF Mono/JetBrains Mono/Fira Code/
+Sarasa Mono…）逐个检测，只列出装了的；值写进配置的是 `"字体名, 回退"`（config_store 允许的
+字体串），不在候选里的用“自定义…”手填。
 
 ## 3. CSS 侧
 

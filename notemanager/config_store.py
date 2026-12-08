@@ -61,6 +61,18 @@ APPEARANCE_DEFAULTS = {
     "editor_size": 13,        # 源码编辑器字号 px，12–20
     "bg_color": "",           # 页面背景色，#rgb / #rrggbb / 颜色名；空 = 跟主题
     "text_color": "",         # 正文文字色；空 = 跟主题
+    "bg_pattern": "",         # 背景纹理：dots / grid / lines / paper；空 = 无
+    "bg_image": "",           # "uploaded" = 用上传的图片（~/.NoteManager/appearance-bg.*）
+    "bg_opacity": 0.4,        # 背景图片/纹理的不透明度 0.1–1（叠在背景色/主题之上）
+}
+# 背景纹理：纯 CSS 渐变，随 bg_opacity 半透明地叠在背景色/主题之上
+APPEARANCE_PATTERNS = {
+    "dots": ("radial-gradient(circle, #8aa0b4 1px, transparent 1.2px)", "22px 22px"),
+    "grid": ("linear-gradient(#9fb3c8 1px, transparent 1px), linear-gradient(90deg, #9fb3c8 1px, transparent 1px)", "28px 28px"),
+    "lines": ("linear-gradient(180deg, transparent 97%, #9fb3c8 97%)", "100% 30px"),
+    "paper": ("radial-gradient(circle at 20% 30%, rgba(160,140,100,.18) 0, transparent 40%),"
+              " radial-gradient(circle at 75% 70%, rgba(120,140,170,.16) 0, transparent 45%),"
+              " linear-gradient(180deg, rgba(0,0,0,.025), rgba(0,0,0,0))", "100% 100%"),
 }
 APPEARANCE_FONTS = {
     "sans": '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
@@ -123,6 +135,14 @@ def normalize_appearance(data) -> dict:
         v = str(data.get(key) or "").strip()
         if v and _is_color(v):
             out[key] = v
+    pat = str(data.get("bg_pattern") or "").strip().lower()
+    if pat in APPEARANCE_PATTERNS:
+        out["bg_pattern"] = pat
+    if str(data.get("bg_image") or "").strip().lower() == "uploaded":
+        out["bg_image"] = "uploaded"
+    op = _clamp(data.get("bg_opacity", d["bg_opacity"]), 0.1, 1.0, d["bg_opacity"])
+    if op != d["bg_opacity"] and ("bg_pattern" in out or "bg_image" in out):
+        out["bg_opacity"] = op
     return out
 
 
@@ -153,17 +173,34 @@ def appearance_css_vars(appearance: dict) -> str:
     return ":root{" + ";".join(decl) + ";}" if decl else ""
 
 
+def appearance_background_css(ap: dict) -> str:
+    """背景纹理/图片：body::before 一层半透明叠加（z-index -1，在内容之下、主题背景之上）。"""
+    layers = []
+    if ap.get("bg_image") == "uploaded":
+        layers.append("url(/api/appearance_bg) center/cover no-repeat")
+    if ap.get("bg_pattern") in APPEARANCE_PATTERNS:
+        img, size = APPEARANCE_PATTERNS[ap["bg_pattern"]]
+        layers.append(f"{img}")
+        size_decl = f"background-size:{size};"
+    else:
+        size_decl = ""
+    if not layers:
+        return ""
+    return ("body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;"
+            f"background:{','.join(layers)};{size_decl}opacity:{ap.get('bg_opacity', APPEARANCE_DEFAULTS['bg_opacity'])};}}")
+
+
 def appearance_style_html(appearance: dict) -> str:
     """注入到页面 </head> 前的 <style>：变量 + 背景/文字色应用（空 = 不注入）。"""
     css = appearance_css_vars(appearance)
-    if not css:
-        return ""
-    extra = ""
     ap = normalize_appearance(appearance)
+    extra = appearance_background_css(ap)
     if "bg_color" in ap:
         extra += "body{background:var(--nm-page-bg) !important;}"
     if "text_color" in ap:
         extra += "body{color:var(--nm-text-color);}.nm-content{color:var(--nm-text-color);}"
+    if not css and not extra:
+        return ""
     return f'<style id="nm-appearance">{css}{extra}</style>'
 
 
