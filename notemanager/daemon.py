@@ -200,6 +200,18 @@ def _load_config() -> dict:
     data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise config_store.ConfigValidationError("配置文件顶层必须是 JSON 对象")
+    # 防线：配置文件里没有监控目录（曾经配置页保存会把这个键删掉），重启后一个目录都不监控。
+    # 不自动恢复（用户可能真想全删），但把备份里的目录明确提示出来，让用户一眼能 nmr add 回来。
+    if not data.get("directories") and CONFIG_BACKUP_FILE.is_file():
+        try:
+            bak = json.loads(CONFIG_BACKUP_FILE.read_text(encoding="utf-8"))
+            dirs = [d for d in (bak.get("directories") or []) if isinstance(d, str) and Path(d).is_dir()]
+            if dirs:
+                logging.getLogger(__name__).warning(
+                    "配置文件里没有监控目录，但上一版备份（%s）里有：%s；如需恢复：nmr add <目录>",
+                    CONFIG_BACKUP_FILE, ", ".join(dirs))
+        except (OSError, ValueError):
+            pass
     return data
 
 
@@ -1797,7 +1809,10 @@ class NoteManagerDaemon:
         # directories 归运行时所有：页面/原始 JSON 里带来的目录若与运行中不同，视为错误使用，直接覆盖
         with self._lock:
             runtime_dirs = list(self.config.get("directories") or [])
-        if isinstance(data.get("directories"), list) and data["directories"] != runtime_dirs:
+        if data.get("directories") != runtime_dirs:
+            # 表单不带 directories（它不在表单里）、手改的与运行中不同，都按运行实例写回。
+            # 曾经只在“带了且不同”时才写回：表单保存把键删掉，文件里就没有目录了，
+            # 下一次重启 daemon 一个目录都不监控——等于丢用户数据。
             data["directories"] = runtime_dirs
             text = config_store.dump_config(data)
             warnings.append("监控目录以运行中的为准（只在控制台/命令增减），配置里的 directories 已按运行实例重置。")

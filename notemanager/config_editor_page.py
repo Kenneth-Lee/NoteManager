@@ -726,7 +726,8 @@ textarea {
   function buildConfig() {
     var data = JSON.parse(JSON.stringify(state.baseData || {}));
     delete data.appearance;
-    delete data.directories;
+    // directories 不在表单里：从加载时的数据原样带上，daemon 保存时会按运行实例写回（绝不能删掉这个键，
+    // 否则文件里就没有监控目录了）
     delete data.default_project;
     delete data.port;
     delete data.web_port;

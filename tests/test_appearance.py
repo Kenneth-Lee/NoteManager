@@ -41,6 +41,7 @@ def test_config_roundtrip_and_served_page_injection(tmp_path, monkeypatch):
     import notemanager.web as W
     monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
     monkeypatch.setattr(DM, "CONFIG_FILE", tmp_path / ".NoteManager" / "config.json")
+    monkeypatch.setattr(DM, "CONFIG_BACKUP_FILE", tmp_path / ".NoteManager" / "config.json.bak")
     (tmp_path / ".NoteManager").mkdir()
     events = []
     orig = W.notify_event
@@ -168,3 +169,27 @@ def test_appearance_bg_upload_serve_delete(tmp_path, monkeypatch):
         assert "appearance_changed" in events
     finally:
         W.notify_event = orig
+
+
+def test_form_save_without_directories_keeps_runtime_dirs(tmp_path, monkeypatch):
+    """回归：配置表单不带 directories（配置页保存）时，文件里必须写回运行中的目录。
+    曾经只在“带了且不同”才写回 → 表单保存删掉键 → 重启后一个目录都不监控（丢用户数据）。"""
+    import notemanager.daemon as DM
+    monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
+    monkeypatch.setattr(DM, "CONFIG_FILE", tmp_path / ".NoteManager" / "config.json")
+    monkeypatch.setattr(DM, "CONFIG_BACKUP_FILE", tmp_path / ".NoteManager" / "config.json.bak")
+    (tmp_path / ".NoteManager").mkdir()
+    d = DM.NoteManagerDaemon()
+    d.config["directories"] = ["/tmp/a", "/tmp/b"]
+    r = d.save_config_text(json.dumps({"appearance": {"font_size": 18}}))      # 表单保存：没有 directories 键
+    assert r["ok"], r
+    saved = json.loads(DM.CONFIG_FILE.read_text(encoding="utf-8"))
+    assert saved["directories"] == ["/tmp/a", "/tmp/b"], saved
+    assert saved["appearance"] == {"font_size": 18}
+    assert any("监控目录" in w for w in r.get("warnings", [])), r
+    # 带了不同的也写回
+    r = d.save_config_text(json.dumps({"directories": ["/tmp/other"]}))
+    assert json.loads(DM.CONFIG_FILE.read_text(encoding="utf-8"))["directories"] == ["/tmp/a", "/tmp/b"]
+    # 配置页表单本身也不再删这个键
+    from notemanager.config_editor_page import render
+    assert "delete data.directories" not in render()
