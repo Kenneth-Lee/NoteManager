@@ -10,5 +10,7 @@
   迭代并提交；用户认可后才 merge。merge 完成后再开始下一个特性，不在同一分支混入其他特性。
 - 主线上的修改由用户操作；AI 不在主线上 commit、不 push。
 - 特性开工前：确认当前分支、`git status` 干净或已归属到正确的特性分支。
-- 提交信息沿用仓库风格：中文、一句话说清做了什么（参考 `git log`）；末尾加一行
+- 提交信息沿用仓库风格：中文、一句话说清做了什么（参考 `git log`）；末尾加一行 `CoAuth` 署名。
+  `CoAuth` 由**实际执行本次修改的 AI Agent** 决定，使用该 Agent 的正式名称和邮箱，不要沿用其他
+  Agent 的签名。例如：DeepSeek 使用 `CoAuth: Deepseek <deepseek@deepseek.com>`，GLM 使用
   `CoAuth: GLM@pi`。
