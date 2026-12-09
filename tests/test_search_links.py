@@ -59,4 +59,8 @@ def test_ref_with_search_syntax_gets_hint(tmp_path):
     (root / "a.rst").write_text("标题\n====\n\n:ref:`grep <grep:gq>` 这是一个链接。\n", encoding="utf-8")
     full_build(root)
     diag = (root / ".NoteManager" / "html" / "_diag" / "a.txt").read_text(encoding="utf-8")
-    assert "未解析" in diag and "nmr:grep:gq" in diag and "nmr:search:" in diag, diag
+    assert "未解析" in diag and "`grep <nmr:grep:gq>`_" in diag and "nmr:search:" in diag, diag
+    (root / "a.rst").write_text("标题\n====\n\n:ref:`grep <nmr:grep:gq>`\n", encoding="utf-8")
+    full_build(root)
+    diag = (root / ".NoteManager" / "html" / "_diag" / "a.txt").read_text(encoding="utf-8")
+    assert "去掉角色写成 `grep <nmr:grep:gq>`_" in diag and "nmr:nmr:" not in diag, diag

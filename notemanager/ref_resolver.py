@@ -422,9 +422,12 @@ def _resolve_ref_links(
         # Label and free target not found: remove the placeholder link,
         # keeping the visible text.
         msg = f"引用「{shown}」未解析，已原样保留为文本（标签「{label}」不存在）"
-        if re.search(r"(?:grep|chapter|label|index|dtag|fname):", label):
+        if re.match(r"nmr:(?:grep|search):", label):
+            # 写法对了但用成了 :ref: 角色：搜索链接是普通链接（角色/指令都不需要）
+            msg += f"；这是链接不是 :ref: 角色，去掉角色写成 `{shown} <{label}>`_"
+        elif re.search(r"(?:grep|chapter|label|index|dtag|fname):", label):
             # 把搜索框语法当成了 :ref: 标签——它只认文档里定义的标签；搜索链接有专门写法
-            msg += f"；想搜索请写成链接 `「{shown} <nmr:{label}>`_（nmr:grep:正则 / nmr:search:查询）"
+            msg += f"；想搜索请写成链接（不是 :ref: 角色）`{shown} <nmr:{label}>`_（nmr:grep:正则 / nmr:search:查询）"
         note("error", msg, ref_key)
         return match.group(2)
 
