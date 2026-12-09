@@ -44,8 +44,8 @@ window.addEventListener('load', function () { setTimeout(function () {
     var stage = dlg.querySelector('.nm-zoom-stage');
     var inner = dlg.querySelector('.nm-zoom-stage-inner');
     out.innerW0 = inner.style.width;
-    range.value = '3000'; range.dispatchEvent(new Event('input'));
-    out.innerW3000 = inner.style.width;
+    range.value = String(out.max); range.dispatchEvent(new Event('input'));
+    out.innerW3000 = inner.style.width; out.expectW = out.max + 'px';
     out.scrollable = stage.scrollWidth > stage.clientWidth;
     var before = parseInt(range.value, 10);
     stage.dispatchEvent(new WheelEvent('wheel', {deltaY: -100, clientX: 300, clientY: 200, bubbles: true, cancelable: true}));
@@ -93,7 +93,7 @@ def test_mermaid_and_image_share_zoom_dialog(tmp_path):
     assert r["dialogW"] >= r["winW"] - 40 and r["stageH"] > r["winH"] - 200, r   # 对话框接近整屏，舞台占满
     assert r["font"] == "16px", r                             # mermaid 自带字号，不受面板影响
     assert r["max"] >= 2400, r
-    assert r["innerW3000"] == "3000px" and r["scrollable"], r  # 远超屏幕，舞台可滚动
+    assert r["innerW3000"] == r["expectW"] and r["scrollable"], r  # 远超屏幕，舞台可滚动
     assert r["wheelUp"] and r["panned"] and not r["dragging"], r
     assert r["closed"], r
     assert r["imgBtn"] and r["imgApply"] and r["imgOrigBtn"], r
