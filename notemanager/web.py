@@ -6,6 +6,7 @@ Serves a control panel, project HTML files, and SSE event stream.
 import email.utils
 import errno
 import json
+import notemanager
 import logging
 import os
 import re
@@ -1381,6 +1382,17 @@ def _pending_config_banner(daemon_ref) -> str:
     )
 
 
+def code_timestamp() -> str:
+    """这份代码的时间：notemanager/__init__.py 的 mtime，精确到秒。源码树里是最后一次 checkout/
+    合并的时间，安装后是解包时间——用来判断 daemon 跑的到底是哪份代码。"""
+    import datetime as _dt
+    try:
+        ts = Path(notemanager.__file__).stat().st_mtime
+    except Exception:
+        return ""
+    return _dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _render_panel(daemon_ref) -> str:
     """Render the control panel HTML."""
     with daemon_ref._lock:
@@ -1441,24 +1453,15 @@ def _render_panel(daemon_ref) -> str:
 """
 
     pending_html = _pending_config_banner(daemon_ref)
-    # 版本号 / 发布日期 / 本次更新条目（notemanager/release.py 读 HISTORY.md）；
-    # “第一次使用”卡片按版本记住关闭（页面脚本写 localStorage，键值是版本号，升级后自然再显示）
+    # 版本号 + 代码时间（notemanager/__init__.py 的 mtime，精确到秒）：判断跑的是哪份代码
     from html import escape as _esc
-    from notemanager.release import release_info as _release_info
-    _rel = _release_info()
+    from notemanager import __version__ as _ver
     version_html = (
-        f'<span class="nm-version" title="版本">{_esc(_rel["version"])}</span>'
-        + (f'<span class="nm-version-date">{_esc(_rel["date"])}</span>' if _rel["date"] else "")
+        f'<span class="nm-version" title="版本">{_esc(_ver)}</span>'
+        f'<span class="nm-version-date" title="这份代码的修改时间">{_esc(code_timestamp())}</span>'
     )
-    if _rel["notes"]:
-        _items = "".join(f"<li>{_esc(n)}</li>" for n in _rel["notes"])
-        release_html = (
-            '<details class="nm-release-notes" id="nm-release-notes"><summary>本次更新内容</summary>'
-            f"<ul>{_items}</ul></details>"
-        )
-    else:
-        release_html = ""
-    version_json = json.dumps(_rel["version"])
+    release_html = ""
+    version_json = json.dumps(_ver)
     return f"""\
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -1479,6 +1482,11 @@ h1 {{ margin-bottom: 20px; font-size: 24px; }}
 .config-link {{ margin-left: 12px; font-size: 13px; font-weight: 500; color: #0066cc;
                 text-decoration: none; vertical-align: middle; }}
 .config-link:hover {{
+.nm-version {{ font-size: 13px; font-weight: 600; color: #2e7d32; margin: 0 6px 0 10px; vertical-align: middle; }}
+.nm-version-date {{ font-size: 13px; font-weight: 400; color: #607d8b; margin: 0 10px 0 12px; vertical-align: middle; }}
+.first-steps-close {{ float: right; border: 0; background: transparent; color: #999; font-size: 20px;
+                      line-height: 1; cursor: pointer; }}
+.first-steps-close:hover {{ color: #333; }}
 .first-steps {{ margin: 6px 0 0 18px; padding: 0; font-size: 13px; line-height: 1.8; }}
 .first-steps code {{ background: #e3f2fd; padding: 0 4px; border-radius: 3px; }}
 .first-steps a {{ color: #0066cc; }} text-decoration: underline; }}

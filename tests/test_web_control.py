@@ -1,3 +1,4 @@
+import re
 import threading
 from notemanager import __version__
 from pathlib import Path
@@ -118,18 +119,10 @@ def test_cli_in_webui_runs_nmr_subprocess_and_streams_output():
 
 
 
-def test_release_info_reads_history():
-    from notemanager import __version__
-    from notemanager.release import release_info
-    info = release_info()
-    assert info["version"] == __version__ and info["date"], info
-    assert info["notes"] and all("\n" not in n for n in info["notes"]), info
-
-
 def test_control_panel_shows_version_notes_and_dismissable_first_steps(tmp_path):
     page = web._render_panel(_fake_daemon())
     assert f'<span class="nm-version" title="版本">{__version__}</span>' in page
-    assert '<details class="nm-release-notes"' in page and "<li>" in page.split("<details")[1].split("</details>")[0]
+    assert re.search(r'class="nm-version-date"[^>]*>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}<', page), "代码时间应精确到秒"
     assert 'id="first-steps-close"' in page and "nm-first-steps-seen" in page
     # 真浏览器：点 × 卡片收起、localStorage 记版本号
     import sys
@@ -143,7 +136,6 @@ window.addEventListener('load', function () { setTimeout(function () {
   try {
     var card = document.getElementById('first-steps');
     out.shownBefore = card.style.display !== 'none';
-    out.notes = document.querySelectorAll('#nm-release-notes li').length;
     document.getElementById('first-steps-close').click();
     out.hiddenAfter = card.style.display === 'none';
     out.stored = localStorage.getItem('nm-first-steps-seen');
@@ -154,4 +146,4 @@ window.addEventListener('load', function () { setTimeout(function () {
     injected = page.replace("</body>", script + "</body>")
     r = _run_browser(tmp_path / "index.html", "", serve_mutator=lambda path, n: injected)
     assert "error" not in r, r
-    assert r["shownBefore"] and r["hiddenAfter"] and r["stored"] == __version__ and r["notes"] >= 1, r
+    assert r["shownBefore"] and r["hiddenAfter"] and r["stored"] == __version__, r
