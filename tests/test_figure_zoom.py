@@ -35,7 +35,8 @@ window.addEventListener('load', function () { setTimeout(function () {
       if (db.width > fb.width + 1 || db.height > fb.height + 1) clipped++;
     });
     out.labels = fos.length; out.clipped = clipped;
-    out.font = getComputedStyle(dlg.querySelector('.nm-zoom-stage-inner')).fontFamily;
+    out.foOverflow = Array.prototype.every.call(fos, function (fo) { return fo.style.overflow === 'visible'; });
+    out.font = getComputedStyle(dlg.querySelector('.nm-zoom-svg svg')).fontSize;
     out.dialogW = dlg.getBoundingClientRect().width; out.stageH = stageH(dlg);
     out.winW = window.innerWidth; out.winH = window.innerHeight;
     var range = dlg.querySelector('input[type=range]');
@@ -88,9 +89,9 @@ def test_mermaid_and_image_share_zoom_dialog(tmp_path):
     assert r["svgReady"] and r["mermaidBtn"] == 1, r          # mermaid 渲染后挂“缩放”按钮
     assert r["dialog"] and r["cloneSvg"], r
     assert r["hasApply"] is False, r                          # mermaid 只查看，不写入
-    assert r["labels"] >= 2 and r["clipped"] == 0, r          # 边标签文字不被裁
+    assert r["labels"] >= 2 and r["clipped"] == 0 and r["foOverflow"], r   # 边标签文字不被裁
     assert r["dialogW"] >= r["winW"] - 40 and r["stageH"] > r["winH"] - 200, r   # 对话框接近整屏，舞台占满
-    assert "DejaVu Sans Mono" in r["font"], r                  # 对话框沿用渲染面板的字体
+    assert r["font"] == "16px", r                             # mermaid 自带字号，不受面板影响
     assert r["max"] >= 2400, r
     assert r["innerW3000"] == "3000px" and r["scrollable"], r  # 远超屏幕，舞台可滚动
     assert r["wheelUp"] and r["panned"] and not r["dragging"], r

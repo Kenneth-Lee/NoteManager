@@ -555,6 +555,10 @@
                 clone.style.width = '100%';
                 clone.style.height = 'auto';
                 clone.style.margin = '0';
+                /* 边标签的 foreignObject 是 mermaid 按原尺寸量好的框（16.0156×16.25 这种），默认
+                   overflow:hidden；缩放到非整数倍时 Firefox 里字形会宽出一两像素被裁掉边缘
+                   （页面上 1:1 时看不出来）。放大查看不需要它裁。 */
+                clone.querySelectorAll('foreignObject').forEach(function (fo) { fo.style.overflow = 'visible'; });
                 var holder = document.createElement('div');
                 holder.className = 'nm-zoom-svg';
                 holder.appendChild(clone);
