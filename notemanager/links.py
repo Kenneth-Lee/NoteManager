@@ -17,11 +17,12 @@ TEMP_CODE_EXTS = frozenset({
     ".ini", ".cfg", ".conf", ".cmake", "mk", ".make", ".gradle", ".sql", ".vim", ".el", ".lisp", ".hs",
 })
 NOTE_EXTS = (".md", ".rst", ".txt")
-_LINE_RE = re.compile(r"^L(\d+)(?:[-–](\d+))?$", re.I)
+# `#L11-13`（GitHub 风格）和 `#L11-L13`（人也常这么写）都认
+_LINE_RE = re.compile(r"^L(\d+)(?:[-–]L?(\d+))?$", re.I)
 
 
 def line_from_fragment(frag: str) -> str:
-    """``#L11`` → ``"11"``，``#L11-28`` → ``"11-28"``；不是行锚点返回空串。"""
+    """``#L11`` → ``"11"``，``#L11-28`` / ``#L11-L28`` → ``"11-28"``；不是行锚点返回空串。"""
     m = _LINE_RE.match((frag or "").strip())
     if not m:
         return ""

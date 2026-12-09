@@ -45,7 +45,7 @@
           if (location.hash === hashPart) {
             /* 同一个锚点再点一次：hashchange 不会触发，手动高亮一次 */
             if (window.__nmHighlightSourceRange) {
-              var mm = hashPart.match(/^#L(\\d+)(?:-(\\d+))?$/);
+              var mm = hashPart.match(/^#L(\d+)(?:-L?(\d+))?$/);
               if (mm) window.__nmHighlightSourceRange(parseInt(mm[1], 10), mm[2] ? parseInt(mm[2], 10) : parseInt(mm[1], 10));
             }
           } else {

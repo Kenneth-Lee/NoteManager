@@ -505,6 +505,7 @@ body.nm-split-diag #nm-panel-warnings > pre {{ display: none; }}
 .nm-ref-highlight {{ background: rgba(255, 235, 59, .35) !important; box-shadow: 0 0 0 4px rgba(255, 235, 59, .35); border-radius: 3px; transition: background .3s; }}
 .nm-ref-chip {{ margin-left: 10px; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #6d4c00; background: #fff8e1;
     border: 1px solid #ffe082; border-radius: 12px; padding: 1px 4px 1px 10px; }}
+.nm-ref-lines {{ color: #78909c; font-size: 0.85em; margin-left: 2px; }}
 .nm-ref-chip a.nm-ref-back {{ color: #1565c0; text-decoration: none; font-weight: 600; }}
 .nm-ref-chip a.nm-ref-back:hover {{ text-decoration: underline; }}
 .nm-ref-chip-close {{ border: 0; background: transparent; color: #9e7c2e; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; }}

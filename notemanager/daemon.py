@@ -2659,6 +2659,9 @@ class NoteManagerDaemon:
             def __init__(self) -> None:
                 super().__init__(convert_charrefs=False)
                 self.parts: list[str] = []
+                # 带行号的链接：文字里没写行号时，渲染出来补上（sim.py L12-30），读者一眼知道指向哪几行
+                self._a_line: str | None = None
+                self._a_start = 0
 
             def _fmt(self, tag: str, attrs) -> str:
                 if attrs:
@@ -2702,9 +2705,23 @@ class NoteManagerDaemon:
                         if local_target is not None and local_target.is_file():
                             q = urlencode({"file": str(local_target), "base": str(base_dir)})
                             new_attrs[i] = (k, f"/temp/asset?{q}")
-                self.parts.append(self._fmt(tag, new_attrs))
+                tag_html = self._fmt(tag, new_attrs)
+                if tag == "a":
+                    self._a_line = None
+                    href = dict((k, v) for k, v in new_attrs if k == "href").get("href", "")
+                    m = re.search(r"[?&](?:line|highlight)=([0-9]+(?:-[0-9]+)?)", href or "")
+                    if m:
+                        self._a_line = m.group(1)
+                        self._a_start = len(self.parts)
+                self.parts.append(tag_html)
 
             def handle_endtag(self, tag: str):
+                if tag == "a" and self._a_line:
+                    text = "".join(self.parts[self._a_start:])
+                    plain = re.sub(r"<[^>]+>", "", text)
+                    if not re.search(r"(^|[^A-Za-z])L\d|#\d|\d+\s*[-~–]\s*\d+|行", plain):
+                        self.parts.append(f'<span class="nm-ref-lines">L{self._a_line.replace("-", "–")}</span>')
+                    self._a_line = None
                 self.parts.append(f"</{tag}>")
 
             def handle_data(self, data: str):

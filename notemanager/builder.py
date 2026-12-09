@@ -3017,9 +3017,9 @@ window.nmRevealSidebarDir = function(id) {
       }
       return;
     }
-    var hl = qs('highlight') || (function () { var m = String(location.hash || '').match(/^#L(\\d+)(?:-(\\d+))?$/); return m ? m[1] + (m[2] ? '-' + m[2] : '') : ''; })();
+    var hl = qs('highlight') || (function () { var m = String(location.hash || '').match(/^#L(\\d+)(?:-L?(\\d+))?$/); return m ? m[1] + (m[2] ? '-' + m[2] : '') : ''; })();
     /* 同一页再点另一个 #L 锚点（不重载）：按新锚点重新高亮 */
-    window.addEventListener('hashchange', function () { var mm = String(location.hash || '').match(/^#L(\\d+)(?:-(\\d+))?$/); if (mm) { var rr = run; highlightRange(parseInt(mm[1], 10), mm[2] ? parseInt(mm[2], 10) : parseInt(mm[1], 10)); } });
+    window.addEventListener('hashchange', function () { var mm = String(location.hash || '').match(/^#L(\\d+)(?:-L?(\\d+))?$/); if (mm) { var rr = run; highlightRange(parseInt(mm[1], 10), mm[2] ? parseInt(mm[2], 10) : parseInt(mm[1], 10)); } });
     if (!hl) return;
     var m2 = hl.match(/^(\\d+)(?:-(\\d+))?$/);
     if (!m2) return;

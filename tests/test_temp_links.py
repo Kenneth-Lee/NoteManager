@@ -34,7 +34,8 @@ def env(tmp_path, monkeypatch):
     (report / "code.py").write_text("\n".join(f"def f{i}(): pass" for i in range(1, 30)) + "\n", encoding="utf-8")
     (report / "analysis.md").write_text(
         "# 分析\n\n"
-        "[设计说明](notes.rst#L11-13) 以及 [工程笔记](../proj/sub/a.md#L5) 和 [源码](code.py#L7)\n", encoding="utf-8")
+        "[设计说明](notes.rst#L11-13) 以及 [工程笔记](../proj/sub/a.md#L5) 和 [源码](code.py#L7)\n\n"
+        "# 宽松写法\n\n[范围](notes.rst#L20-L22) 和 [代码](code.py#L10-L12)\n", encoding="utf-8")
     from notemanager.builder import full_build
     full_build(proj)
     d = DM.NoteManagerDaemon()
@@ -59,7 +60,11 @@ def test_temp_links_rewritten_same_tab_with_back_url(env):
     assert 'href="/temp/open?file=' in page and "base=" in page and "from=analysis.md" in page and "line=11-13" in page, page
     assert "/p/0/sub/a.html?from_url=%2Ftemp%2F" in page and "highlight=5&from=analysis.md" in page, page
     assert "line=7" in page and 'target="_blank"' not in page, page          # 同页切换，不开新标签页
-    assert page.count("from_url=%2Ftemp%2F") == 3, page                       # 每个链接都带“返回”地址
+    assert page.count("from_url=%2Ftemp%2F") == 5, page                       # 每个链接都带“返回”地址
+    assert "line=20-22" in page and "line=10-12" in page, page                 # #L20-L22 这种写法也认
+    # 链接文字里没写行号的，渲染时补上
+    assert '<span class="nm-ref-lines">L11–13</span></a>' in page and '<span class="nm-ref-lines">L7</span></a>' in page, page
+    assert '<span class="nm-ref-lines">L5</span></a>' in page, page
     # 点开目标：/temp/open 重定向到带 highlight 的临时页；代码页带 line
     r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'notes.rst'}&base={tmp / 'report'}&line=11-13&from=analysis.md&from_url=%2Ftemp%2Fdeadbeef.html")
     assert r.status == 302 and "highlight=11-13" in r.headers["Location"] and "from=analysis.md" in r.headers["Location"], r.headers
