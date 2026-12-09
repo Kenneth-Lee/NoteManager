@@ -339,49 +339,107 @@
         return 0;
     }
 
-    function openZoom(img, info) {
+    /* 缩放对话框：图片和 mermaid 图共用（docs/image-annotations.md §“缩放细看”）。
+       宽度滑块可以拖到远超屏幕，舞台可滚动、滚轮缩放、拖拽平移——“放大细看”就是把宽度拖大、
+       不写入。图片的“写入源文件”走 /api/set_image_width；mermaid 是代码块、没有宽度语法，
+       只做查看（drawio 自带缩放工具栏，不进这里）。 */
+    function openFigureZoom(opts) {
         if (zoomDialog) {
             if (zoomDialog.parentNode) zoomDialog.parentNode.removeChild(zoomDialog);
             zoomDialog = null;
         }
-        var src = img.getAttribute('src') || img.currentSrc || img.src;
-        var alt = img.getAttribute('alt') || '';
-        var natural = img.naturalWidth || 0;
-        var current = Math.round(img.getBoundingClientRect().width || natural || 600);
-        var maxW = Math.max(2400, natural || 0);
+        var natural = opts.natural || 0;
+        var current = opts.current || natural || 600;
+        var maxW = Math.max(opts.min || 2400, Math.round((natural || current) * 4));
         zoomDialog = document.createElement('div');
         zoomDialog.className = 'nm-zoom-overlay';
-        zoomDialog.innerHTML = '<div class="nm-zoom-dialog" role="dialog" aria-label="图片缩放">' +
-            '<div class="nm-zoom-head"><h2>图片缩放</h2><button type="button" class="nm-zoom-close" aria-label="关闭">×</button></div>' +
+        zoomDialog.innerHTML = '<div class="nm-zoom-dialog nm-zoom-figure" role="dialog" aria-label="' + opts.title + '">' +
+            '<div class="nm-zoom-head"><h2>' + opts.title + '</h2><button type="button" class="nm-zoom-close" aria-label="关闭">×</button></div>' +
             '<div class="nm-zoom-controls"><label>宽度</label><input type="range" min="40" max="' + maxW + '" step="10" value="' + current + '">' +
             '<span class="nm-zoom-value">' + current + 'px</span>' +
-            '<button type="button" class="nm-zoom-apply">写入源文件</button></div>' +
+            '<button type="button" class="nm-zoom-fit">适应窗口</button>' +
+            (natural ? '<button type="button" class="nm-zoom-orig">原始大小</button>' : '') +
+            (opts.write ? '<button type="button" class="nm-zoom-apply">写入源文件</button>' : '') + '</div>' +
             '<div class="nm-zoom-apply-status"></div>' +
-            '<div class="nm-zoom-stage"><img class="nm-zoom-image" alt=""></div>' +
-            '<div class="nm-zoom-code"><label>Markdown</label><pre class="nm-zoom-md"></pre>' +
+            '<div class="nm-zoom-stage"><div class="nm-zoom-stage-inner"></div></div>' +
+            (opts.code ? '<div class="nm-zoom-code"><label>Markdown</label><pre class="nm-zoom-md"></pre>' +
             '<button type="button" class="nm-zoom-copy" data-kind="md">复制</button></div>' +
             '<div class="nm-zoom-code"><label>reST</label><pre class="nm-zoom-rst"></pre>' +
-            '<button type="button" class="nm-zoom-copy" data-kind="rst">复制</button></div>' +
-            '<p class="nm-zoom-note">这里只预览显示宽度，不会修改源文件；把代码复制到源文件后即可固定该尺寸。</p>' +
+            '<button type="button" class="nm-zoom-copy" data-kind="rst">复制</button></div>' : '') +
+            '<p class="nm-zoom-note">' + (opts.note || '滚轮缩放、拖拽平移；') + '</p>' +
             '</div>';
         document.body.appendChild(zoomDialog);
         document.body.classList.add('nm-note-open');
         var range = zoomDialog.querySelector('input[type=range]');
         var value = zoomDialog.querySelector('.nm-zoom-value');
-        var preview = zoomDialog.querySelector('.nm-zoom-image');
+        var stage = zoomDialog.querySelector('.nm-zoom-stage');
+        var inner = zoomDialog.querySelector('.nm-zoom-stage-inner');
+        var content = opts.build(natural || current);
+        inner.appendChild(content);
         var mdPre = zoomDialog.querySelector('.nm-zoom-md');
         var rstPre = zoomDialog.querySelector('.nm-zoom-rst');
-        preview.src = src;
+        function px() { return parseInt(range.value, 10) || current; }
         function update() {
-            var px = parseInt(range.value, 10) || current;
-            value.textContent = px + 'px';
-            preview.style.width = px + 'px';
-            mdPre.textContent = '![' + alt + '](' + src + '){width=' + px + 'px}';
-            rstPre.textContent = '.. image:: ' + src + '\n   :width: ' + px + 'px' +
-                (alt ? '\n   :alt: ' + alt : '');
+            var w = px();
+            value.textContent = w + 'px';
+            inner.style.width = w + 'px';
+            if (opts.resize) opts.resize(content, w);
+            if (opts.code) {
+                var code = opts.code(w);
+                if (mdPre) mdPre.textContent = code.md;
+                if (rstPre) rstPre.textContent = code.rst;
+            }
         }
         range.addEventListener('input', update);
         update();
+        /* 滚轮缩放（以指针为中心尽量保持所指位置）、拖拽平移 */
+        stage.addEventListener('wheel', function (event) {
+            if (!event.deltaY) return;
+            event.preventDefault();
+            var old = px();
+            var step = Math.max(20, Math.round(old * 0.08));
+            var next = Math.min(maxW, Math.max(40, old + (event.deltaY < 0 ? step : -step)));
+            if (next === old) return;
+            var rect = stage.getBoundingClientRect();
+            var fx = (event.clientX - rect.left + stage.scrollLeft - stage.clientLeft) / Math.max(1, old);
+            range.value = String(next);
+            update();
+            stage.scrollLeft = fx * next - (event.clientX - rect.left) - stage.clientLeft;
+        }, {passive: false});
+        var drag = null;
+        stage.addEventListener('mousedown', function (event) {
+            if (event.button !== 0 || event.target.closest('button, input')) return;
+            drag = {x: event.clientX, y: event.clientY, l: stage.scrollLeft, t: stage.scrollTop};
+            stage.classList.add('nm-zoom-dragging');
+            event.preventDefault();
+        });
+        function onMove(event) {
+            if (!drag) return;
+            stage.scrollLeft = drag.l - (event.clientX - drag.x);
+            stage.scrollTop = drag.t - (event.clientY - drag.y);
+        }
+        function onUp() {
+            if (!drag) return;
+            drag = null;
+            stage.classList.remove('nm-zoom-dragging');
+        }
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+        zoomDialog._cleanup = function () {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+        };
+        var fitBtn = zoomDialog.querySelector('.nm-zoom-fit');
+        if (fitBtn) fitBtn.addEventListener('click', function () {
+            range.value = String(Math.min(maxW, Math.max(40, stage.clientWidth - 24)));
+            update();
+            stage.scrollTo(0, 0);
+        });
+        var origBtn = zoomDialog.querySelector('.nm-zoom-orig');
+        if (origBtn) origBtn.addEventListener('click', function () {
+            range.value = String(Math.min(maxW, Math.max(40, natural)));
+            update();
+        });
         zoomDialog.querySelector('.nm-zoom-close').addEventListener('click', closeZoom);
         zoomDialog.addEventListener('mousedown', function (event) {
             if (event.target === zoomDialog) closeZoom();
@@ -397,18 +455,46 @@
         });
         var applyStatus = zoomDialog.querySelector('.nm-zoom-apply-status');
         var applyBtn = zoomDialog.querySelector('.nm-zoom-apply');
-        var noteSource = pageSourceInfo();
-        if (!noteSource || !info.rel) {
-            applyBtn.style.display = 'none';
-        } else {
+        if (applyBtn && opts.write) {
             applyBtn.addEventListener('click', function () {
                 if (window.__nmDirty) {
                     applyStatus.textContent = '源码有未保存修改，请先保存后再改图片宽度。';
                     return;
                 }
-                var px = parseInt(range.value, 10) || current;
+                var w = px();
                 applyBtn.disabled = true;
                 applyStatus.textContent = '正在写入源文件…';
+                opts.write(w, applyStatus, function () { applyBtn.disabled = false; });
+            });
+        }
+        setTimeout(function () { range.focus(); }, 0);
+    }
+
+    function openZoom(img, info) {
+        var src = img.getAttribute('src') || img.currentSrc || img.src;
+        var alt = img.getAttribute('alt') || '';
+        var natural = img.naturalWidth || 0;
+        var current = Math.round(img.getBoundingClientRect().width || natural || 600);
+        var noteSource = pageSourceInfo();
+        var canWrite = !!(noteSource && info.rel);
+        openFigureZoom({
+            title: '图片缩放',
+            natural: natural,
+            current: current,
+            build: function () {
+                var preview = document.createElement('img');
+                preview.className = 'nm-zoom-image';
+                preview.alt = alt;
+                preview.src = src;
+                return preview;
+            },
+            code: function (w) {
+                return {
+                    md: '![' + alt + '](' + src + '){width=' + w + 'px}',
+                    rst: '.. image:: ' + src + '\n   :width: ' + w + 'px' + (alt ? '\n   :alt: ' + alt : '')
+                };
+            },
+            write: canWrite ? function (w, status, done) {
                 fetch('/api/set_image_width', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json; charset=utf-8'},
@@ -416,7 +502,7 @@
                         project: project,
                         source_rel_path: noteSource.rel,
                         image_rel_path: info.rel,
-                        width: px,
+                        width: w,
                         occurrence: info.occurrence || 0
                     })
                 }).then(function (r) {
@@ -425,20 +511,95 @@
                         return d;
                     });
                 }).then(function (d) {
-                    img.style.width = px + 'px';
-                    applyStatus.textContent = '已写入 ' + d.source_rel_path + '，刷新页面查看结果…';
+                    img.style.width = w + 'px';
+                    status.textContent = '已写入 ' + d.source_rel_path + '，刷新页面查看结果…';
                     setTimeout(function () { window.location.reload(); }, 500);
                 }).catch(function (e) {
-                    applyBtn.disabled = false;
-                    applyStatus.textContent = e && e.message ? e.message : '写入失败';
+                    done();
+                    status.textContent = e && e.message ? e.message : '写入失败';
                 });
-            });
-        }
-        setTimeout(function () { range.focus(); }, 0);
+            } : null,
+            note: canWrite
+                ? '滚轮缩放、拖拽平移。只预览显示宽度，不会修改源文件；“写入源文件”或复制代码后即可固定该尺寸。'
+                : '滚轮缩放、拖拽平移；关闭即恢复。'
+        });
     }
+
+    /* mermaid 图：渲染后 pre.mermaid 里是内联 svg（矢量，放多大都清晰）。把它克隆进舞台，
+       去掉 max-width，按宽度缩放。只查看，不写入（代码块没有宽度语法）。 */
+    function openMermaidZoom(pre) {
+        var svg = pre.querySelector('svg');
+        if (!svg) return;
+        var vb = String(svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+        var natural = vb.length === 4 && vb[2] > 0 ? Math.round(vb[2]) : Math.round(svg.getBoundingClientRect().width || 600);
+        var current = Math.round(svg.getBoundingClientRect().width || natural);
+        openFigureZoom({
+            title: '图缩放（Mermaid）',
+            natural: natural,
+            current: current,
+            build: function () {
+                var clone = svg.cloneNode(true);
+                clone.removeAttribute('width');
+                clone.removeAttribute('height');
+                clone.style.maxWidth = 'none';
+                clone.style.width = '100%';
+                clone.style.height = 'auto';
+                clone.style.margin = '0';
+                var holder = document.createElement('div');
+                holder.className = 'nm-zoom-svg';
+                holder.appendChild(clone);
+                return holder;
+            },
+            note: '滚轮缩放、拖拽平移；矢量图放多大都清晰。关闭即恢复。'
+        });
+    }
+
+    function enhanceMermaid(root) {
+        var nodes = (root || document).querySelectorAll('pre.mermaid[data-processed]:not([data-nm-zoom-actions])');
+        Array.prototype.forEach.call(nodes, function (node) {
+            if (!node.querySelector('svg')) return;
+            node.setAttribute('data-nm-zoom-actions', '1');
+            var actions = document.createElement('span');
+            actions.className = 'nm-image-actions nm-mermaid-actions';
+            var zoomBtn = document.createElement('button');
+            zoomBtn.type = 'button';
+            zoomBtn.className = 'nm-annotate-btn nm-image-zoom-btn';
+            zoomBtn.textContent = '缩放';
+            zoomBtn.title = '在新窗口里放大细看这张图（滚轮缩放、拖拽平移）';
+            zoomBtn.addEventListener('click', function (event) {
+                event.preventDefault();
+                event.stopPropagation();
+                openMermaidZoom(node);
+            });
+            actions.appendChild(zoomBtn);
+            node.appendChild(actions);
+        });
+    }
+    window.nmAnnotateMermaid = enhanceMermaid;
+    /* mermaid.run 是异步的：盯着 pre.mermaid 出现 svg 再挂按钮 */
+    var mermaidObserver = null;
+    var mermaidPending = false;
+    function watchMermaid() {
+        if (mermaidObserver || !window.MutationObserver) return;
+        if (!document.body) {
+            if (mermaidPending) return;
+            mermaidPending = true;
+            document.addEventListener('DOMContentLoaded', watchMermaid);
+            return;
+        }
+        mermaidObserver = new MutationObserver(function () {
+            if (mermaidPending) return;
+            mermaidPending = true;
+            setTimeout(function () { mermaidPending = false; enhanceMermaid(document); }, 0);
+        });
+        mermaidObserver.observe(document.body, {childList: true, subtree: true});
+        enhanceMermaid(document);
+    }
+    watchMermaid();
 
     function closeZoom() {
         if (!zoomDialog) return;
+        if (zoomDialog._cleanup) zoomDialog._cleanup();
         if (zoomDialog.parentNode) zoomDialog.parentNode.removeChild(zoomDialog);
         zoomDialog = null;
         if (!editor) document.body.classList.remove('nm-note-open');
