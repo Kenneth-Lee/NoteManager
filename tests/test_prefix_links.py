@@ -47,3 +47,45 @@ def test_prefix_links_md(tmp_path):
     d = "\n".join(_diag(root, ".md"))
     assert "a.md:3:9: info: 引用「单命中」→ b.html#L7" in d, d
     assert "正则无效" in d, d
+
+
+def test_candidate_chooser_same_page_closes_and_highlights(tmp_path):
+    """grep 多处命中 → 候选菜单：选本页的一行后菜单要关掉（以前 location.hash 变化不卸载页面，
+    选择框留着），并高亮到那一行。"""
+    import json
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _make_project, _run_browser
+    src = "# 甲\n\n第一段斑马兽。\n\n- [多](grep:斑马兽)\n\n中间。\n\n第二段斑马兽。\n\n结尾。\n"
+    ui = _make_project(tmp_path, src, ext=".md")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('#nm-panel-render a[data-nm-ref-candidates]').click();
+    setTimeout(function () {
+      try {
+        var btns = document.querySelectorAll('.nm-ref-choice-btn');
+        out.n = btns.length;
+        btns[1].click();
+        setTimeout(function () {
+          try {
+            out.overlayAfter = !!document.querySelector('.nm-note-overlay');
+            out.noteOpen = document.body.classList.contains('nm-note-open');
+            out.hash = location.hash;
+            var hl = document.querySelectorAll('.nm-ref-highlight');
+            out.hl = Array.from(hl).map(function(e){return e.textContent.trim().slice(0,12)});
+            out.top = hl.length ? Math.round(hl[0].getBoundingClientRect().top) : null;
+            document.title = JSON.stringify(out);
+          } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+        }, 1200);
+      } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+    }, 600);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 1200); });
+</script>"""
+    r = _run_browser(ui / "a.html", script, budget_ms=12000)
+    assert "error" not in r, r
+    assert r["n"] == 2 and r["hash"] == "#L9", r
+    assert r["overlayAfter"] is False and r["noteOpen"] is False, r
+    assert r["hl"] == ["第二段斑马兽。"] and r["top"] is not None and -5 <= r["top"] <= 300, r

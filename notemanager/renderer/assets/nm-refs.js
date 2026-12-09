@@ -31,7 +31,29 @@
       btn.textContent = item.label || item.path;
       btn.title = item.path;
       btn.addEventListener('click', function () {
-        window.location.href = item.path;
+        /* 先关再走：目标是本页锚点时浏览器不卸载页面，不关的话选择框会一直留着 */
+        close();
+        var target = String(item.path || '');
+        var hashAt = target.indexOf('#');
+        var pathPart = hashAt >= 0 ? target.slice(0, hashAt) : target;
+        var hashPart = hashAt >= 0 ? target.slice(hashAt) : '';
+        var here = document.createElement('a');
+        here.href = location.href;
+        var there = document.createElement('a');
+        there.href = target;
+        if (hashPart && there.pathname === here.pathname && there.search === here.search) {
+          if (location.hash === hashPart) {
+            /* 同一个锚点再点一次：hashchange 不会触发，手动高亮一次 */
+            if (window.__nmHighlightSourceRange) {
+              var mm = hashPart.match(/^#L(\\d+)(?:-(\\d+))?$/);
+              if (mm) window.__nmHighlightSourceRange(parseInt(mm[1], 10), mm[2] ? parseInt(mm[2], 10) : parseInt(mm[1], 10));
+            }
+          } else {
+            location.hash = hashPart;   /* 平台脚本的 hashchange 处理器负责高亮/滚动 */
+          }
+          return;
+        }
+        window.location.href = target;
       });
       list.appendChild(btn);
     });
