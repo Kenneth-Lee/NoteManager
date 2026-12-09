@@ -421,7 +421,11 @@ def _resolve_ref_links(
 
         # Label and free target not found: remove the placeholder link,
         # keeping the visible text.
-        note("error", f"引用「{shown}」未解析，已原样保留为文本（标签「{label}」不存在）", ref_key)
+        msg = f"引用「{shown}」未解析，已原样保留为文本（标签「{label}」不存在）"
+        if re.search(r"(?:grep|chapter|label|index|dtag|fname):", label):
+            # 把搜索框语法当成了 :ref: 标签——它只认文档里定义的标签；搜索链接有专门写法
+            msg += f"；想搜索请写成链接 `「{shown} <nmr:{label}>`_（nmr:grep:正则 / nmr:search:查询）"
+        note("error", msg, ref_key)
         return match.group(2)
 
     # Match <a ... href="#ref-LABEL">TEXT</a>

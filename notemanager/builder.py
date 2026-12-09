@@ -2725,6 +2725,25 @@ window.nmRevealSidebarDir = function(id) {
         }).catch(showIndexLoadError);
         return true;
     };
+    /* 笔记里的搜索链接：nmr:grep:<正则> / nmr:search:<查询>（docs/搜索策略说明.md）。
+       点击 = 在搜索框里填入并执行，结果在侧栏“结果”视图。事件委托：局部刷新换掉正文后
+       不用重新绑定。 */
+    document.addEventListener('click', function(event) {
+        var a = event.target && event.target.closest
+            ? event.target.closest('#nm-panel-render a[href^="nmr:"]') : null;
+        if (!a) return;
+        var raw = '';
+        try { raw = decodeURIComponent(a.getAttribute('href').slice(4)); } catch (e) { raw = a.getAttribute('href').slice(4); }
+        var m = raw.match(/^(grep|search):([\\s\\S]*)$/);
+        if (!m) return;
+        event.preventDefault();
+        var query = m[1] === 'grep' ? 'grep:' + m[2] : m[2];
+        if (window.nmRunSearch) window.nmRunSearch(query);
+        try { searchInput.focus(); } catch (e) {}
+    });
+    document.querySelectorAll('#nm-panel-render a[href^="nmr:"]').forEach(function(a) {
+        a.title = '在工程内搜索：' + a.getAttribute('href').slice(4);
+    });
     document.querySelectorAll('.nm-dtag-badge').forEach(function(badge) {
         badge.addEventListener('click', function() {
             var tag = this.getAttribute('data-dtag');

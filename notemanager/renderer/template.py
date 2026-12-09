@@ -842,6 +842,7 @@ window.NM_PROFILE = (function () {{
 <li><code>index:关键词</code> — 仅搜索索引条目</li>
 <li><code>dtag:关键词</code> — 仅搜索文档标签（reST 用 <code>:dtag:`标签`</code>；Markdown 用行内 <code>#标签</code>，须跟在空格或 <code>，。：</code> 等标点之后）</li>
 <li><code>grep:正则</code> — 在当前工程内全局扫描源码（按 Enter 触发，结果逐步更新）</li>
+<li>笔记里可以写搜索链接 <code>[相关](nmr:grep:正则)</code> / <code>[数学](nmr:search:dtag:数学)</code>，点了就在这里搜索</li>
 </ul>
 <div style="margin-top:6px;color:#888;">支持正则；可写多条件（空格分隔，AND），如 <code>dtag:数学 grep:\"pi.*=\"</code>；值含空格请用引号。带映射条件键入即查；含 <code>grep:</code> 时按 Enter 执行并渐进返回结果。</div>
 <details class="nm-regex-help">

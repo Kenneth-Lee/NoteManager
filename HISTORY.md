@@ -2,6 +2,9 @@
 
 ## 未发布
 
+- 笔记里的搜索链接 `nmr:grep:<正则>` / `nmr:search:<查询>`（docs/搜索策略说明.md）：点了在工程侧栏执行搜索。
+- nmr skill：新增“写分析报告给用户看”一节（路径 + #L 行号引用笔记/代码）。
+- AGENTS.md：AI 署名改为标准 git trailer `Co-authored-by:`。
 - 静态文件重验证改用 ETag（纳秒 mtime + 大小）：Last-Modified 只有秒级精度，同一秒内重建两次时浏览器
   拿旧时间戳来问会被误答 304，:wq 回到渲染看到旧内容。
 - Mermaid 编辑框：`:w` 只应用到源文件、留在编辑框（以前等于 :wq，按一下就退出）；打开时不全选（vim
