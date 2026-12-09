@@ -32,7 +32,7 @@ def test_control_panel_has_popup_logs_and_manual_path_add(monkeypatch):
     assert "id=\"dir-input\"" in page
     assert "id=\"add-status\"" in page
     assert "id=\"pick-dir-btn\"" not in page
-    assert "浏览" not in page
+    assert ">浏览<" not in page   # 不提供“浏览目录”按钮（bootstrap 注释里有“浏览器”一词）
     assert "/api/logs" in page
     assert "/api/add_async" in page
 
