@@ -41,7 +41,8 @@ md/rst 渲染器都不给“渲染块 ← 源码行”的映射，所以用文�
 
 `_render_temp_view` 对非笔记后缀：渲染面板只有一行说明，源码页签是只读 CodeMirror，按后缀选
 mode（`nm-source-view.js` 的 `CODE_MODES`：python / clike / javascript / css / htmlmixed / shell /
-yaml / go / rust；这些 mode 文件随 codemirror 目录一起复制）。读取走 `read_source_text`
+yaml / go；这些 mode 文件随 codemirror 目录一起复制。rust mode 依赖的 simplemode addon 不在
+codemirror 的 npm 包里，拿不到，`.rs` 暂按纯文本）。读取走 `read_source_text`
 （64 MB 上限、编码识别），二进制会报错而不是乱开。
 
 ## 6. 安全

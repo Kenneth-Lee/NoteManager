@@ -152,3 +152,36 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["src"] and not r["render"] and r["readonly"] is True, r
     assert r["mode"] == "python" and r["cursor"] == 7, r
     assert "只在「源文件」页签" in r["note"], r
+
+
+def test_code_modes_load_without_errors(env):
+    """每个声称支持的后缀都能开只读源码视图：mode 能解析、页面没有脚本错误（rust mode 依赖的
+    simplemode addon 不在 npm 包里，曾经让整个页面弹错误横幅）。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    d, server, tmp = env
+    from notemanager.links import TEMP_CODE_EXTS
+    import re as _re
+    js = (Path(__file__).resolve().parent.parent / "notemanager" / "renderer" / "assets" / "nm-source-view.js").read_text(encoding="utf-8")
+    block = js[js.index("var CODE_MODES = {"):]
+    CODE_MODES = {m.group(1): (None if m.group(2) == "null" else m.group(2)) for m in _re.finditer(r"'(\.[a-z]+)': (null|'[^']*'|\{)", block)}
+    assert len(CODE_MODES) >= 24, CODE_MODES
+    for ext, mode in CODE_MODES.items():
+        assert ext in TEMP_CODE_EXTS, ext
+        f = tmp / "report" / f"sample{ext}"
+        f.write_text("x = 1\ny = 2\n", encoding="utf-8")
+        url = d._render_temp_view(f)
+        page = d.get_temp_view_dir() / url.split("/")[-1]
+        script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try { out.errors = (window.__nmErrors || []).map(function (e) { return String(e && e.message || e); }); out.mode = window.__nmCM ? window.__nmCM.getMode().name : null; }
+  catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+        r = _run_browser(page, script, url_path="/temp/", suffix="?line=2")
+        assert "error" not in r and r["errors"] == [], (ext, r)
+        if mode:
+            assert r["mode"] not in (None, "null"), (ext, r)

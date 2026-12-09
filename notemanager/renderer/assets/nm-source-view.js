@@ -9,7 +9,7 @@
   var CODE_MODES = {'.py': 'python', '.c': 'text/x-csrc', '.h': 'text/x-csrc', '.cpp': 'text/x-c++src', '.cc': 'text/x-c++src', '.hpp': 'text/x-c++src',
                     '.java': 'text/x-java', '.cs': 'text/x-csharp', '.js': 'javascript', '.mjs': 'javascript', '.ts': 'javascript', '.jsx': 'javascript',
                     '.css': 'css', '.html': 'htmlmixed', '.htm': 'htmlmixed', '.xml': 'xml', '.sh': 'shell', '.bash': 'shell', '.zsh': 'shell',
-                    '.yaml': 'yaml', '.yml': 'yaml', '.go': 'go', '.rs': 'rust', '.json': {name: 'javascript', json: true}, '.toml': 'properties', '.ini': 'properties'};
+                    '.yaml': 'yaml', '.yml': 'yaml', '.go': 'go', '.rs': null,   /* rust mode 依赖 simplemode addon，npm 包里不带，先用纯文本 */ '.json': {name: 'javascript', json: true}};
   'use strict';
 
   var VIM_LS = 'nm-editor-vim';

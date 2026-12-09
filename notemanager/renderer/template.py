@@ -166,7 +166,6 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<script src="{prefix}_static/codemirror/mode/shell/shell.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/mode/yaml/yaml.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/mode/go/go.js?v={asset_version}"></script>\n'
-            f'<script src="{prefix}_static/codemirror/mode/rust/rust.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/edit/matchbrackets.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/search/searchcursor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/dialog/dialog.js?v={asset_version}"></script>\n'
