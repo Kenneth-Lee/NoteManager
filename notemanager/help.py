@@ -28,11 +28,24 @@ def help_html_dir() -> Path:
     return help_source_dir() / ".NoteManager" / "html"
 
 
+def history_md() -> Path | None:
+    """仓库根的 HISTORY.md（打包进 wheel 后是 help/HISTORY.md）。作为帮助页“版本历史”一起建：
+    哪怕特性没发布 HISTORY 也在更新，看帮助里的日志就知道跑的是什么版本。"""
+    for cand in (_PACKAGE_HELP.parent.parent / "HISTORY.md", _PACKAGE_HELP / "HISTORY.md"):
+        if cand.is_file():
+            return cand
+    return None
+
+
 def _help_signature() -> str:
     digest = hashlib.sha1()
     for src in sorted(_PACKAGE_HELP.glob("*.rst")):
         digest.update(src.name.encode("utf-8"))
         digest.update(src.read_bytes())
+    hist = history_md()
+    if hist is not None:
+        digest.update(b"HISTORY.md")
+        digest.update(hist.read_bytes())
     # 帮助页由这些源烘烙：改动任意一个都应触发重建。
     for f in (
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-help.js",
@@ -49,8 +62,13 @@ def _copy_sources(source_dir: Path) -> None:
     source_dir.mkdir(parents=True, exist_ok=True)
     for old in source_dir.glob("*.rst"):
         old.unlink()
+    for old in source_dir.glob("*.md"):
+        old.unlink()
     for src in _PACKAGE_HELP.glob("*.rst"):
         shutil.copy2(src, source_dir / src.name)
+    hist = history_md()
+    if hist is not None:
+        shutil.copy2(hist, source_dir / "版本历史.md")
 
 
 def ensure_help_html() -> Path:

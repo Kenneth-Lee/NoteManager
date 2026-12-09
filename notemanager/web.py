@@ -1382,17 +1382,6 @@ def _pending_config_banner(daemon_ref) -> str:
     )
 
 
-def code_timestamp() -> str:
-    """这份代码的时间：notemanager/__init__.py 的 mtime，精确到秒。源码树里是最后一次 checkout/
-    合并的时间，安装后是解包时间——用来判断 daemon 跑的到底是哪份代码。"""
-    import datetime as _dt
-    try:
-        ts = Path(notemanager.__file__).stat().st_mtime
-    except Exception:
-        return ""
-    return _dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
-
-
 def _render_panel(daemon_ref) -> str:
     """Render the control panel HTML."""
     with daemon_ref._lock:
@@ -1453,13 +1442,10 @@ def _render_panel(daemon_ref) -> str:
 """
 
     pending_html = _pending_config_banner(daemon_ref)
-    # 版本号 + 代码时间（notemanager/__init__.py 的 mtime，精确到秒）：判断跑的是哪份代码
+    # 版本号；改了什么看帮助里的“版本历史”（HISTORY.md 随帮助一起建）
     from html import escape as _esc
     from notemanager import __version__ as _ver
-    version_html = (
-        f'<span class="nm-version" title="版本">{_esc(_ver)}</span>'
-        f'<span class="nm-version-date" title="这份代码的修改时间">{_esc(code_timestamp())}</span>'
-    )
+    version_html = f'<span class="nm-version" title="版本">{_esc(_ver)}</span> '
     release_html = ""
     version_json = json.dumps(_ver)
     return f"""\
@@ -1483,7 +1469,6 @@ h1 {{ margin-bottom: 20px; font-size: 24px; }}
                 text-decoration: none; vertical-align: middle; }}
 .config-link:hover {{
 .nm-version {{ font-size: 13px; font-weight: 600; color: #2e7d32; margin: 0 6px 0 10px; vertical-align: middle; }}
-.nm-version-date {{ font-size: 13px; font-weight: 400; color: #607d8b; margin: 0 10px 0 12px; vertical-align: middle; }}
 .first-steps-close {{ float: right; border: 0; background: transparent; color: #999; font-size: 20px;
                       line-height: 1; cursor: pointer; }}
 .first-steps-close:hover {{ color: #333; }}
@@ -1581,7 +1566,7 @@ td a:hover {{ text-decoration: underline; }}
 </head>
 <body>
 <div class="container">
-<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/config">配置文件</a>
+<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/help/版本历史.html" target="nm-help" onclick="return nmOpenHelp('')">版本历史</a><a class="config-link" href="/config">配置文件</a>
 <button type="button" class="header-log-btn" onclick="openLogs()">日志</button></h1>
 {release_html}
 <script>

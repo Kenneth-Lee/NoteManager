@@ -122,7 +122,7 @@ def test_cli_in_webui_runs_nmr_subprocess_and_streams_output():
 def test_control_panel_shows_version_notes_and_dismissable_first_steps(tmp_path):
     page = web._render_panel(_fake_daemon())
     assert f'<span class="nm-version" title="版本">{__version__}</span>' in page
-    assert re.search(r'class="nm-version-date"[^>]*>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}<', page), "代码时间应精确到秒"
+    assert 'href="/help/版本历史.html"' in page and "nm-version-date" not in page, page
     assert 'id="first-steps-close"' in page and "nm-first-steps-seen" in page
     # 真浏览器：点 × 卡片收起、localStorage 记版本号
     import sys

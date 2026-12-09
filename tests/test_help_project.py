@@ -18,6 +18,11 @@ def test_builtin_help_project_builds_read_only_pages(tmp_path, monkeypatch):
     assert 'href="editor.html"' in index
     assert "nm-source-statusbar" in index
     assert (html_dir / "_static" / "nm-help.js").is_file()
+    # 版本历史：仓库根 HISTORY.md 随帮助一起建，首页有入口
+    hist = html_dir / "版本历史.html"
+    assert hist.is_file() and "未发布" in hist.read_text(encoding="utf-8")
+    assert 'href="版本历史.html"' in index and "版本历史" in index
+    assert (help_mod.help_source_dir() / "版本历史.md").read_text(encoding="utf-8").startswith("# 版本历史")
 
 
 def test_help_route_serves_builtin_index(tmp_path, monkeypatch):
