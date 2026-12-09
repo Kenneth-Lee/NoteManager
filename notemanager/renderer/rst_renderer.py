@@ -424,10 +424,15 @@ def _convert_mermaid_code_blocks(source: str) -> str:
             code_lines.pop(0)
         while code_lines and code_lines[-1] == "":
             code_lines.pop()
-        escaped = html.escape("\n".join(code_lines), quote=False)
+        # 每一行都要单独缩进成 raw 块的内容行：以前把整段塞在一行里，第二行起顶格，
+        # docutils 当成“显式标记没有空行就结束”，正文里混进 system-message（或者被截成
+        # 两段），只有源码缩进碰巧 ≥3 格时才看着正常。
         out.append(f"{indent}.. raw:: html\n")
         out.append(f"{indent}\n")
-        out.append(f"{indent}   <pre class=\"mermaid\">{escaped}</pre>\n")
+        out.append(f'{indent}   <pre class="mermaid">\n')
+        for line in code_lines:
+            out.append(f"{indent}   {html.escape(line, quote=False)}\n")
+        out.append(f"{indent}   </pre>\n")
         # A raw directive is explicit markup; it needs a blank line before the
         # next paragraph.  The body scan consumed the source's trailing blank.
         out.append("\n")

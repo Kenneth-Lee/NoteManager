@@ -53,3 +53,16 @@ After paragraph.
     assert not result["warnings"]
     assert '<pre class="mermaid">' in result["body"]
     assert "After paragraph." in result["body"]
+
+
+def test_rst_mermaid_multiline_with_two_space_indent_stays_whole():
+    """源码体只缩进 2 格（<3）时，整段图都要进 <pre>：以前塞在一行里，第二行起顶格被 docutils
+    当成块结束，<pre> 里混进 system-message、后面几行掉成正文。"""
+    import html as _html
+    import re
+    src = ("T\n=\n\n.. code-block:: mermaid\n\n  flowchart TD\n  A --> B\n  B --> C\n\n后面一段。\n")
+    result = render_rst(src, "x.rst")
+    assert not any("Explicit markup" in w for w in result["warnings"]), result["warnings"]
+    m = re.search(r'<pre class="mermaid"[^>]*>(.*?)</pre>', result["body"], re.S)
+    assert m and _html.unescape(m.group(1)).strip() == "flowchart TD\nA --> B\nB --> C", result["body"][:400]
+    assert "system-message" not in result["body"] and "<p>后面一段。" in result["body"]
