@@ -134,3 +134,33 @@ def test_check_does_not_report_classdiagram_interface_marker() -> None:
         assert not diags
     finally:
         source.unlink(missing_ok=True)
+
+
+def test_mermaid_waits_until_page_visible(tmp_path):
+    """Firefox 不排版后台标签页（隐藏时尺寸为 0）：页面隐藏时不渲染 mermaid，回到前台再渲，
+    否则布局报 “Could not find a suitable point for the given distance”。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _make_project, _run_browser
+    ui = _make_project(tmp_path, "```mermaid\nflowchart TD\n  A[开始] --> B[结束]\n```\n", ext=".md")
+    script = """<script>
+window.__nmHiddenFake = true;
+Object.defineProperty(document, 'hidden', {get: function () { return window.__nmHiddenFake; }, configurable: true});
+Object.defineProperty(document, 'visibilityState', {get: function () { return window.__nmHiddenFake ? 'hidden' : 'visible'; }, configurable: true});
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var pre = document.querySelector('pre.mermaid');
+    out.whileHidden = pre.textContent.indexOf('<') < 0 && !pre.querySelector('svg');
+    window.__nmHiddenFake = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    setTimeout(function () {
+      out.afterVisible = !!pre.querySelector('svg');
+      out.noError = !document.querySelector('.nmMermaidError');
+      document.title = JSON.stringify(out);
+    }, 1500);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 1200); });
+</script>"""
+    r = _run_browser(ui / "a.html", script, budget_ms=10000)
+    assert r.get("whileHidden") and r.get("afterVisible") and r.get("noError"), r

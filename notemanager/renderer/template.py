@@ -953,7 +953,22 @@ if(typeof mermaid!=='undefined'){{
             nmRenderMermaidError(node, 'Mermaid 解析错误', msg);
         }}
     }};
+    var nmMermaidPendingRoots = [];
+    /* Firefox 不排版后台标签页：隐藏时量节点尺寸全是 0，mermaid 布局会报
+       “Could not find a suitable point for the given distance”。隐藏时就先不渲染，
+       回到前台再渲。 */
     function nmRenderMermaidNodes(root) {{
+        if (document.hidden) {{
+            if (!nmMermaidPendingRoots.length) {{
+                document.addEventListener('visibilitychange', function () {{
+                    if (document.hidden) return;
+                    var roots = nmMermaidPendingRoots; nmMermaidPendingRoots = [];
+                    roots.forEach(function (r) {{ nmRenderMermaidNodes(r); }});
+                }});
+            }}
+            nmMermaidPendingRoots.push(root);
+            return;
+        }}
         (root || document).querySelectorAll('pre.mermaid').forEach(function(node) {{
             /* 防重：mermaid.run 完成后节点带 data-processed 且内容为 svg；
                渲染中的节点标记 busy。重复调用（DOMContentLoaded 与面板增强、

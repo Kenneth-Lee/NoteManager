@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 页面在后台标签页（hidden）时不渲染 mermaid，回到前台再渲：Firefox 不排版隐藏页，节点尺寸为 0 会让
+  布局报 “Could not find a suitable point for the given distance”。
 - 缩放细看（docs/image-annotations.md §3.1）：图片和 mermaid 图共用缩放对话框，宽度可拖到远超屏幕，
   舞台可滚动、滚轮缩放、拖拽平移，适应窗口/原始大小；不写入就是仅查看。mermaid 只查看（代码块
   没有宽度语法），drawio 用自带工具栏。
