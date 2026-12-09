@@ -923,9 +923,9 @@ window.NM_PROFILE = (function () {{
 <script src="{prefix}_static/nm-command.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-cli.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-filetree.js?v={asset_version}"></script>
-<script src="{prefix}_static/katex.min.js"></script>
-<script src="{prefix}_static/katex-auto-render.min.js"></script>
-<script src="{prefix}_static/mermaid.min.js"></script>
+<script src="{prefix}_static/katex.min.js?v={asset_version}"></script>
+<script src="{prefix}_static/katex-auto-render.min.js?v={asset_version}"></script>
+<script src="{prefix}_static/mermaid.min.js?v={asset_version}"></script>
 {extra_js_tags}
 <script>
 if(typeof mermaid!=='undefined'){{
