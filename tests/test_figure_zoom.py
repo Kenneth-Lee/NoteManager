@@ -48,8 +48,8 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.innerW3000 = inner.style.width; out.expectW = out.max + 'px';
     out.scrollable = stage.scrollWidth > stage.clientWidth;
     var before = parseInt(range.value, 10);
-    stage.dispatchEvent(new WheelEvent('wheel', {deltaY: -100, clientX: 300, clientY: 200, bubbles: true, cancelable: true}));
-    out.wheelUp = parseInt(range.value, 10) > before;
+    stage.dispatchEvent(new WheelEvent('wheel', {deltaY: 100, clientX: 300, clientY: 200, bubbles: true, cancelable: true}));
+    out.wheelUp = parseInt(range.value, 10) < before;
     var l0 = stage.scrollLeft;
     stage.dispatchEvent(new MouseEvent('mousedown', {button: 0, clientX: 400, clientY: 200, bubbles: true}));
     window.dispatchEvent(new MouseEvent('mousemove', {clientX: 300, clientY: 200}));
