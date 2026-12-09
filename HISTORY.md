@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- Mermaid 编辑框：`:w` 只应用到源文件、留在编辑框（以前等于 :wq，按一下就退出）；打开时不全选（vim
+  键位下全选后按 c/d 会动整段）；图类型大小写写错（“Flowchart”）给人话提示。
 - 页面在后台标签页（hidden）时不渲染 mermaid，回到前台再渲：Firefox 不排版隐藏页，节点尺寸为 0 会让
   布局报 “Could not find a suitable point for the given distance”。
 - 缩放细看（docs/image-annotations.md §3.1）：图片和 mermaid 图共用缩放对话框，宽度可拖到远超屏幕，

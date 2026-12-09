@@ -843,7 +843,7 @@
                 return;
               }
               if (name === 'help' || name === 'vimhelp') {
-                local.message('Mermaid 编辑框：:w 应用并关闭，:q 关闭，Esc 返回源码');
+                local.message('Mermaid 编辑框：:w 应用到源文件（不关闭），:wq 应用并关闭，:q 放弃并关闭');
                 return;
               }
               local.message('Mermaid 编辑框中不可用：:' + (prefix || name));
@@ -2156,7 +2156,7 @@
       });
       CodeMirror.commands.save = function (cm) {
         if (cm && cm.__nmMermaidEditor) {
-          cm.__nmMermaidEditor.apply();
+          cm.__nmMermaidEditor.apply({stay: true});   /* :w 留在编辑框里 */
           return;
         }
         saveSource({stay: true});

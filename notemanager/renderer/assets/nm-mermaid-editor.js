@@ -355,6 +355,7 @@
         focus: function () { textarea.focus(); },
         select: function () { textarea.select(); },
         raw: null,
+        home: function () { textarea.setSelectionRange(0, 0); },
         replaceSelection: function (text) {
           var start = textarea.selectionStart;
           var end = textarea.selectionEnd;
@@ -393,6 +394,8 @@
       select: function () { cm.execCommand('selectAll'); },
       raw: cm,
       replaceSelection: function (text) { cm.replaceSelection(text); },
+      /* 不全选：vim 键位下全选后按 c/d 之类的键会把整段当操作对象 */
+      home: function () { cm.setCursor({line: 0, ch: 0}); },
       insertStandalone: function (text) {
         var cursor = cm.getCursor();
         var line = cm.getLine(cursor.line) || '';
@@ -405,6 +408,22 @@
       },
       onChange: function (fn) { cm.on('change', fn); }
     };
+  }
+
+  /* 把 mermaid 最常见的两句废话翻译成人话 */
+  var KNOWN_HEADS = ['flowchart', 'graph', 'sequenceDiagram', 'classDiagram', 'stateDiagram-v2',
+    'stateDiagram', 'erDiagram', 'gantt', 'pie', 'gitGraph', 'journey', 'timeline', 'mindmap', 'quadrantChart'];
+  function explainMermaidError(text, message) {
+    var first = String(text || '').split('\n')[0].trim();
+    var m = first.match(/^([A-Za-z][\w-]*)/);
+    if (m && /No diagram type detected/i.test(message)) {
+      var lower = m[1].toLowerCase();
+      var known = KNOWN_HEADS.filter(function (h) { return h.toLowerCase() === lower; })[0];
+      if (known && known !== m[1]) {
+        return '第一行“' + m[1] + '”不是图类型：mermaid 区分大小写，应为“' + known + '”';
+      }
+    }
+    return message;
   }
 
   function showDialog(cm, block) {
@@ -718,11 +737,11 @@
         }).catch(function (err) {
           if (seq !== renderSeq) return;
           preview.textContent = '';
-          error.textContent = (err && err.message) ? err.message : 'Mermaid 语法错误';
+          error.textContent = explainMermaidError(text, (err && err.message) || 'Mermaid 语法错误');
           error.hidden = false;
         });
       } catch (err) {
-        error.textContent = (err && err.message) ? err.message : 'Mermaid 语法错误';
+        error.textContent = explainMermaidError(text, (err && err.message) || 'Mermaid 语法错误');
         error.hidden = false;
       }
     }
@@ -750,7 +769,9 @@
       timer = setTimeout(renderPreview, 260);
     });
 
-    function apply() {
+    /* opts.stay：:w 把当前内容应用到源文件但留在编辑框里继续改（以前 :w 等于 :wq，
+       按一下就退出）；:wq / :x / 按钮“应用到源文件”才是应用并关闭。 */
+    function apply(opts) {
       var text = editor.getValue().trim();
       if (!text) {
         error.textContent = 'Mermaid 源码不能为空';
@@ -760,11 +781,23 @@
       var source = sourceFor(block.format, text);
       if (exists) {
         cm.replaceRange(source, block.start, block.end);
+        var lines = source.split('\n');
+        block.end = {line: block.start.line + lines.length - 1, ch: lines[lines.length - 1].length};
       } else {
         var cursor = cm.getCursor();
         var line = Math.max(0, Math.min(cursor.line, cm.lineCount() - 1));
         var prefix = (cm.getLine(line) || '').trim() ? '\n' : '';
         cm.replaceRange(prefix + source + '\n', {line: line, ch: 0}, {line: line, ch: 0});
+        var newLines = source.split('\n');
+        block.start = {line: line + (prefix ? 1 : 0), ch: 0};
+        block.end = {line: block.start.line + newLines.length - 1, ch: newLines[newLines.length - 1].length};
+        exists = true;
+      }
+      if (opts && opts.stay) {
+        error.hidden = true;
+        setStatus('Mermaid 已应用到源文件（编辑框仍打开；:wq 或“应用到源文件”关闭）');
+        editor.focus();
+        return;
       }
       close();
       cm.focus();
@@ -786,7 +819,7 @@
     drawPalette();
     renderPreview();
     editor.focus();
-    editor.select();
+    editor.home();
   }
 
   document.addEventListener('DOMContentLoaded', ensureButton);

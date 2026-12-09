@@ -3545,3 +3545,43 @@ def test_split_sse_build_complete_refreshes_render_panel(tmp_path):
         server.shutdown()
         server.server_close()
         st.join(timeout=2)
+
+
+def test_mermaid_editor_w_stays_open_and_hints_case(tmp_path):
+    """:w 只应用到源文件、留在编辑框（以前等于 :wq 退出）；打开时不全选（vim 下 c/d 会动整段）；
+    “Flowchart”这种大小写错误给出人话提示而不是 mermaid 的 “No diagram type detected”。"""
+    ui = _make_project(tmp_path, "# t\n\n```mermaid\nflowchart TD\n  A --> B\n```\n")
+    script = """<script>
+var steps = [];
+function T(s) { steps.push(s); document.title = JSON.stringify({steps: steps}); }
+window.onerror = function (m) { T('ERR ' + m); };
+window.addEventListener('load', function () { setTimeout(function () {
+  var cm = window.__nmCM; cm.setOption('keyMap', 'vim');
+  document.querySelector('.nm-tab[data-tab="source"]').click();
+  setTimeout(function () {
+    cm.setCursor({line: 3, ch: 2});
+    document.getElementById('nm-source-object').click();
+    setTimeout(function () {
+      var mcm = document.querySelector('.nm-mermaid-dialog .CodeMirror').CodeMirror;
+      T('select ' + mcm.somethingSelected() + ' line ' + mcm.getCursor().line);
+      mcm.setValue('Flowchart TD\\n  A --> B');
+      setTimeout(function () {
+        T('hint ' + document.getElementById('nm-mermaid-error').textContent);
+        CodeMirror.Vim.handleEx(mcm, 'w');
+        setTimeout(function () {
+          T('open ' + !!document.querySelector('.nm-mermaid-dialog'));
+          T('src ' + (cm.getValue().indexOf('```mermaid\\nFlowchart TD') >= 0));
+          CodeMirror.Vim.handleEx(mcm, 'wq');
+          setTimeout(function () { T('closed ' + !document.querySelector('.nm-mermaid-dialog')); }, 250);
+        }, 250);
+      }, 900);
+    }, 800);
+  }, 1000);
+}, 800);
+});
+</script>"""
+    steps = _run_browser(ui / "a.html", script, budget_ms=20000)["steps"]
+    assert "select false line 0" in steps, steps                       # 不全选，光标在开头
+    assert any("区分大小写" in s and "flowchart" in s for s in steps), steps
+    assert "open true" in steps and "src true" in steps, steps         # :w 留在编辑框，源文件已更新
+    assert "closed true" in steps and not any(s.startswith("ERR") for s in steps), steps
