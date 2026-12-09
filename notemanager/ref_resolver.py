@@ -391,7 +391,7 @@ def _resolve_ref_links(
                 )
                 replacement = full_tag.replace(
                     f'href="#ref-{raw_label}"',
-                    f'href="{rel_path}" data-nm-ref-candidates="{attr}"',
+                    f'href="{rel_path}" data-nm-ref-candidates="{attr}" data-nm-ref-query="{html_escape(display_fallback, quote=True)}"',
                 )
             if auto_title:
                 title = first.get("title") or display_fallback

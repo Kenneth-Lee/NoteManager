@@ -47,6 +47,7 @@ def test_dtag_candidates_list_files_only(tmp_path):
     full_build(root)
     html = (root / ".NoteManager" / "html" / "a.html").read_text(encoding="utf-8")
     assert "&quot;b&quot;" in html and "&quot;c&quot;" in html, html
+    assert 'data-nm-ref-query="dtag:数学"' in html, html                       # 菜单标题里要说清查的是什么
     assert "b — 数学" not in html, html
 
 
