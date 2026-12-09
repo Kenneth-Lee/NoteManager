@@ -359,6 +359,7 @@ def _make_grep_search(files, project_root):
                     hits.append({
                         "path": f"{html_path}#L{i}",
                         "title": f"{name}:{i}",
+                        "label": f"{Path(src_path).with_suffix('').name}:{i}  {line.strip()[:40]}",
                     })
                     if len(hits) >= _GREP_LINK_MAX_HITS:
                         return hits, None

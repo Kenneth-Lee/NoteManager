@@ -373,11 +373,16 @@ def _resolve_ref_links(
             else:
                 payload = []
                 for candidate in candidates:
+                    stem = Path(candidate.get("path", "")).name.split("#")[0].replace(".html", "")
+                    title = candidate.get("title") or ""
+                    # 列表里直接写“文件 — 标题/标签”：dtag/chapter 的 title 是标签或标题，
+                    # 只显示它的话满屏都是同一个词，要 hover 才知道是哪个文件
+                    label = candidate.get("label") or (
+                        stem if not title or title == stem else f"{stem} — {title}"
+                    )
                     payload.append({
                         "path": rel_target(candidate.get("path", "")),
-                        "label": candidate.get("title") or Path(
-                            candidate.get("path", "")
-                        ).with_suffix("").name,
+                        "label": label,
                     })
                 attr = html_escape(
                     json.dumps(payload, ensure_ascii=False), quote=True

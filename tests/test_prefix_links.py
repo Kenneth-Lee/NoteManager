@@ -29,6 +29,7 @@ def test_prefix_links_rst(tmp_path):
     html = (root / ".NoteManager" / "html" / "a.html").read_text(encoding="utf-8")
     assert '<a class="reference external" href="b.html#L7">单命中</a>' in html, html      # 一处：直接链到那一行
     assert 'href="b.html#L9" data-nm-ref-candidates=' in html and "c.html#L3" in html     # 几处：候选菜单
+    assert "&quot;label&quot;: &quot;b:9  RkValue 一。&quot;" in html, html                   # 候选带文件名和该行文字
     assert "<p>无命中</p>" in html and "<p>坏正则</p>" in html                            # 不留死链接
     assert 'href="b.html">标签</a>' in html                                             # dtag 构建期解析到乙
     assert '<a class="reference external" href="b.html#L7">grep</a> 角色也行' in html       # :ref: 角色同样可用
