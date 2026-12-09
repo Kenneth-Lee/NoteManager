@@ -2788,7 +2788,7 @@ window.nmRevealSidebarDir = function(id) {
 })();
 
 /* 引用定位（docs/temp-links.md）：分析报告用 [说明](notes.rst#L11-28) 引用别的笔记/代码，
-   目标页在新标签页打开：笔记 → 渲染视图里把源码第 11-28 行对应的内容高亮出来（不进双屏：
+   目标页同页打开（来源芯片可“返回”）：笔记 → 渲染视图里把源码第 11-28 行对应的内容高亮出来（不进双屏：
    读者是看分析，不是改笔记）；代码文件 → 临时页自动切到只读源码视图并定位行。
    ?highlight=11-28（或 11）+ ?from=<来源名>（页签栏上的来源芯片）。 */
 (function () {
@@ -2863,7 +2863,17 @@ window.nmRevealSidebarDir = function(id) {
     var bar = document.querySelector('.nm-tabs-left');
     if (!bar || document.getElementById('nm-ref-chip')) return;
     var span = document.createElement('span'); span.id = 'nm-ref-chip'; span.className = 'nm-ref-chip';
-    span.textContent = text;
+    var from = qs('from'), fromUrl = qs('from_url');
+    if (fromUrl && history.length > 1) {
+      /* 同页切换来的：后退回到原页（滚动位置由 bfcache 恢复）；没有历史就按地址跳 */
+      var back = document.createElement('a'); back.href = fromUrl; back.textContent = '← 返回 ' + (from || '来源');
+      back.title = '回到引用它的页面'; back.className = 'nm-ref-back';
+      back.addEventListener('click', function (ev) { ev.preventDefault(); history.back(); });
+      span.appendChild(back);
+      span.appendChild(document.createTextNode(' · ' + text));
+    } else {
+      span.textContent = text + (from ? ' · 来自 ' + from : '');
+    }
     var x = document.createElement('button'); x.type = 'button'; x.className = 'nm-ref-chip-close'; x.textContent = '×'; x.title = '清除高亮';
     x.addEventListener('click', function (ev) { ev.stopPropagation(); clearHighlight(); });
     span.appendChild(x);

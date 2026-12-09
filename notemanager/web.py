@@ -1017,7 +1017,10 @@ class WebHandler(BaseHTTPRequestHandler):
         line = (params.get("line") or [""])[0]
         anchor = (params.get("anchor") or [""])[0]
         from_name = (params.get("from") or [""])[0]
+        from_url = (params.get("from_url") or [""])[0]
         extra: dict[str, str] = {}
+        if from_url.startswith("/temp/") or from_url.startswith("/p/"):
+            extra["from_url"] = from_url
         if ext in (".md", ".rst", ".txt"):
             if line:
                 extra["highlight"] = line

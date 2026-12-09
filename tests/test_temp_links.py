@@ -51,17 +51,19 @@ def _get(port, path):
     return r, body
 
 
-def test_temp_links_rewritten_to_new_tabs(env):
+def test_temp_links_rewritten_same_tab_with_back_url(env):
     d, server, tmp = env
     url = d._render_temp_view(tmp / "report" / "analysis.md")
     page = _get(server.server_address[1], url)[1].decode("utf-8")
     # 笔记（工程外）→ /temp/open 带 line 与 from，新标签页；工程内笔记 → 工程页带 highlight；代码 → 临时页带 line
     assert 'href="/temp/open?file=' in page and "base=" in page and "from=analysis.md" in page and "line=11-13" in page, page
-    assert "/p/0/sub/a.html?highlight=5&from=analysis.md" in page, page
-    assert "line=7" in page and page.count('target="_blank"') >= 3, page
+    assert "/p/0/sub/a.html?from_url=%2Ftemp%2F" in page and "highlight=5&from=analysis.md" in page, page
+    assert "line=7" in page and 'target="_blank"' not in page, page          # 同页切换，不开新标签页
+    assert page.count("from_url=%2Ftemp%2F") == 3, page                       # 每个链接都带“返回”地址
     # 点开目标：/temp/open 重定向到带 highlight 的临时页；代码页带 line
-    r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'notes.rst'}&base={tmp / 'report'}&line=11-13&from=analysis.md")
+    r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'notes.rst'}&base={tmp / 'report'}&line=11-13&from=analysis.md&from_url=%2Ftemp%2Fdeadbeef.html")
     assert r.status == 302 and "highlight=11-13" in r.headers["Location"] and "from=analysis.md" in r.headers["Location"], r.headers
+    assert "from_url=%2Ftemp%2F" in r.headers["Location"], r.headers
     r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'code.py'}&base={tmp / 'report'}&line=7&from=analysis.md")
     assert r.status == 302 and "line=7" in r.headers["Location"], r.headers
     code_page = _get(server.server_address[1], r.headers["Location"])[1].decode("utf-8")

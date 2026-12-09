@@ -2563,13 +2563,15 @@ class NoteManagerDaemon:
 
     def _temp_link_for_target(self, target: Path, frag: str, base_dir: Path, source: Path) -> str:
         """临时页里指向别的笔记的链接：在监控工程里 → 工程页（可编辑、带索引）；否则 → 临时页。
-        都带 #L 行号/范围（highlight=）和来源名（from=），由目标页高亮/定位。"""
+        都带 #L 行号/范围（highlight=）、来源名（from=）和来源页地址（from_url=，目标页的“返回”）。
+        同页切换不开新标签页：浏览器后退就能回到原页（滚动位置由 bfcache 恢复）。"""
         line = _line_from_fragment(frag)
         rel = self._project_rel_for_path(target)
+        from_url = f"/temp/{self._temp_key_for_source(source)}.html"
         if rel is not None:
             idx, rel_path = rel
             url = f"/p/{idx}/{quote(rel_path.with_suffix('.html').as_posix())}"
-            params = {}
+            params = {"from_url": from_url}
             if line:
                 params["highlight"] = line
             params["from"] = source.name
@@ -2578,7 +2580,7 @@ class NoteManagerDaemon:
             elif frag and not line:
                 url += "#" + quote(frag, safe="")
             return url + ("?" + urlencode(params) if params else "")
-        q = {"file": str(target), "base": str(base_dir), "from": source.name}
+        q = {"file": str(target), "base": str(base_dir), "from": source.name, "from_url": from_url}
         q.update(self._link_sig_for(target, base_dir))
         if line:
             q["line"] = line   # /temp/open 会把 line 转成目标页的 ?highlight=（笔记）或 ?line=（代码）
@@ -2665,7 +2667,6 @@ class NoteManagerDaemon:
 
             def handle_starttag(self, tag: str, attrs):
                 new_attrs = list(attrs)
-                open_new_tab = False   # 引用定位的链接在新标签页打开（docs/temp-links.md）
                 for i, (k, v) in enumerate(new_attrs):
                     if not isinstance(v, str):
                         continue
@@ -2678,19 +2679,18 @@ class NoteManagerDaemon:
                             new_href = daemon._temp_link_for_target(note_target, frag, base_dir, source)
                             if new_href:
                                 new_attrs[i] = (k, new_href)
-                                open_new_tab = True
                                 continue
                         local_target, frag2 = _resolve_local_ref(href)
                         if local_target is not None and local_target.is_file():
                             if local_target.suffix.lower() in _TEMP_CODE_EXTS:
                                 # 代码文件：临时页（只读源码视图），新标签页打开，#L 行号 → ?line
                                 line = _line_from_fragment(frag2)
-                                q = {"file": str(local_target), "base": str(base_dir), "from": source.name}
+                                q = {"file": str(local_target), "base": str(base_dir), "from": source.name,
+                                     "from_url": f"/temp/{daemon._temp_key_for_source(source)}.html"}
                                 q.update(daemon._link_sig_for(local_target, base_dir))
                                 if line:
                                     q["line"] = line
                                 new_attrs[i] = (k, "/temp/open?" + urlencode(q))
-                                open_new_tab = True
                                 continue
                             q = urlencode({"file": str(local_target), "base": str(base_dir)})
                             new_attrs[i] = (k, f"/temp/asset?{q}")
@@ -2702,9 +2702,6 @@ class NoteManagerDaemon:
                         if local_target is not None and local_target.is_file():
                             q = urlencode({"file": str(local_target), "base": str(base_dir)})
                             new_attrs[i] = (k, f"/temp/asset?{q}")
-                if open_new_tab:
-                    new_attrs.append(("target", "_blank"))
-                    new_attrs.append(("rel", "noopener"))
                 self.parts.append(self._fmt(tag, new_attrs))
 
             def handle_endtag(self, tag: str):
