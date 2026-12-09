@@ -1430,7 +1430,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="搜索关键词（正则）；grep: 为当前工程正文块全局搜索",
     )
     searche_p.add_argument("--project", "-p", help="指定工程 (编号或目录名)")
-    view_p = subparsers.add_parser("view", help="在 Web UI 查看指定 md/rst/txt 文件")
+    view_p = subparsers.add_parser("view", help="在 Web UI 查看指定 md/rst/txt 文件或源码文件（可用 文件#L11-28 定位行/范围）")
     view_p.add_argument("file", help="要查看的 md/rst/txt 文件路径")
     view_p.add_argument(
         "--temp",

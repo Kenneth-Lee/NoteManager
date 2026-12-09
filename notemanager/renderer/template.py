@@ -158,7 +158,15 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         cm_foot = (
             f'<script src="{prefix}_static/codemirror/lib/codemirror.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/mode/xml/xml.js?v={asset_version}"></script>\n'
-            f'<script src="{prefix}_static/codemirror/mode/markdown/markdown.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/markdown/markdown.js?v={asset_version}"></script>\n'            f'<script src="{prefix}_static/codemirror/mode/python/python.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/clike/clike.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/javascript/javascript.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/css/css.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/htmlmixed/htmlmixed.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/shell/shell.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/yaml/yaml.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/go/go.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/codemirror/mode/rust/rust.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/edit/matchbrackets.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/search/searchcursor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/dialog/dialog.js?v={asset_version}"></script>\n'
@@ -492,6 +500,10 @@ body.nm-split-diag #nm-panel-warnings > pre {{ display: none; }}
     color: #1565c0; border-radius: 4px; cursor: pointer; }}
 .nm-diag-split-btn.active {{ background: #1565c0; color: #fff; border-color: #1565c0; }}
 /* :nmr 命令输出对话框（docs/web-cli.md）：居中、可滚动、带“终止” */
+.nm-ref-highlight {{ background: rgba(255, 235, 59, .35) !important; box-shadow: 0 0 0 4px rgba(255, 235, 59, .35); border-radius: 3px; transition: background .3s; }}
+.nm-ref-chip {{ margin-left: 10px; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #6d4c00; background: #fff8e1;
+    border: 1px solid #ffe082; border-radius: 12px; padding: 1px 4px 1px 10px; }}
+.nm-ref-chip-close {{ border: 0; background: transparent; color: #9e7c2e; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; }}
 .nm-cli-overlay {{ display: none; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 1000;
     align-items: center; justify-content: center; }}
 .nm-cli-overlay.open {{ display: flex; }}

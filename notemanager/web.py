@@ -24,6 +24,8 @@ from notemanager.table_editor import TableError, parse_table, serialize_table
 from notemanager import config_editor_page
 from notemanager import __version__ as NOTEMANAGER_VERSION
 from notemanager import config_store
+from notemanager.links import TEMP_CODE_EXTS as _TEMP_CODE_EXTS, signature_ok
+from notemanager.encoding import SourceDecodeError
 
 logger = logging.getLogger(__name__)
 
@@ -992,20 +994,43 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_error(400, "Missing file")
             return
         source = Path(raw).expanduser().resolve()
+        sig = (params.get("sig") or [""])[0]
         if not self._within_base(source, base_raw):
-            self._send_error(403, "Forbidden")
-            return
+            # base 之外只认改写链接时签过名的（报告引用任意位置的分析对象源码），防随手编 URL 读文件
+            if not (sig and signature_ok(getattr(self.daemon_ref, "_link_secret", ""), str(source), sig)):
+                self._send_error(403, "Forbidden：目标不在 base 目录下，且没有有效签名")
+                return
         if not source.is_file():
             self._send_error(404, "File not found")
             return
-        if source.suffix.lower() not in (".md", ".rst", ".txt"):
-            self._send_error(400, "Only .md/.rst/.txt are supported")
+        ext = source.suffix.lower()
+        if ext not in (".md", ".rst", ".txt") and ext not in _TEMP_CODE_EXTS:
+            self._send_error(400, "Only notes (.md/.rst/.txt) and source files are supported")
             return
         try:
             target_url = self.daemon_ref._render_temp_view(source)
-        except (OSError, UnicodeDecodeError):
-            self._send_error(500, "Render failed")
+        except (OSError, UnicodeDecodeError, SourceDecodeError) as e:
+            self._send_error(500, f"无法读取/渲染：{e}")
             return
+        # 引用定位（docs/temp-links.md）：#L11-28 → 笔记页 ?highlight=（渲染里高亮），代码页 ?line=；
+        # from= 是来源文件名，目标页页签栏上显示芯片
+        line = (params.get("line") or [""])[0]
+        anchor = (params.get("anchor") or [""])[0]
+        from_name = (params.get("from") or [""])[0]
+        extra: dict[str, str] = {}
+        if ext in (".md", ".rst", ".txt"):
+            if line:
+                extra["highlight"] = line
+            if anchor and not line:
+                target_url += "#" + urllib.parse.quote(anchor, safe="")
+        elif line:
+            ln = line.split("-", 1)[0]
+            if ln.isdigit():
+                extra["line"] = ln
+        if from_name:
+            extra["from"] = from_name
+        if extra:
+            target_url += ("&" if "?" in target_url else "?") + urllib.parse.urlencode(extra)
         self.send_response(302)
         self.send_header("Location", target_url)
         self.end_headers()

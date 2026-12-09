@@ -5,6 +5,11 @@
    owns the window.__nmCM platform contract for every page that has a
    source tab. */
 (function () {
+  /* 代码文件的只读源码视图（引用定位打开 .py/.c 等）：按后缀选 CodeMirror mode（docs/temp-links.md） */
+  var CODE_MODES = {'.py': 'python', '.c': 'text/x-csrc', '.h': 'text/x-csrc', '.cpp': 'text/x-c++src', '.cc': 'text/x-c++src', '.hpp': 'text/x-c++src',
+                    '.java': 'text/x-java', '.cs': 'text/x-csharp', '.js': 'javascript', '.mjs': 'javascript', '.ts': 'javascript', '.jsx': 'javascript',
+                    '.css': 'css', '.html': 'htmlmixed', '.htm': 'htmlmixed', '.xml': 'xml', '.sh': 'shell', '.bash': 'shell', '.zsh': 'shell',
+                    '.yaml': 'yaml', '.yml': 'yaml', '.go': 'go', '.rs': 'rust', '.json': {name: 'javascript', json: true}, '.toml': 'properties', '.ini': 'properties'};
   'use strict';
 
   var VIM_LS = 'nm-editor-vim';
@@ -329,7 +334,7 @@
 
     var p = profile();
     var ext = String(p.source_ext || '').toLowerCase();
-    var modeName = ext === '.md' ? 'nm-md' : (ext === '.rst' ? 'nm-rst' : null);
+    var modeName = ext === '.md' ? 'nm-md' : (ext === '.rst' ? 'nm-rst' : CODE_MODES[ext] || null);
 
     var ta = document.createElement('textarea');
     ta.value = text;

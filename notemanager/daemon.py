@@ -20,6 +20,7 @@ import time
 import shutil
 import mimetypes
 import unicodedata
+import urllib.parse
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
@@ -234,6 +235,9 @@ def _write_config_data(config: dict) -> None:
     config_store.write_text_atomic(
         CONFIG_FILE, config_store.dump_config(config), mode=_config_file_mode(),
     )
+
+
+from notemanager.links import TEMP_CODE_EXTS as _TEMP_CODE_EXTS, line_from_fragment as _line_from_fragment, NOTE_EXTS as _TEMP_NOTE_EXTS, first_line as _links_first_line, sign_path as _links_sign
 
 
 def _backup_config() -> Path | None:
@@ -525,6 +529,7 @@ class NoteManagerDaemon:
         # WebUI 里跑 `nmr …`（docs/web-cli.md）：daemon 替页面起一个真正的 nmr 子进程，
         # 逐行把输出经 SSE 推回发起的页面；不在进程内调 cli.main()——那会经 socket 回连
         # daemon，和 API 线程持有的锁纠缠。每个任务留最近 N 行给页面重连后补看。
+        self._link_secret = secrets.token_hex(16)   # 引用定位：改写链接时给 base 外的绝对路径签名
         self._cli_job_lock = threading.Lock()
         self._cli_jobs: dict[int, dict] = {}
         self._cli_next_id = 1
@@ -2346,18 +2351,24 @@ class NoteManagerDaemon:
         file_path = cmd.get("file", "")
         if not file_path:
             return {"ok": False, "error": "缺少文件路径"}
+        # `nmr view 分析.md#L11-28`：行/范围锚点（docs/temp-links.md）→ 笔记页 #L11-28 高亮，代码页 ?line=
+        frag = str(cmd.get("hash", "") or "")
+        if "#" in file_path and not frag:
+            file_path, _, frag = file_path.partition("#")
         source = Path(file_path).expanduser().resolve()
         if not source.is_file():
             return {"ok": False, "error": f"文件不存在: {source}"}
-        if source.suffix.lower() not in (".md", ".rst", ".txt"):
-            return {"ok": False, "error": "仅支持 .md/.rst/.txt 文件"}
+        ext = source.suffix.lower()
+        is_note = ext in _TEMP_NOTE_EXTS
+        if not is_note and ext not in _TEMP_CODE_EXTS:
+            return {"ok": False, "error": "仅支持 .md/.rst/.txt 笔记和源码/配置文件"}
 
         with self._lock:
             dirs = list(self._observers.keys())
 
         target_url = ""
         message = ""
-        force_temp = bool(cmd.get("temp"))
+        force_temp = bool(cmd.get("temp")) or not is_note
         # If file belongs to a managed project, jump to that project HTML directly.
         # ``temp`` forces the standalone /temp page even for managed files.
         if not force_temp:
@@ -2377,8 +2388,11 @@ class NoteManagerDaemon:
         query = str(cmd.get("query", "") or "").strip().lstrip("?")
         if query:
             target_url += ("&" if "?" in target_url else "?") + query
-        hash_frag = str(cmd.get("hash", "") or "").strip().lstrip("#")
-        if hash_frag:
+        hash_frag = (frag or str(cmd.get("hash", "") or "")).strip().lstrip("#")
+        line_spec = _line_from_fragment(hash_frag)
+        if not is_note and line_spec:
+            target_url += ("&" if "?" in target_url else "?") + "line=" + str(_links_first_line(line_spec))
+        elif hash_frag:
             from urllib.parse import quote
             target_url += "#" + quote(hash_frag, safe="=-_./")
 
@@ -2489,13 +2503,21 @@ class NoteManagerDaemon:
 
         A cached temp page is refreshed automatically when the source file's mtime changes.
         """
-        content = source.read_text(encoding="utf-8")
-        if source.suffix.lower() == ".rst":
-            rendered = render_rst(content, str(source))
-        elif source.suffix.lower() == ".txt":
-            rendered = render_txt(content, str(source))
+        ext = source.suffix.lower()
+        if ext in (".md", ".rst", ".txt"):
+            content = read_source_text(source)[0]
+            if ext == ".rst":
+                rendered = render_rst(content, str(source))
+            elif ext == ".txt":
+                rendered = render_txt(content, str(source))
+            else:
+                rendered = render_md(content, str(source))
         else:
-            rendered = render_md(content, str(source))
+            # 代码/配置文件（引用定位打开 .py/.c/…）：渲染面板只有一行说明，页面自动切到只读源码视图
+            content = read_source_text(source)[0]
+            rendered = {"body": f'<p class="nm-quickfix-note">这是代码文件 <code>{source.name}</code>，'
+                                f'只在「源文件」页签里以只读方式显示（按后缀高亮）。</p>',
+                        "toc": "", "warnings": [], "dtags": [], "title": source.stem}
 
         title = source.stem
         body = rendered.get("body", "")
@@ -2538,6 +2560,49 @@ class NoteManagerDaemon:
         (temp_dir / out_name).write_text(html, encoding="utf-8")
         (temp_dir / meta_name).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
         return f"/temp/{out_name}"
+
+    def _temp_link_for_target(self, target: Path, frag: str, base_dir: Path, source: Path) -> str:
+        """临时页里指向别的笔记的链接：在监控工程里 → 工程页（可编辑、带索引）；否则 → 临时页。
+        都带 #L 行号/范围（highlight=）和来源名（from=），由目标页高亮/定位。"""
+        line = _line_from_fragment(frag)
+        rel = self._project_rel_for_path(target)
+        if rel is not None:
+            idx, rel_path = rel
+            url = f"/p/{idx}/{quote(rel_path.with_suffix('.html').as_posix())}"
+            params = {}
+            if line:
+                params["highlight"] = line
+            params["from"] = source.name
+            if frag and not line and frag.startswith("L"):
+                pass
+            elif frag and not line:
+                url += "#" + quote(frag, safe="")
+            return url + ("?" + urlencode(params) if params else "")
+        q = {"file": str(target), "base": str(base_dir), "from": source.name}
+        q.update(self._link_sig_for(target, base_dir))
+        if line:
+            q["line"] = line   # /temp/open 会把 line 转成目标页的 ?highlight=（笔记）或 ?line=（代码）
+        elif frag:
+            q["anchor"] = frag
+        return "/temp/open?" + urlencode(q)
+
+    def _link_sig_for(self, target: Path, base_dir: Path) -> dict[str, str]:
+        """目标不在 base 目录下（报告用绝对路径引用别处的源码）→ 带签名，/temp/open 只认带签名的。"""
+        try:
+            target.resolve().relative_to(base_dir.resolve())
+            return {}
+        except (ValueError, OSError):
+            return {"sig": _links_sign(self._link_secret, str(target))}
+
+    def _project_rel_for_path(self, target: Path):
+        with self._lock:
+            dirs = list(self._observers.keys())
+        for idx, d in enumerate(dirs):
+            try:
+                return idx, target.resolve().relative_to(Path(d).resolve())
+            except ValueError:
+                continue
+        return None
 
     def _rewrite_temp_body_links(self, html_body: str, source: Path) -> str:
         """Rewrite unmanaged-body local links/assets to temp handlers."""
@@ -2586,6 +2651,8 @@ class NoteManagerDaemon:
                         return cand, frag
             return None, frag
 
+        daemon = self   # 嵌套类里的 self 是解析器，不是 daemon
+
         class _TempLinkRewriter(HTMLParser):
             def __init__(self) -> None:
                 super().__init__(convert_charrefs=False)
@@ -2598,6 +2665,7 @@ class NoteManagerDaemon:
 
             def handle_starttag(self, tag: str, attrs):
                 new_attrs = list(attrs)
+                open_new_tab = False   # 引用定位的链接在新标签页打开（docs/temp-links.md）
                 for i, (k, v) in enumerate(new_attrs):
                     if not isinstance(v, str):
                         continue
@@ -2607,14 +2675,23 @@ class NoteManagerDaemon:
                             continue
                         note_target, frag = _note_target_from_href(href)
                         if note_target is not None:
-                            q = urlencode({"file": str(note_target), "base": str(base_dir)})
-                            new_href = f"/temp/open?{q}"
-                            if frag:
-                                new_href += "#" + urllib.parse.quote(frag, safe="")
-                            new_attrs[i] = (k, new_href)
-                            continue
-                        local_target, _ = _resolve_local_ref(href)
+                            new_href = daemon._temp_link_for_target(note_target, frag, base_dir, source)
+                            if new_href:
+                                new_attrs[i] = (k, new_href)
+                                open_new_tab = True
+                                continue
+                        local_target, frag2 = _resolve_local_ref(href)
                         if local_target is not None and local_target.is_file():
+                            if local_target.suffix.lower() in _TEMP_CODE_EXTS:
+                                # 代码文件：临时页（只读源码视图），新标签页打开，#L 行号 → ?line
+                                line = _line_from_fragment(frag2)
+                                q = {"file": str(local_target), "base": str(base_dir), "from": source.name}
+                                q.update(daemon._link_sig_for(local_target, base_dir))
+                                if line:
+                                    q["line"] = line
+                                new_attrs[i] = (k, "/temp/open?" + urlencode(q))
+                                open_new_tab = True
+                                continue
                             q = urlencode({"file": str(local_target), "base": str(base_dir)})
                             new_attrs[i] = (k, f"/temp/asset?{q}")
                     elif k == "src":
@@ -2625,6 +2702,9 @@ class NoteManagerDaemon:
                         if local_target is not None and local_target.is_file():
                             q = urlencode({"file": str(local_target), "base": str(base_dir)})
                             new_attrs[i] = (k, f"/temp/asset?{q}")
+                if open_new_tab:
+                    new_attrs.append(("target", "_blank"))
+                    new_attrs.append(("rel", "noopener"))
                 self.parts.append(self._fmt(tag, new_attrs))
 
             def handle_endtag(self, tag: str):

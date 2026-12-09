@@ -2787,6 +2787,138 @@ window.nmRevealSidebarDir = function(id) {
     })();
 })();
 
+/* 引用定位（docs/temp-links.md）：分析报告用 [说明](notes.rst#L11-28) 引用别的笔记/代码，
+   目标页在新标签页打开：笔记 → 渲染视图里把源码第 11-28 行对应的内容高亮出来（不进双屏：
+   读者是看分析，不是改笔记）；代码文件 → 临时页自动切到只读源码视图并定位行。
+   ?highlight=11-28（或 11）+ ?from=<来源名>（页签栏上的来源芯片）。 */
+(function () {
+  function qs(name) { try { return new URLSearchParams(location.search).get(name) || ''; } catch (e) { return ''; } }
+  function normText(s) {
+    return String(s || '').replace(/[^\\w\\s\\u4e00-\\u9fff]/g, ' ').replace(/\\s+/g, ' ').trim();
+  }
+  function sourceLines() {
+    try { var el = document.getElementById('nm-source-json'); return el ? JSON.parse(el.textContent).split('\\n') : []; } catch (e) { return []; }
+  }
+  function topLevelBlocks(root) {
+    var sel = 'p, h1, h2, h3, h4, h5, h6, li, pre, table, blockquote, dt, dd, div.admonition, div.figure, hr';
+    var all = Array.prototype.slice.call(root.querySelectorAll(sel));
+    return all.filter(function (el) { return !(el.parentElement && el.parentElement.closest(sel) && el.parentElement.closest(sel) !== el && root.contains(el.parentElement.closest(sel))); });
+  }
+  /* 源码行 → 渲染块：没有解析器给的行号，用文本匹配——取范围内第一条有内容的源码行（去掉标记符号
+     后的文本），在渲染块里找包含它的块；末尾同理。找不到就退到最近的标题。 */
+  function locateRange(a, b) {
+    var lines = sourceLines();
+    var root = document.getElementById('nm-panel-render');
+    if (!root || !lines.length) return null;
+    a = Math.max(1, Math.min(a, lines.length)); b = Math.max(a, Math.min(b, lines.length));
+    function pickText(from, step) {
+      for (var i = from; i >= a && i <= b; i += step) {
+        var tx = normText(lines[i - 1]);
+        if (tx.length >= 4) return tx;   /* 中文一句四五个字也够定位 */
+      }
+      return '';
+    }
+    var startText = pickText(a, 1), endText = pickText(b, -1);
+    var blocks = topLevelBlocks(root);
+    var texts = blocks.map(function (el) { return normText(el.textContent); });
+    function find(text, fromIdx) {
+      if (!text) return -1;
+      for (var i = fromIdx; i < texts.length; i++) {
+        var bt = texts[i];
+        if (bt && (bt.indexOf(text) >= 0 || (text.length > 24 && text.indexOf(bt) >= 0 && bt.length >= 12))) return i;
+      }
+      return -1;
+    }
+    var s = find(startText, 0);
+    if (s < 0 && startText.length > 24) s = find(startText.slice(0, 24), 0);
+    var e = s < 0 ? -1 : find(endText, s);
+    if (s < 0) return null;
+    return { start: blocks[s], end: blocks[e >= 0 ? e : s], a: a, b: b };
+  }
+  function nearestHeadingLine() {
+    try {
+      var m = document.getElementById('nm-heading-map');
+      return m ? JSON.parse(m.textContent) : {};
+    } catch (e) { return {}; }
+  }
+  function clearHighlight() {
+    Array.prototype.forEach.call(document.querySelectorAll('.nm-ref-highlight'), function (el) { el.classList.remove('nm-ref-highlight'); });
+    var c = document.getElementById('nm-ref-chip'); if (c) c.parentNode.removeChild(c);
+    try { var u = new URL(location.href); u.searchParams.delete('highlight'); history.replaceState(null, '', u.pathname + (u.search ? '?' + u.search : '') + u.hash); } catch (e) {}
+  }
+  function addChip(text) {
+    var bar = document.querySelector('.nm-tabs-left');
+    if (!bar || document.getElementById('nm-ref-chip')) return;
+    var span = document.createElement('span'); span.id = 'nm-ref-chip'; span.className = 'nm-ref-chip';
+    span.textContent = text;
+    var x = document.createElement('button'); x.type = 'button'; x.className = 'nm-ref-chip-close'; x.textContent = '×'; x.title = '清除高亮';
+    x.addEventListener('click', function (ev) { ev.stopPropagation(); clearHighlight(); });
+    span.appendChild(x);
+    bar.appendChild(span);
+  }
+  function highlightRange(a, b) {
+    Array.prototype.forEach.call(document.querySelectorAll('.nm-ref-highlight'), function (el) { el.classList.remove('nm-ref-highlight'); });
+    var r = locateRange(a, b);
+    var label = 'L' + a + (b > a ? '-' + b : '');
+    var from = qs('from'); if (from) { try { from = decodeURIComponent(from); } catch (e) {} }
+    addChip('引用 ' + label + (from ? ' · 来自 ' + from : ''));
+    if (r) {
+      var blocks = topLevelBlocks(document.getElementById('nm-panel-render'));
+      var si = blocks.indexOf(r.start), ei = blocks.indexOf(r.end);
+      for (var i = si; i <= ei; i++) blocks[i].classList.add('nm-ref-highlight');
+      try { r.start.scrollIntoView({ block: 'start' }); } catch (e) {}
+      r.start.setAttribute('tabindex', '-1'); try { r.start.focus({ preventScroll: true }); } catch (e) {}
+      return true;
+    }
+    /* 退路：范围第一条在渲染里找不到（比如是标题下的装饰线、表格分隔行）：滚到最近的标题 */
+    var hm = nearestHeadingLine(), best = null;
+    Object.keys(hm).forEach(function (k) { var ln = parseInt(hm[k], 10); if (ln <= a && (!best || ln > best.line)) best = { line: ln, title: k }; });
+    if (best) {
+      var hs = Array.prototype.slice.call(document.querySelectorAll('#nm-panel-render h1, #nm-panel-render h2, #nm-panel-render h3, #nm-panel-render h4, #nm-panel-render h5, #nm-panel-render h6'));
+      var h = hs.filter(function (el) { return normText(el.textContent) === normText(best.title); })[0];
+      if (h) { h.classList.add('nm-ref-highlight'); try { h.scrollIntoView({ block: 'start' }); } catch (e) {} }
+    }
+    return false;
+  }
+  function run() {
+    var p = window.NM_PROFILE || {};
+    var ext = String(p.source_ext || '').toLowerCase();
+    var isNote = ext === '.md' || ext === '.rst' || ext === '.txt';
+    /* 代码文件的临时页：渲染面板只有一行说明，直接切到只读源码视图并定位 ?line */
+    if (p.flavor === 'temp' && !isNote) {
+      var st = document.querySelector('.nm-tab[data-tab="source"]');
+      if (st) st.click();
+      var ln = parseInt(qs('line'), 10) || 0;
+      if (ln) {
+        var n = 0;
+        (function waitCm() {
+          /* 只读视图挂载后可能把光标重置到开头：定位两次（立刻 + 稳定后） */
+          if (window.__nmCM && window.__nmCM.lineCount && window.__nmCM.lineCount() > 1) {
+            window.__nmGotoSourceLine(ln);
+            setTimeout(function () { if (window.__nmCM) { window.__nmCM.setCursor({ line: Math.min(ln - 1, window.__nmCM.lineCount() - 1), ch: 0 }); window.__nmCM.scrollIntoView({ line: ln - 1, ch: 0 }, 80); } }, 700);
+            return;
+          }
+          if (++n < 40) setTimeout(waitCm, 250);
+        })();
+      }
+      return;
+    }
+    var hl = qs('highlight') || (function () { var m = String(location.hash || '').match(/^#L(\\d+)(?:-(\\d+))?$/); return m ? m[1] + (m[2] ? '-' + m[2] : '') : ''; })();
+    if (!hl) return;
+    var m2 = hl.match(/^(\\d+)(?:-(\\d+))?$/);
+    if (!m2) return;
+    var a = parseInt(m2[1], 10), b = m2[2] ? parseInt(m2[2], 10) : a;
+    var n2 = 0;
+    (function waitRender() {
+      var root = document.getElementById('nm-panel-render');
+      if (root && root.querySelector('p, h1, h2, h3, pre, li, table')) { highlightRange(a, b); return; }
+      if (++n2 < 40) setTimeout(waitRender, 250);
+    })();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(run, 0); }); else setTimeout(run, 0);
+  window.__nmHighlightSourceRange = highlightRange;
+})();
+
 /* Layout features: split view, back-to-top, TOC -> source line jump, readonly line jump */
 (function () {
     function ready(fn) {

@@ -1,0 +1,154 @@
+"""引用定位（docs/temp-links.md）：分析报告（任意位置的 md）用标准链接 + #L11-28 引用别的笔记/代码，
+目标在新标签页打开：笔记在渲染视图里高亮范围，代码文件开只读源码视图并定位行。"""
+from __future__ import annotations
+
+import http.client
+import json
+from pathlib import Path
+
+import pytest
+
+from notemanager.links import line_from_fragment, first_line
+
+
+def test_line_fragment_parsing():
+    assert line_from_fragment("L11") == "11" and line_from_fragment("L11-28") == "11-28" and line_from_fragment("L3–9") == "3-9"
+    assert line_from_fragment("section-two") == "" and line_from_fragment("") == ""
+    assert first_line("11-28") == 11 and first_line("7") == 7 and first_line("") == 0
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    import notemanager.daemon as DM
+    import notemanager.web as W
+    monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
+    monkeypatch.setattr(DM, "CONFIG_FILE", tmp_path / ".NoteManager" / "config.json")
+    monkeypatch.setattr(DM, "CONFIG_BACKUP_FILE", tmp_path / ".NoteManager" / "config.json.bak")
+    (tmp_path / ".NoteManager").mkdir()
+    # 一个监控工程 + 工程外的分析报告和它引用的笔记/代码
+    proj = tmp_path / "proj"; (proj / "sub").mkdir(parents=True)
+    (proj / "sub" / "a.md").write_text("# T\n\n第一段\n\n第二段\n", encoding="utf-8")
+    report = tmp_path / "report"
+    report.mkdir()
+    (report / "notes.rst").write_text("标题\n====\n\n" + "\n".join(f"第 {i} 行的内容，用来测试高亮。" for i in range(1, 30)) + "\n", encoding="utf-8")
+    (report / "code.py").write_text("\n".join(f"def f{i}(): pass" for i in range(1, 30)) + "\n", encoding="utf-8")
+    (report / "analysis.md").write_text(
+        "# 分析\n\n"
+        "[设计说明](notes.rst#L11-13) 以及 [工程笔记](../proj/sub/a.md#L5) 和 [源码](code.py#L7)\n", encoding="utf-8")
+    from notemanager.builder import full_build
+    full_build(proj)
+    d = DM.NoteManagerDaemon()
+    d._observers[str(proj)] = None  # 只需要目录表，不需要真的 watcher
+    server = W.start_web_server(d, 0)
+    yield d, server, tmp_path
+    server.shutdown(); server.server_close()
+
+
+def _get(port, path):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET", path)
+    r = conn.getresponse(); body = r.read(); conn.close()
+    return r, body
+
+
+def test_temp_links_rewritten_to_new_tabs(env):
+    d, server, tmp = env
+    url = d._render_temp_view(tmp / "report" / "analysis.md")
+    page = _get(server.server_address[1], url)[1].decode("utf-8")
+    # 笔记（工程外）→ /temp/open 带 line 与 from，新标签页；工程内笔记 → 工程页带 highlight；代码 → 临时页带 line
+    assert 'href="/temp/open?file=' in page and "base=" in page and "from=analysis.md" in page and "line=11-13" in page, page
+    assert "/p/0/sub/a.html?highlight=5&from=analysis.md" in page, page
+    assert "line=7" in page and page.count('target="_blank"') >= 3, page
+    # 点开目标：/temp/open 重定向到带 highlight 的临时页；代码页带 line
+    r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'notes.rst'}&base={tmp / 'report'}&line=11-13&from=analysis.md")
+    assert r.status == 302 and "highlight=11-13" in r.headers["Location"] and "from=analysis.md" in r.headers["Location"], r.headers
+    r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'code.py'}&base={tmp / 'report'}&line=7&from=analysis.md")
+    assert r.status == 302 and "line=7" in r.headers["Location"], r.headers
+    code_page = _get(server.server_address[1], r.headers["Location"])[1].decode("utf-8")
+    assert "只在「源文件」页签" in code_page and "def f7(): pass" in code_page
+    # 不支持的类型 / 越界路径拒绝
+    r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'x.exe'}&base={tmp / 'report'}")
+    assert r.status in (400, 404)
+    r, _ = _get(server.server_address[1], f"/temp/open?file=/etc/hostname&base={tmp / 'report'}")
+    assert r.status == 403
+    # 报告用绝对路径引用别处的源码：链接带签名，/temp/open 只认带签名的
+    (tmp / "report" / "abs.md").write_text(f"[源码]({tmp / 'code_elsewhere.py'}#L3)\n", encoding="utf-8")
+    (tmp / "code_elsewhere.py").write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
+    d._render_temp_view(tmp / "report" / "abs.md")
+    import glob
+    page2 = max(glob.glob(str(tmp / ".NoteManager" / "temp_views" / "*.html")), key=lambda x: __import__("os").path.getmtime(x))
+    page2 = open(page2, encoding="utf-8").read()
+    m = __import__("re").search(r'href="(/temp/open\?[^"]*code_elsewhere[^"]*)"', page2)
+    assert m and "sig=" in m.group(1), page2[-800:]
+    r, _ = _get(server.server_address[1], m.group(1).replace("&amp;", "&"))
+    assert r.status == 302 and "line=3" in r.headers["Location"], (r.status, r.headers.get("Location"))
+    nosig = m.group(1).replace("&amp;", "&").split("&sig=")[0]
+    r, _ = _get(server.server_address[1], nosig)
+    assert r.status == 403, r.status
+    # CLI：nmr view 文件#L11-28
+    resp = d.handle_view({"file": str(tmp / "report" / "notes.rst") + "#L11-28", "new": True})
+    assert resp["ok"] and resp["url"].endswith("#L11-28"), resp
+    resp = d.handle_view({"file": str(tmp / "report" / "code.py") + "#L4", "new": True})
+    assert resp["ok"] and "line=4" in resp["url"], resp
+    resp = d.handle_view({"file": str(tmp / "proj" / "sub" / "a.md") + "#L5", "new": True})
+    assert resp["ok"] and "/p/0/sub/a.html" in resp["url"] and resp["url"].endswith("#L5"), resp
+
+
+def test_highlight_range_in_render_view(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _make_project, _run_browser
+    src = "标题\n====\n\n第一段在这里。\n\n第二段也在。\n\n.. code-block:: python\n\n    print('x')\n\n第三段收尾。\n"
+    ui = _make_project(tmp_path, src, ext=".rst")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    // 用 ?highlight= 打开：渲染视图里高亮对应块，不切到源码页签
+    history.replaceState(null, '', '?highlight=7-9&from=analysis.md');
+    window.__nmHighlightSourceRange(6, 10);
+    var hl = Array.prototype.map.call(document.querySelectorAll('.nm-ref-highlight'), function (el) { return el.tagName + ':' + el.textContent.trim().slice(0, 12); });
+    out.hl = hl;
+    out.chip = (document.getElementById('nm-ref-chip') || {}).textContent || '';
+    out.sourceTabActive = document.querySelector('.nm-tab[data-tab="source"]').classList.contains('active');
+    window.__nmHighlightSourceRange(4, 4);
+    out.hl3 = Array.prototype.map.call(document.querySelectorAll('.nm-ref-highlight'), function (el) { return el.textContent.trim().slice(0, 8); });
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script)
+    assert "error" not in r, r
+    assert any("第二段" in x for x in r["hl"]) and any("print" in x for x in r["hl"]), r   # 6-10 行：第二段 + 代码块
+    assert "L6-10" in r["chip"] and "analysis.md" in r["chip"], r
+    assert r["sourceTabActive"] is False, r
+    assert r["hl3"] == ["第一段在这里。"], r
+
+
+def test_code_temp_page_opens_readonly_source_at_line(env):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    d, server, tmp = env
+    url = d._render_temp_view(tmp / "report" / "code.py")
+    page = d.get_temp_view_dir() / url.split("/")[-1]
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.src = document.querySelector('.nm-tab[data-tab="source"]').classList.contains('active');
+    out.render = document.querySelector('.nm-tab[data-tab="render"]').classList.contains('active');
+    out.readonly = window.__nmCM ? window.__nmCM.getOption('readOnly') : null;
+    out.mode = window.__nmCM ? window.__nmCM.getMode().name : null;
+    out.cursor = window.__nmCM ? window.__nmCM.getCursor().line + 1 : null;
+    out.note = (document.querySelector('.nm-quickfix-note') || {}).textContent || '';
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1800); });
+</script>"""
+    r = _run_browser(page, script, url_path="/temp/", suffix="?line=7&from=analysis.md")
+    assert "error" not in r, r
+    assert r["src"] and not r["render"] and r["readonly"] is True, r
+    assert r["mode"] == "python" and r["cursor"] == 7, r
+    assert "只在「源文件」页签" in r["note"], r
