@@ -185,3 +185,33 @@ window.addEventListener('load', function () { setTimeout(function () {
         assert "error" not in r and r["errors"] == [], (ext, r)
         if mode:
             assert r["mode"] not in (None, "null"), (ext, r)
+
+
+def test_highlight_prefers_block_starting_with_line_text(tmp_path):
+    """源码行是一个列表项“- Markdown。”而文档前面某段也提到 Markdown：起点要选以该文本开头的块（列表项），
+    不是第一个包含它的段落。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _make_project, _run_browser
+    src = ("标题\n====\n\n这里先提一下 Markdown 是什么，还有别的词。\n\n"
+           "- Markdown。\n  John Gruber 定义。\n- reST。\n\n结尾一段。\n")
+    ui = _make_project(tmp_path, src, ext=".rst")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    window.__nmHighlightSourceRange(6, 8);
+    out.hl = Array.prototype.map.call(document.querySelectorAll('.nm-ref-highlight'), function (el) { return el.tagName + ':' + el.textContent.trim().slice(0, 10); });
+    location.hash = "#L10-10";
+    setTimeout(function () {
+      out.hl9 = Array.prototype.map.call(document.querySelectorAll('.nm-ref-highlight'), function (el) { return el.textContent.trim().slice(0, 6); });
+      document.title = JSON.stringify(out);
+    }, 300);
+  } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+}, 1500); });
+</script>"""
+    r = _run_browser(page, script, suffix="?highlight=5-6&from=x.md")
+    assert "error" not in r, r
+    assert r["hl"] and r["hl"][0].startswith("LI:Markdown") and len(r["hl"]) == 2, r   # 两个列表项
+    assert r["hl9"] == ["结尾一段。"], r                                            # hashchange 重新高亮

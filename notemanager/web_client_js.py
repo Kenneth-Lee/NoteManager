@@ -160,8 +160,19 @@ CLIENT_BOOTSTRAP_JS = r"""
         } catch (e) {}
     };
     window.addEventListener('focus', window.NMPingActive);
+    /* 浏览器对同一主机只给有限条连接（Firefox 6 条），每页一条 SSE 会把它们占满：开到第六七个
+       标签页后新页面就一直“正在传输数据”。后台标签页不持有 SSE（断开 = 页面离线，daemon 的主页面
+       选举本来就能处理），回到前台再连；重连时若工程在后台期间重建过，就整页刷新补上。 */
+    var nmStreamOpenedAt = 0, nmPageLoadedAt = Date.now(), nmHideTimer = null;
     document.addEventListener('visibilitychange', function () {
-        if (!document.hidden) window.NMPingActive();
+        if (document.hidden) {
+            if (nmHideTimer) clearTimeout(nmHideTimer);
+            nmHideTimer = setTimeout(function () { closeEventStream(); nmHideTimer = null; }, 300);
+            return;
+        }
+        if (nmHideTimer) { clearTimeout(nmHideTimer); nmHideTimer = null; }
+        window.NMPingActive();
+        if (!es) openEventStream();
     });
     window.NMPingActive();
 
@@ -170,6 +181,14 @@ CLIENT_BOOTSTRAP_JS = r"""
     function handleInit(e) {
         try {
             var data = JSON.parse(e.data || '{}');
+            /* 后台期间错过的重建：重连（不是首次）且本工程的 last_build 比页面加载新 → 刷新 */
+            if (nmStreamOpenedAt && Date.now() - nmPageLoadedAt > 5000 && data && data.details && data.directories) {
+                var p = (window.NM_PROFILE || {}).project_num;
+                var dir = data.directories[p];
+                var lb = dir && data.details[dir] && data.details[dir].last_build;
+                var ts = lb ? Date.parse(String(lb).replace(' ', 'T')) : NaN;
+                if (!isNaN(ts) && ts > nmPageLoadedAt) { location.reload(); return; }
+            }
             if (data && data.client_id && data.client_id !== window.NM_CLIENT_ID) {
                 window.NM_CLIENT_ID = data.client_id;
                 try { window.name = data.client_id; } catch (err) {}
@@ -200,6 +219,7 @@ CLIENT_BOOTSTRAP_JS = r"""
     }
 
     function openEventStream() {
+        nmStreamOpenedAt = Date.now();
         closeEventStream();
         try {
             es = new EventSource(
@@ -234,6 +254,8 @@ CLIENT_BOOTSTRAP_JS = r"""
         if (e.persisted && !es) openEventStream();
     });
 
-    openEventStream();
+    /* 在后台标签页里打开的页面（如中键/新标签页打开引用）：一开始就是 hidden，不会有 visibilitychange，
+       所以这里就不连；回到前台再连 */
+    if (!document.hidden) openEventStream();
 })();
 """

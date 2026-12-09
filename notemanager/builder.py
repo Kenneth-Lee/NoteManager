@@ -2821,17 +2821,30 @@ window.nmRevealSidebarDir = function(id) {
     var startText = pickText(a, 1), endText = pickText(b, -1);
     var blocks = topLevelBlocks(root);
     var texts = blocks.map(function (el) { return normText(el.textContent); });
+    /* 匹配打分：块文本以源码行开头（列表项、标题、段落开头）最好，其次完全相等，再次包含。
+       只靠“包含”会把前面恰好提到同一个词的段落当成起点（“Markdown”在文档前面就出现过）。 */
+    function score(bt, text) {
+      if (!bt || !text) return 0;
+      if (bt === text) return 3;
+      if (bt.indexOf(text) === 0) return 2;
+      if (text.length > 24 && text.indexOf(bt) === 0 && bt.length >= 12) return 2;
+      if (bt.indexOf(text) >= 0) return 1;
+      return 0;
+    }
     function find(text, fromIdx) {
       if (!text) return -1;
+      var best = -1, bestScore = 0;
       for (var i = fromIdx; i < texts.length; i++) {
-        var bt = texts[i];
-        if (bt && (bt.indexOf(text) >= 0 || (text.length > 24 && text.indexOf(bt) >= 0 && bt.length >= 12))) return i;
+        var sc = score(texts[i], text);
+        if (sc > bestScore) { best = i; bestScore = sc; }
+        if (sc === 3) break;
       }
-      return -1;
+      return best;
     }
     var s = find(startText, 0);
     if (s < 0 && startText.length > 24) s = find(startText.slice(0, 24), 0);
     var e = s < 0 ? -1 : find(endText, s);
+    if (e < 0 && endText.length > 24) e = find(endText.slice(0, 24), s);
     if (s < 0) return null;
     return { start: blocks[s], end: blocks[e >= 0 ? e : s], a: a, b: b };
   }
@@ -2904,6 +2917,8 @@ window.nmRevealSidebarDir = function(id) {
       return;
     }
     var hl = qs('highlight') || (function () { var m = String(location.hash || '').match(/^#L(\\d+)(?:-(\\d+))?$/); return m ? m[1] + (m[2] ? '-' + m[2] : '') : ''; })();
+    /* 同一页再点另一个 #L 锚点（不重载）：按新锚点重新高亮 */
+    window.addEventListener('hashchange', function () { var mm = String(location.hash || '').match(/^#L(\\d+)(?:-(\\d+))?$/); if (mm) { var rr = run; highlightRange(parseInt(mm[1], 10), mm[2] ? parseInt(mm[2], 10) : parseInt(mm[1], 10)); } });
     if (!hl) return;
     var m2 = hl.match(/^(\\d+)(?:-(\\d+))?$/);
     if (!m2) return;
