@@ -38,6 +38,18 @@ def test_prefix_links_rst(tmp_path):
     assert "有 2 个候选" in d and "没有命中（不存在的词xyz）" in d and "正则无效" in d, d
 
 
+def test_dtag_candidates_list_files_only(tmp_path):
+    """dtag 多处命中：候选列表只列文件名，关键字在标题里说一次。"""
+    root = tmp_path / "p"; root.mkdir()
+    (root / "a.rst").write_text("甲\n==\n\n`标签 <dtag:数学>`_\n", encoding="utf-8")
+    (root / "b.md").write_text("---\ntags: [数学]\n---\n\n# 乙\n", encoding="utf-8")
+    (root / "c.md").write_text("---\ntags: [数学]\n---\n\n# 丙\n", encoding="utf-8")
+    full_build(root)
+    html = (root / ".NoteManager" / "html" / "a.html").read_text(encoding="utf-8")
+    assert "&quot;b&quot;" in html and "&quot;c&quot;" in html, html
+    assert "b — 数学" not in html, html
+
+
 def test_prefix_links_md(tmp_path):
     root = _project(tmp_path, ".md")
     html = (root / ".NoteManager" / "html" / "a.html").read_text(encoding="utf-8")

@@ -3585,3 +3585,37 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert any("区分大小写" in s and "flowchart" in s for s in steps), steps
     assert "open true" in steps and "src true" in steps, steps         # :w 留在编辑框，源文件已更新
     assert "closed true" in steps and not any(s.startswith("ERR") for s in steps), steps
+
+
+def test_vim_clipboard_register(tmp_path):
+    """vim 模式下 "+y 要进系统剪贴板（CodeMirror vim 没有 "+ 寄存器，以前只是写进一个没人看的寄存器）。"""
+    ui = _make_project(tmp_path, "# T\n\n第一行 alpha\n第二行 beta\n", ext=".md")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var cm = window.__nmCM; cm.setOption('keyMap', 'vim');
+    window.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+      writeText: function (t) { window.__copied.push(t); return Promise.resolve(); },
+      readText: function () { return Promise.resolve(''); }
+    }});
+    cm.setCursor({line: 2, ch: 0});
+    CodeMirror.Vim.handleKey(cm, 'V'); CodeMirror.Vim.handleKey(cm, 'j');
+    CodeMirror.Vim.handleKey(cm, '"'); CodeMirror.Vim.handleKey(cm, '+'); CodeMirror.Vim.handleKey(cm, 'y');
+    out.reg = CodeMirror.Vim.getRegisterController().getRegister('+').toString();
+    setTimeout(function () {
+      out.copied = window.__copied;
+      /* "+p 从镜像里粘回来 */
+      cm.setCursor({line: 4, ch: 0});
+      CodeMirror.Vim.handleKey(cm, '"'); CodeMirror.Vim.handleKey(cm, '+'); CodeMirror.Vim.handleKey(cm, 'p');
+      out.pasted = cm.getLine(5);
+      document.title = JSON.stringify(out);
+    }, 100);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 800); });
+</script>"""
+    r = _run_browser(ui / "a.html", script)
+    assert "error" not in r, r
+    assert r["reg"] == "第一行 alpha\n第二行 beta\n" and r["copied"] == [r["reg"].rstrip("\n")], r
+    assert r["pasted"] in ("第一行 alpha", "第二行 beta"), r

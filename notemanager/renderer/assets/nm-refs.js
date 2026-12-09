@@ -136,7 +136,9 @@
     }
     if (!Array.isArray(candidates) || candidates.length < 2) return;
     event.preventDefault();
-    openChooser(link, candidates);
+    /* 关键字在标题里说一次，列表只列目标（dtag/chapter 的候选标题都是同一个词） */
+    openChooser(link, candidates, '“' + (link.textContent || '').trim() + '”有 ' + candidates.length +
+      ' 个目标，请选择要打开的。');
   });
 })();
 

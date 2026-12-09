@@ -144,6 +144,9 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         "has_source": bool(source),
         "source_path": source_path,
         "temp_key": temp_key,
+        # 页面产出的时刻（秒）：平台脚本拿它和 daemon 的 last_build 比，刚加载的页面比
+        # 最近一次重建旧就再刷一次——保存后紧接着 reload 可能拿到旧产物（浏览器缓存/时序）
+        "built_at": int(time.time()),
     }
     profile_json = json.dumps(profile, ensure_ascii=False).replace("<", "\u003c")
 

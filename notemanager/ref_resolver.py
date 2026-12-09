@@ -377,8 +377,10 @@ def _resolve_ref_links(
                     title = candidate.get("title") or ""
                     # 列表里直接写“文件 — 标题/标签”：dtag/chapter 的 title 是标签或标题，
                     # 只显示它的话满屏都是同一个词，要 hover 才知道是哪个文件
+                    query = display_fallback.partition(":")[2].strip() if ":" in display_fallback else ""
                     label = candidate.get("label") or (
-                        stem if not title or title == stem else f"{stem} — {title}"
+                        stem if not title or title == stem or title == query
+                        else f"{stem} — {title}"
                     )
                     payload.append({
                         "path": rel_target(candidate.get("path", "")),

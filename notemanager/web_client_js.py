@@ -181,13 +181,27 @@ CLIENT_BOOTSTRAP_JS = r"""
     function handleInit(e) {
         try {
             var data = JSON.parse(e.data || '{}');
-            /* 后台期间错过的重建：重连（不是首次）且本工程的 last_build 比页面加载新 → 刷新 */
-            if (nmStreamOpenedAt && Date.now() - nmPageLoadedAt > 5000 && data && data.details && data.directories) {
+            /* 两种“页面比产物旧”：
+               1) 后台期间错过重建（重连，不是首次）：本工程 last_build 比页面加载新 → 刷新；
+               2) 刚加载（5 秒内）就发现 last_build 比本页产出时刻新：保存后紧接着 reload 拿到了
+                  旧产物（浏览器缓存/时序）→ 再刷一次。用 last_build 值做记号防止循环。 */
+            if (data && data.details && data.directories) {
                 var p = (window.NM_PROFILE || {}).project_num;
                 var dir = data.directories[p];
                 var lb = dir && data.details[dir] && data.details[dir].last_build;
                 var ts = lb ? Date.parse(String(lb).replace(' ', 'T')) : NaN;
-                if (!isNaN(ts) && ts > nmPageLoadedAt) { location.reload(); return; }
+                if (!isNaN(ts)) {
+                    var sinceLoad = Date.now() - nmPageLoadedAt;
+                    var builtAt = ((window.NM_PROFILE || {}).built_at || 0) * 1000;
+                    var mark = 'nm-reloaded-for';
+                    var seen = '';
+                    try { seen = sessionStorage.getItem(mark) || ''; } catch (e) {}
+                    if (nmStreamOpenedAt && sinceLoad > 5000 && ts > nmPageLoadedAt) { location.reload(); return; }
+                    if (sinceLoad < 5000 && ts > builtAt + 1500 && seen !== String(lb)) {
+                        try { sessionStorage.setItem(mark, String(lb)); } catch (e) {}
+                        location.reload(); return;
+                    }
+                }
             }
             if (data && data.client_id && data.client_id !== window.NM_CLIENT_ID) {
                 window.NM_CLIENT_ID = data.client_id;
