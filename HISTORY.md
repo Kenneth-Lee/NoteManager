@@ -2,7 +2,8 @@
 
 ## 未发布
 
-- 笔记里的搜索链接 `nmr:grep:<正则>` / `nmr:search:<查询>`（docs/搜索策略说明.md）：点了在工程侧栏执行搜索。
+- 带前缀的链接在构建期解析（docs/搜索策略说明.md）：`` `文字 <grep:正则>`_ `` / `[文字](grep:正则)`
+  在工程源码里找到位置变成指向那一行的静态链接（多处给候选菜单），`dtag:`/`chapter:` 等同样；导出可用。
 - nmr skill：新增“写分析报告给用户看”一节（路径 + #L 行号引用笔记/代码）。
 - AGENTS.md：AI 署名改为标准 git trailer `Co-authored-by:`。
 - 静态文件重验证改用 ETag（纳秒 mtime + 大小）：Last-Modified 只有秒级精度，同一秒内重建两次时浏览器

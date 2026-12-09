@@ -136,6 +136,8 @@ class ReviewSet:
 
 # RST role：:ref:`label` / :ref:`Title <label>` / :doc:`path`
 _ROLE_RE = re.compile(r":(ref|doc):`([^`]*)`")
+_RST_PREFIX_LINK_RE = re.compile(r"`[^`<]+<((?:chapter|label|index|dtag|fname|grep):[^`>]*)>`_")
+_PREFIX_LINK_TARGET_RE = re.compile(r"^(?:chapter|label|index|dtag|fname|grep):")
 # Markdown 行内链接目标：[text](target)
 _MD_LINK_RE = re.compile(r"\]\(\s*<?([^)\s>]+)>?[^)]*\)")
 _MD_AUTOLINK_RE = re.compile(r"<([^<>\s]+\.(?:md|rst|txt))>", re.I)
@@ -157,14 +159,21 @@ def scan_ref_sites(content: str, ext: str) -> list[tuple[str, int, int]]:
             for m in _ROLE_RE.finditer(line):
                 kind, text = m.group(1), m.group(2)
                 sites.append((f"#{kind}-{_role_label(kind, text)}", ln, m.start() + 1))
+            # 带搜索前缀的普通链接 `文字 <grep:…>`_：构建期按 #ref- 占位解析（ref_resolver）
+            for m in _RST_PREFIX_LINK_RE.finditer(line):
+                sites.append((f"#ref-{m.group(1)}", ln, m.start() + 1))
         else:
             for m in _MD_LINK_RE.finditer(line):
-                sites.append((m.group(1), ln, m.start(1) + 1))
+                target = m.group(1)
+                if _PREFIX_LINK_TARGET_RE.match(target):
+                    target = f"#ref-{target}"
+                sites.append((target, ln, m.start(1) + 1))
             for m in _MD_AUTOLINK_RE.finditer(line):
                 sites.append((m.group(1), ln, m.start(1) + 1))
     # 外部链接与页内锚点不被构建期改写，不会产生记录，排除以免干扰配对
     sites = [s for s in sites if not s[0].startswith(("http://", "https://", "mailto:"))
-             and not (ext != "rst" and s[0].startswith("#"))]
+             and not (ext != "rst" and s[0].startswith("#")
+                      and not s[0].startswith(("#ref-", "#doc-")))]
     if ext == "rst":
         sites.extend(_toctree_sites(content))
     sites.sort(key=lambda s: (s[1], s[2]))

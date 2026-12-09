@@ -5,7 +5,9 @@ links in rendered HTML.
 """
 
 import json
-from html import escape as html_escape, unescape as html_unescape
+from html import escape as html_escape
+from urllib.parse import quote
+from html import unescape as html_unescape
 import re
 from pathlib import Path
 
@@ -286,6 +288,7 @@ def resolve_references(
     ref_targets: dict[str, dict[str, list[dict]]] | None = None,
     keyword_fallback: bool = True,
     diag=None,
+    grep_search=None,
 ) -> str:
     """Resolve :ref: and :doc: cross-references in rendered HTML.
 
@@ -299,12 +302,28 @@ def resolve_references(
     Returns:
         HTML with resolved cross-references.
     """
+    html = _prefix_links_to_placeholders(html)
     html = _resolve_ref_links(
         html, current_html_path, ref_labels, ref_candidates, label_titles,
-        ref_targets, keyword_fallback, diag,
+        ref_targets, keyword_fallback, diag, grep_search,
     )
     html = _resolve_doc_links(html, current_html_path, diag)
     return html
+
+
+# 带搜索前缀的普通链接（reST `` `文字 <grep:正则>`_ ``、Markdown ``[文字](dtag:数学)``）：
+# 和 :ref: 一样在构建期解析（docs/搜索策略说明.md）。渲染器把它们当普通外链原样输出，
+# 这里先改成 #ref- 占位，交给 _resolve_ref_links 统一处理——命中就是静态链接，导出可用。
+_PREFIX_LINK_RE = re.compile(
+    r'(<a(?=[^>]*\bhref=")(?:[^>]*?\bhref="))(?P<label>(?:chapter|label|index|dtag|fname|grep):[^"]*)(")',
+)
+
+
+def _prefix_links_to_placeholders(html: str) -> str:
+    def repl(m: re.Match) -> str:
+        label = html_unescape(m.group("label"))
+        return f'{m.group(1)}#ref-{html_escape(label, quote=True)}{m.group(3)}'
+    return _PREFIX_LINK_RE.sub(repl, html)
 
 
 def _resolve_ref_links(
@@ -316,6 +335,7 @@ def _resolve_ref_links(
     ref_targets: dict[str, dict[str, list[dict]]] | None = None,
     keyword_fallback: bool = True,
     diag=None,
+    grep_search=None,
 ) -> str:
     """Resolve #ref-label placeholders to actual href links."""
     def note(level: str, message: str, key: str | None = None):
@@ -410,8 +430,34 @@ def _resolve_ref_links(
         if kind and free_candidates:
             return link_targets(free_candidates, label)
 
-        # 4. Keep the existing browser-side keyword fallback for dtag/index.
-        if keyword_fallback and label.startswith(("dtag:", "index:")):
+        # 3b. ``grep:<正则>``：构建期在工程源码里全文搜索（docs/搜索策略说明.md）。
+        #     命中一处直接链到那一行；几处给候选菜单；太多就链到搜索结果页；没有命中报 warn。
+        #     结果是静态链接，导出照样可用。
+        if label.lower().startswith("grep:"):
+            pattern = label.split(":", 1)[1].strip()
+            if not pattern or grep_search is None:
+                return match.group(2)
+            hits, error = grep_search(pattern)
+            if error:
+                note("error", f"grep 引用「{shown}」正则无效：{error}", ref_key)
+                return match.group(2)
+            if not hits:
+                note("warn", f"grep 引用「{shown}」没有命中（{pattern}）", ref_key)
+                return match.group(2)
+            if len(hits) <= 20:
+                return link_targets(hits, shown)
+            # 太多：链到工程主页的搜索结果页（?q= 由页面脚本执行）
+            rel = _relative_path(current_html_path, "index.html")
+            note("info", f"grep 引用「{shown}」命中 {len(hits)} 处，链到搜索结果页", ref_key)
+            return full_tag.replace(
+                f'href="#ref-{raw_label}"',
+                f'href="{rel}?q=grep:{html_escape(quote(pattern), quote=True)}"',
+            )
+
+        # 4. 构建期没解析出来：保留浏览器端搜索兜底（点开 = 在搜索框里输入这个关键字）。
+        #    grep: 到这里说明没有命中，不留链接（见 3b）。
+        if keyword_fallback and label.lower().startswith(
+                ("dtag:", "index:", "chapter:", "fname:")):
             attr = html_escape(label)
             note("warn", f"关键词引用「{shown}」未在构建期解析，由浏览器端搜索解析", ref_key)
             return full_tag.replace(
@@ -422,12 +468,6 @@ def _resolve_ref_links(
         # Label and free target not found: remove the placeholder link,
         # keeping the visible text.
         msg = f"引用「{shown}」未解析，已原样保留为文本（标签「{label}」不存在）"
-        if re.match(r"nmr:(?:grep|search):", label):
-            # 写法对了但用成了 :ref: 角色：搜索链接是普通链接（角色/指令都不需要）
-            msg += f"；这是链接不是 :ref: 角色，去掉角色写成 `{shown} <{label}>`_"
-        elif re.search(r"(?:grep|chapter|label|index|dtag|fname):", label):
-            # 把搜索框语法当成了 :ref: 标签——它只认文档里定义的标签；搜索链接有专门写法
-            msg += f"；想搜索请写成链接（不是 :ref: 角色）`{shown} <nmr:{label}>`_（nmr:grep:正则 / nmr:search:查询）"
         note("error", msg, ref_key)
         return match.group(2)
 

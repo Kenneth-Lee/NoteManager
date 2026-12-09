@@ -81,7 +81,9 @@ def test_builder_markdown_keyword_link_is_warn_with_line(tmp_path: Path):
     (ui.parent.parent / "other.md").write_text("# Other\n", encoding="utf-8")
     full_build(ui.parent.parent)
     diag = (ui / "_diag" / "a.txt").read_text(encoding="utf-8")
-    assert "a.md:5:8: warn: 关键词链接「dtag:foo,bar」" in diag, diag
+    assert "a.md:5:8: warn: 关键词引用「标签」未在构建期解析，由浏览器端搜索解析" in diag, diag   # 多标签查询不在构建期解析
+    html = ui.joinpath("a.html").read_text(encoding="utf-8")
+    assert 'href="#" data-nm-keyword-ref="dtag:foo,bar">标签</a>' in html, html
     assert "a.md:5:" in diag and ": info: 链接重写 other.md → other.html" in diag, diag
     assert "标题" not in diag.split(": info: 链接重写")[0], diag   # 不再有纯计数
 

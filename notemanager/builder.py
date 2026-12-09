@@ -208,6 +208,7 @@ def full_build(
         project_root, files, with_candidates=True
     )
     label_titles = extract_label_titles(project_root, files)
+    grep_search = _make_grep_search(files, project_root)
 
     # Extract .. index:: directives from RST sources
     rst_index_dirs = extract_rst_index_directives(files)
@@ -246,6 +247,7 @@ def full_build(
         doc = _write_html(
             html_dir, fi, r_out, ref_labels, ui_plugin, ref_candidates,
             label_titles, ref_targets, page_flavor=page_flavor,
+            grep_search=grep_search,
         )
         documents.append(doc)
         k = j + 1
@@ -312,6 +314,57 @@ def full_build(
     write_scan_manifest(nm_dir, build_manifest_payload(project_root, files))
 
     return nm_dir
+
+
+_GREP_LINK_MAX_HITS = 400
+
+
+def _make_grep_search(files, project_root):
+    """给 resolve_references 用的 ``grep:<正则>`` 链接解析器：构建期在工程源码里
+    逐行正则搜索（只看笔记源文件），返回 (hits, error)；hit 带 html 路径 + ``#L行``。
+    这样链接在构建期就变成静态链接，导出后照样可用（docs/搜索策略说明.md）。"""
+    import re as _re
+
+    state = {"sources": None}
+
+    def _load():
+        # 惰性：没有 grep: 链接的工程一次都不读
+        if state["sources"] is not None:
+            return state["sources"]
+        sources = []
+        for f in files:
+            if f.ext.lower() not in (".md", ".rst", ".txt"):
+                continue
+            try:
+                text = read_source_text(project_root / f.rel_path)[0]
+            except Exception:
+                continue
+            sources.append((str(f.rel_path.with_suffix(".html")), str(f.rel_path), text))
+        state["sources"] = sources
+        return sources
+
+    def search(pattern: str):
+        try:
+            rx = _re.compile(pattern)
+        except _re.error as e:
+            return [], str(e)
+        hits = []
+        sources = _load()
+        for html_path, src_path, text in sources:
+            for i, line in enumerate(text.split("\n"), 1):
+                if f"grep:{pattern}" in line:
+                    continue   # 链接自己那一行不算命中
+                if rx.search(line):
+                    name = Path(src_path).name
+                    hits.append({
+                        "path": f"{html_path}#L{i}",
+                        "title": f"{name}:{i}",
+                    })
+                    if len(hits) >= _GREP_LINK_MAX_HITS:
+                        return hits, None
+        return hits, None
+
+    return search
 
 
 def update_file(
@@ -430,9 +483,10 @@ def update_file(
     )
 
     # Write this file's HTML
+    grep_search = _make_grep_search(files, project_root)
     _write_html(
         html_dir, fi, rendered, ref_labels, ui_plugin, ref_candidates,
-        label_titles, ref_targets,
+        label_titles, ref_targets, grep_search=grep_search,
     )
 
     # A free-ref target may have been added, removed or renamed by this
@@ -448,7 +502,7 @@ def update_file(
             r_out["dtags"] = merged
             _write_html(
                 html_dir, f, r_out, ref_labels, ui_plugin, ref_candidates,
-                label_titles, ref_targets,
+                label_titles, ref_targets, grep_search=grep_search,
             )
 
     # Rebuild full index
@@ -686,7 +740,7 @@ def _convert_drawio_images(body: str, source: str) -> str:
 
 def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
                 ref_candidates=None, label_titles=None, ref_targets=None,
-                keyword_fallback=True, page_flavor="project"):
+                keyword_fallback=True, page_flavor="project", grep_search=None):
     """Resolve references and write a single HTML file.
 
     ``page_flavor``：页型（见 docs/page-profile.md）。构建器产出的页面
@@ -700,6 +754,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
     body = resolve_references(
         rendered["body"], str(html_rel), ref_labels, ref_candidates,
         label_titles, ref_targets, keyword_fallback, diag,
+        grep_search=grep_search,
     )
     body = _convert_drawio_images(body, rendered.get("source", ""))
     review_lines: list[str] = []

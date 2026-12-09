@@ -266,10 +266,8 @@ def _convert_links(html: str, diag=None) -> str:
         path = match.group(2)
         suffix = match.group(3)
         keyword = path.lower()
-        if keyword.startswith(("dtag:", "index:")):
-            data = _htmlmod.escape(path, quote=True)
-            note("warn", f"关键词链接「{path}」未在构建期解析，由浏览器端搜索解析", path)
-            return f'{prefix}#{suffix} data-nm-keyword-ref="{data}"'
+        # 带搜索前缀的链接（grep:/dtag:/label:…）由 ref_resolver 在构建期解析，
+        # 不在这里处理
         if path.startswith(("http://", "https://", "#", "mailto:")):
             return match.group(0)
         # Fix bare www. URLs
