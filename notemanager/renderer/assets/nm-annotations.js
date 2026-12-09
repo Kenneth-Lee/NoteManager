@@ -376,6 +376,14 @@
         var inner = zoomDialog.querySelector('.nm-zoom-stage-inner');
         var content = opts.build(natural || current);
         inner.appendChild(content);
+        if (opts.font) {
+            /* 文字裁切：外观配置（字体/字号）只作用在渲染面板上，对话框继承的是页面默认字体，
+               字形一宽就超出 mermaid 渲染时量好的标签框。把源节点的字体搬过来。 */
+            inner.style.fontFamily = opts.font.fontFamily;
+            inner.style.fontSize = opts.font.fontSize;
+            inner.style.fontWeight = opts.font.fontWeight;
+            inner.style.lineHeight = opts.font.lineHeight;
+        }
         var mdPre = zoomDialog.querySelector('.nm-zoom-md');
         var rstPre = zoomDialog.querySelector('.nm-zoom-rst');
         function px() { return parseInt(range.value, 10) || current; }
@@ -408,7 +416,7 @@
         }, {passive: false});
         var drag = null;
         stage.addEventListener('mousedown', function (event) {
-            if (event.button !== 0 || event.target.closest('button, input')) return;
+            if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest('button, input')) return;
             drag = {x: event.clientX, y: event.clientY, l: stage.scrollLeft, t: stage.scrollTop};
             stage.classList.add('nm-zoom-dragging');
             event.preventDefault();
@@ -479,6 +487,7 @@
         var canWrite = !!(noteSource && info.rel);
         openFigureZoom({
             title: '图片缩放',
+            font: getComputedStyle(img),
             natural: natural,
             current: current,
             build: function () {
@@ -535,6 +544,7 @@
         var current = Math.round(svg.getBoundingClientRect().width || natural);
         openFigureZoom({
             title: '图缩放（Mermaid）',
+            font: getComputedStyle(svg),
             natural: natural,
             current: current,
             build: function () {

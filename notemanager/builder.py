@@ -2106,13 +2106,16 @@ body.nm-note-open { overflow: hidden; }
                  padding: 4px 9px; font-size: 12px; cursor: pointer; }
 .nm-zoom-apply:disabled { opacity: .55; cursor: wait; }
 .nm-zoom-apply-status { min-height: 17px; color: #c62828; font-size: 11px; margin-top: 4px; }
-.nm-zoom-stage { background: #f5f5f5; overflow: auto; padding: 10px; text-align: left; height: 68vh;
+.nm-zoom-stage { background: #f5f5f5; overflow: auto; padding: 10px; text-align: left;
                      cursor: grab; user-select: none; flex: 1; min-height: 240px; }
 .nm-zoom-stage.nm-zoom-dragging { cursor: grabbing; }
 .nm-zoom-stage-inner { display: inline-block; vertical-align: top; }
 .nm-zoom-image { display: block; max-width: none; height: auto; }
 .nm-zoom-svg svg { display: block; max-width: none; height: auto; }
-.nm-zoom-figure { display: flex; flex-direction: column; width: min(1200px, 96vw); overflow: hidden; }
+.nm-zoom-figure { display: flex; flex-direction: column; width: calc(100vw - 32px); height: calc(100vh - 32px);
+                     max-height: none; overflow: hidden; }
+.nm-zoom-figure .nm-zoom-head, .nm-zoom-figure .nm-zoom-controls, .nm-zoom-figure .nm-zoom-apply-status { flex: none; }
+.nm-zoom-stage { flex: 1 1 auto; height: auto; min-height: 240px; }
 .nm-zoom-figure .nm-zoom-controls { flex-wrap: wrap; }
 .nm-zoom-figure .nm-zoom-controls button { border: 1px solid #cfd8dc; background: #fff; border-radius: 4px;
                      padding: 3px 8px; font-size: 11px; cursor: pointer; color: #37474f; }

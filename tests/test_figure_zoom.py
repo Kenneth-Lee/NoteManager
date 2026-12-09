@@ -11,7 +11,9 @@ from test_browser_editor_smoke import _make_project, _run_browser  # noqa: E402
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0eYDMMoQPQMgIgAD0wAYA4I9QAAAABJRU5ErkJggg==")
 
-SCRIPT = """<script>
+SCRIPT = """<style>#nm-panel-render { font-family: 'DejaVu Sans Mono', monospace; font-size: 19px; }</style>
+<script>
+function stageH(dlg) { return dlg.querySelector('.nm-zoom-stage').getBoundingClientRect().height; }
 window.addEventListener('load', function () { setTimeout(function () {
   var out = {};
   try {
@@ -24,6 +26,18 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.dialog = !!dlg;
     out.hasApply = !!(dlg && dlg.querySelector('.nm-zoom-apply'));
     out.cloneSvg = !!(dlg && dlg.querySelector('.nm-zoom-svg svg'));
+    /* 标签文字不能被 foreignObject 裁掉（对话框字体要与渲染面板一致） */
+    var clipped = 0, fos = dlg.querySelectorAll('.nm-zoom-svg foreignObject');
+    fos.forEach(function (fo) {
+      var d = fo.querySelector('div');
+      if (!d) return;
+      var fb = fo.getBoundingClientRect(), db = d.getBoundingClientRect();
+      if (db.width > fb.width + 1 || db.height > fb.height + 1) clipped++;
+    });
+    out.labels = fos.length; out.clipped = clipped;
+    out.font = getComputedStyle(dlg.querySelector('.nm-zoom-stage-inner')).fontFamily;
+    out.dialogW = dlg.getBoundingClientRect().width; out.stageH = stageH(dlg);
+    out.winW = window.innerWidth; out.winH = window.innerHeight;
     var range = dlg.querySelector('input[type=range]');
     out.max = parseInt(range.max, 10);
     var stage = dlg.querySelector('.nm-zoom-stage');
@@ -61,9 +75,11 @@ window.addEventListener('load', function () { setTimeout(function () {
 
 
 def test_mermaid_and_image_share_zoom_dialog(tmp_path):
-    src = "\n".join(f"- item {i}" for i in range(6)) + "\n\n![tiny](_static/tiny.png)\n\n```mermaid\nsequenceDiagram\n" + \
-          "\n".join(f"participant A{i} as 参与者{i}" for i in range(12)) + "\n" + \
-          "\n".join(f"A{i}->>A{i+1}: 消息 {i}" for i in range(11)) + "\n```\n"
+    src = ("\n".join(f"- item {i}" for i in range(6)) + "\n\n![tiny](_static/tiny.png)\n\n```mermaid\nflowchart TD\n"
+           "  开始 --> 判断\n  判断 -->|是| 结束\n  判断 -->|否| 处理 --> 判断\n```\n\n"
+           "```mermaid\nsequenceDiagram\n" +
+           "\n".join(f"participant A{i} as 参与者{i}" for i in range(12)) + "\n" +
+           "\n".join(f"A{i}->>A{i+1}: 消息 {i}" for i in range(11)) + "\n```\n")
     ui = _make_project(tmp_path, src, ext=".md")
     (ui / "_static").mkdir(exist_ok=True)
     (ui / "_static" / "tiny.png").write_bytes(PNG)
@@ -72,6 +88,9 @@ def test_mermaid_and_image_share_zoom_dialog(tmp_path):
     assert r["svgReady"] and r["mermaidBtn"] == 1, r          # mermaid 渲染后挂“缩放”按钮
     assert r["dialog"] and r["cloneSvg"], r
     assert r["hasApply"] is False, r                          # mermaid 只查看，不写入
+    assert r["labels"] >= 2 and r["clipped"] == 0, r          # 边标签文字不被裁
+    assert r["dialogW"] >= r["winW"] - 40 and r["stageH"] > r["winH"] - 200, r   # 对话框接近整屏，舞台占满
+    assert "DejaVu Sans Mono" in r["font"], r                  # 对话框沿用渲染面板的字体
     assert r["max"] >= 2400, r
     assert r["innerW3000"] == "3000px" and r["scrollable"], r  # 远超屏幕，舞台可滚动
     assert r["wheelUp"] and r["panned"] and not r["dragging"], r
