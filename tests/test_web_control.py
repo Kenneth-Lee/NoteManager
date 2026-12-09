@@ -114,3 +114,4 @@ def test_cli_in_webui_runs_nmr_subprocess_and_streams_output():
         # 长命令被 kill：sleep 不在 nmr 里，用 rebuild 之类不好造；这里验证 kill 路径不抛错即可
     finally:
         W.broadcaster.send_to = orig
+

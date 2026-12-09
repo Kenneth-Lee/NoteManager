@@ -217,3 +217,29 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "error" not in r, r
     assert r["hl"] and r["hl"][0].startswith("LI:Markdown") and len(r["hl"]) == 2, r   # 两个列表项
     assert r["hl9"] == ["结尾一段。"], r                                            # hashchange 重新高亮
+
+
+def test_static_revalidation_uses_exact_etag(env, tmp_path):
+    """Last-Modified 只有秒级精度：同一秒内重建两次后，浏览器拿旧时间戳来问不能答 304
+    （否则 :wq 后页面停在旧内容）。以 ETag（纳秒 mtime + 大小）为准。"""
+    import http.client
+    d, server, tmp = env
+    html = tmp / "proj" / ".NoteManager" / "html" / "sub" / "a.html"
+
+    def get(headers):
+        c = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        c.request("GET", "/p/0/sub/a.html", headers=headers)
+        r = c.getresponse(); body = r.read(); c.close()
+        return r.status, dict(r.getheaders()), body
+
+    status, headers, first = get({})
+    assert status == 200 and headers.get("ETag") and "Last-Modified" in headers, headers
+    etag = headers["ETag"]
+    status, _, _ = get({"If-None-Match": etag, "If-Modified-Since": headers["Last-Modified"]})
+    assert status == 304
+    # 同一秒内重建：浏览器还拿旧时间戳/旧 ETag 来问 → 必须 200 给新内容
+    html.write_text((first if isinstance(first, str) else first.decode("utf-8")) + "<p>new-content</p>", encoding="utf-8")
+    status, h2, body = get({"If-None-Match": etag, "If-Modified-Since": headers["Last-Modified"]})
+    assert status == 200 and b"new-content" in body and h2["ETag"] != etag, (status, h2)
+    status, _, _ = get({"If-None-Match": h2["ETag"]})
+    assert status == 304

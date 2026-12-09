@@ -897,8 +897,21 @@ class WebHandler(BaseHTTPRequestHandler):
             last_modified = email.utils.formatdate(stat.st_mtime, usegmt=True)
         except Exception:
             last_modified = None
+        # 重验证以 ETag（纳秒 mtime + 大小）为准：Last-Modified 只有秒级精度，
+        # 同一秒内重建两次（保存后紧接着 :wq 再保存）时浏览器拿着旧的 If-Modified-Since
+        # 来问，按秒比较会误答 304，页面就停在旧内容上。
+        etag = '"%d-%d"' % (stat.st_mtime_ns, stat.st_size)
+        inm = self.headers.get("If-None-Match")
+        if inm and etag in [tag.strip() for tag in inm.split(",")]:
+            self.send_response(304)
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
+            self.send_header("ETag", etag)
+            if last_modified:
+                self.send_header("Last-Modified", last_modified)
+            self.end_headers()
+            return
         ims = self.headers.get("If-Modified-Since")
-        if ims and last_modified:
+        if ims and last_modified and not inm:
             try:
                 since = email.utils.parsedate_to_datetime(ims).timestamp()
                 if int(since) >= int(stat.st_mtime):
@@ -911,6 +924,7 @@ class WebHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Cache-Control", "no-cache, must-revalidate")
+        self.send_header("ETag", etag)
         if last_modified:
             self.send_header("Last-Modified", last_modified)
         data = None
