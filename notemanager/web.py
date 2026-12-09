@@ -1441,6 +1441,24 @@ def _render_panel(daemon_ref) -> str:
 """
 
     pending_html = _pending_config_banner(daemon_ref)
+    # 版本号 / 发布日期 / 本次更新条目（notemanager/release.py 读 HISTORY.md）；
+    # “第一次使用”卡片按版本记住关闭（页面脚本写 localStorage，键值是版本号，升级后自然再显示）
+    from html import escape as _esc
+    from notemanager.release import release_info as _release_info
+    _rel = _release_info()
+    version_html = (
+        f'<span class="nm-version" title="版本">{_esc(_rel["version"])}</span>'
+        + (f'<span class="nm-version-date">{_esc(_rel["date"])}</span>' if _rel["date"] else "")
+    )
+    if _rel["notes"]:
+        _items = "".join(f"<li>{_esc(n)}</li>" for n in _rel["notes"])
+        release_html = (
+            '<details class="nm-release-notes" id="nm-release-notes"><summary>本次更新内容</summary>'
+            f"<ul>{_items}</ul></details>"
+        )
+    else:
+        release_html = ""
+    version_json = json.dumps(_rel["version"])
     return f"""\
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -1555,18 +1573,36 @@ td a:hover {{ text-decoration: underline; }}
 </head>
 <body>
 <div class="container">
-<h1>NoteManager <a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/config">配置文件</a>
+<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/config">配置文件</a>
 <button type="button" class="header-log-btn" onclick="openLogs()">日志</button></h1>
+{release_html}
 <script>
 function nmOpenHelp(topic) {{
   var w = window.open('/help/index.html?' + (topic ? 'q=' + encodeURIComponent(topic) + '&' : '') + 'from=' + encodeURIComponent(location.href), 'nm-help');
   if (w && w.focus) w.focus();
   return false;
 }}
+/* “第一次使用”卡片：按版本号记住已关闭；升级到新版本会再出现 */
+(function () {{
+  var version = {version_json};
+  function init() {{
+  var card = document.getElementById('first-steps');
+  var close = document.getElementById('first-steps-close');
+  if (!card || !close) return;
+  var key = 'nm-first-steps-seen';
+  function seen() {{ try {{ return localStorage.getItem(key) === version; }} catch (e) {{ return false; }} }}
+  if (seen()) card.style.display = 'none';
+  close.addEventListener('click', function () {{
+    try {{ localStorage.setItem(key, version); }} catch (e) {{}}
+    card.style.display = 'none';
+  }});
+  }}
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+}})();
 </script>
 {pending_html}
 <div class="card" id="first-steps">
-<h2>第一次使用？三步开始</h2>
+<h2>第一次使用？三步开始<button type="button" class="first-steps-close" id="first-steps-close" title="知道了，收起来（下次更新版本会再显示）" aria-label="关闭提示">×</button></h2>
 <ol class="first-steps">
   <li>在下面<b>添加目录</b>：放着你 rst / md / txt 笔记的文件夹，NoteManager 只监控它，不改你的文件。</li>
   <li>在“监控目录”里点工程名进入：<b>Ctrl/⌘ K</b> 搜索、在侧边栏的目录树里点笔记即打开渲染页。</li>

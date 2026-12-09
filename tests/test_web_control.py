@@ -1,4 +1,5 @@
 import threading
+from notemanager import __version__
 from pathlib import Path
 
 from notemanager import daemon, web
@@ -115,3 +116,42 @@ def test_cli_in_webui_runs_nmr_subprocess_and_streams_output():
     finally:
         W.broadcaster.send_to = orig
 
+
+
+def test_release_info_reads_history():
+    from notemanager import __version__
+    from notemanager.release import release_info
+    info = release_info()
+    assert info["version"] == __version__ and info["date"], info
+    assert info["notes"] and all("\n" not in n for n in info["notes"]), info
+
+
+def test_control_panel_shows_version_notes_and_dismissable_first_steps(tmp_path):
+    page = web._render_panel(_fake_daemon())
+    assert f'<span class="nm-version" title="版本">{__version__}</span>' in page
+    assert '<details class="nm-release-notes"' in page and "<li>" in page.split("<details")[1].split("</details>")[0]
+    assert 'id="first-steps-close"' in page and "nm-first-steps-seen" in page
+    # 真浏览器：点 × 卡片收起、localStorage 记版本号
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    tmp_path.mkdir(exist_ok=True)
+    (tmp_path / "index.html").write_text("<html><body>x</body></html>", encoding="utf-8")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var card = document.getElementById('first-steps');
+    out.shownBefore = card.style.display !== 'none';
+    out.notes = document.querySelectorAll('#nm-release-notes li').length;
+    document.getElementById('first-steps-close').click();
+    out.hiddenAfter = card.style.display === 'none';
+    out.stored = localStorage.getItem('nm-first-steps-seen');
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 300); });
+</script>"""
+    injected = page.replace("</body>", script + "</body>")
+    r = _run_browser(tmp_path / "index.html", "", serve_mutator=lambda path, n: injected)
+    assert "error" not in r, r
+    assert r["shownBefore"] and r["hiddenAfter"] and r["stored"] == __version__ and r["notes"] >= 1, r
