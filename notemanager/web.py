@@ -1566,7 +1566,7 @@ td a:hover {{ text-decoration: underline; }}
 </head>
 <body>
 <div class="container">
-<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/help/版本历史.html" target="nm-help" onclick="return nmOpenHelp('')">版本历史</a><a class="config-link" href="/config">配置文件</a>
+<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/help/版本历史.html" target="nm-help">版本历史</a><a class="config-link" href="/config">配置文件</a>
 <button type="button" class="header-log-btn" onclick="openLogs()">日志</button></h1>
 {release_html}
 <script>
