@@ -4030,7 +4030,7 @@ window.nmRevealSidebarDir = function(id) {
     if (state.runtime.some(function (r) { return r.key === rec.key; })) return;
     state.runtime.push(rec);
     if (state.loaded && !isListMode()) {   // quickfix 清单是用户给的；运行时记录渲染页已提供，不并入
-      state.records.push(mk({path: rec.path, line: rec.line, col: rec.col, level: rec.level, message: rec.message, origin: 'runtime'}));
+      state.records.push(mk({path: rec.path, line: rec.line, col: rec.col, level: rec.level, message: rec.message, detail: rec.detail, origin: 'runtime'}));
       state.records.sort(byLine);
       reconcileCurrent();   // 浏览器端回灌的记录可能在加载后才到，当前项要重新对账
       renderList(); badge(); applyMarks();
@@ -4313,6 +4313,15 @@ window.nmRevealSidebarDir = function(id) {
     msg.textContent = (rec.origin === 'adhoc' ? '[临时] ' : rec.origin === 'file' ? '[清单] ' : '') +
       where + (rec.done ? '[已处理] ' : rec.stale ? '[已过期] ' : '') + (relMatchesCurrent(rec.path) ? '' : (rec.path ? rec.path + ' — ' : '')) + rec.message;
     el.appendChild(loc); el.appendChild(lvl); el.appendChild(msg);
+    /* 记录可以带详情（如 mermaid 运行时错误附上真正送给渲染器的源码）：定位问题靠它，
+       不用现场加调试代码。展开/选择详情文字不触发“点击定位”。 */
+    if (rec.detail) {
+      var det = document.createElement('details'); det.className = 'nm-review-detail';
+      var sum = document.createElement('summary'); sum.textContent = '详情'; det.appendChild(sum);
+      var pre = document.createElement('pre'); pre.textContent = rec.detail; det.appendChild(pre);
+      det.addEventListener('click', function (ev) { ev.stopPropagation(); });
+      el.appendChild(det);
+    }
     if (clickable && onClick) { el.title = '点击定位'; el.addEventListener('click', onClick); }
     return el;
   }

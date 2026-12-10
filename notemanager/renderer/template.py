@@ -666,6 +666,9 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
                    border-radius: 2px; cursor: default; align-items: baseline; }}
 .nm-review-item.has-line {{ cursor: pointer; }}
 .nm-review-item:hover {{ background: #fff5e6; }}
+.nm-review-item .nm-review-detail {{ margin: 4px 0 0 0; font-size: 11px; }}
+.nm-review-item .nm-review-detail summary {{ cursor: pointer; color: #607d8b; }}
+.nm-review-item .nm-review-detail pre {{ white-space: pre-wrap; word-break: break-all; background: #f5f7f8; padding: 6px; margin: 4px 0 0; max-height: 240px; overflow: auto; }}
 .nm-review-item .nm-review-loc {{ font-family: 'SFMono-Regular', Consolas, monospace; color: #8d6e4f;
                                   min-width: 5em; text-align: right; flex: none; }}
 .nm-review-item .nm-review-lvl {{ font-size: 11px; font-weight: 600; min-width: 3em; flex: none; }}
@@ -943,8 +946,10 @@ if(typeof mermaid!=='undefined'){{
         if(window.nmDiag && window.nmDiag.addRuntime) {{
             try {{
                 var ln = parseInt(node.getAttribute('data-nm-line') || '0', 10) || 0;
+                var src0 = node.getAttribute('data-nm-mermaid-src') || '';
                 window.nmDiag.addRuntime({{key: 'mermaid:' + ln + ':' + title, level: 'error', line: ln,
-                    message: title + '：' + text.replace(/\\s+/g, ' ').slice(0, 300)}});
+                    message: title + '：' + text.replace(/\\s+/g, ' ').slice(0, 300),
+                    detail: src0 ? '送给渲染器的源码（' + src0.split('\\n').length + ' 行）：\\n' + src0 : ''}});
             }} catch (e) {{}}
         }}
         /* 把真正送给渲染器的源码也列出来：排查“编辑器预览对、页面错”这类问题时，第一件事
@@ -952,7 +957,7 @@ if(typeof mermaid!=='undefined'){{
         var src = node.getAttribute('data-nm-mermaid-src') || '';
         var esc = function (s) {{ return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }};
         node.innerHTML = '<div class="nmMermaidError"><strong>' + title + '</strong><div>' + esc(text) + '</div>' +
-            (src ? '<details><summary>送给渲染器的源码（' + src.split('\n').length + ' 行）</summary><pre>' + esc(src) + '</pre></details>' : '') +
+            (src ? '<details><summary>送给渲染器的源码（' + src.split('\\n').length + ' 行）</summary><pre>' + esc(src) + '</pre></details>' : '') +
             '</div>';
     }}
 

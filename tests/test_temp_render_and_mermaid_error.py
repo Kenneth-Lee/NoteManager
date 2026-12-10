@@ -164,3 +164,27 @@ window.addEventListener('load', function () { setTimeout(function () {
 </script>"""
     r = _run_browser(ui / "a.html", script, budget_ms=10000)
     assert r.get("whileHidden") and r.get("afterVisible") and r.get("noError"), r
+
+
+def test_inline_scripts_parse_in_strict_engine(tmp_path):
+    """模板里的内联脚本必须能被严格解析器接受：曾在 f-string 里写成真实换行（Firefox 直接
+    SyntaxError，整段 mermaid 处理脚本不执行）。用 node --check 逐段检查。"""
+    import re, shutil, subprocess, sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _make_project
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不在 PATH")
+    ui = _make_project(tmp_path, "# T\n\n```mermaid\nflowchart TD\n  A --> B\n```\n", ext=".md")
+    html = (ui / "a.html").read_text(encoding="utf-8")
+    blocks = re.findall(r'<script(?![^>]*type="application/json")[^>]*>(.*?)</script>', html, re.S)
+    assert blocks
+    for i, b in enumerate(blocks):
+        if not b.strip():
+            continue
+        f = tmp_path / f"s{i}.js"
+        f.write_text(b, encoding="utf-8")
+        r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+        assert r.returncode == 0, f"内联脚本 {i} 语法错误:\n{r.stderr[:800]}"
