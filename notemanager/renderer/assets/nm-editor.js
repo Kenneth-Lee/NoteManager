@@ -334,7 +334,16 @@
             if (options.quit && window.nmExitSplit) window.nmExitSplit();
             switchToRenderTab();
             setStatus('已保存，正在刷新…');
-            window.location.reload();
+            /* 保存后不整页 reload：直接取回新产物换掉渲染面板（和分屏保存同一条路）。
+               整页 reload 偶发拿到浏览器的旧副本（Firefox 下反复出现“保存后渲染没变”），
+               局部刷新走 fetch(cache: 'reload') 不经过页面缓存；失败再退回 reload。 */
+            var refreshed = false;
+            try { refreshed = window.__nmRefreshRenderPanel && window.__nmRefreshRenderPanel(); } catch (e) {}
+            if (!refreshed) { window.location.reload(); return; }
+            Promise.resolve(refreshed).then(function (ok) {
+              if (ok) setStatus('已保存');
+              else window.location.reload();
+            }).catch(function () { window.location.reload(); });
           } else {
             window.__nmSuppressBuildReload = false;
             setStatus(d.error || '保存失败', true);

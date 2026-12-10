@@ -418,14 +418,16 @@ def _convert_mermaid_code_blocks(source: str, line_map: list | None = None) -> s
                 body.append("")
                 j += 1
                 continue
-            current_indent = len(raw) - len(raw.lstrip(" "))
+            # 缩进按空格和制表符一起算：代码体里混一个 Tab 以前被当成“缩进为 0、块结束”，
+            # 图从那一行起被截掉（object 编辑器按自己的规则找块，所以它看着是对的）
+            current_indent = len(raw) - len(raw.lstrip(" \t"))
             if current_indent <= base_indent:
                 break
             body.append(raw.rstrip("\r\n"))
             j += 1
         # Dedent by the smallest nonblank body indentation.
         nonblank = [line for line in body if line.strip()]
-        dedent = min((len(line) - len(line.lstrip(" ")) for line in nonblank), default=0)
+        dedent = min((len(line) - len(line.lstrip(" \t")) for line in nonblank), default=0)
         code_lines = [
             (line[dedent:] if line.strip() else "")
             for line in body

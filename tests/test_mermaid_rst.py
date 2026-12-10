@@ -83,3 +83,17 @@ def test_block_facts_after_mermaid_keep_source_lines_and_do_not_overflow():
     assert "a.rst:12:1: info: 块 12 paragraph" in diag and "a.rst:14:1: info: 块 14 paragraph" in diag, diag
     assert "a.rst:16:1: info: 块 16 raw" in diag, diag   # 最后一个块没有结束行
     assert "没能渲染" not in (ui / "a.html").read_text(encoding="utf-8")
+
+
+def test_rst_mermaid_body_with_a_tab_indented_line_stays_whole():
+    """代码体里混一行 Tab 缩进：以前被当成缩进 0、块到那里结束，图被截掉半截（object 编辑器
+    看着正常，页面报 Mermaid 运行错误）。"""
+    import html as _html
+    import re
+    src = ("T\n=\n\n.. code-block:: mermaid\n\n   classDiagram\n        class 用户 { }\n"
+           "\tclass ollama-cli { }\n        ollama-cli ..> 大模型服务器\n\n后面。\n")
+    result = render_rst(src, "x.rst")
+    m = re.search(r'<pre class="mermaid"[^>]*>(.*?)</pre>', result["body"], re.S)
+    body = _html.unescape(m.group(1)).strip() if m else ""
+    assert [l.strip() for l in body.splitlines()] == ["classDiagram", "class 用户 { }", "class ollama-cli { }", "ollama-cli ..> 大模型服务器"], body
+    assert "ollama-cli" not in result["body"].replace(m.group(0), ""), "后半截掉成了正文"
