@@ -2,6 +2,9 @@
 
 ## 未发布
 
+- 修 0.8.2 引入的回归：工程首页（无源码页，不加载 CodeMirror）打开即弹“页面脚本错误”
+  `CodeMirror is not defined`——剪贴板寄存器定义挪进 nm-source-view.js 后，该文件在所有页面
+  加载，但顶层没有判断 CodeMirror 是否存在；现在无 CodeMirror 时按缺失跳过。
 - 代码块（围栏代码、reST code-block、`::` 字面块）渲染成带标题栏的框：语言名 + “复制”按钮（复制原始文本），
   和 GitHub/MkDocs 一个路数；mermaid/drawio 不包。
 - reST 认 sphinxcontrib.mermaid 的 `.. mermaid::` 指令（`:alt:`/`:caption:` 选项行忽略）；对象编辑器

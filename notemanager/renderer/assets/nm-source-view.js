@@ -871,7 +871,10 @@
   /* 系统剪贴板寄存器 "+ / "*：CodeMirror 的 vim 模式里它们不存在，"+y 只是往一个没人看的
      寄存器里放。这里定义成外部寄存器：yank/delete 时写系统剪贴板；paste 用本地镜像——
      本页面 copy/cut 过的、以及窗口获得焦点时（浏览器允许读的话）从剪贴板同步进来的文字。 */
-  if (CodeMirror.Vim && typeof CodeMirror.Vim.defineRegister === 'function' &&
+  /* 无源码页（工程首页等）不加载 codemirror.js，这里必须按缺失跳过，
+     否则顶层就抛 ReferenceError（整页弹“页面脚本错误”）。 */
+  if (typeof CodeMirror !== 'undefined' && CodeMirror.Vim &&
+      typeof CodeMirror.Vim.defineRegister === 'function' &&
       !CodeMirror.Vim.__nmClipboardRegister) {
     CodeMirror.Vim.__nmClipboardRegister = true;
     function ClipboardRegister() { this.setText('', false); }
