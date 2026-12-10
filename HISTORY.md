@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 代码块（围栏代码、reST code-block、`::` 字面块）渲染成带标题栏的框：语言名 + “复制”按钮（复制原始文本），
+  和 GitHub/MkDocs 一个路数；mermaid/drawio 不包。
 - reST 认 sphinxcontrib.mermaid 的 `.. mermaid::` 指令（`:alt:`/`:caption:` 选项行忽略）；对象编辑器
   认它，应用时沿用原指令和选项行；修对象编辑器应用时把块后面的段落粘到最后一行的问题。
 ## 0.8.2（2026-12-10）

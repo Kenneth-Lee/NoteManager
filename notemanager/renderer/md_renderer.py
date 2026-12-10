@@ -224,6 +224,7 @@ def render_md(content: str, source_path: str = "<string>", diag=None) -> dict:
     body = _convert_links(body, diag)
     body = _convert_mermaid_blocks(body)
     body = _tag_mermaid_lines(body, content, diag)   # 行号必须按原始 content：source 已去 frontmatter、数学已替换成占位符
+    body = _tag_code_languages(body, content)   # 代码框标题栏的语言名
     body = mark_diagram_code_blocks(body)
     if diag is not None:
         from notemanager.review import LEVELS
@@ -318,6 +319,30 @@ def _tag_mermaid_lines(html: str, source: str, diag=None) -> str:
             n_lines = m.group(1).strip().count("\n") + 1
             diag.add("info", f"块 {start}-{end} mermaid 块（{n_lines} 行），交由浏览器端渲染", line=start)
     return html
+
+
+_FENCE_RE = re.compile(r"^```([^\n`]*)", re.MULTILINE)
+
+
+def _tag_code_languages(html: str, source: str) -> str:
+    """codehilite 不保留围栏的语言名：按顺序把源码里 ```lang 的 lang 标到 <div class="highlight">
+    的 data-nm-lang 上（mermaid 围栏已先行转走，跳过），页面代码框的标题栏据此显示语言。
+    缩进代码块没有语言名，数量对不上时剩下的不标。"""
+    # 围栏的开/闭两行都会匹配：按开、闭、开、闭交替，只取开行；mermaid 围栏已先行转走，去掉
+    all_fences = [m.group(1).strip() for m in _FENCE_RE.finditer(source)]
+    fences = [lang for i, lang in enumerate(all_fences) if i % 2 == 0 and not lang.lower().startswith("mermaid")]
+    if not fences:
+        return html
+    idx = [0]
+
+    def repl(m):
+        i = idx[0]; idx[0] += 1
+        lang = fences[i] if i < len(fences) else ""
+        if not lang:
+            return m.group(0)
+        return f'<div class="highlight" data-nm-lang="{_htmlmod.escape(lang, quote=True)}">'
+
+    return re.sub(r'<div class="highlight">', repl, html)
 
 
 def _convert_mermaid_blocks(html: str) -> str:

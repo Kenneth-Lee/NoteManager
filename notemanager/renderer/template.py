@@ -1017,7 +1017,48 @@ if(typeof mermaid!=='undefined'){{
 }}
 /* 渲染面板前端增强（mermaid + KaTeX）：分屏保存后 __nmRefreshRenderPanel
    替换面板内容时会重新调用，保证新内容与首次加载同等渲染。 */
+/* 代码框（GitHub/MkDocs 那种）：标题栏左边语言名、右边“复制”按钮。mermaid/drawio 不算。
+   局部刷新后 __nmEnhanceRenderPanel 会再调一次：已包过的不重复包。 */
+function nmEnhanceCodeblocks(panel) {{
+    if(!panel) return;
+    var nodes = panel.querySelectorAll('.highlight > pre, pre.literal-block');
+    Array.prototype.forEach.call(nodes, function(pre) {{
+        if(pre.closest('.nm-codeblock') || pre.closest('pre.mermaid') || pre.closest('.nmMermaidError')) return;
+        var wrap = document.createElement('div'); wrap.className = 'nm-codeblock';
+        pre.parentNode.insertBefore(wrap, pre);
+        var lang = '';
+        var holder = pre.closest('.highlight');
+        if(holder && holder.getAttribute('data-nm-lang')) lang = holder.getAttribute('data-nm-lang');
+        else {{
+            var m = (pre.className || '').match(/(?:^|\\s)code(?:\\s+([^\\s]+))?/);
+            if(m) lang = m[1] || '';
+        }}
+        var bar = document.createElement('div'); bar.className = 'nm-codeblock-bar';
+        var label = document.createElement('span'); label.className = 'nm-codeblock-lang';
+        label.textContent = lang || (pre.classList.contains('literal-block') ? '文本' : '代码');
+        bar.appendChild(label);
+        var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'nm-codeblock-copy';
+        btn.textContent = '复制'; btn.title = '复制原始文本';
+        btn.addEventListener('click', function(ev) {{
+            ev.preventDefault(); ev.stopPropagation();
+            var text = pre.innerText.replace(/\\n$/, '');
+            function done() {{ btn.textContent = '已复制'; setTimeout(function() {{ btn.textContent = '复制'; }}, 1200); }}
+            if(navigator.clipboard && navigator.clipboard.writeText) {{
+                navigator.clipboard.writeText(text).then(done, function() {{ btn.textContent = '复制失败'; }});
+            }} else {{
+                var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+                document.body.appendChild(ta); ta.select();
+                try {{ document.execCommand('copy'); done(); }} catch(e) {{ btn.textContent = '复制失败'; }}
+                document.body.removeChild(ta);
+            }}
+        }});
+        bar.appendChild(btn);
+        wrap.appendChild(bar);
+        wrap.appendChild(pre);
+    }});
+}}
 function nmEnhanceRenderPanel(panel) {{
+    try {{ nmEnhanceCodeblocks(panel); }} catch (e) {{}}
     if(typeof mermaid !== 'undefined' && typeof nmRenderMermaidNodes === 'function') {{
         try {{ nmRenderMermaidNodes(panel); }} catch (e) {{}}
     }}
@@ -1034,8 +1075,25 @@ function nmEnhanceRenderPanel(panel) {{
     }}
 }}
 window.__nmEnhanceRenderPanel = nmEnhanceRenderPanel;
+/* 首次加载也要包代码框（其它增强由各自脚本在 DOMContentLoaded 时自己做） */
+(function () {{
+    function run() {{ try {{ nmEnhanceCodeblocks(document.getElementById('nm-panel-render')); }} catch (e) {{}} }}
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () {{ setTimeout(run, 0); }});
+    else setTimeout(run, 0);
+}})();
 </script>
 <style>
+.nm-codeblock {{ margin: 1em 0; border: 1px solid #e0e4e8; border-radius: 6px; background: #f6f8fa; overflow: hidden; }}
+.nm-codeblock-bar {{ display: flex; align-items: center; justify-content: space-between; padding: 3px 10px;
+    font-size: 11px; color: #6a737d; border-bottom: 1px solid #e0e4e8; background: #eef1f4; user-select: none; }}
+.nm-codeblock-lang {{ font-family: 'SFMono-Regular', Consolas, monospace; }}
+.nm-codeblock-copy {{ border: 1px solid #cfd8dc; background: #fff; border-radius: 4px; padding: 1px 8px; font-size: 11px;
+    cursor: pointer; color: #37474f; }}
+.nm-codeblock-copy:hover {{ background: #f0f4f6; }}
+#nm-panel-render .nm-codeblock pre, #nm-panel-render .nm-codeblock .highlight pre,
+#nm-panel-render .nm-codeblock .highlight {{ margin: 0; border: 0; background: transparent; box-shadow: none;
+    padding: 10px 12px; }}
+.nm-codeblock .highlight {{ margin: 0; background: transparent; }}
 .nmMermaidError details {{ text-align: left; margin-top: 6px; font-size: 12px; }}
 .nmMermaidError summary {{ cursor: pointer; color: #555; }}
 .nmMermaidError pre {{ white-space: pre; overflow-x: auto; font-size: 12px; margin: 4px 0 0; }}
