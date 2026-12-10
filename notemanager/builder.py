@@ -1669,6 +1669,13 @@ img { max-width: 100%; }
     overflow-x: auto; text-align: center;
 }
 #nm-panel-render pre.mermaid { min-height: 0; height: auto; }
+/* 类图里的 note：mermaid 10 把它画成和类节点一模一样的框（同一个 .node rect 样式），看不出是注释。
+   它的 g 带 data-id="noteN"，这里单独上色（便签黄 + 虚线边）。选择器比 mermaid 自己的 `#id .node rect` 特异性高。 */
+#nm-panel-render pre.mermaid svg g.node[data-id^="note"] > rect,
+#nm-panel-render pre.mermaid svg g.node[id^="note"] > rect { fill: #fff6c9; stroke: #c9a227; stroke-width: 1px; stroke-dasharray: 4 2; }
+#nm-panel-render pre.mermaid svg g.node[data-id^="note"] .label rect,
+#nm-panel-render pre.mermaid svg g.node[id^="note"] .label rect { fill: #fff6c9; stroke: none; }
+#nm-panel-render pre.mermaid svg g.note > rect, #nm-panel-render pre.mermaid svg g.note rect { fill: #fff6c9; stroke: #c9a227; }
 #nm-panel-render pre.mermaid svg {
     display: block; max-width: 100%; height: auto !important;
     max-height: none; margin: 0 auto;

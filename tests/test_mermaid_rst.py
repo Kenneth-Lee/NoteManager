@@ -110,3 +110,26 @@ def test_entities_in_body_survive_section_numbering():
     m = re.search(r'<pre class="mermaid"[^>]*>(.*?)</pre>', result["body"], re.S)
     assert _html.unescape(m.group(1)).count("<<ollama这个程序>>") == 1, m.group(1)
     assert "&lt;&lt;ollama这个程序&gt;&gt;" in result["body"] and "a&lt;b" in result["body"], result["body"][-300:]
+
+
+def test_class_diagram_notes_get_their_own_color(tmp_path):
+    """类图里的 note 被 mermaid 10 画成和类节点一样的框：页面 CSS 单独上色（便签黄 + 虚线边）。"""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _make_project, _run_browser
+    ui = _make_project(tmp_path, "# T\n\n```mermaid\nclassDiagram\n  note \"说明\"\n  class 用户 { }\n```\n", ext=".md")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var notes = Array.from(document.querySelectorAll('pre.mermaid svg g.node')).filter(function (g) { return /note/.test(g.id); });
+    var cls = Array.from(document.querySelectorAll('pre.mermaid svg g.node')).filter(function (g) { return !/note/.test(g.id); });
+    out.noteFill = notes.length ? getComputedStyle(notes[0].querySelector(':scope > rect')).fill : null;
+    out.classFill = cls.length ? getComputedStyle(cls[0].querySelector(':scope > rect')).fill : null;
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 2000); });
+</script>"""
+    r = _run_browser(ui / "a.html", script, budget_ms=12000)
+    assert "error" not in r and r["noteFill"] == "rgb(255, 246, 201)" and r["classFill"] != r["noteFill"], r
