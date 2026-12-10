@@ -24,6 +24,9 @@ _SUPPRESS_LOCK = threading.Lock()
 _SUPPRESSED_UNTIL: dict[str, float] = {}
 
 
+_NON_SOURCE_DIRS = {".NoteManager", "_build", "_extensions", "__pycache__", ".git", ".svn", ".hg"}
+
+
 def _is_asset_event(project_root: str | Path, fpath: str | Path) -> bool:
     """工程内的非文档资源（图片、drawio 等被 _ASSET_EXTENSIONS 收录的文件）发生变化。
     不在监控范围（被忽略、.NoteManager 内、保留的运行时 _static 文件）返回 False。"""
@@ -36,7 +39,9 @@ def _is_asset_event(project_root: str | Path, fpath: str | Path) -> bool:
     except (OSError, ValueError):
         return False
     parts = rel.parts
-    if any(part in SKIP_DIRS for part in parts):
+    # 资源不受 SKIP_DIRS 约束：那个集合里有 _static（文档扫描跳过它，图片恰恰都放在那里），
+    # 只排除输出目录和版本库目录，与 _copy_project_assets 的口径一致
+    if any(part in _NON_SOURCE_DIRS for part in parts):
         return False
     if p.suffix.lower() not in _ASSET_EXTENSIONS or p.suffix.lower() in INCLUDE_EXTENSIONS:
         return False
@@ -82,6 +87,11 @@ class NoteEventHandler(FileSystemEventHandler):
     def _is_target(self, path: str) -> bool:
         """Check if this file path should be monitored."""
         p = Path(path)
+        # 文档之外的资源文件（图片、drawio……）也要进 _schedule_update：同步到 html 目录
+        # 由 _is_asset_event 分支处理。以前这里直接排除（_static 又在 SKIP_DIRS 里），资源同步
+        # 那条分支永远走不到——外部编辑器往 _static 拷一张新图，页面里就是裂图。
+        if _is_asset_event(self.project_root, path):
+            return True
         if p.suffix.lower() not in INCLUDE_EXTENSIONS:
             return False
         try:
@@ -203,5 +213,32 @@ def start_watcher(project_root: str | Path, debounce: float = 0.3) -> Observer:
     handler = NoteEventHandler(project_root, debounce)
     observer = Observer()
     observer.schedule(handler, str(project_root), recursive=True)
+    # daemon 没运行期间拷进来的图片/drawio 没有事件可收：启动时补一遍同步（按 mtime/大小比较，
+    # 没变的文件不动）。在后台线程里做，不拖慢启动。
+    threading.Thread(target=sync_new_assets, args=(project_root,), daemon=True).start()
 
     return observer
+
+
+def sync_new_assets(project_root: str | Path, only_missing: bool = False) -> int:
+    """把工程里 html 目录还没有（或比源旧）的资源文件同步过去，返回同步的个数。"""
+    from notemanager.builder import _ASSET_EXTENSIONS, load_ignore_rules, sync_project_asset
+
+    root = Path(project_root).resolve()
+    if not (root / ".NoteManager" / "html").is_dir():
+        return 0
+    rules = load_ignore_rules(root)
+    n = 0
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in _ASSET_EXTENSIONS:
+            continue
+        rel = path.relative_to(root)
+        if any(part in _NON_SOURCE_DIRS for part in rel.parts):
+            continue
+        if is_ignored_path(root, path, is_dir=False, rules=rules):
+            continue
+        if sync_project_asset(root, path):
+            n += 1
+    if n:
+        logger.info("已同步 %d 个资源文件到 html 目录", n)
+    return n

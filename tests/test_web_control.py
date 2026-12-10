@@ -147,3 +147,36 @@ window.addEventListener('load', function () { setTimeout(function () {
     r = _run_browser(tmp_path / "index.html", "", serve_mutator=lambda path, n: injected)
     assert "error" not in r, r
     assert r["shownBefore"] and r["hiddenAfter"] and r["stored"] == __version__, r
+
+
+def test_watcher_syncs_new_asset_from_external_editor(tmp_path):
+    """外部编辑器往 _static 拷一张新图：watcher 要把它同步到 html 目录（以前 _is_target 直接排除
+    非文档文件，资源同步那条分支永远走不到，页面里是裂图）。"""
+    import time
+    from notemanager import watcher as W
+    from notemanager.builder import full_build
+    root = tmp_path / "proj"; (root / "_static").mkdir(parents=True)
+    (root / "a.rst").write_text("T\n=\n\n图\n", encoding="utf-8")
+    full_build(root)
+    handler = W.NoteEventHandler(root)
+    src = tmp_path / "new.png"
+    src.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    dest = root / "_static" / "新图.png"
+    dest.write_bytes(src.read_bytes())
+
+    class Ev:  # watchdog 事件的最小替身
+        is_directory = False; src_path = str(dest); dest_path = str(dest)
+    handler.on_created(Ev())
+    deadline = time.time() + 5
+    out = root / ".NoteManager" / "html" / "_static" / "新图.png"
+    while time.time() < deadline and not out.is_file():
+        time.sleep(0.1)
+    assert out.is_file() and out.read_bytes() == dest.read_bytes()
+    dest.unlink()
+    class EvDel:
+        is_directory = False; src_path = str(dest)
+    handler.on_deleted(EvDel())
+    deadline = time.time() + 5
+    while time.time() < deadline and out.is_file():
+        time.sleep(0.1)
+    assert not out.is_file()
