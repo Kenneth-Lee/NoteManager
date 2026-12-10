@@ -357,8 +357,12 @@ def _ensure_roles_registered():
         _roles_registered = True
 
 
-def _convert_mermaid_code_blocks(source: str) -> str:
+def _convert_mermaid_code_blocks(source: str, line_map: list | None = None) -> str:
     """Turn reST ``code-block:: mermaid`` into a raw mermaid <pre> block.
+
+    ``line_map``：给一个 list 时，每个输出行对应的原源码行号（1-based）追加进去——
+    docutils 的节点行号是按转换后文本算的，块事实/诊断要用它映射回原源码，否则 mermaid
+    块之后的行号全部偏移，甚至越界（曾把含 mermaid 的文档渲染成 IndexError）。
 
     Docutils' Pygments-backed code-block rejects unknown lexer names, loses the
     block inside a system message, and never emits ``pre.mermaid`` for the
@@ -367,6 +371,12 @@ def _convert_mermaid_code_blocks(source: str) -> str:
     """
     lines = source.splitlines(keepends=True)
     out: list[str] = []
+
+    def emit(text: str, origin: int) -> None:
+        out.append(text)
+        if line_map is not None:
+            line_map.append(origin)
+
     i = 0
     literal_indent: int | None = None
     directive_re = re.compile(r"^(\s*)\.\.\s+(?:code-block|code)::\s*mermaid\s*$", re.IGNORECASE)
@@ -379,7 +389,7 @@ def _convert_mermaid_code_blocks(source: str) -> str:
         # inside it.
         if literal_indent is not None:
             if not raw_line.strip() or line_indent > literal_indent:
-                out.append(raw_line)
+                emit(raw_line, i + 1)
                 i += 1
                 continue
             literal_indent = None
@@ -387,12 +397,12 @@ def _convert_mermaid_code_blocks(source: str) -> str:
             r"^\s*\.\.\s+\S+::", stripped
         ):
             literal_indent = line_indent
-            out.append(raw_line)
+            emit(raw_line, i + 1)
             i += 1
             continue
         match = directive_re.match(stripped)
         if not match:
-            out.append(raw_line)
+            emit(raw_line, i + 1)
             i += 1
             continue
         indent = match.group(1)
@@ -427,15 +437,16 @@ def _convert_mermaid_code_blocks(source: str) -> str:
         # 每一行都要单独缩进成 raw 块的内容行：以前把整段塞在一行里，第二行起顶格，
         # docutils 当成“显式标记没有空行就结束”，正文里混进 system-message（或者被截成
         # 两段），只有源码缩进碰巧 ≥3 格时才看着正常。
-        out.append(f"{indent}.. raw:: html\n")
-        out.append(f"{indent}\n")
-        out.append(f'{indent}   <pre class="mermaid">\n')
-        for line in code_lines:
-            out.append(f"{indent}   {html.escape(line, quote=False)}\n")
-        out.append(f"{indent}   </pre>\n")
+        emit(f"{indent}.. raw:: html\n", i + 1)
+        emit(f"{indent}\n", i + 1)
+        emit(f'{indent}   <pre class="mermaid">\n', i + 1)
+        # 代码行各自映射回自己的源码行
+        for k, line in enumerate(code_lines):
+            emit(f"{indent}   {html.escape(line, quote=False)}\n", min(i + 2 + k, len(lines)))
+        emit(f"{indent}   </pre>\n", i + 1)
         # A raw directive is explicit markup; it needs a blank line before the
         # next paragraph.  The body scan consumed the source's trailing blank.
-        out.append("\n")
+        emit("\n", i + 1)
         i = j
     return "".join(out)
 
@@ -495,9 +506,17 @@ def _hint(node) -> str:
     return ""
 
 
-def _block_facts(doctree, content: str):
+def _block_facts(doctree, content: str, line_map: list | None = None):
     """遍历 doctree，产出 (line, col, message)：渲染器对每个块的实际认定。
-    行号来自 docutils 节点；块结束行取下一个块的起始行减一。"""
+    行号来自 docutils 节点；块结束行取下一个块的起始行减一。
+    ``line_map``：转换后文本的行号 → 原源码行号（见 _convert_mermaid_code_blocks）。"""
+    src_lines = content.split("\n")
+    n_src = len(src_lines)
+
+    def to_src(line: int) -> int:
+        if line_map and 1 <= line <= len(line_map):
+            line = line_map[line - 1] or line
+        return max(1, min(line, n_src))   # 永远不让行号越界
     facts = []
     for node in doctree.findall():
         tag = node.tagname
@@ -515,12 +534,13 @@ def _block_facts(doctree, content: str):
                     break
         if not line:
             continue
-        facts.append((int(line), node, depth))
+        facts.append((to_src(int(line)), node, depth))
     facts.sort(key=lambda f: f[0])
     out = []
     for i, (line, node, depth) in enumerate(facts):
         end = facts[i + 1][0] - 1 if i + 1 < len(facts) else None
-        src_lines = content.split("\n")
+        if end is not None:
+            end = max(line, min(end, n_src))
         while end and end > line and not src_lines[end - 1].strip():
             end -= 1   # 结束行不算尾部空行
         tag = node.tagname
@@ -568,7 +588,8 @@ def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
 
     # Pre-process: strip unsupported roles to prevent error nodes
     processed, ignored_roles = _strip_unsupported_roles(content)
-    processed = _convert_mermaid_code_blocks(processed)
+    mermaid_line_map: list = []
+    processed = _convert_mermaid_code_blocks(processed, mermaid_line_map)
 
     warnings = []
     if ignored_roles:
@@ -675,7 +696,7 @@ def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
             diag.add("info", f"文档信息: {docinfo}")
         # 块级渲染事实（docs/quickfix-diagnostics.md）：渲染器对每个块的实际认定，
         # 是发现“用户写错”与“渲染器认错”的共同证据；可疑形态附提示，不改级别
-        for line_no, col_no, msg in _block_facts(doctree, content):
+        for line_no, col_no, msg in _block_facts(doctree, content, mermaid_line_map):
             diag.add("info", msg, line=line_no, col=col_no)
     dtags = _extract_dtags(body)
     body = _strip_dtags(body)

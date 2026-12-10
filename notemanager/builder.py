@@ -645,9 +645,16 @@ def _failed_file_placeholder(fi: FileInfo, error: str) -> dict:
     esc = error.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     body = ('<div class="nm-warning"><p><strong>这个文件没能渲染，已跳过。</strong></p>'
             f'<p>{esc}</p>'
-            '<p>其他文件不受影响；修好编码（另存为 UTF-8）后保存即可自动重建本页。</p></div>')
+            '<p>其他文件不受影响。切到“源文件”页签可以直接看和改源码：保存会以 UTF-8 写回，'
+            '保存后自动重建本页。</p></div>')
+    # 源码照给（解码失败的字节按替换字符显示）：渲染失败不等于不让看、不让改——用户在
+    # 源码页签里改好保存，页面就重建了。读都读不到（IO 错误）才给空。
+    try:
+        source = fi.path.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        source = ""
     return {"body": body, "toc": "", "warnings": [], "dtags": [], "title": fi.path.stem,
-            "source": "", "review": diag}
+            "source": source, "review": diag}
 
 
 def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:

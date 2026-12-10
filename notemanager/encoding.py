@@ -65,10 +65,16 @@ def read_source_text(path: Path | str) -> tuple[str, str | None]:
         return raw.decode("utf-8-sig"), None
     if raw.startswith(_BOM_UTF32_LE) or raw.startswith(_BOM_UTF32_BE):
         enc = "utf-32-le" if raw.startswith(_BOM_UTF32_LE) else "utf-32-be"
-        return raw.decode(enc), f"文件是 UTF-32 编码，已按 BOM 读取；建议另存为 UTF-8"
+        try:
+            return raw.decode(enc), f"文件是 UTF-32 编码，已按 BOM 读取；建议另存为 UTF-8"
+        except UnicodeDecodeError:
+            raise SourceDecodeError(p, raw[:8])   # 有 BOM 但内容坏：按解码失败处理，别炸整次构建
     if raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
         enc = "utf-16"  # 带 BOM 的 utf-16 自动判断字节序并去掉 BOM
-        return raw.decode(enc), f"文件是 UTF-16 编码，已按 BOM 读取；建议另存为 UTF-8"
+        try:
+            return raw.decode(enc), f"文件是 UTF-16 编码，已按 BOM 读取；建议另存为 UTF-8"
+        except UnicodeDecodeError:
+            raise SourceDecodeError(p, raw[:8])
     try:
         return raw.decode("utf-8"), None
     except UnicodeDecodeError:

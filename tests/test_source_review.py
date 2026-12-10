@@ -703,3 +703,15 @@ def test_adhoc_quickfix_list_survives_daemon_restart(tmp_path, monkeypatch):
     assert d2.handle_quickfix({"op": "drop", "id": qid})["ok"]
     assert not (store / f"{qid}.json").exists() and d2.get_quickfix_list(qid) is None
     assert NoteManagerDaemon().get_quickfix_list(r2["id"]) is not None
+
+
+def test_failed_render_placeholder_keeps_editable_source(tmp_path):
+    """渲染失败/解码失败的占位页也要能看、能改源码：源码按替换字符给出来，保存即以 UTF-8 写回。"""
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "bad.rst").write_bytes(b"\xff\xfe\x00T\x00\n=\n\n\xfa\xfb body\n")   # 不是 UTF-8
+    full_build(root)
+    html = (root / ".NoteManager" / "html" / "bad.html").read_text(encoding="utf-8")
+    assert "没能渲染" in html and 'id="nm-source-json"' in html, html[:200]
+    assert '"source_editable": true' in html or "data-nm-source-editable=\"true\"" in html, html
+    assert "body" in html.split('id="nm-source-json"')[1].split("</script>")[0]

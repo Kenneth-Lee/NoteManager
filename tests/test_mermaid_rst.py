@@ -1,3 +1,4 @@
+import tempfile
 from notemanager.renderer.rst_renderer import render_rst
 
 
@@ -66,3 +67,19 @@ def test_rst_mermaid_multiline_with_two_space_indent_stays_whole():
     m = re.search(r'<pre class="mermaid"[^>]*>(.*?)</pre>', result["body"], re.S)
     assert m and _html.unescape(m.group(1)).strip() == "flowchart TD\nA --> B\nB --> C", result["body"][:400]
     assert "system-message" not in result["body"] and "<p>后面一段。" in result["body"]
+
+
+def test_block_facts_after_mermaid_keep_source_lines_and_do_not_overflow():
+    """mermaid 转换把一个块变成多行 raw 文本，docutils 的行号是按转换后文本算的：
+    块事实必须映射回原源码行，且不能越界（曾把含 mermaid 的文档渲染成 IndexError）。"""
+    from pathlib import Path
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _make_project
+    src = ("T\n=\n\n段落一。\n\n.. code-block:: mermaid\n\n  flowchart TD\n  A --> B\n  B --> C\n\n"
+           "段落二。\n\n段落三。\n\n.. code-block:: mermaid\n\n  pie\n  \"a\": 1\n")
+    ui = _make_project(Path(tempfile.mkdtemp()), src, ext=".rst")
+    diag = (ui / "_diag" / "a.txt").read_text(encoding="utf-8")
+    assert "a.rst:12:1: info: 块 12 paragraph" in diag and "a.rst:14:1: info: 块 14 paragraph" in diag, diag
+    assert "a.rst:16:1: info: 块 16 raw" in diag, diag   # 最后一个块没有结束行
+    assert "没能渲染" not in (ui / "a.html").read_text(encoding="utf-8")
