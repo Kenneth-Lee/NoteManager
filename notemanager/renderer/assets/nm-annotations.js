@@ -2237,7 +2237,6 @@
                 if (tool === 'arrow') ensureArrowMarker(shape, state.color);
             }
             return shape;
-            return null;
         }
 
         function updateShape(shape, tool, a, b) {

@@ -947,7 +947,13 @@ if(typeof mermaid!=='undefined'){{
                     message: title + '：' + text.replace(/\\s+/g, ' ').slice(0, 300)}});
             }} catch (e) {{}}
         }}
-        node.innerHTML = '<div class="nmMermaidError"><strong>' + title + '</strong><div>' + text + '</div></div>';
+        /* 把真正送给渲染器的源码也列出来：排查“编辑器预览对、页面错”这类问题时，第一件事
+           就是看页面喂给 mermaid 的到底是什么（可能是被别的处理改过的文本）。 */
+        var src = node.getAttribute('data-nm-mermaid-src') || '';
+        var esc = function (s) {{ return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }};
+        node.innerHTML = '<div class="nmMermaidError"><strong>' + title + '</strong><div>' + esc(text) + '</div>' +
+            (src ? '<details><summary>送给渲染器的源码（' + src.split('\n').length + ' 行）</summary><pre>' + esc(src) + '</pre></details>' : '') +
+            '</div>';
     }}
 
     mermaid.initialize({{startOnLoad:false,theme:'default'}});
@@ -986,6 +992,7 @@ if(typeof mermaid!=='undefined'){{
             node.setAttribute('data-nm-mermaid-root', 'true');
             var text = (node.textContent || '').trim();
             if(!text) {{ node.removeAttribute('data-nm-mermaid-busy'); return; }}
+            node.setAttribute('data-nm-mermaid-src', text);
             try {{
                 mermaid.parse(text).then(function() {{
                     return mermaid.run({{nodes:[node]}});
@@ -1024,6 +1031,9 @@ function nmEnhanceRenderPanel(panel) {{
 window.__nmEnhanceRenderPanel = nmEnhanceRenderPanel;
 </script>
 <style>
+.nmMermaidError details {{ text-align: left; margin-top: 6px; font-size: 12px; }}
+.nmMermaidError summary {{ cursor: pointer; color: #555; }}
+.nmMermaidError pre {{ white-space: pre; overflow-x: auto; font-size: 12px; margin: 4px 0 0; }}
 .nmMermaidError {{
     border: 1px solid #f0b8b8;
     background: #fff4f4;
