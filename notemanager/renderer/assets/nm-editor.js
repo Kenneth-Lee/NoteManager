@@ -1387,11 +1387,11 @@
           var table = gqFormatTable(text, vimSettings.tw);
           if (table !== null) return {kind: 'table', candidates: ['table']};
           return {kind: 'paragraph', ambiguous: true,
-            candidates: ['table', 'paragraph', 'keep']};
+            candidates: ['table', 'paragraph']};   // 原文本身若等于某个候选的结果，那个候选就是“保持不变”
         }
         if (nonblank.every(function (line) { return /^\s+\S/.test(line); })) {
           return {kind: 'paragraph', ambiguous: true,
-            candidates: ['literal', 'paragraph', 'keep']};
+            candidates: ['literal', 'paragraph']};
         }
         return {kind: 'paragraph', candidates: ['paragraph']};
       }
@@ -1413,15 +1413,16 @@
         var overlay = document.createElement('div');
         overlay.className = 'nm-note-overlay';
         var labels = candidates.map(function (kind, index) {
+          var same = gqFormatAs(text, kind, vimSettings.tw) === text;
           return '<button type="button" class="nm-gq-choice" data-kind="' + kind +
             '" data-index="' + index + '">' + (index + 1) + '. ' +
-            (GQ_KIND_LABELS[kind] || kind) + '</button>';
+            (GQ_KIND_LABELS[kind] || kind) + (same ? '（与原文相同）' : '') + '</button>';
         }).join('');
         overlay.innerHTML =
           '<div class="nm-note-dialog nm-gq-dialog" role="dialog" aria-label="选择格式化方式">' +
             '<div class="nm-note-head"><h2>选择格式化方式</h2>' +
               '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
-            '<p class="nm-import-hint">源文本有歧义，请选择目标格式，或保持原样。</p>' +
+            '<p class="nm-import-hint">源文本有歧义，请选择目标格式（与原文相同的那个就是保持不变）。</p>' +
             '<div class="nm-gq-choices">' + labels + '</div>' +
             '<div class="nm-gq-preview">' +
               '<div><h3>原始</h3><pre class="nm-gq-original"></pre></div>' +

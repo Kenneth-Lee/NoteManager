@@ -3619,3 +3619,35 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "error" not in r, r
     assert r["reg"] == "第一行 alpha\n第二行 beta\n" and r["copied"] == [r["reg"].rstrip("\n")], r
     assert r["pasted"] in ("第一行 alpha", "第二行 beta"), r
+
+
+def test_gq_ambiguous_dialog_has_no_keep_choice(tmp_path):
+    """歧义选择框里不再有“保持原样”按钮：与原文相同的那个候选标“（与原文相同）”，它就是保持不变。"""
+    ui = _make_project(tmp_path, "正文\n\n这是一段带竖线 | 的普通文字，它不是表格。\n", ext=".md")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      cm.setSelection({line: 2, ch: 0}, {line: 2, ch: cm.getLine(2).length});
+      cm.getInputField().dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'g', code: 'KeyG', ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+      }));
+      var dialog = document.querySelector('.nm-gq-dialog');
+      var out = {dialog: !!dialog, choices: [], sameIdx: -1};
+      if (dialog) {
+        out.choices = Array.from(dialog.querySelectorAll('.nm-gq-choice')).map(function (b) { return b.textContent; });
+        out.sameIdx = out.choices.findIndex(function (t) { return t.indexOf('与原文相同') >= 0; });
+        out.hasKeep = out.choices.some(function (t) { return /保持/.test(t); });
+      }
+      document.title = JSON.stringify(out);
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result["dialog"] is True and result["hasKeep"] is False, result
+    assert len(result["choices"]) == 2 and result["sameIdx"] >= 0, result
