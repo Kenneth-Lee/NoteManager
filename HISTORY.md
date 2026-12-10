@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- reST 诊断：`.. code-block::` 前缺少空行时，docutils 会把指令卷进段落、代码块静默不渲染
+  （cpp.rst 里的实例），且不一定产生 docutils 警告；现在渲染器单独给一条带行号的 warn（诊断
+  页签默认可见）。同时修正块事实里「若本意是指令」提示的正则：`.. name::` 中间有空格时原来
+  匹配不到，提示从不出现。
 - 修 0.8.2 引入的回归：工程首页（无源码页，不加载 CodeMirror）打开即弹“页面脚本错误”
   `CodeMirror is not defined`——剪贴板寄存器定义挪进 nm-source-view.js 后，该文件在所有页面
   加载，但顶层没有判断 CodeMirror 是否存在；现在无 CodeMirror 时按缺失跳过。

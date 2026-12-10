@@ -491,6 +491,9 @@ def _depth(node) -> int:
     return d
 
 
+_CODE_DIRECTIVE_LINE_RE = re.compile(r"^\s*\.\.\s+(code-block|code|sourcecode)::")
+
+
 def _hint(node) -> str:
     """附在事实上的提示：渲染器认定的类型与源码形态相悖时，说明“若本意是 X 应如何写”。
     只是提示，不是事实，也不改变级别——用户据此判断是自己写错还是渲染器认错。"""
@@ -505,7 +508,7 @@ def _hint(node) -> str:
             return "若本意是枚举列表，序号后需空格（如“1. 项”），并与上文空一行"
         if re.match(r"^[-*+]\S", ln):
             return "若本意是项目列表，标记后需空格（如“- 项”），并与上文空一行"
-        if re.match(r"^\.\.[\w-]+::", ln):
+        if re.match(r"^\.\.\s+[\w-]+::", ln):
             return "若本意是指令，`.. name::` 应自成一段（与上文空一行）"
         if ln.endswith("::"):
             return "若本意是字面块，`::` 所在段后需空行，再缩进写内容"
@@ -573,6 +576,45 @@ def _block_facts(doctree, content: str, line_map: list | None = None):
         if h:
             msg += f"。提示：{h}"
         out.append((line, 1, msg))
+    return out
+
+
+def _swallowed_code_directives(processed: str, doctree, line_map, n_src: int) -> list[tuple[int, str]]:
+    """找出 `.. code-block::` 前缺空行、被 docutils 卷进段落的行。
+
+    指令前没有空行时，docutils 把它当普通段落文字（代码块静默不渲染）；这种写法不一定触发
+    docutils 警告（比如代码里的 `*` 恰好配对），所以在块事实之外单独给一条 warn。
+    判断依据：段落节点覆盖的非空源码行（段落止于空行），且该行文本确实出现在段落 astext 里；
+    这样不会把规范写法或字面块里演示指令的正文误报。返回 [(原源码行号, 指令名)]。"""
+    proc_lines = processed.split("\n")
+    paragraphs: list[tuple[int, int, str]] = []
+    for node in doctree.findall():
+        if node.tagname != "paragraph":
+            continue
+        start = getattr(node, "line", None)
+        if not start:
+            continue
+        start = int(start)
+        end = len(proc_lines)
+        for i in range(start - 1, len(proc_lines)):
+            if not proc_lines[i].strip():
+                end = i   # 空行前一行的行号（1-based）
+                break
+        paragraphs.append((start, end, node.astext()))
+
+    def to_src(line: int) -> int:
+        if line_map and 1 <= line <= len(line_map):
+            line = line_map[line - 1] or line
+        return max(1, min(line, n_src))
+
+    out: list[tuple[int, str]] = []
+    for idx, line in enumerate(proc_lines, 1):
+        m = _CODE_DIRECTIVE_LINE_RE.match(line)
+        if not m:
+            continue
+        text = line.strip()
+        if any(start <= idx <= end and text in astext for start, end, astext in paragraphs):
+            out.append((to_src(idx), m.group(1).lower()))
     return out
 
 
@@ -676,6 +718,16 @@ def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
             if line.startswith("* Unknown command "):
                 continue
             warnings.append(line)
+
+    # `.. code-block::` 之前没空行：docutils 会把指令行卷进段落，代码块静默变成普通文字。
+    # 这种写法 docutils 不一定报警（比如代码里的 `*` 恰好配对），单独给一条带行号的 warn。
+    for line_no, directive in _swallowed_code_directives(
+            processed, doctree, mermaid_line_map, len(content.split("\n"))):
+        msg = (f"`.. {directive}::` 前缺少空行，docutils 会把它当普通文字（代码块不会渲染）；"
+               f"在本行前补一个空行")
+        if diag is not None:
+            diag.add("warn", msg, line=line_no)
+        warnings.append(f"第 {line_no} 行：{msg}")
 
     # Post-processing pipeline
     body = _strip_system_messages(body)

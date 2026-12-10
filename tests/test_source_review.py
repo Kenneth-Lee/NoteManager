@@ -647,6 +647,34 @@ def test_rst_double_colon_without_blank_line_gets_hint(tmp_path: Path):
     assert not any(ln.startswith("a.rst:10:") and "没有空行" in ln for ln in d.splitlines()), d
 
 
+def test_rst_code_block_without_blank_line_gets_warn(tmp_path: Path):
+    """`.. code-block::` 前缺空行：docutils 把指令卷进段落，代码块静默变成普通文字
+    （cpp.rst 里的实例）。这种写法不一定触发 docutils 警告，渲染器要单独给一条带行号的
+    warn（默认可见），且不能误报字面块里演示指令的正文。"""
+    src = (
+        "标题\n=====\n\n"
+        "例子：\n"
+        ".. code-block:: c++\n\n"
+        "  unique_ptr<T> p(new T);\n\n"
+        "正常：\n\n"
+        ".. code-block:: c++\n\n"
+        "  auto p2 = std::move(p);\n\n"
+        "字面块::\n\n"
+        "   .. code-block:: c++\n"
+    )
+    ui = _make_project(tmp_path, src, ext=".rst")
+    d = (ui / "_diag" / "a.txt").read_text(encoding="utf-8")
+    warn_lines = [ln for ln in d.splitlines() if "前缺少空行" in ln]
+    assert len(warn_lines) == 1, d
+    assert warn_lines[0].startswith("a.rst:5:1: warn: "), d
+    assert "`.. code-block::` 前缺少空行" in warn_lines[0], d
+    assert "在本行前补一个空行" in warn_lines[0], d
+    # 规范写法（第 11 行）与字面块里演示的正文（第 17 行）都不误报
+    assert "a.rst:11:" not in warn_lines[0] and "a.rst:17:" not in warn_lines[0], d
+    # 段落块事实另有通用提示（_hint 要能匹配带空格的 `.. name::`）
+    assert any("若本意是指令" in ln for ln in d.splitlines()), d
+
+
 def test_anchor_corrects_line_number():
     """清单里的行号可以错/未知：锚点（| 之后）才是定位依据。"""
     from notemanager.review import parse_quickfix, snapshot_line_text
