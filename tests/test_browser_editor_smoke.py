@@ -3651,3 +3651,38 @@ window.addEventListener('load', function () {
     )
     assert result["dialog"] is True and result["hasKeep"] is False, result
     assert len(result["choices"]) == 2 and result["sameIdx"] >= 0, result
+
+
+def test_vim_clipboard_register_on_temp_page(tmp_path, monkeypatch):
+    """临时页（只读源码视图）里 `"+y 也要进系统剪贴板：寄存器定义原来只在可编辑页加载的 nm-editor.js 里。"""
+    import notemanager.daemon as DM
+    monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
+    monkeypatch.setattr(DM, "CONFIG_FILE", tmp_path / ".NoteManager" / "config.json")
+    monkeypatch.setattr(DM, "CONFIG_BACKUP_FILE", tmp_path / ".NoteManager" / "config.json.bak")
+    (tmp_path / ".NoteManager").mkdir()
+    (tmp_path / "r.md").write_text("# 报告\n\n第一行 alpha\n第二行 beta\n", encoding="utf-8")
+    d = DM.NoteManagerDaemon()
+    url = d._render_temp_view(tmp_path / "r.md")
+    page = DM.HOME_NM_DIR / "temp_views" / url.split("/")[-1]
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var cm = window.__nmCM;
+    cm.setOption('keyMap', 'vim');
+    window.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+      writeText: function (t) { window.__copied.push(t); return Promise.resolve(); },
+      readText: function () { return Promise.resolve(''); }
+    }});
+    cm.setCursor({line: 2, ch: 0});
+    CodeMirror.Vim.handleKey(cm, 'V'); CodeMirror.Vim.handleKey(cm, 'j');
+    CodeMirror.Vim.handleKey(cm, '"'); CodeMirror.Vim.handleKey(cm, '+'); CodeMirror.Vim.handleKey(cm, 'y');
+    out.reg = CodeMirror.Vim.getRegisterController().getRegister('+').toString();
+    setTimeout(function () { out.copied = window.__copied; document.title = JSON.stringify(out); }, 100);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, url_path="/temp/")
+    assert "error" not in r, r
+    assert r["reg"].startswith("第一行 alpha") and r["copied"] and r["copied"][0].startswith("第一行 alpha"), r

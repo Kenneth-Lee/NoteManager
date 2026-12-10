@@ -832,49 +832,6 @@
       });
     }
 
-    /* 系统剪贴板寄存器 "+ / "*：CodeMirror 的 vim 模式里它们不存在，"+y 只是往一个没人看的
-       寄存器里放。这里定义成外部寄存器：yank/delete 时写系统剪贴板；paste 用本地镜像——
-       本页面 copy/cut 过的、以及窗口获得焦点时（浏览器允许读的话）从剪贴板同步进来的文字。 */
-    if (CodeMirror.Vim && typeof CodeMirror.Vim.defineRegister === 'function' &&
-        !CodeMirror.Vim.__nmClipboardRegister) {
-      CodeMirror.Vim.__nmClipboardRegister = true;
-      function ClipboardRegister() { this.setText('', false); }
-      ClipboardRegister.prototype = {
-        setText: function (text, linewise, blockwise) {
-          this.keyBuffer = [text || ''];
-          this.linewise = !!linewise;
-          this.blockwise = !!blockwise;
-          this.pushInsertModeChanges = function () {};
-          this.pushSearchQuery = function () {};
-          if (text && navigator.clipboard && navigator.clipboard.writeText) {
-            try { navigator.clipboard.writeText(String(text).replace(/\n$/, '')).catch(function () {}); } catch (e) {}
-          }
-        },
-        pushText: function (text, linewise) {
-          if (linewise && !this.linewise) this.keyBuffer.push('\n');
-          this.keyBuffer.push(text);
-          this.setText(this.keyBuffer.join(''), this.linewise);
-        },
-        clear: function () { this.setText('', false); },
-        toString: function () { return this.keyBuffer.join(''); }
-      };
-      var clip = new ClipboardRegister();
-      try { CodeMirror.Vim.defineRegister('+', clip); CodeMirror.Vim.defineRegister('*', clip); } catch (e) {}
-      function mirror(ev) {
-        try {
-          var data = ev && ev.clipboardData && ev.clipboardData.getData('text/plain');
-          if (data) clip.setText(data, /\n$/.test(data));
-        } catch (e) {}
-      }
-      document.addEventListener('copy', mirror);
-      document.addEventListener('cut', mirror);
-      window.addEventListener('focus', function () {
-        if (navigator.clipboard && navigator.clipboard.readText) {
-          navigator.clipboard.readText().then(function (data) { if (data) clip.setText(data, /\n$/.test(data)); }).catch(function () {});
-        }
-      });
-    }
-
     if (CodeMirror.Vim && typeof CodeMirror.Vim.defineEx === 'function') {
       // Ex commands are global to CodeMirror.Vim.  Wrap defineEx so a
       // CodeMirror instance can carry its own local Ex command scope (the
