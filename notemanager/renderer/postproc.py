@@ -99,7 +99,7 @@ class SectionNumberingParser(HTMLParser):
     """
 
     def __init__(self):
-        super().__init__()
+        super().__init__(convert_charrefs=False)
         self.parts: list[str] = []
         self._in_heading = False
         self._level = 0
@@ -147,6 +147,14 @@ class SectionNumberingParser(HTMLParser):
         else:
             self.parts.append(data)
 
+    def handle_entityref(self, name):
+        # convert_charrefs=False：实体原样保留，否则 &lt; 会被解码成 "<" 再原样写回，
+        # 浏览器把它当标签（mermaid 里的 <<注解>> 就是这样变成 <> 的）
+        self.parts.append(f"&{name};")
+
+    def handle_charref(self, name):
+        self.parts.append(f"&#{name};")
+
     def get_result(self) -> str:
         return "".join(self.parts)
 
@@ -155,7 +163,7 @@ class TocNumberingParser(HTMLParser):
     """Add section numbers to TOC links."""
 
     def __init__(self, id_to_number: dict[str, str]):
-        super().__init__()
+        super().__init__(convert_charrefs=False)
         self.parts: list[str] = []
         self._id_to_number = id_to_number
         self._in_link = False
@@ -188,6 +196,12 @@ class TocNumberingParser(HTMLParser):
             self._link_text_parts.append(data)
         else:
             self.parts.append(data)
+
+    def handle_entityref(self, name):
+        self.parts.append(f"&{name};")
+
+    def handle_charref(self, name):
+        self.parts.append(f"&#{name};")
 
     def get_result(self) -> str:
         return "".join(self.parts)

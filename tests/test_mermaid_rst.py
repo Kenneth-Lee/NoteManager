@@ -97,3 +97,16 @@ def test_rst_mermaid_body_with_a_tab_indented_line_stays_whole():
     body = _html.unescape(m.group(1)).strip() if m else ""
     assert [l.strip() for l in body.splitlines()] == ["classDiagram", "class 用户 { }", "class ollama-cli { }", "ollama-cli ..> 大模型服务器"], body
     assert "ollama-cli" not in result["body"].replace(m.group(0), ""), "后半截掉成了正文"
+
+
+def test_entities_in_body_survive_section_numbering():
+    """章节编号/目录编号的 HTMLParser 以前用 convert_charrefs，把 &lt; 解码成 "<" 再原样写回：
+    mermaid 里的 <<注解>> 被浏览器当成标签，textContent 里变成 <>，页面报 Mermaid 解析错误。"""
+    import html as _html
+    import re
+    src = ("T\n=\n\n.. code-block:: mermaid\n\n   classDiagram\n   class ollama {\n     <<ollama这个程序>>\n   }\n\n"
+           "小节\n-----\n\n正文 a<b 与 &amp; 。\n")
+    result = render_rst(src, "x.rst")
+    m = re.search(r'<pre class="mermaid"[^>]*>(.*?)</pre>', result["body"], re.S)
+    assert _html.unescape(m.group(1)).count("<<ollama这个程序>>") == 1, m.group(1)
+    assert "&lt;&lt;ollama这个程序&gt;&gt;" in result["body"] and "a&lt;b" in result["body"], result["body"][-300:]
