@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- 代码块语法高亮：reST 的 `.. code-block::` / `.. code::` 之前只输出 docutils 长类名
+  （keyword/name/…），而页面注入的是 Pygments 短类名 CSS，实际没有颜色；现在 docutils 设
+  `syntax_highlight="short"`，与 Markdown 围栏代码一致，c/c++/python/rust/bash 等常用语言
+  都能着色；补渲染与页面 CSS 对齐的回归测试。
 - reST 诊断：`.. code-block::` 前缺少空行时，docutils 会把指令卷进段落、代码块静默不渲染
   （cpp.rst 里的实例），且不一定产生 docutils 警告；现在渲染器单独给一条带行号的 warn（诊断
   页签默认可见）。同时修正块事实里「若本意是指令」提示的正则：`.. name::` 中间有空格时原来

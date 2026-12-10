@@ -665,6 +665,9 @@ def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
         # HTML is still stripped from the rendered body below.
         "report_level": 2,
         "halt_level": 6,
+        # docutils 默认给 code-block 输出长类名（keyword/name/…），页面注入的却是
+        # Pygments 短类名 CSS（.k/.kt/.c1…），高亮不生效；用 short 让类名与 CSS 对齐。
+        "syntax_highlight": "short",
         "file_insertion_enabled": False,
         "raw_enabled": True,
         "stylesheet_path": None,

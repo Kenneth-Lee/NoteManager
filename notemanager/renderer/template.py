@@ -9,7 +9,8 @@ from urllib.parse import quote
 try:
     from pygments.formatters import HtmlFormatter
     _PYGMENTS_CSS = HtmlFormatter(style="friendly").get_style_defs(".highlight")
-    # Also generate for docutils class scheme: pre.code
+    # docutils 的 code-block 也走 Pygments，但类名是短名（rst_renderer 里设了
+    # syntax_highlight="short"），所以再加一份 pre.code 的选择器。
     _PYGMENTS_CSS += "\n" + HtmlFormatter(style="friendly").get_style_defs("pre.code")
 except ImportError:
     _PYGMENTS_CSS = ""
