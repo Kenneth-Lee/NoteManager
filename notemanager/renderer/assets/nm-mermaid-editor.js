@@ -272,16 +272,19 @@
     var lines = cm.getValue().split('\n');
     var cursor = cm.getCursor().line;
     for (var i = 0; i < lines.length; i++) {
-      if (!/^\s*\.\.\s+(code-block|code)::\s*mermaid\s*$/i.test(lines[i])) continue;
+      var dm = lines[i].match(/^\s*(\.\.\s+(?:(?:code-block|code)::\s*mermaid|mermaid::?))\s*$/i);
+      if (!dm) continue;   // NoteManager 的 code-block:: mermaid 和 sphinxcontrib.mermaid 的 .. mermaid:: 都认
       var body = [];
       var end = i;
       var minIndent = Infinity;
+      var opts = [];   // :alt: / :caption: 选项行，应用时原样写回
       for (var j = i + 1; j < lines.length; j++) {
         if (!lines[j].trim()) {
           body.push('');
           end = j;
           continue;
         }
+        if (/^\s+:[a-zA-Z][\w-]*:/.test(lines[j])) { end = j; opts.push(lines[j].trim()); continue; }   // 选项行不是图源码
         if (!/^\s+/.test(lines[j])) break;
         var indent = lines[j].match(/^\s*/)[0].length;
         minIndent = Math.min(minIndent, indent);
@@ -297,7 +300,9 @@
         start: {line: i, ch: 0},
         end: {line: end, ch: lines[end].length},
         text: text,
-        format: 'rst'
+        format: 'rst',
+        directive: dm[1],   // 应用时沿用原指令（.. mermaid:: 不改成 code-block）和选项行
+        options: opts
       };
     }
     return null;
@@ -307,9 +312,11 @@
     return String(ext || '').toLowerCase() === '.rst' ? findRst(cm) : findMarkdown(cm);
   }
 
-  function sourceFor(format, text) {
+  function sourceFor(format, text, directive, options) {
     if (format === 'rst') {
-      return '.. code-block:: mermaid\n\n' +
+      var head = (directive || '.. code-block:: mermaid') + '\n';
+      (options || []).forEach(function (o) { head += '   ' + o + '\n'; });
+      return head + '\n' +
         text.split('\n').map(function (line) { return '   ' + line; }).join('\n');
     }
     return '```mermaid\n' + text + '\n```';
@@ -778,8 +785,11 @@
         error.hidden = false;
         return;
       }
-      var source = sourceFor(block.format, text);
+      var source = sourceFor(block.format, text, block.directive, block.options);
       if (exists) {
+        // 块范围含尾随空行时补回一个换行，否则后面的段落会被粘到最后一行图源码上
+        var lastLine = cm.getLine(block.end.line) || '';
+        if (!lastLine.trim() && block.end.line > block.start.line) source += '\n';
         cm.replaceRange(source, block.start, block.end);
         var lines = source.split('\n');
         block.end = {line: block.start.line + lines.length - 1, ch: lines[lines.length - 1].length};

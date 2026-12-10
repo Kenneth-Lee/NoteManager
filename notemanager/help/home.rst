@@ -201,7 +201,8 @@ NoteManager 不发明新格式，只在 rst / md 约定之上加少量扩展，�
 - **索引词 / 文档标签**：rst ``.. index:: 词`` 指令、``:dtag:`词`` 角色；md 在文首写
   ``#词``。它们决定笔记在主页标签区块里出现在哪。
 - **数学公式**：行内用 ``$...$`` ，独立公式用 ``$$...$$`` ，rst 与 md 写法相同，由 KaTeX 渲染。
-- **Mermaid**：md 用围栏代码块，rst 用 ``.. code-block:: mermaid`` 指令::
+- **Mermaid**：md 用围栏代码块，rst 用 ``.. code-block:: mermaid`` 指令（sphinxcontrib.mermaid 的
+  ``.. mermaid::`` 指令也认，alt/caption 选项行忽略）::
 
       ```mermaid
       graph TD

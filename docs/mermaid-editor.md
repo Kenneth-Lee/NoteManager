@@ -59,7 +59,8 @@ MermaidBlock
 应用时：
 
 - Markdown 生成 info string 为 `mermaid` 的围栏代码块；
-- reST 生成 `.. code-block:: mermaid`，内容统一缩进三格。
+- reST 生成 `.. code-block:: mermaid`，内容统一缩进三格。已有的块若是 sphinxcontrib.mermaid 的
+  `.. mermaid::` 指令，应用时沿用该指令和它的 `:alt:`/`:caption:` 选项行，不改写成 code-block。
 
 新建时插入到光标行；已有块时替换整个块。应用后关闭对话框、回到源文件，由用户执行「保存退出」。
 

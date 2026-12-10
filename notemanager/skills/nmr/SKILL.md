@@ -54,7 +54,7 @@ nmr view /tmp/nm-report/analysis.md
 | 内容 | Markdown | reST |
 |---|---|---|
 | 标题、列表、表格、代码块 | 标准 | 标准 |
-| Mermaid 图 | 围栏代码块，语言写 `mermaid` | `.. code-block:: mermaid` |
+| Mermaid 图 | 围栏代码块，语言写 `mermaid` | `.. code-block:: mermaid`（或 `.. mermaid::`） |
 | 数学公式 | `$...$` / `$$...$$`（KaTeX） | `:math:` 角色 / `.. math::` |
 | 引用笔记/代码的行 | `[说明](docs/design.md#L11-13)` | `` `说明 <docs/design.md#L11-13>`_ `` |
 | 图片 | `![](_static/a.png)` | `.. image::` |

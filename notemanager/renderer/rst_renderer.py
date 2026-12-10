@@ -379,7 +379,10 @@ def _convert_mermaid_code_blocks(source: str, line_map: list | None = None) -> s
 
     i = 0
     literal_indent: int | None = None
-    directive_re = re.compile(r"^(\s*)\.\.\s+(?:code-block|code)::\s*mermaid\s*$", re.IGNORECASE)
+    # ``.. code-block:: mermaid``（NoteManager 自己的写法）和 ``.. mermaid::``（sphinxcontrib.mermaid
+    # 的指令，Sphinx 工程里常见）都认；后者指令行后面可以跟 ``:alt:``/``:caption:`` 这类选项行
+    directive_re = re.compile(r"^(\s*)\.\.\s+(?:(?:code-block|code)::\s*mermaid|mermaid::?)\s*$", re.IGNORECASE)
+    option_re = re.compile(r"^\s*:[a-zA-Z][\w-]*:")
     while i < len(lines):
         raw_line = lines[i]
         stripped = raw_line.rstrip("\r\n")
@@ -409,6 +412,10 @@ def _convert_mermaid_code_blocks(source: str, line_map: list | None = None) -> s
         base_indent = len(indent)
         j = i + 1
         # Skip blank lines and directive options before the code body.
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        while j < len(lines) and option_re.match(lines[j]):
+            j += 1   # ``:alt:`` 等选项行不是图源码
         while j < len(lines) and not lines[j].strip():
             j += 1
         body: list[str] = []
