@@ -1461,7 +1461,7 @@ class NoteManagerDaemon:
 
     def convert_note_zip(
         self, project_idx: int, source_rel_posix: str, to: str, *,
-        links: str = "foot", keep_docinfo: bool = False,
+        links: str = "foot", keep_docinfo: bool = False, static_images: str = "auto",
     ) -> tuple[bytes, str, str]:
         """把工程内的一篇笔记转成 md/rst，图片随包打成 zip（内存）。
 
@@ -1492,6 +1492,7 @@ class NoteManagerDaemon:
             out_zip = Path(td) / f"{note.stem}.{to}.zip"
             options = ConvertOptions(
                 to=to, links=links, keep_docinfo=keep_docinfo, output=out_zip, project_root=root,
+                static_images=static_images if static_images in ("auto", "png", "svg", "off") else "auto",
             )
             try:
                 result = convert_note(root, note, to, options=options)

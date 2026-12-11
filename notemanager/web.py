@@ -507,6 +507,7 @@ class WebHandler(BaseHTTPRequestHandler):
                     pj, str(data.get("source_rel") or ""), to,
                     links="inline" if data.get("links") == "inline" else "foot",
                     keep_docinfo=bool(data.get("keep_docinfo")),
+                    static_images=str(data.get("static_images") or "auto"),
                 )
             except (ValueError, FileNotFoundError) as e:
                 self._send_json({"ok": False, "error": str(e)})

@@ -180,7 +180,29 @@ def test_convert_dialog_in_browser(tmp_path):
     assert r["button"] is True, r
     assert r["open"] is True, r
     assert r["requests"][0][1] == {"project": 0, "source_rel": "a.rst", "to": "md",
-                                   "links": "foot", "keep_docinfo": False}, r
+                                   "links": "foot", "keep_docinfo": False,
+                                   "static_images": "auto"}, r
     assert "a.md.zip" in r["downloads"], r
     assert "已下载 a.md.zip" in r["status"], r
     assert r["reportShown"] and "标签 1 处" in r["report"], r
+
+
+def test_daemon_convert_note_zip_static_images(tmp_path, monkeypatch):
+    """动态图/标注图按 static_images 输出：off 保留 mermaid 代码块。"""
+    root = _project(tmp_path, {"a.rst": "标题\n====\n\n.. mermaid::\n\n   flowchart LR\n     A-->B\n"})
+    d = _daemon_with(root, monkeypatch)
+    blob, _name, report = d.convert_note_zip(0, "a.rst", "md", static_images="off")
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        text = zf.read("a.md").decode("utf-8")
+    assert "```mermaid" in text and "flowchart LR" in text
+    blob, _name, report = d.convert_note_zip(0, "a.rst", "md")
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        names = zf.namelist()
+        text = zf.read("a.md").decode("utf-8")
+    if "mermaid" in " ".join(names):
+        assert "mermaid-1.svg" in " ".join(names)
+        assert "![mermaid 图 1]" in text
+    else:
+        # 没有渲染器的机器：保留代码块并说明原因
+        assert "```mermaid" in text
+        assert "没有转成图片" in report

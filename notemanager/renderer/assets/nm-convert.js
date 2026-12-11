@@ -54,13 +54,18 @@
     overlay.innerHTML =
       '<div class="nm-convert-box" role="dialog" aria-label="转成其它格式">' +
       '  <div class="nm-convert-head">把当前笔记转成别的格式</div>' +
-      '  <div class="nm-convert-note">转换会删掉标签/索引等 NoteManager 内部设施，把指向其它笔记的链接改成文字并在文末说明，图片一起打包进 zip。</div>' +
+      '  <div class="nm-convert-note">转换会删掉标签/索引等 NoteManager 内部设施，把指向其它笔记的链接改成文字并在文末说明，图片一起打包进 zip；mermaid 图和标注图会画成普通图片（需要本机有 Chromium 或 mermaid-cli，没有则保留原样并提示）。</div>' +
       '  <div class="nm-convert-row"><span class="nm-convert-label">目标格式</span>' +
       '    <label><input type="radio" name="nm-convert-to" value="md"> md</label>' +
       '    <label><input type="radio" name="nm-convert-to" value="rst"> rst</label></div>' +
       '  <div class="nm-convert-row"><span class="nm-convert-label">链接说明</span>' +
       '    <label><input type="radio" name="nm-convert-links" value="foot" checked> 文末一段</label>' +
       '    <label><input type="radio" name="nm-convert-links" value="inline"> 逐处行内</label></div>' +
+      '  <div class="nm-convert-row"><span class="nm-convert-label">动态图与标注图</span>' +
+      '    <label><input type="radio" name="nm-convert-static" value="auto" checked> 自动转成图片</label>' +
+      '    <label><input type="radio" name="nm-convert-static" value="png"> PNG</label>' +
+      '    <label><input type="radio" name="nm-convert-static" value="svg"> SVG</label>' +
+      '    <label><input type="radio" name="nm-convert-static" value="off"> 不转</label></div>' +
       '  <div class="nm-convert-row"><span class="nm-convert-label">文档信息头</span>' +
       '    <label><input type="checkbox" name="nm-convert-docinfo"> 保留（默认删除）</label></div>' +
       '  <div class="nm-convert-actions">' +
@@ -118,6 +123,7 @@
       to: to,
       links: chosen('nm-convert-links', 'foot'),
       keep_docinfo: !!dialog.querySelector('input[name="nm-convert-docinfo"]').checked,
+      static_images: chosen('nm-convert-static', 'auto'),
     };
     var runBtn = dialog.querySelector('.nm-convert-run');
     runBtn.disabled = true;

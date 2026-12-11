@@ -78,6 +78,10 @@ class ConvertOptions:
     output: Path | None = None  # 产物路径（zip 文件；as_dir 时是目录）
     as_dir: bool = False        # 直接写目录而不是 zip
     project_root: Path | None = None  # 笔记所在工程；不给就按配置的工程目录找
+    # 动态图/标注图怎么处理：
+    #   "auto"（默认）mermaid 画成 SVG、标注图光栅化成 PNG；
+    #   "svg"/"png" 显式指定图片格式；"off" 保持原样（mermaid 代码块、合并 SVG）
+    static_images: str = "auto"
 
 
 @dataclass
@@ -1096,6 +1100,61 @@ def _compose_annotated_svg(image_path: Path, overlay_text: str) -> tuple[str | N
     return out, None
 
 
+MERMAID_RENDER_TIMEOUT = 120.0     # 一次转换里所有 mermaid 图共用一次浏览器启动
+
+
+def render_mermaid_diagrams(tree: nodes.document, ctx: _Context) -> None:
+    """把 mermaid 块画成静态图片（接收方不一定能渲染 mermaid）。
+
+    图片写进 ``<笔记名>_files/``，块替换成引用它的 image 节点；渲染失败（没有渲染器、
+    图表语法错）时保留代码块，并在报告里说明原因——不静默丢图，也不假装画过。
+    """
+    if ctx.options.static_images == "off":
+        return
+    def is_mermaid(lb: nodes.literal_block) -> bool:
+        # docutils 的 code-block 把语言名放在 classes 里，md 一侧放在 language 属性里
+        names = {str(lb.get("language") or "").lower()}
+        names.update(str(c).lower() for c in (lb.get("classes") or []))
+        return "mermaid" in names and bool(lb.astext().strip())
+
+    blocks = [lb for lb in tree.findall(nodes.literal_block) if is_mermaid(lb)]
+    if not blocks:
+        return
+    from notemanager.static_render import render_mermaid_svg, render_svg_to_png
+
+    rendered = render_mermaid_svg([lb.astext() for lb in blocks], timeout=MERMAID_RENDER_TIMEOUT)
+    files_dir = ctx.staging / ctx.files_dir
+    want_png = ctx.options.static_images == "png"
+    for idx, (block, (svg, err)) in enumerate(zip(blocks, rendered), 1):
+        if not svg:
+            ctx.report.append(ReportEntry(
+                "warning",
+                f"第 {idx} 个 mermaid 图没有转成图片，保留原始代码块：{err}",
+            ))
+            continue
+        files_dir.mkdir(parents=True, exist_ok=True)
+        name = f"mermaid-{idx}.svg"
+        (files_dir / name).write_text(svg, encoding="utf-8")
+        rel = f"{ctx.files_dir}/{name}"
+        if want_png:
+            png_name = f"mermaid-{idx}.png"
+            png_err = render_svg_to_png(svg, files_dir / png_name)
+            if png_err:
+                ctx.report.append(ReportEntry(
+                    "warning", f"第 {idx} 个 mermaid 图没能转成 PNG，改用 SVG：{png_err}",
+                ))
+            else:
+                try:
+                    (files_dir / name).unlink()      # 已经有 PNG，中间的 SVG 不用留在包里
+                except OSError:
+                    pass
+                rel = f"{ctx.files_dir}/{png_name}"
+                name = png_name
+        image = nodes.image(uri=rel, alt=f"mermaid 图 {idx}")
+        block.parent.replace(block, image) if block.parent is not None else None
+        ctx.report.append(ReportEntry("image", f"mermaid 图 {idx} → {name}"))
+
+
 def collect_images(tree: nodes.document, ctx: _Context) -> None:
     """把引用到的图片拷进输出目录并改写地址；标注层合成独立 SVG；drawio 找用户导出的图。"""
     files_dir = ctx.staging / ctx.files_dir
@@ -1103,6 +1162,8 @@ def collect_images(tree: nodes.document, ctx: _Context) -> None:
         uri = str(img.get("uri") or "")
         if not uri or "://" in uri or uri.startswith("data:"):
             continue
+        if uri.startswith(ctx.files_dir + "/"):
+            continue        # 转换过程中自己生成的图片（mermaid 图、标注图），已经在输出目录里了
         src = (ctx.note_path.parent / unquote(uri.split("?", 1)[0])).resolve()
         try:
             src.relative_to(ctx.project_root)
@@ -1134,6 +1195,25 @@ def collect_images(tree: nodes.document, ctx: _Context) -> None:
                 (files_dir / name).write_text(svg, encoding="utf-8")
                 rel = f"{ctx.files_dir}/{name}"
                 ctx.report.append(ReportEntry("image", f"{src.name} 带标注层，已合并成 {name}"))
+                # 标注图默认再光栅化成一张普通 PNG：接收方不认 SVG 叠加层时也能直接看
+                if ctx.options.static_images in ("auto", "png"):
+                    from notemanager.static_render import render_svg_to_png
+
+                    png_name = f"{Path(rel).stem}.png"
+                    png_err = render_svg_to_png(svg, files_dir / png_name)
+                    if png_err:
+                        if ctx.options.static_images == "png":
+                            ctx.report.append(ReportEntry(
+                                "warning", f"{src.name} 的标注图没能转成 PNG，保留 SVG：{png_err}",
+                            ))
+                    else:
+                        # 已经有 PNG 了，中间产物 SVG 不用再留在包里
+                        try:
+                            (files_dir / name).unlink()
+                        except OSError:
+                            pass
+                        rel = f"{ctx.files_dir}/{png_name}"
+                        ctx.report.append(ReportEntry("image", f"{src.name} 的标注图 → {png_name}"))
         img["uri"] = rel
 
 
@@ -2393,6 +2473,7 @@ def convert_note(project_root: Path | None, source_path: Path, to: str = "md", *
         ctx = _Context(root, note, index, opts, staging)
         drop_internal(tree, ctx)
         rewrite_links(tree, ctx)
+        render_mermaid_diagrams(tree, ctx)     # 动态图 → 静态图片（可选）
         collect_images(tree, ctx)
         writer_cls = MdWriter if opts.to == "md" else RstWriter
         for kind, note_text in getattr(tree, "_convert_notes", []) or []:

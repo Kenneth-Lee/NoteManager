@@ -108,7 +108,7 @@ def test_rst_to_md_writes_standard_gfm_blocks(tmp_path):
 
    E = mc^2
 """, "_static/pic.png": PNG})
-    out, text, report = _convert(root, "a.rst", "md")
+    out, text, report = _convert(root, "a.rst", "md", static_images="off")
     assert text.startswith("# 标题\n\n## 第一节\n")
     assert "这是中文段内换行的段落，带 *强调*、**加粗**、`代码`、[链接](https://example.com) 和公式 $x^2$，还有 <https://example.org> 自动链接。" in text
     assert "> **Note**\n>\n> 提示内容" in text
@@ -245,14 +245,17 @@ def test_images_copied_annotated_and_missing(tmp_path):
         "a.rst": "标题\n====\n\n.. image:: _static/a.png\n\n.. image:: _static/sub/b.png\n\n.. image:: _static/missing.png\n",
     })
     out, text, report = _convert(root, "a.rst", "md")
-    assert "![ ](a_files/a.annotated.svg)" in text or "(a_files/a.annotated.svg)" in text
+    # 默认为“自动”：标注图光栅化成 PNG，mermaid/其它图照旧
+    assert "(a_files/a.annotated.png)" in text
     assert "(a_files/b.png)" in text
     assert "![](_static/missing.png)" in text
-    assert (out / "a_files" / "a.annotated.svg").is_file()
+    assert (out / "a_files" / "a.annotated.png").is_file()
+    assert not (out / "a_files" / "a.annotated.svg").exists()   # 有 PNG 就不再留中间 SVG
     assert (out / "a_files" / "b.png").is_file()
-    assert 'data:image/png;base64,' in (out / "a_files" / "a.annotated.svg").read_text(encoding="utf-8")
+    assert (out / "a_files" / "a.annotated.png").stat().st_size > 0
     assert any("找不到图片 _static/missing.png" in t for t in report)
     assert any("合并成 a.annotated.svg" in t for t in report)
+    assert any("标注图 → a.annotated.png" in t for t in report)
 
 
 def test_drawio_uses_exported_sibling_and_warns_otherwise(tmp_path):
@@ -419,10 +422,13 @@ def test_mermaid_directive_and_unsupported_directive_are_kept(tmp_path):
 
    指令里的内容不能丢
 """})
-    _, text, report = _convert(root, "a.rst", "md")
+    _, text, report = _convert(root, "a.rst", "md", static_images="off")
     assert "```mermaid\ngraph LR; A-->B\n```" in text
     assert "```\n.. unknownthing:: 参数\n\n   指令里的内容不能丢\n```" in text
     assert any("解析器不认识一段构造" in t for t in report)
+    # 默认（auto）时同一个图会变成图片
+    _, text2, _ = _convert(root, "a.rst", "md")
+    assert "![mermaid 图 1](a_files/mermaid-1.svg)" in text2
 
 
 def test_intended_emphasis_next_to_cjk_is_kept(tmp_path):

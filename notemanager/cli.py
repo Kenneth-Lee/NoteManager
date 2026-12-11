@@ -1051,7 +1051,7 @@ def cmd_convert(args):
         output = (out_dir / (f"{note.stem}.{args.to}" if args.dir else f"{note.stem}.{args.to}.zip"))
     options = ConvertOptions(
         to=args.to, links=args.links, keep_docinfo=args.keep_docinfo, as_dir=args.dir,
-        output=output, project_root=project_root,
+        output=output, project_root=project_root, static_images=args.static_images,
     )
     try:
         result = convert_note(project_root, note, args.to, options=options)
@@ -1506,6 +1506,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="跨笔记链接的说明放哪：foot（文末一段，默认）或 inline（每处行内标注）",
     )
     convert_p.add_argument("--keep-docinfo", action="store_true", help="保留文档信息头（默认删除）")
+    convert_p.add_argument(
+        "--static-images", dest="static_images", default="auto",
+        choices=["auto", "png", "svg", "off"],
+        help="动态图和标注图怎么输出：auto（默认，mermaid 画成 SVG、标注图光栅化成 PNG）、"
+             "png / svg（指定图片格式）、off（保持原样：mermaid 代码块、合并 SVG）",
+    )
     convert_p.add_argument(
         "--downloads", action="store_true",
         help="没给 -o 时把产物放到下载目录（页面命令栏 :nmr convert %% 会自动带上），而不是当前目录",
