@@ -42,7 +42,8 @@ def wrap_html(body: str, title: str, html_rel_path: str,
               extra_js_files: list[str] | None = None,
               home_href: str | None = None,
               project_id: str = "",
-              project_name: str = "") -> str:
+              project_name: str = "",
+              build_seq: int = 0) -> str:
     """Wrap an HTML body fragment in a full HTML5 page.
 
     Args:
@@ -61,6 +62,9 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             other difference between the flavors is data in the profile, never
             a separate code path.
         temp_key: 16-hex key of the temp page (flavor="temp" only).
+        build_seq: Sequence number of the build producing this page (0 outside
+            a build); recorded in the page profile next to built_at and compared
+            with status.json's build_seq by the page reload rule.
         heading_lines: Optional mapping of heading anchor id -> 1-based source line number,
             used by the frontend to jump from TOC entries to source positions.
         home_href: Optional target of the sidebar Home link. Defaults to the project
@@ -145,9 +149,12 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         "has_source": bool(source),
         "source_path": source_path,
         "temp_key": temp_key,
-        # 页面产出的时刻（秒）：平台脚本拿它和 daemon 的 last_build 比，刚加载的页面比
-        # 最近一次重建旧就再刷一次——保存后紧接着 reload 可能拿到旧产物（浏览器缓存/时序）
+        # 产出这份页面的构建序号：平台脚本拿它和 init 下发的 status.json build_seq 比，
+        # 工程的号更大 = 页面可能旧（后台期间错过重建 / reload 拿到旧副本）→ 刷一次；
+        # 同号绝不刷。以前用产出时刻 built_at 和 last_build 比时间，两者天然相差整个
+        # 索引重建耗时，刚加载的页面每次都被当成旧的连刷两遍。built_at 仅留作排查信息。
         "built_at": int(time.time()),
+        "build_seq": int(build_seq or 0),
     }
     profile_json = json.dumps(profile, ensure_ascii=False).replace("<", "\u003c")
 

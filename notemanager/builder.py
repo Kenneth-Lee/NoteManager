@@ -3,11 +3,13 @@
 Provides both full-build and incremental single-file update capabilities.
 """
 
+import functools
 import hashlib
 import json
 import logging
 import os
 import re
+import threading
 import time
 import datetime
 from collections.abc import Callable
@@ -144,6 +146,51 @@ def _add_output_conflict_warnings(files, rendered: dict) -> None:
                 item.setdefault("warnings", []).append(msg)
 
 
+# ---- 构建序号 -------------------------------------------------------------------
+# 每次构建（整体/单文件更新/删除）分配一个单调递增的序号：产出页面的 Profile 里记下“我是第几次
+# 构建的产物”，status.json 里记下“工程最近一次完成的构建是第几次”（随 SSE init 下发）。浏览器
+# 拿两个号一比就知道页面是否可能过期（后台期间错过重建、reload 拿到旧副本），号相同就绝不再刷。
+# 以前是拿页面产出时刻 built_at 和 status 的 last_build 比时间，而两者天然相差整个索引重建的耗时
+# （大工程两秒以上），刚加载的页面每次都被当成旧的而连刷两遍。
+_BUILD_SEQ_LOCK = threading.Lock()
+_BUILD_CTX = threading.local()
+
+
+def _page_build_seq() -> int:
+    """当前线程正在进行的构建的序号；不在构建中（临时页渲染等）为 0。"""
+    return int(getattr(_BUILD_CTX, "seq", 0) or 0)
+
+
+def _next_build_seq(nm_dir: Path) -> int:
+    """分配下一个构建序号：读 status.json 里的 build_seq 加一。多线程同时构建同一工程时
+    也不会发出两个相同的号。"""
+    with _BUILD_SEQ_LOCK:
+        cur = 0
+        status_file = nm_dir / "status.json"
+        try:
+            cur = int(json.loads(status_file.read_text(encoding="utf-8")).get("build_seq") or 0)
+        except (OSError, ValueError, TypeError):
+            cur = 0
+        seq = cur + 1
+        _BUILD_CTX.seq = seq
+        return seq
+
+
+def _stamps_build_seq(fn):
+    """构建函数装饰器：进入时分配序号并放进线程局部，构建期间渲染的页面从那里取号写进
+    Profile；退出（含异常）时清掉，免得同一线程后面的非构建渲染带上别人的号。"""
+    @functools.wraps(fn)
+    def wrapper(project_root, *args, **kwargs):
+        nm_dir = Path(project_root).resolve() / ".NoteManager"
+        _next_build_seq(nm_dir)
+        try:
+            return fn(project_root, *args, **kwargs)
+        finally:
+            _BUILD_CTX.seq = 0
+    return wrapper
+
+
+@_stamps_build_seq
 def full_build(
     project_root: str | Path,
     *,
@@ -368,6 +415,7 @@ def _make_grep_search(files, project_root):
     return search
 
 
+@_stamps_build_seq
 def update_file(
     project_root: str | Path,
     file_path: str | Path,
@@ -561,6 +609,7 @@ def update_file(
     logger.info("已更新: %s", rel_path)
 
 
+@_stamps_build_seq
 def remove_file(project_root: str | Path, file_path: str | Path) -> None:
     """Handle file deletion: remove HTML and rebuild index."""
     project_root = Path(project_root).resolve()
@@ -796,6 +845,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
         body,
         rendered["title"],
         str(html_rel),
+        build_seq=_page_build_seq(),
         toc=rendered.get("toc", ""),
         source=rendered.get("source", ""),
         warnings=rendered.get("warnings", []),
@@ -1498,6 +1548,7 @@ def _generate_landing_page(html_dir, documents, ui_plugin=None, overview_data=No
         page_flavor=page_flavor,
         project_id=_project_id(html_dir.parent.parent),
         project_name=project_name,
+        build_seq=_page_build_seq(),
     )
     (html_dir / "index.html").write_text(full_html, encoding="utf-8")
 
@@ -1581,7 +1632,8 @@ def _write_status(
 ):
     """Write build status file.
 
-    ``label_count`` 为 reST 交叉引用锚点数量；``dtag_count`` 为文档标记去重后的个数。
+    ``label_count`` 为 reST 交叉引用锚点数量；``dtag_count`` 为文档标记去重后的个数；
+    ``build_seq`` 为本次构建的序号（见文件头“构建序号”），与本次产出的页面 Profile 同号。
     """
     status = {
         "last_build": datetime.datetime.now().isoformat(),
@@ -1589,6 +1641,7 @@ def _write_status(
         "label_count": label_count,
         "dtag_count": dtag_count,
         "index_count": index_count,
+        "build_seq": _page_build_seq(),
     }
     (nm_dir / "status.json").write_text(
         json.dumps(status, ensure_ascii=False, indent=2),
@@ -2826,9 +2879,16 @@ window.nmRevealSidebarDir = function(id) {
         });
     });
     (function() {
-        var evtSource = window.NM_EVENT_SOURCE;
-        if (!evtSource) return;
-        evtSource.addEventListener('cli_search', function(e) {
+        /* 经平台脚本的登记表挂监听：后台标签页回前台会换 EventSource 对象，直接绑在
+           加载时的那个对象上，切过一次标签页后就收不到 build_complete / cli_search 了。 */
+        var on = window.NM_ON_SSE;
+        var evtSource = on ? null : window.NM_EVENT_SOURCE;
+        if (!on && !evtSource) return;
+        function listen(type, fn) {
+            if (on) on(type, fn);
+            else evtSource.addEventListener(type, fn);
+        }
+        listen('cli_search', function(e) {
             var data = JSON.parse(e.data);
             if (data.open_url) {
                 window.location.href = data.open_url;
@@ -2851,7 +2911,7 @@ window.nmRevealSidebarDir = function(id) {
             }).catch(showIndexLoadError);
             window.focus();
         });
-        evtSource.addEventListener('build_complete', function(e) {
+        listen('build_complete', function(e) {
             // A page that is creating/deleting a note is about to navigate to a
             // different URL; don't let this event reload the current page first.
             if (window.__nmSuppressBuildReload) {

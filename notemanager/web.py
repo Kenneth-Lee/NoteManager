@@ -1884,23 +1884,26 @@ var evtSource = window.NM_EVENT_SOURCE;
 if (!evtSource) {{
     evtSource = new EventSource('/api/events');
 }}
-evtSource.addEventListener('directories_changed', function(e) {{
+/* 监听经平台脚本的登记表挂（NM_ON_SSE）：后台标签页回前台时 EventSource 会被换掉，
+   直接绑在加载时的对象上，切过一次标签页后控制台就不再跟 daemon 同步了。 */
+var onSse = window.NM_ON_SSE || function (type, fn) {{ evtSource.addEventListener(type, fn); }};
+onSse('directories_changed', function(e) {{
     var data = JSON.parse(e.data);
     refreshProjects(data);
 }});
-evtSource.addEventListener('build_complete', function(e) {{
+onSse('build_complete', function(e) {{
     var data = JSON.parse(e.data);
     refreshProjects(data);
 }});
-evtSource.addEventListener('init', function(e) {{
+onSse('init', function(e) {{
     var data = JSON.parse(e.data);
     refreshProjects(data);
 }});
-evtSource.addEventListener('default_changed', function(e) {{
+onSse('default_changed', function(e) {{
     var data = JSON.parse(e.data);
     refreshProjects(data);
 }});
-evtSource.addEventListener('cli_search', function(e) {{
+onSse('cli_search', function(e) {{
     var data = JSON.parse(e.data);
     if (!data) return;
     if (data.open_url) {{
@@ -1911,7 +1914,7 @@ evtSource.addEventListener('cli_search', function(e) {{
     var project = (data.project !== undefined && data.project !== null) ? data.project : 0;
     window.location.href = '/p/' + project + '/?q=' + encodeURIComponent(data.query);
 }});
-evtSource.addEventListener('cli_view', function(e) {{
+onSse('cli_view', function(e) {{
     var data = JSON.parse(e.data);
     if (!data || !data.url) return;
     window.location.href = data.url;

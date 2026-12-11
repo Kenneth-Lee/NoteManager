@@ -181,24 +181,33 @@ CLIENT_BOOTSTRAP_JS = r"""
     function handleInit(e) {
         try {
             var data = JSON.parse(e.data || '{}');
-            /* 两种“页面比产物旧”：
-               1) 后台期间错过重建（重连，不是首次）：本工程 last_build 比页面加载新 → 刷新；
-               2) 刚加载（5 秒内）就发现 last_build 比本页产出时刻新：保存后紧接着 reload 拿到了
-                  旧产物（浏览器缓存/时序）→ 再刷一次。用 last_build 值做记号防止循环。 */
+            /* “页面比产物旧”的两种情形，都拿构建序号判断（builder 文件头“构建序号”）：
+               页面 Profile 的 build_seq 是产出这份 HTML 的那次构建，init 下发的 status.json
+               build_seq 是工程最近一次完成的构建；工程的号更大 = 页面可能旧：
+               1) 后台标签页不持有 SSE，后台期间错过的重建在回来重连时在这里补刷；
+               2) 保存后紧接着 reload 偶发拿到浏览器的旧副本，再刷一次就对了。
+               新产物与 status 同号，不会再刷。以前拿 built_at 和 last_build 比时间，两者
+               天然相差整个索引重建的耗时（大工程两秒以上），刚加载的页面每次都被当成旧的
+               连刷两遍。每个序号只刷一次（sessionStorage 记号），防循环。
+               没有 build_seq 的旧产物：只保留情形 1) 的时间比较。 */
             if (data && data.details && data.directories) {
                 var p = (window.NM_PROFILE || {}).project_num;
                 var dir = data.directories[p];
-                var lb = dir && data.details[dir] && data.details[dir].last_build;
-                var ts = lb ? Date.parse(String(lb).replace(' ', 'T')) : NaN;
-                if (!isNaN(ts)) {
-                    var sinceLoad = Date.now() - nmPageLoadedAt;
-                    var builtAt = ((window.NM_PROFILE || {}).built_at || 0) * 1000;
-                    var mark = 'nm-reloaded-for';
-                    var seen = '';
-                    try { seen = sessionStorage.getItem(mark) || ''; } catch (e) {}
-                    if (nmStreamOpenedAt && sinceLoad > 5000 && ts > nmPageLoadedAt) { location.reload(); return; }
-                    if (sinceLoad < 5000 && ts > builtAt + 1500 && seen !== String(lb)) {
-                        try { sessionStorage.setItem(mark, String(lb)); } catch (e) {}
+                var det = dir && data.details[dir];
+                var lb = det && det.last_build;
+                var seq = det && det.build_seq;
+                var mine = (window.NM_PROFILE || {}).build_seq;
+                var mark = 'nm-reloaded-for';
+                var seen = '';
+                try { seen = sessionStorage.getItem(mark) || ''; } catch (e) {}
+                if (typeof seq === 'number' && typeof mine === 'number' && mine > 0) {
+                    if (seq > mine && seen !== String(seq)) {
+                        try { sessionStorage.setItem(mark, String(seq)); } catch (e) {}
+                        location.reload(); return;
+                    }
+                } else {
+                    var ts = lb ? Date.parse(String(lb).replace(' ', 'T')) : NaN;
+                    if (!isNaN(ts) && nmStreamOpenedAt && Date.now() - nmPageLoadedAt > 5000 && ts > nmPageLoadedAt) {
                         location.reload(); return;
                     }
                 }
@@ -232,6 +241,15 @@ CLIENT_BOOTSTRAP_JS = r"""
         window.location.href = data.url;
     }
 
+    /* 功能脚本对 SSE 的监听登记在这里（NM_ON_SSE），而不是各自绑在加载时的那个
+       EventSource 对象上：后台标签页回前台时 openEventStream 会换一个新对象，直接绑旧对象的
+       监听在切过一次标签页后就再也收不到 build_complete / cli_search。 */
+    var sseListeners = {};
+    window.NM_ON_SSE = function (type, fn) {
+        (sseListeners[type] = sseListeners[type] || []).push(fn);
+        if (es) es.addEventListener(type, fn);
+    };
+
     function openEventStream() {
         nmStreamOpenedAt = Date.now();
         closeEventStream();
@@ -249,6 +267,9 @@ CLIENT_BOOTSTRAP_JS = r"""
             es.addEventListener('cli_view', handleCliView);
             es.addEventListener('appearance_changed', function (e) {
                 try { window.NM_APPLY_APPEARANCE(JSON.parse(e.data).appearance); } catch (err) {}
+            });
+            Object.keys(sseListeners).forEach(function (type) {
+                sseListeners[type].forEach(function (fn) { es.addEventListener(type, fn); });
             });
         }
     }

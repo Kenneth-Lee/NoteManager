@@ -25,6 +25,8 @@
 | `_index/` | `search_index.json`、`ref_labels.json`、`dtag_index.json` 等 |
 
 工程级元数据在 **`工程/.NoteManager/status.json`**（不在 `html/` 内），供控制台与 CLI 展示构建统计。
+其中 `build_seq` 是构建序号：每次构建（全量 / 单文件更新 / 删除）加一，本轮产出的页面 Profile 带同一个号
+（`builder.py` 文件头“构建序号”）；页面拿自己和随 SSE `init` 下发的 `status.json` 比，工程号更大才整页刷新一次。
 
 历史遗留目录 ` .NoteManager/index/`、`static/` 会在全量构建时清理（见 `builder.full_build`）。
 
@@ -37,6 +39,7 @@
 - **固定侧栏**（`.nm-sidebar`）：Home（链到 `prefix + index.html`）、搜索框、目录/搜索结果切换、本页 TOC、dtag 徽章等。
 - **主区域**（`.nm-main`）：顶部 Tab「渲染 / 源文件 / 诊断」；「渲染」中为正文 HTML；源文件 Tab 挂载 CodeMirror（核心只读视图由 `nm-source-view.js` 提供，可编辑超集由 `nm-editor.js` 叠加，见 `docs/page-profile.md`）。
 - **页面 Profile**：`<body>` 顶部的 `#nm-page-meta` JSON + 内联解析器，烘熔页型（project/temp/help）、可编辑性、源码路径等事实；所有功能脚本读 `window.NM_PROFILE`，不再各自嗅探 URL/DOM。
+- **整页刷新规则**（平台脚本 `handleInit`）：页面 Profile 的 `build_seq` 小于 `init` 下发的工程 `build_seq` 才刷新——后台标签页不持有 SSE，错过的重建在回前台重连时补刷；reload 偶发拿到旧副本再刷一次也靠它。同号不刷，每个号只刷一次（sessionStorage 记号）。功能脚本对 SSE 的监听经 `window.NM_ON_SSE(type, fn)` 登记，重连换 `EventSource` 对象后会重新挂上。
 - **资源引用**：`link`/`script` 使用 `{prefix}_static/...`，其中 `prefix = _static_prefix(html_rel_path)`（嵌套越深，`prefix` 中 `../` 越多）；有源码的页面（含临时页与帮助页）加载同一组 CodeMirror 脚本。
 - **前端全局**：`window.NM_PREFIX = prefix`，供 `notemanager.js` 解析 **`fetch(prefix + "_index/search_index.json")`** 等与当前页深度一致的索引 URL。
 - **数学与图表**：KaTeX、`katex-auto-render`、Mermaid 在页面底部按需初始化。

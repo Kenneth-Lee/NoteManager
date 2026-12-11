@@ -2,6 +2,16 @@
 
 ## 未发布
 
+- 页面不再多余地整页刷新：以前平台脚本拿页面产出时刻 `built_at` 和 `status.json` 的 `last_build`
+  比时间，两者天然相差整个索引重建的耗时（大工程两秒以上），每个页面打开都加载两遍，存盘后其它
+  标签页一切回去就连刷两次（存盘后一段时间页面发卡的来源）。现在改为比**构建序号**：每次构建
+  `status.json` 的 `build_seq` 加一，本轮产出的页面 Profile 带同一个号，工程的号更大才刷新、每个号
+  只刷一次。“后台标签页错过重建回前台补刷”“reload 偶发拿旧副本再刷一次”两种情形都保留；没有
+  `build_seq` 的旧产物沿用原来的时间比较。真链路回归测试锁住：同号不刷、号更大刷一次、重连后
+  `build_complete` 仍生效。
+- 修后台标签页回前台后收不到 `build_complete` / `cli_search`：SSE 重连会换 `EventSource` 对象，
+  而笔记页与控制台页的监听都绑在加载时的那个对象上，切过一次标签页就失效（控制台不再跟 daemon
+  同步）。监听改经平台脚本的登记表 `NM_ON_SSE` 挂，重连后重新挂上。
 - 代码块语法高亮：reST 的 `.. code-block::` / `.. code::` 之前只输出 docutils 长类名
   （keyword/name/…），而页面注入的是 Pygments 短类名 CSS，实际没有颜色；现在 docutils 设
   `syntax_highlight="short"`，与 Markdown 围栏代码一致，c/c++/python/rust/bash 等常用语言
