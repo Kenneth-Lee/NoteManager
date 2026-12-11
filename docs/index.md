@@ -22,7 +22,7 @@
 * [WebUI 里运行 nmr 子命令（:nmr）](web-cli.md)
 * [外观配置：字号/行高/字体/宽度/颜色，即时生效、所见即所得](appearance.md)
 * [引用定位：分析报告用标准链接 + #L11-28 引用笔记与源码，新标签页打开并高亮/定位](temp-links.md)
-* [单篇笔记转成别人的格式（md、rst、单文件 html）可行性分析](单篇笔记格式转换可行性分析.md)
+* [单篇笔记格式转换设计（rst 与 md 互转，图片随 zip 打包）](单篇笔记格式转换设计.md)
 * [项目主页概览 / 径向目录关系图设计](project-overview.md)
 * [文档关系 / 反向链接设计](document-relations.md)
 * [我的阅读 / 自上次访问设计](reading-state.md)
