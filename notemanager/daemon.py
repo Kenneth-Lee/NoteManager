@@ -13,6 +13,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import datetime
 import hashlib
@@ -1448,6 +1449,50 @@ class NoteManagerDaemon:
         return export_mobile_html_zip_bytes(
             root, progress=lambda m: logger.info("%s", m),
         )
+
+    def convert_note_zip(
+        self, project_idx: int, source_rel_posix: str, to: str, *,
+        links: str = "foot", keep_docinfo: bool = False,
+    ) -> tuple[bytes, str, str]:
+        """把工程内的一篇笔记转成 md/rst，图片随包打成 zip（内存）。
+
+        返回 (zip 字节, 建议文件名, 转换报告文本)。页面上的“转成其它格式”对话框走这里，
+        和命令行 `nmr convert` 是同一条实现（docs/单篇笔记格式转换设计.md）。
+        """
+        from notemanager.convert_note import ConvertError, ConvertOptions, convert_note
+
+        with self._lock:
+            dirs = list(self._observers.keys())
+        if not 0 <= project_idx < len(dirs):
+            return b"", "", "无效工程编号"
+        root = Path(dirs[project_idx]).resolve()
+        rel = Path(str(source_rel_posix or "").replace("\\", "/"))
+        if rel.is_absolute() or any(part == ".." for part in rel.parts):
+            raise ValueError("非法笔记路径")
+        if rel.suffix.lower() not in (".rst", ".md"):
+            raise ValueError("只支持 rst 和 md 笔记")
+        note = (root / rel).resolve()
+        try:
+            note.relative_to(root)
+        except ValueError as e:
+            raise ValueError("拒绝路径") from e
+        if not note.is_file():
+            raise FileNotFoundError(f"笔记不存在: {rel.as_posix()}")
+
+        with tempfile.TemporaryDirectory(prefix="nm-convert-") as td:
+            out_zip = Path(td) / f"{note.stem}.{to}.zip"
+            options = ConvertOptions(
+                to=to, links=links, keep_docinfo=keep_docinfo, output=out_zip, project_root=root,
+            )
+            try:
+                result = convert_note(root, note, to, options=options)
+            except ConvertError as e:
+                raise ValueError(str(e)) from e
+            return (
+                out_zip.read_bytes(),
+                out_zip.name,
+                result.report_text(),
+            )
 
     def _runtime_config_info(self) -> dict:
         return {

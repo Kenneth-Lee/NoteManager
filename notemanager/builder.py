@@ -1262,6 +1262,7 @@ _RUNTIME_STATIC_TOP_LEVEL = {
     "nm-reading.js",
     "nm-command.js",
     "nm-cli.js",
+    "nm-convert.js",
     "nm-filetree.js",
     "preformatted.css",
     "katex.min.css",

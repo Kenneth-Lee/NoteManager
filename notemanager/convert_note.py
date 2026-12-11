@@ -1851,7 +1851,8 @@ class RstWriter(_Writer):
                     buf = nodes.paragraph("", "")
                     out.extend(self.image_block(c))
                 else:
-                    buf += c.detach()
+                    # 不能用 detach()：docutils 的 Text 节点没有这个方法
+                    buf += nodes.Text(str(c)) if isinstance(c, nodes.Text) else c.deepcopy()
             text = _fix_inline_markup_boundaries(_merge_soft_newlines(self.inline(buf))).strip()
             if text:
                 out.append(text)

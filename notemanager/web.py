@@ -492,6 +492,32 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/rebuild":
             directory = data.get("directory", "")
             resp = self.daemon_ref.rebuild_directory(directory)
+        elif path == "/api/convert_note":
+            try:
+                pj = int(data.get("project", -1))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "无效工程编号"})
+                return
+            to = str(data.get("to") or "md")
+            if to not in ("md", "rst"):
+                self._send_json({"ok": False, "error": "--to 只支持 md 或 rst"})
+                return
+            try:
+                blob, fname, report = self.daemon_ref.convert_note_zip(
+                    pj, str(data.get("source_rel") or ""), to,
+                    links="inline" if data.get("links") == "inline" else "foot",
+                    keep_docinfo=bool(data.get("keep_docinfo")),
+                )
+            except (ValueError, FileNotFoundError) as e:
+                self._send_json({"ok": False, "error": str(e)})
+                return
+            except Exception as e:
+                logger.warning("转换笔记失败: %s", e, exc_info=True)
+                self._send_json({"ok": False, "error": str(e)})
+                return
+            # 报告是中文，放响应头要百分号编码（HTTP 头只能是 latin-1）
+            self._send_zip(blob, fname, extra_headers={"X-NM-Convert-Report": urllib.parse.quote(report or "", safe="")})
+            return
         elif path == "/api/export_zip":
             try:
                 pj = int(data.get("project", -1))
@@ -970,11 +996,16 @@ class WebHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(message.encode("utf-8"))
 
-    def _send_zip(self, data: bytes, filename: str):
+    def _send_zip(self, data: bytes, filename: str, extra_headers: dict | None = None):
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
+        # 中文笔记名：ASCII 兜底名走 filename，原名的 UTF-8 走 filename*（RFC 5987）
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", filename) or "export.html.zip"
         self.send_header("Content-Disposition", f'attachment; filename="{safe}"')
+        if filename != safe:
+            self.send_header("X-NM-Filename", urllib.parse.quote(filename, safe=""))
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

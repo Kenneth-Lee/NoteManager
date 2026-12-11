@@ -517,6 +517,24 @@ body.nm-split-diag #nm-panel-warnings > pre {{ display: none; }}
 .nm-ref-chip a.nm-ref-back {{ color: #1565c0; text-decoration: none; font-weight: 600; }}
 .nm-ref-chip a.nm-ref-back:hover {{ text-decoration: underline; }}
 .nm-ref-chip-close {{ border: 0; background: transparent; color: #9e7c2e; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; }}
+/* 转成其它格式对话框（docs/单篇笔记格式转换设计.md）：选目标和选项，下载 zip 并显示报告 */
+.nm-convert-overlay {{ display: none; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 1000;
+    align-items: center; justify-content: center; }}
+.nm-convert-overlay.open {{ display: flex; }}
+.nm-convert-box {{ width: min(620px, 92vw); max-height: 84vh; overflow: auto; background: #fff; color: #212121;
+    border-radius: 8px; box-shadow: 0 8px 32px rgba(0,0,0,.35); font: 13px/1.6 -apple-system, "Segoe UI", sans-serif; }}
+.nm-convert-head {{ padding: 10px 14px; border-bottom: 1px solid #e0e0e0; font-weight: 600; }}
+.nm-convert-note {{ padding: 8px 14px 0; color: #616161; font-size: 12px; }}
+.nm-convert-row {{ display: flex; align-items: center; gap: 12px; padding: 6px 14px; }}
+.nm-convert-label {{ color: #616161; min-width: 84px; }}
+.nm-convert-actions {{ display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid #e0e0e0; }}
+.nm-convert-run {{ border: 1px solid #1565c0; background: #1565c0; color: #fff; border-radius: 4px; padding: 4px 12px; cursor: pointer; }}
+.nm-convert-run[disabled] {{ opacity: .6; cursor: default; }}
+.nm-convert-close {{ border: 1px solid #cfd8dc; background: #eceff1; color: #37474f; border-radius: 4px; padding: 4px 12px; cursor: pointer; }}
+.nm-convert-status {{ color: #616161; font-size: 12px; }}
+.nm-convert-status.nm-convert-error {{ color: #c62828; }}
+.nm-convert-report {{ margin: 0; padding: 10px 14px; border-top: 1px solid #e0e0e0; background: #fafafa;
+    white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height: 36vh; overflow: auto; }}
 .nm-cli-overlay {{ display: none; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 1000;
     align-items: center; justify-content: center; }}
 .nm-cli-overlay.open {{ display: flex; }}
@@ -938,6 +956,7 @@ window.NM_PROFILE = (function () {{
 <script src="{prefix}_static/nm-reading.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-command.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-cli.js?v={asset_version}"></script>
+<script src="{prefix}_static/nm-convert.js?v={asset_version}"></script>
 <script src="{prefix}_static/nm-filetree.js?v={asset_version}"></script>
 <script src="{prefix}_static/katex.min.js?v={asset_version}"></script>
 <script src="{prefix}_static/katex-auto-render.min.js?v={asset_version}"></script>

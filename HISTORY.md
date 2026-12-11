@@ -12,6 +12,8 @@
   （`--downloads`）。作者按 markdown 习惯写的 `**强调**`（docutils 紧贴中文时不认）在 md 目标里
   保持可渲染；md 目标里图片一律 `![]()`，宽度丢弃并进报告；`.. mermaid::` 等价于
   `.. code-block:: mermaid`；docutils 解析不了的指令连原文按代码块保留并警告。
+  页面入口：源码工具栏的“转成其它格式”按钮和命令栏 `:convert [md|rst]` 打开对话框，选格式和
+  选项后从 `/api/convert_note` 下载 zip，报告显示在对话框里（和命令行同一条实现）。
   设计见 docs/单篇笔记格式转换设计.md。
 - Vim 键位 `:w <文件名>` 写文件无效、且被当成普通 `:w`（TODO 里的已知 bug）：`write` 用的是 CodeMirror
   vim.js 的内置实现，文件名参数被静默丢掉——`:w ~/tmp/1.rst` 实际保存了当前笔记，目标文件根本没写。
