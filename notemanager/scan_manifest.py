@@ -13,7 +13,7 @@ from notemanager.scanner import FileInfo, scan_directory
 
 logger = logging.getLogger(__name__)
 
-MANIFEST_VERSION = 2
+MANIFEST_VERSION = 3   # v3 起 manifest 带逐文件摘要（分级重建用）
 SCAN_MANIFEST_NAME = "scan_manifest.json"
 
 
@@ -63,7 +63,11 @@ def runtime_fingerprint() -> str:
 
 
 def build_manifest_payload(project_root: Path, files: list[FileInfo]) -> dict:
-    """由已扫描的 FileInfo 列表计算摘要（与 docs/快速统计缓存设计.md 一致）。"""
+    """由已扫描的 FileInfo 列表计算摘要（与 docs/快速统计缓存设计.md 一致）。
+
+    v3 起带 ``files``：逐篇的相对路径 → [mtime_ns, size]，分级重建靠它算变化集；
+    另带 ``ignore``：影响文件集合的忽略规则摘要（.nmrignore 内容 + 目录 mtime），
+    让“只有忽略规则变了、文件集合没变”的情况也能被识别出来。"""
     root = project_root.resolve()
     lines: list[str] = []
     max_mtime_ns = 0
@@ -81,6 +85,14 @@ def build_manifest_payload(project_root: Path, files: list[FileInfo]) -> dict:
 
     return {
         "version": MANIFEST_VERSION,
+        "files": {
+            f.rel_path.as_posix(): [
+                int(f.mtime * 1_000_000_000),
+                int(f.size),
+            ]
+            for f in files
+        },
+        "ignore_digest": ignore_digest(root),
         "generated_at": datetime.datetime.now().isoformat(),
         "tree_rollup": tree_rollup,
         "file_count": len(files),
@@ -89,6 +101,26 @@ def build_manifest_payload(project_root: Path, files: list[FileInfo]) -> dict:
         "engine": f"notemanager-{__version__}",
         "runtime_fingerprint": runtime_fingerprint(),
     }
+
+
+def ignore_digest(root: Path) -> str:
+    """忽略规则的摘要：工程根与各层 .nmrignore 的内容 + 目录 mtime。
+
+    只是摘要，不是规则解析结果：用来判断“忽略规则可能变了”，真正生效与否由 scan_directory 决定。"""
+    h = hashlib.sha256()
+    try:
+        for path in sorted(root.rglob(".nmrignore")):
+            try:
+                rel = path.relative_to(root).as_posix()
+                h.update(rel.encode("utf-8"))
+                h.update(b"\0")
+                h.update(path.read_bytes())
+                h.update(b"\0")
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return h.hexdigest()
 
 
 def write_scan_manifest(nm_dir: Path, payload: dict) -> None:

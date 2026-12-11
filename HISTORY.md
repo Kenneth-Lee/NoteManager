@@ -1,6 +1,16 @@
 # 版本历史
 
 ## 未发布
+- `nmr rebuild` 分级重建（docs/重新构建分级.md）：以前每次都整工程重建，改一句笔记也要重渲染
+  所有页面。现在比较磁盘与 `.NoteManager/build_state.json`（逐篇 mtime/size、运行时指纹、
+  忽略规则摘要）分三档：没有变化就跳过；只变了少量文件就只重渲染它们（复用既有的增量路径，
+  页面没变就不重写，浏览器不会整站刷新），交叉引用目标变了才重渲染含 `:ref:` 的页面；缺产物、
+  缺摘要、渲染器/模板/样式变过、或变化超过 max(40, 50%) 时退回整工程重建。`nmr rebuild --full`
+  强制整工程；进度第一行给出判据结论。新增 `builder.update_files`（单文件 `update_file` 变成
+  它的薄包装）、`rebuild.plan_rebuild` / `tiered_build`。
+- 修 TODO 里的 `.nmrignore` 目录规则 bug：命中一个目录等于命中它下面的所有内容。以前只拿文件
+  自己的相对路径匹配，写 `build`（不带斜杠）或 `_*` 时只忽略根目录下那一层，子目录里的
+  `build/`、`_static/`、`sub/build/` 全被扫描进来。
 - Sphinx 风格 `.. toctree::` 的兼容：条目按“相对本文档的 docname”解析（`foo`、`qemu/README`、
   写成目录名时找该目录的 index/README），`:glob:` 通配符展开成本目录里匹配的笔记，`:caption:`
   显示成标题，条目显示目标笔记的标题；目标是目录入口文档时显示**目录名**并给目录样式；

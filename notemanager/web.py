@@ -491,7 +491,7 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = self.daemon_ref.stop()
         elif path == "/api/rebuild":
             directory = data.get("directory", "")
-            resp = self.daemon_ref.rebuild_directory(directory)
+            resp = self.daemon_ref.rebuild_directory(directory, full=bool(data.get("full")))
         elif path == "/api/convert_note":
             try:
                 pj = int(data.get("project", -1))

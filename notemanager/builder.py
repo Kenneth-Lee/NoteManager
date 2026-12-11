@@ -12,7 +12,7 @@ import re
 import threading
 import time
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from html import escape as html_escape
 from pathlib import Path
@@ -359,11 +359,13 @@ def full_build(
     )
 
     write_scan_manifest(nm_dir, build_manifest_payload(project_root, files))
+    write_project_state(project_root, files)
 
     return nm_dir
 
 
 _GREP_LINK_MAX_HITS = 400
+BUILD_STATE_NAME = "build_state.json"
 
 
 def _make_grep_search(files, project_root):
@@ -423,26 +425,55 @@ def update_file(
     refresh_static_assets: bool = True,
     refresh_project_assets: bool = False,
 ) -> None:
-    """Incrementally update a single file.
+    """Incrementally update a single file (thin wrapper around :func:`update_files`)."""
+    update_files(
+        project_root, [file_path],
+        refresh_static_assets=refresh_static_assets,
+        refresh_project_assets=refresh_project_assets,
+    )
 
-    Re-renders the file, rebuilds the full index and ref_labels
-    (since labels may have changed).
 
-    Args:
-        refresh_static_assets: 为 False 时跳过将 _static（含 CodeMirror 等）拷入 html；
-            Web 保存源码时设为 False 可明显缩短耗时。文件监控触发的更新仍应用默认 True。
-        refresh_project_assets: 为 True 时同步工程内静态资源（图片等）到 html 目录。
-            仅源码文本更新时通常不需要，默认关闭以减少全目录遍历。
+@_stamps_build_seq
+def update_files(
+    project_root: str | Path,
+    file_paths: Sequence[str | Path],
+    *,
+    removed: Sequence[str | Path] = (),
+    refresh_static_assets: bool = True,
+    refresh_project_assets: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> dict:
+    """Incrementally update a batch of files (changed/new + removed) and refresh global artifacts.
+
+    This is the incremental counterpart of :func:`full_build`: it re-renders only the files
+    given in ``file_paths``, deletes the pages of ``removed``, re-renders pages whose free-ref
+    targets changed, and then rebuilds the global artifacts (search index, dtag index,
+    relations, activity, assets, overview, landing page, status, manifest) from the pages
+    already on disk.  Used by the watcher, the editor save path and the tiered rebuild
+    (see docs/重新构建分级.md).
+
+    Returns a summary dict: ``{"rendered": n, "removed": n, "rerendered": n}``.
     """
     project_root = Path(project_root).resolve()
+    note_exts = (".rst", ".md", ".txt")
+
+    # 非笔记文件（图片、附件…）不是这里的输入：直接返回，别去动页面和状态
+    wanted: list[Path] = []
+    for raw in file_paths:
+        p = Path(raw)
+        rel = p.resolve().relative_to(project_root) if p.is_absolute() else Path(p)
+        if rel.suffix.lower() in note_exts:
+            wanted.append(rel)
+    wanted_removed: list[Path] = []
+    for raw in removed:
+        p = Path(raw)
+        rel = p.resolve().relative_to(project_root) if p.is_absolute() else Path(p)
+        if rel.suffix.lower() in note_exts:
+            wanted_removed.append(rel)
+    if not wanted and not wanted_removed:
+        return {"rendered": 0, "removed": 0, "rerendered": 0, "skipped": "非笔记文件"}
+
     ui_plugin = _load_ui_plugin_bundle(project_root)
-    file_path = Path(file_path).resolve()
-
-    rel_path = file_path.relative_to(project_root)
-    ext = file_path.suffix.lower()
-
-    if ext not in (".rst", ".md", ".txt"):
-        return
 
     nm_dir = project_root / ".NoteManager"
     html_dir = nm_dir / "html"
@@ -450,9 +481,9 @@ def update_file(
     index_dir = html_dir / "_index"
 
     if not nm_dir.exists():
-        # No build yet, do a full build instead
-        full_build(project_root)
-        return
+        # No build yet: nothing to reuse.
+        full_build(project_root, progress=progress)
+        return {"rendered": 0, "removed": 0, "rerendered": 0, "reason": "no previous build"}
 
     static_dir.mkdir(parents=True, exist_ok=True)
     if refresh_static_assets:
@@ -461,57 +492,54 @@ def update_file(
     if refresh_project_assets:
         _copy_project_assets(project_root, html_dir)
 
-    # Re-scan to get current file list
     files = scan_directory(project_root)
+    by_rel = {f.rel_path: f for f in files}
 
-    # Re-render just this file
-    st = file_path.stat()
-    fi = FileInfo(
-        path=file_path,
-        rel_path=rel_path,
-        ext=ext,
-        mtime=st.st_mtime,
-        size=st.st_size,
-    )
-    try:
-        rendered = _render_file(fi)
-    except Exception as e:  # noqa: BLE001 — 外部编辑器存成了别的编码等：出占位页，不中断增量构建
-        logger.exception("渲染失败，已跳过: %s", fi.path)
-        rendered = _failed_file_placeholder(fi, f"渲染器错误: {type(e).__name__}: {e}"
-                                            if not isinstance(e, SourceDecodeError) else str(e))
+    # Resolve the requested paths against the current scan (a file may have vanished).
+    targets: list[FileInfo] = []
+    removed_rels: list[Path] = []
+    for rel in wanted:
+        fi = by_rel.get(rel)
+        if fi is not None:
+            targets.append(fi)
+        else:
+            removed_rels.append(rel)
+    for rel in wanted_removed:
+        if rel not in removed_rels:
+            removed_rels.append(rel)
 
-    # Re-extract all labels (this file may have changed labels)
-    ref_labels, ref_candidates = extract_labels(
-        project_root, files, with_candidates=True
-    )
+    rendered: dict[Path, dict] = {}
+    for fi in targets:
+        try:
+            rendered[fi.rel_path] = _render_file(fi)
+        except Exception as e:  # noqa: BLE001 — 外部编辑器存成了别的编码等：出占位页，不中断增量构建
+            logger.exception("渲染失败，已跳过: %s", fi.path)
+            rendered[fi.rel_path] = _failed_file_placeholder(
+                fi, str(e) if isinstance(e, SourceDecodeError) else f"渲染器错误: {type(e).__name__}: {e}"
+            )
+
+    # Re-extract global source facts (labels, index directives, dtags).
+    ref_labels, ref_candidates = extract_labels(project_root, files, with_candidates=True)
     label_titles = extract_label_titles(project_root, files)
-
-    # Re-extract .. index:: directives
     rst_index_dirs = extract_rst_index_directives(files)
     rst_title_index_roles = extract_rst_title_index_roles(files)
-
-    # Re-extract dtags from source
     dtags_per_doc = extract_dtags_from_sources(files)
 
-    # 侧栏徽章与索引一致：合并源码抽取与渲染结果
-    merged = _merge_dtag_lists(dtags_per_doc.get(str(rel_path)), rendered.get("dtags"))
-    rendered = {**rendered, "dtags": merged}
+    for fi in targets:
+        merged = _merge_dtag_lists(dtags_per_doc.get(str(fi.rel_path)), rendered[fi.rel_path].get("dtags"))
+        rendered[fi.rel_path] = {**rendered[fi.rel_path], "dtags": merged}
 
     old_ref_targets = _collect_ref_targets_from_search_index(index_dir)
     if old_ref_targets is None:
         old_ref_targets = _collect_ref_targets_from_html(
-            html_dir,
-            files,
-            rst_index_dirs=None,
-            rst_title_index_roles=None,
-            dtags_per_doc=None,
+            html_dir, files, rst_index_dirs=None, rst_title_index_roles=None, dtags_per_doc=None,
         )
 
     ref_target_documents = []
     for f in files:
         target_path = html_dir / f.rel_path.with_suffix(".html")
-        if f.rel_path == rel_path:
-            body = rendered.get("body", "")
+        if f.rel_path in rendered:
+            body = rendered[f.rel_path].get("body", "")
         elif target_path.exists():
             try:
                 body = target_path.read_text(encoding="utf-8")
@@ -531,87 +559,129 @@ def update_file(
         dtags_per_doc=dtags_per_doc,
     )
 
-    # Write this file's HTML
     grep_search = _make_grep_search(files, project_root)
-    _write_html(
-        html_dir, fi, rendered, ref_labels, ui_plugin, ref_candidates,
-        label_titles, ref_targets, grep_search=grep_search,
-    )
+    for fi in targets:
+        _write_html(
+            html_dir, fi, rendered[fi.rel_path], ref_labels, ui_plugin, ref_candidates,
+            label_titles, ref_targets, grep_search=grep_search,
+        )
+        logger.info("已更新: %s", fi.rel_path)
 
-    # A free-ref target may have been added, removed or renamed by this
-    # update.  Existing pages that contain :ref: keep their old static links
-    # unless they are re-rendered against the new target map.
+    removed_count = 0
+    for rel in removed_rels:
+        removed_count += _delete_page(html_dir, rel)
+
+    # Pages with :ref: keep stale static links unless re-rendered against the new target map.
+    rerendered = 0
     if _ref_targets_changed(old_ref_targets, ref_targets):
         for f in files:
-            if f.rel_path == rel_path or not _source_has_ref(f):
+            if f.rel_path in rendered or not _source_has_ref(f):
                 continue
             r = _render_file(f)
             r_out = {**r}
-            merged = _merge_dtag_lists(dtags_per_doc.get(str(f.rel_path)), r.get("dtags"))
-            r_out["dtags"] = merged
+            r_out["dtags"] = _merge_dtag_lists(dtags_per_doc.get(str(f.rel_path)), r.get("dtags"))
             _write_html(
                 html_dir, f, r_out, ref_labels, ui_plugin, ref_candidates,
                 label_titles, ref_targets, grep_search=grep_search,
             )
+            rerendered += 1
 
-    # Rebuild full index
+    _rebuild_globals(
+        project_root, html_dir, index_dir, nm_dir, files, ui_plugin,
+        ref_labels=ref_labels, rst_index_dirs=rst_index_dirs,
+        rst_title_index_roles=rst_title_index_roles, dtags_per_doc=dtags_per_doc,
+        progress=progress,
+    )
+    return {"rendered": len(targets), "removed": removed_count, "rerendered": rerendered}
+
+
+def _delete_page(html_dir: Path, rel: Path) -> int:
+    """删除一篇笔记的产物（页面、诊断记录）；返回删掉的页面数。"""
+    html_rel = rel.with_suffix(".html")
+    html_file = html_dir / html_rel
+    n = 0
+    try:
+        if html_file.exists():
+            html_file.unlink()
+            n = 1
+    except OSError:
+        logger.warning("删除页面失败: %s", html_file)
+    diag_file = html_dir / "_diag" / rel.with_suffix(".txt")
+    try:
+        if diag_file.exists():
+            diag_file.unlink()
+    except OSError:
+        pass
+    logger.info("已删除: %s", html_rel)
+    return n
+
+
+def _rebuild_globals(
+    project_root: Path,
+    html_dir: Path,
+    index_dir: Path,
+    nm_dir: Path,
+    files,
+    ui_plugin,
+    *,
+    ref_labels,
+    rst_index_dirs,
+    rst_title_index_roles,
+    dtags_per_doc,
+    progress: Callable[[str], None] | None = None,
+) -> None:
+    """Rebuild the project-wide artifacts from the pages already on disk."""
+    def p(msg: str) -> None:
+        if progress:
+            progress(msg)
+
     documents = []
     for f in files:
         html_rel = f.rel_path.with_suffix(".html")
         html_path = html_dir / html_rel
-        if html_path.exists():
+        if not html_path.exists():
+            continue
+        try:
             body = html_path.read_text(encoding="utf-8")
-            title = _document_list_title(f, body)
-            documents.append({
-                "title": title,
-                "path": str(html_rel),
-                "source_path": str(f.rel_path),
-                "body": body,
-            })
+        except OSError:
+            continue
+        documents.append({
+            "title": _document_list_title(f, body),
+            "path": str(html_rel),
+            "source_path": str(f.rel_path),
+            "body": body,
+        })
 
     index_dir.mkdir(parents=True, exist_ok=True)
+    p("  重建搜索索引…")
     index_count = build_index(
         documents, index_dir, ref_labels, rst_index_dirs, dtags_per_doc,
         rst_title_index_roles,
     )
-
-    # Write dtag index
+    (index_dir / "ref_labels.json").write_text(
+        json.dumps(ref_labels, ensure_ascii=False, indent=2), encoding="utf-8",
+    )
     dtag_index = _build_dtag_index(dtags_per_doc)
     (index_dir / "dtag_index.json").write_text(
-        json.dumps(dtag_index, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    # Update ref_labels
-    (index_dir / "ref_labels.json").write_text(
-        json.dumps(ref_labels, ensure_ascii=False, indent=2),
-        encoding="utf-8",
+        json.dumps(dtag_index, ensure_ascii=False, indent=2), encoding="utf-8",
     )
 
     _build_relations_safe(html_dir, documents)
     _build_activity_safe(project_root, html_dir, documents)
     _build_assets_safe(project_root, html_dir, documents)
 
-    # Update landing page
+    p("  更新首页与概览…")
     overview_data = _build_overview_safe(project_root, html_dir, documents)
     _generate_landing_page(html_dir, documents, ui_plugin, overview_data)
-
-    # Update status
     _write_status(
-        nm_dir,
-        len(files),
-        len(ref_labels),
-        index_count,
-        _unique_dtag_count(dtags_per_doc),
+        nm_dir, len(files), len(ref_labels), index_count, _unique_dtag_count(dtags_per_doc),
     )
-    write_scan_manifest(nm_dir, build_manifest_payload(project_root, files))
-
-    logger.info("已更新: %s", rel_path)
+    write_project_state(project_root, files)
 
 
 @_stamps_build_seq
 def remove_file(project_root: str | Path, file_path: str | Path) -> None:
-    """Handle file deletion: remove HTML and rebuild index."""
+    """Handle file deletion: remove the page and rebuild index/global artifacts."""
     project_root = Path(project_root).resolve()
     file_path = Path(file_path).resolve()
 
@@ -620,69 +690,20 @@ def remove_file(project_root: str | Path, file_path: str | Path) -> None:
     html_dir = nm_dir / "html"
     index_dir = html_dir / "_index"
 
-    # Remove the HTML file
-    html_rel = rel_path.with_suffix(".html")
-    html_file = html_dir / html_rel
-    if html_file.exists():
-        html_file.unlink()
-    logger.info("已删除: %s", html_rel)
+    _delete_page(html_dir, rel_path)
 
     ui_plugin = _load_ui_plugin_bundle(project_root)
-
-    # Re-scan and rebuild index
     files = scan_directory(project_root)
-    ref_labels, ref_candidates = extract_labels(
-        project_root, files, with_candidates=True
-    )
+    ref_labels, _ref_candidates = extract_labels(project_root, files, with_candidates=True)
     rst_index_dirs = extract_rst_index_directives(files)
     rst_title_index_roles = extract_rst_title_index_roles(files)
     dtags_per_doc = extract_dtags_from_sources(files)
-
-    documents = []
-    for f in files:
-        html_r = f.rel_path.with_suffix(".html")
-        html_p = html_dir / html_r
-        if html_p.exists():
-            body = html_p.read_text(encoding="utf-8")
-            title = _document_list_title(f, body)
-            documents.append({
-                "title": title,
-                "path": str(html_r),
-                "source_path": str(f.rel_path),
-                "body": body,
-            })
-
-    index_dir.mkdir(parents=True, exist_ok=True)
-    index_count = build_index(
-        documents, index_dir, ref_labels, rst_index_dirs, dtags_per_doc,
-        rst_title_index_roles,
+    _rebuild_globals(
+        project_root, html_dir, index_dir, nm_dir, files, ui_plugin,
+        ref_labels=ref_labels, rst_index_dirs=rst_index_dirs,
+        rst_title_index_roles=rst_title_index_roles, dtags_per_doc=dtags_per_doc,
     )
-
-    (index_dir / "ref_labels.json").write_text(
-        json.dumps(ref_labels, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    dtag_index = _build_dtag_index(dtags_per_doc)
-    (index_dir / "dtag_index.json").write_text(
-        json.dumps(dtag_index, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    _build_relations_safe(html_dir, documents)
-    _build_activity_safe(project_root, html_dir, documents)
-    _build_assets_safe(project_root, html_dir, documents)
-
-    overview_data = _build_overview_safe(project_root, html_dir, documents)
-    _generate_landing_page(html_dir, documents, ui_plugin, overview_data)
-    _write_status(
-        nm_dir,
-        len(files),
-        len(ref_labels),
-        index_count,
-        _unique_dtag_count(dtags_per_doc),
-    )
-    write_scan_manifest(nm_dir, build_manifest_payload(project_root, files))
+    logger.info("已删除: %s", rel_path)
 
 
 def _failed_file_placeholder(fi: FileInfo, error: str) -> dict:
@@ -1622,6 +1643,50 @@ def _unique_dtag_count(dtags_per_doc: dict[str, list[str]]) -> int:
             if t:
                 seen.add(t)
     return len(seen)
+
+
+def write_project_state(project_root: str | Path, files=None) -> dict:
+    """Write ``.NoteManager/build_state.json``（分级重建的输入）并返回它。
+
+    内容：每篇笔记的 [mtime_ns, size]、运行时指纹、忽略规则摘要、引擎版本。比 scan_manifest
+    单独放一份：manifest 是冷启动摘要，这份是“上一次构建到底产出了哪些页面”的依据。
+    """
+    import json as _json
+
+    from notemanager.scan_manifest import build_manifest_payload, runtime_fingerprint
+
+    root = Path(project_root).resolve()
+    if files is None:
+        files = scan_directory(root)
+    payload = build_manifest_payload(root, files)
+    state = {
+        "version": 1,
+        "built_at": datetime.datetime.now().isoformat(),
+        "runtime_fingerprint": runtime_fingerprint(),
+        "ignore_digest": payload.get("ignore_digest", ""),
+        "file_count": payload["file_count"],
+        "files": payload.get("files", {}),
+    }
+    nm_dir = root / ".NoteManager"
+    nm_dir.mkdir(parents=True, exist_ok=True)
+    (nm_dir / BUILD_STATE_NAME).write_text(
+        _json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8",
+    )
+    return state
+
+
+def read_project_state(project_root: str | Path) -> dict | None:
+    """Read ``.NoteManager/build_state.json``; None when missing or unreadable."""
+    import json as _json
+
+    path = Path(project_root).resolve() / ".NoteManager" / BUILD_STATE_NAME
+    if not path.is_file():
+        return None
+    try:
+        data = _json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, _json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _write_status(

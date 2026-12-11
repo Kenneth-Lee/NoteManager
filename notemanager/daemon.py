@@ -1125,10 +1125,16 @@ class NoteManagerDaemon:
             targets = self._resolve_rebuild_targets(cmd, dirs)
             if not targets:
                 raise ValueError("没有可重建的目录")
-            progress(f"开始重建，共 {len(targets)} 个工程")
+            from notemanager.rebuild import tiered_build
+
+            force_full = bool(cmd.get("full"))
+            progress(
+                f"开始{'全量' if force_full else ''}重建，共 {len(targets)} 个工程"
+                "（默认只重做变化的文件，变化太大或运行时变过才整工程重建）"
+            )
             for i, d in enumerate(targets):
                 progress(f"[{i + 1}/{len(targets)}] {Path(d).name} — {d}")
-                full_build(Path(d), progress=progress)
+                tiered_build(Path(d), progress=progress, force_full=force_full)
                 progress("  ✓ 工程完成")
                 self._notify_change(
                     "build_complete",
@@ -1417,21 +1423,24 @@ class NoteManagerDaemon:
         self._notify_change("directories_changed")
         return {"ok": True, "message": f"已移除: {path}"}
 
-    def rebuild_directory(self, directory: str) -> dict:
-        """Force rebuild a directory."""
+    def rebuild_directory(self, directory: str, *, full: bool = False) -> dict:
+        """Rebuild a directory (tiered by default: only changed files are re-rendered)."""
         path = Path(directory).resolve()
         dir_str = str(path)
 
-        logger.info("重建目录: %s", path)
+        logger.info("重建目录%s: %s", "（全量）" if full else "", path)
         try:
-            full_build(path)
+            from notemanager.rebuild import tiered_build
+
+            result = tiered_build(path, force_full=full)
             # 同步重建成功后清掉启动时记录的过期标记：Web 控制面板状态列
             # 和工程页 stale 横幅都依赖它消失（异步 _rebuild_worker 同样会清）。
             with self._stale_dirs_lock:
                 self._stale_dirs.pop(dir_str, None)
                 self._stale_dirs.pop(directory, None)
             self._notify_change("build_complete", {"directory": dir_str})
-            return {"ok": True, "message": f"重建完成: {path}"}
+            return {"ok": True, "message": f"重建完成: {path}（{result.get('summary') or ''}）",
+                    "tier": result.get("tier")}
         except Exception as e:
             logger.error("重建失败: %s: %s", path, e)
             return {"ok": False, "error": f"重建失败: {e}"}

@@ -959,7 +959,7 @@ def cmd_searche(args):
 
 
 def cmd_rebuild(args):
-    """全量重建所有监控工程（HTML、索引、_static），阻塞至完成并打印进度。"""
+    """重建监控工程（默认分级：只重做变化的文件），阻塞至完成并打印进度。"""
     if not _ensure_daemon():
         print("错误: 无法启动 Daemon")
         sys.exit(1)
@@ -968,6 +968,8 @@ def cmd_rebuild(args):
     payload: dict = {"cmd": "rebuild"}
     if getattr(args, "project", None):
         payload["project"] = args.project
+    if getattr(args, "full", False):
+        payload["full"] = True
     try:
         resp = send_command(payload, port=port, timeout=30, socket_path=sock)
     except ConnectionError:
@@ -1459,12 +1461,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     rebuild_p = subparsers.add_parser(
         "rebuild",
-        help="强制全量重建（更新 HTML、索引、notemanager.js 等），等待完成并显示进度",
+        help="重建工程：默认分级重建（只重做变化的文件），--full 强制整工程重建",
     )
     rebuild_p.add_argument(
         "--project",
         "-p",
         help="仅重建指定工程（编号或目录名）；省略则重建全部监控目录",
+    )
+    rebuild_p.add_argument(
+        "--full", action="store_true",
+        help="整工程重建（所有页面重新渲染）。默认只重做新增/修改/删除的文件，"
+             "变化太多或渲染器、模板、样式变过时才自动退回整工程重建",
     )
 
     export_p = subparsers.add_parser(

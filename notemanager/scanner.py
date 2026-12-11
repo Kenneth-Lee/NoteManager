@@ -116,9 +116,17 @@ def is_ignored_path(
         return False
 
     rs = rules if rules is not None else load_ignore_rules(root)
+    # 忽略一条规则命中的目录，等于忽略它下面的所有东西（gitignore 的语义）：
+    # 规则写 ``build`` 而不是 ``build/``、或者 ``_*`` 这种通配，都要能盖住 build/、_static/
+    # 里的内容——以前只拿文件自己的路径去匹配，子目录里的文件全都漏掉了。
+    parts = rel.split("/")
+    ancestors = ["/".join(parts[: i + 1]) for i in range(len(parts) - 1)]
     ignored = False
     for r in rs:
-        if _rule_matches(rel, r, is_dir=is_dir):
+        hit = _rule_matches(rel, r, is_dir=is_dir) or any(
+            _rule_matches(prefix, r, is_dir=True) for prefix in ancestors
+        )
+        if hit:
             ignored = not r.negate
     return ignored
 
