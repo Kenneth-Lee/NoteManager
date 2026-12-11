@@ -399,13 +399,28 @@ def _extract_fname(
     })
 
 
+_FENCED_BLOCK_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$", re.M)
+_INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+\1", re.S)
+
+
+def _strip_code_for_tags(content: str) -> str:
+    """去掉围栏代码块和行内代码，再找 ``#标签``。
+
+    代码里的 ``#`` 不是标签：mermaid 的 ``style A fill:#e8f0fe``、CSS 的 ``color:#1c2b45``
+    曾经被当成标签，临时渲染页的标签区冒出一堆十六进制颜色值。
+    """
+    content = _FENCED_BLOCK_RE.sub("", content)
+    return _INLINE_CODE_RE.sub("", content)
+
+
 def extract_md_hashtags(content: str) -> list[str]:
     """从 Markdown 源码中抽取行内 ``#标签``（社交/笔记式标签）。
 
     ``#`` 须出现在行首、空白或常见中英文标点后，避免把 ``[](#锚点)``、ATX 标题
-    ``# 标题``（``#`` 后为空格）等误判为标签。
+    ``# 标题``（``#`` 后为空格）等误判为标签；围栏代码块和行内代码里的 ``#`` 也不算
+    （见 _strip_code_for_tags）。
     """
-    content = content.lstrip("\ufeff")
+    content = _strip_code_for_tags(content.lstrip("\ufeff"))
     _MD_HASHTAG_RE = re.compile(
         r"(?:^|[\s:：，。、；！？「」])#([\w\u4e00-\u9fff]+(?:[/+_.-][\w\u4e00-\u9fff]+)*)"
     )

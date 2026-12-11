@@ -49,8 +49,9 @@ def mark_diagram_code_blocks(html_text: str) -> str:
             return block
         return block.replace('class="highlight"', 'class="highlight nm-diagram"', 1)
 
+    # 代码框可能带属性（data-nm-lang：围栏的语言名，见 md_renderer._tag_code_languages）
     html_text = re.sub(
-        r'<div class="highlight"><pre[^>]*>.*?</pre></div>',
+        r'<div class="highlight"[^>]*><pre[^>]*>.*?</pre></div>',
         _mark_highlight,
         html_text,
         flags=re.DOTALL | re.IGNORECASE,

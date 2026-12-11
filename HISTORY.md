@@ -1,6 +1,16 @@
 # 版本历史
 
 ## 未发布
+- 修 TODO 里的两个 bug：
+  - `nmr check` 报不出 mermaid 图类型的笔误（`.rst` 里 `.. mermaid::` 写 `sflowchart`）。两个原因：
+    reST 文件只跑 docutils 检查、根本不看 mermaid；markdown 渲染器靠“代码块内容第一个词在关键字
+    白名单里”判断 mermaid，语言写了 `mermaid` 但图类型写错时整块静默降级成普通代码块（页面上也
+    没有图、没有错误）。现在围栏/指令语言是权威：语言写 mermaid 就当 mermaid 块交给浏览器渲染
+    （笔误显示解析错误框），检查器按**源码**找块（md 围栏、rst `.. mermaid::` 与
+    `.. code-block:: mermaid`，跳过字面块里演示的写法），两种格式都能报出笔误和行号。
+  - 临时渲染页冒出一堆像短 git 哈希的“标签”（`e8f0fe`、`3f5f8f`）：md 的 `#标签` 抽取没有跳过
+    代码，mermaid 的 `style A fill:#e8f0fe`、CSS 的 `color:#1c2b45` 里的颜色值被当成标签。现在
+    围栏代码块和行内代码里的 `#` 不算标签，正文里的 `#标签` 照旧。
 - 单篇笔记格式转换 `nmr convert 笔记 --to md|rst`（页面命令栏 `:nmr convert …` 同样可用）：把一篇
   rst/md 笔记转成对方要求的格式，图片随 zip 打包（`<笔记名>.<格式>.zip`，含 `<笔记名>_files/`），
   rst 与 md 互转自己实现（docutils 节点树做中间表示，不依赖外部程序）。内部设施（`:dtag:`、

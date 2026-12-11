@@ -222,9 +222,10 @@ def render_md(content: str, source_path: str = "<string>", diag=None) -> dict:
     body = md.convert(body)
     body = _restore_math(body, math_store)
     body = _convert_links(body, diag)
-    body = _convert_mermaid_blocks(body)
-    body = _tag_mermaid_lines(body, content, diag)   # 行号必须按原始 content：source 已去 frontmatter、数学已替换成占位符
-    body = _tag_code_languages(body, content)   # 代码框标题栏的语言名
+    body = _tag_code_languages(body, content)          # 代码框的语言名（围栏语言是权威）
+    body = _convert_mermaid_by_language(body)          # 语言是 mermaid 的块转成要渲染的图
+    body = _convert_mermaid_blocks(body)               # 兜底：语言没标上但内容像 mermaid 的块
+    body = _tag_mermaid_lines(body, content, diag)     # 行号必须按原始 content：source 已去 frontmatter、数学已替换成占位符
     body = mark_diagram_code_blocks(body)
     if diag is not None:
         from notemanager.review import LEVELS
@@ -326,11 +327,11 @@ _FENCE_RE = re.compile(r"^```([^\n`]*)", re.MULTILINE)
 
 def _tag_code_languages(html: str, source: str) -> str:
     """codehilite 不保留围栏的语言名：按顺序把源码里 ```lang 的 lang 标到 <div class="highlight">
-    的 data-nm-lang 上（mermaid 围栏已先行转走，跳过），页面代码框的标题栏据此显示语言。
+    的 data-nm-lang 上，页面代码框的标题栏据此显示语言，下一步也据此认出 mermaid 块。
     缩进代码块没有语言名，数量对不上时剩下的不标。"""
-    # 围栏的开/闭两行都会匹配：按开、闭、开、闭交替，只取开行；mermaid 围栏已先行转走，去掉
+    # 围栏的开/闭两行都会匹配：按开、闭、开、闭交替，只取开行
     all_fences = [m.group(1).strip() for m in _FENCE_RE.finditer(source)]
-    fences = [lang for i, lang in enumerate(all_fences) if i % 2 == 0 and not lang.lower().startswith("mermaid")]
+    fences = [lang for i, lang in enumerate(all_fences) if i % 2 == 0]
     if not fences:
         return html
     idx = [0]
@@ -345,8 +346,26 @@ def _tag_code_languages(html: str, source: str) -> str:
     return re.sub(r'<div class="highlight">', repl, html)
 
 
+_MERMAID_LANG_BLOCK_RE = re.compile(
+    r'<div class="highlight" data-nm-lang="mermaid">\s*<pre[^>]*>(?:<span></span>)?<code>(.*?)</code></pre>\s*</div>',
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _convert_mermaid_by_language(html: str) -> str:
+    """围栏语言写的是 mermaid，就当 mermaid 块走出去：不看内容像不像某个图类型。
+
+    以前靠内容里第一个词是否在关键字白名单里判断——写成 ``sflowchart`` 这类笔误时块会静默降级
+    成普通代码块，页面上看不到图，``nmr check`` 也报不出错误。现在语言决定一切，笔误就是
+    mermaid 的解析错误，浏览器显示错误框、检查器报告出来。"""
+    def repl(m):
+        # 代码框内容已是 HTML 转义过的：原样保留，浏览器 textContent 拿到的就是源码
+        return f'<pre class="mermaid">{m.group(1)}</pre>'
+    return _MERMAID_LANG_BLOCK_RE.sub(repl, html)
+
+
 def _convert_mermaid_blocks(html: str) -> str:
-    """Convert mermaid code blocks to <pre class="mermaid"> for client-side rendering."""
+    """兜底：语言名没能标上的块（缩进围栏等），内容以已知图类型开头才当 mermaid。"""
     # codehilite wraps them in <div class="highlight"><pre>...<code>CONTENT</code></pre></div>
     # where CONTENT starts with a mermaid keyword
     mermaid_start = (

@@ -161,27 +161,82 @@ def _check_markdown_math(content: str, path: str) -> list[Diagnostic]:
     return diagnostics
 
 
-def _check_markdown_mermaid(content: str, path: str) -> list[Diagnostic]:
-    """Check Mermaid with the same markdown-to-html pipeline used by view.
+_MD_MERMAID_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*mermaid\b[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$", re.M | re.I)
+_RST_MERMAID_DIRECTIVE_RE = re.compile(r"^\.\.\s+(?:(?:code-block|code)::\s*mermaid|mermaid::?)\s*$", re.I)
+_RST_ANY_DIRECTIVE_RE = re.compile(r"^\.\.\s+[\w-]+::")
 
-    We parse rendered HTML and read Mermaid ``pre`` text as a browser would do,
-    which keeps checker behavior aligned with real page rendering.
-    """
+
+def _rst_mermaid_blocks(content: str) -> list[tuple[int, str]]:
+    """reST 里的 mermaid 块（指令所在行, 内容）。
+
+    逐行扫，跳过字面块（``::`` 之后缩进的内容）和其它指令的缩进正文：在字面块里演示
+    ``.. mermaid::`` 是文字，不是块。"""
+    lines = content.split("\n")
+    out: list[tuple[int, str]] = []
+    opaque = -1          # 正在一个“内容是文字”的块里（该块起始缩进）
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip():
+            i += 1
+            continue
+        indent = len(line) - len(line.lstrip())
+        if opaque >= 0:
+            if indent > opaque:
+                i += 1
+                continue
+            opaque = -1
+        stripped = line.strip()
+        if _RST_MERMAID_DIRECTIVE_RE.match(stripped):
+            start = i + 1
+            i += 1
+            body: list[str] = []
+            while i < len(lines):
+                nxt = lines[i]
+                if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= indent:
+                    break
+                body.append(nxt)
+                i += 1
+            out.append((start, _dedent_block("\n".join(body))))
+            continue
+        if _RST_ANY_DIRECTIVE_RE.match(stripped) or stripped.endswith("::"):
+            opaque = indent          # 这个指令/字面块的缩进正文都是文字
+        i += 1
+    return out
+
+
+def _dedent_block(text: str) -> str:
+    lines = [l for l in text.split("\n") if l.strip()]
+    if not lines:
+        return ""
+    indent = min(len(l) - len(l.lstrip()) for l in lines)
+    return "\n".join(l[indent:] if len(l) > indent else "" for l in lines).strip("\n")
+
+
+def _iter_mermaid_blocks(content: str, fmt: str) -> list[tuple[int, str]]:
+    """源码里的 mermaid 块（起始行, 内容）。按源码找，不依赖渲染结果：围栏语言写错、内容以
+    未知图类型开头时也照样交给 mermaid 解析，笔误才能被报出来（以前靠内容关键字白名单，
+    ``sflowchart`` 这类笔误整块静默消失）。"""
+    blocks: list[tuple[int, str]] = []
+    if fmt == "md":
+        for m in _MD_MERMAID_FENCE_RE.finditer(content):
+            line = content.count("\n", 0, m.start()) + 1
+            blocks.append((line, m.group(2).strip("\n")))
+    else:
+        blocks.extend(_rst_mermaid_blocks(content))
+    return blocks
+
+
+def _check_mermaid_blocks(blocks: list[tuple[int, str]], path: str, label: str = "Markdown") -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
-    rendered = render_md(content, source_path=path)
-    body = str(rendered.get("body", ""))
-    html_blocks = _extract_mermaid_blocks_from_html(body)
-    source_start_lines = _list_mermaid_start_lines(content)
-
-    for idx, html_block in enumerate(html_blocks):
-        block_code = html_block.strip()
+    for start_line, block_code in blocks:
+        block_code = block_code.strip()
         if not block_code:
             continue
-        start_line = source_start_lines[idx] if idx < len(source_start_lines) else (source_start_lines[0] if source_start_lines else 1)
         for msg in _run_mermaid_parse(block_code):
             if _is_ignorable_mermaid_runtime_noise(msg):
                 continue
-            kind, text = _classify_mermaid_message(msg)
+            kind, text = _classify_mermaid_message(msg, label)
             diagnostics.append(
                 Diagnostic(
                     path=path,
@@ -193,7 +248,17 @@ def _check_markdown_mermaid(content: str, path: str) -> list[Diagnostic]:
     return diagnostics
 
 
-def _classify_mermaid_message(msg: str) -> tuple[str, str]:
+def _check_markdown_mermaid(content: str, path: str) -> list[Diagnostic]:
+    """检查 Markdown 里的 mermaid 围栏（按源码找块，见 _iter_mermaid_blocks）。"""
+    return _check_mermaid_blocks(_iter_mermaid_blocks(content, "md"), path)
+
+
+def _check_rst_mermaid(content: str, path: str) -> list[Diagnostic]:
+    """检查 reST 里的 mermaid 块（``.. mermaid::`` 和 ``.. code-block:: mermaid``）。"""
+    return _check_mermaid_blocks(_iter_mermaid_blocks(content, "rst"), path, "RST")
+
+
+def _classify_mermaid_message(msg: str, label: str = "Markdown") -> tuple[str, str]:
     lowered = msg.lower()
     runtime_markers = (
         "addhook is not a function",
@@ -208,12 +273,12 @@ def _classify_mermaid_message(msg: str) -> tuple[str, str]:
     )
     if any(marker in lowered for marker in runtime_markers):
         return (
-            "Markdown Mermaid Runtime",
+            f"{label} Mermaid Runtime",
             f"Mermaid 运行环境错误（非文档语法错误）：{msg}",
         )
     if "parse error" in lowered:
-        return ("Markdown Mermaid", f"Mermaid 语法错误：{msg}")
-    return ("Markdown Mermaid", f"Mermaid 错误：{msg}")
+        return (f"{label} Mermaid", f"Mermaid 语法错误：{msg}")
+    return (f"{label} Mermaid", f"Mermaid 错误：{msg}")
 
 
 def _is_ignorable_mermaid_runtime_noise(msg: str) -> bool:
@@ -522,6 +587,7 @@ def _check_rst_file(path: Path) -> list[Diagnostic]:
     except (OSError, SourceDecodeError) as exc:
         return [Diagnostic(path=str(path), line=1, kind="RST Error", message=str(exc))]
     diags = _check_rst_content(content, str(path))
+    diags.extend(_check_rst_mermaid(content, str(path)))
     if enc_warning:
         diags.append(Diagnostic(path=str(path), line=1, kind="RST Warning", message=enc_warning))
     return diags
@@ -557,7 +623,9 @@ def check_text(content: str, *, input_format: str, source_name: str = "<stdin>",
                     message="RST 输入仅支持 scope=all（math/mermaid 仅适用于 Markdown）。",
                 )
             ]
-        return _check_rst_content(content, source_name)
+        diags = _check_rst_content(content, source_name)
+        diags.extend(_check_rst_mermaid(content, source_name))
+        return sorted(diags, key=lambda d: (d.line, d.kind, d.message))
 
     diags: list[Diagnostic] = []
     if scp in {"all", "math"}:
