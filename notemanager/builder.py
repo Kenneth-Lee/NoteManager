@@ -727,7 +727,7 @@ def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:
     if enc_warning:
         (diag or ReviewSet()).add("warn", enc_warning, line=1)
     if fi.ext == ".rst":
-        result = render_rst(content, str(fi.rel_path), diag)
+        result = render_rst(content, str(fi.rel_path), diag, note_path=fi.path)
     elif fi.ext == ".txt":
         result = render_txt(content, str(fi.rel_path), None if is_quickfix else diag)
         if is_quickfix:
@@ -1699,6 +1699,57 @@ pre code { background: none; padding: 0; }
     background: #f0f7ff;
 }
 .admonition-title { font-weight: bold; margin-bottom: 4px; }
+/* toctree（Sphinx 的目录树）：条目相对本文档解析，目录入口显示目录名并带目录样式 */
+.nm-toctree {
+    padding: 10px 14px 10px 14px;
+    margin: 16px 0;
+    background: #f7f9fc;
+    border: 1px solid #dde5f0;
+    border-radius: 6px;
+}
+.nm-toctree-hidden { display: none; }
+.nm-toctree .nm-toctree-caption {
+    margin: 0 0 6px 0;
+    font-weight: 600;
+    color: #37474f;
+}
+.nm-toctree ul { margin: 0; padding-left: 20px; }
+.nm-toctree li { margin: 2px 0; }
+.nm-toctree .nm-toctree-dir::before { content: "▸ "; color: #78909c; }
+.nm-toctree .nm-toctree-dir {
+    background: #e8eef7;
+    border: 1px solid #c9d7ea;
+    border-radius: 4px;
+    padding: 0 6px;
+    color: #1a4f8a;
+}
+.nm-toctree .nm-toctree-unresolved { color: #8d6e63; font-size: 13px; margin: 6px 0 0; }
+/* 目录入口区域（主页径向图上方）：概要 + 相关目录 + 该目录的入口文档 */
+.nm-dir-panel {
+    margin: 12px 0 18px;
+    padding: 14px 16px;
+    background: #fbfcfe;
+    border: 1px solid #e3e8ef;
+    border-radius: 8px;
+}
+.nm-dir-summary-title { margin: 0 0 4px; font-size: 17px; }
+.nm-dir-summary-stats { color: #78909c; font-size: 13px; }
+.nm-dir-children { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.nm-dir-children-label { color: #90a4ae; font-size: 12px; margin-right: 2px; }
+.nm-dir-child {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 2px 10px; border-radius: 12px; text-decoration: none;
+    background: #eef3fa; border: 1px solid #d3e0f0; color: #1a4f8a; font-size: 13px;
+}
+.nm-dir-child:hover { background: #e2ebf7; }
+.nm-dir-child-count { color: #78909c; font-size: 11px; }
+.nm-dir-index-doc { margin-top: 12px; border-top: 1px dashed #e0e6ee; padding-top: 10px; }
+.nm-dir-index-head { color: #546e7a; font-size: 12px; margin-bottom: 4px; }
+.nm-dir-index-head a { color: #1565c0; font-weight: 600; }
+.nm-dir-index-snippet { color: #607d8b; font-size: 13px; margin: 4px 0 8px; }
+.nm-dir-index-body { font-size: 14px; }
+.nm-dir-index-more { color: #90a4ae; font-size: 12px; margin: 6px 0 0; }
+.nm-dir-noindex { color: #90a4ae; font-size: 13px; margin: 12px 0 0; }
 img { max-width: 100%; }
 
 /* Reading page rhythm.  Keep list markers aligned with the surrounding

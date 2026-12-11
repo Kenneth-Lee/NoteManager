@@ -201,7 +201,7 @@ def test_cross_note_links_become_text_with_foot_block(tmp_path):
     })
     _, text, report = _convert(root, "index.rst", "md")
     assert "见 「小节」、我的叫法、「B 的标题」 和 不存在的。" in text
-    assert "- 「B 的标题」" in text
+    assert "- B 的标题" in text                      # toctree 条目：条目文字就是目标标题
     assert "文中《小节》《B 的标题》是作者私人笔记中的引用，未随本文提供。" in text
     assert "「不存在的」 指向作者工程里的内容，未能定位。" in text
     assert "《Linux》" not in text and "b.rst:" not in text      # 标签/正文命中都写目标笔记的标题

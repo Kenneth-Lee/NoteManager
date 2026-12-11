@@ -18,6 +18,7 @@ import time
 from collections import defaultdict
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import quote
 from urllib.parse import unquote, urlparse
 
 from notemanager.index_body import extract_render_panel_inner_html
@@ -110,6 +111,82 @@ def _new_dir_node(name: str, path: str) -> dict:
     }
 
 
+DIR_INDEX_NAMES = ("index", "README")      # 目录入口文档的候选名（按顺序匹配，同 Sphinx 惯例）
+DIR_INDEX_MAX_BYTES = 24000                # 入口文档正文进 overview.json 的上限
+
+
+def _dir_index_doc(meta: dict, dir_path: str) -> tuple[str, dict] | None:
+    """目录的入口文档：按 ``index.rst``、``index.md``、``README.rst``、``README.md`` 的顺序
+    找第一个存在的。``meta`` 的键是渲染后的 html 相对路径（``目录/README.html``）。"""
+    prefix = f"{dir_path}/" if dir_path else ""
+    for name in DIR_INDEX_NAMES:
+        # 渲染后的路径把扩展名换成了 .html：index.rst / index.md 都是 index.html，
+        # 所以这里按名字（index、README）匹配，源格式由 meta 里的 source_path 决定。
+        path = f"{prefix}{name}.html"
+        if path in meta:
+            return path, meta[path]
+    return None
+
+
+_EMBED_URL_RE = re.compile(r'(\b(?:href|src)=")([^"]+)(")')
+
+
+def _rebase_body_urls(body: str, doc_path: str) -> str:
+    """把入口文档正文里的相对链接改成相对工程根。
+
+    这段正文会嵌在主页（``index.html``）里显示，原来相对 ``目录/README.html`` 的
+    ``虚拟化.html`` 在主页面会指向不存在的路径；统一改成相对根，主页和下钻时都对。"""
+    base = posixpath.dirname(doc_path)
+
+    def repl(m):
+        url = m.group(2)
+        if not url or url.startswith(("/", "#", "?", "data:", "mailto:")) or "://" in url:
+            return m.group(0)
+        path, sep, frag = url.partition("#")
+        path, qsep, query = path.partition("?")
+        if not path:
+            return m.group(0)
+        resolved = posixpath.normpath(posixpath.join(base, path)) if base else posixpath.normpath(path)
+        return m.group(1) + resolved + sep + frag + qsep + query + m.group(3)
+
+    return _EMBED_URL_RE.sub(repl, body)
+
+
+_MAIN_WRAP_RE = re.compile(r"^\s*<main\b[^>]*>([\s\S]*)</main>\s*$", re.I)
+_DOC_TITLE_RE = re.compile(r"^\s*<h1[^>]*\bclass\s*=\s*\"[^\"]*\btitle\b[^\"]*\"[^>]*>[\s\S]*?</h1>", re.I)
+
+
+def _embedded_body(body: str) -> str:
+    """主页里嵌的入口正文：去掉整页容器的 ``<main>`` 和文档标题（面板上已经显示了标题）。"""
+    m = _MAIN_WRAP_RE.match(body)
+    inner = m.group(1) if m else body
+    return _DOC_TITLE_RE.sub("", inner, count=1)
+
+
+def _dir_index_entry(meta: dict, dir_path: str) -> dict | None:
+    """入口文档的数据：路径、标题、正文（截断）与摘要。"""
+    found = _dir_index_doc(meta, dir_path)
+    if not found:
+        return None
+    path, m = found
+    body = _embedded_body(str(m.get("body") or ""))
+    truncated = False
+    if len(body.encode("utf-8")) > DIR_INDEX_MAX_BYTES:
+        body = body.encode("utf-8")[:DIR_INDEX_MAX_BYTES].decode("utf-8", "ignore")
+        # 截断可能落在标签中间：退到最后一个完整标签
+        cut = body.rfind(">")
+        if cut > 0:
+            body = body[: cut + 1]
+        truncated = True
+    return {
+        "path": path,
+        "title": str(m.get("title") or Path(path).stem),
+        "snippet": str(m.get("snippet") or ""),
+        "body": _rebase_body_urls(body, path),
+        "truncated": truncated,
+    }
+
+
 def _build_directory_tree(meta: dict, recent_cutoff: float) -> dict:
     """Build a directory tree with counts and recency, independent of topics."""
     root = _new_dir_node("根目录", "")
@@ -154,6 +231,7 @@ def _build_directory_tree(meta: dict, recent_cutoff: float) -> dict:
             + node["recent_count"] * 5.0
         )
         node["date"] = _format_mtime(node["last_mtime"])
+        node["index_doc"] = _dir_index_entry(meta, str(node.get("path") or ""))
         for child in node["dirs"].values():
             finalize(child)
 
@@ -834,10 +912,20 @@ def _render_directory_graph(tree: dict, project: str) -> str:
 
 
 def _compact_dir_node(node: dict, name: str) -> dict:
+    index_doc = node.get("index_doc") or None
+    if index_doc:
+        index_doc = {
+            "path": str(index_doc.get("path") or ""),
+            "title": str(index_doc.get("title") or ""),
+            "snippet": str(index_doc.get("snippet") or ""),
+            "body": str(index_doc.get("body") or ""),
+            "truncated": bool(index_doc.get("truncated")),
+        }
     return {
         "id": dir_node_id(str(node.get("path") or "")),
         "name": name,
         "path": str(node.get("path") or ""),
+        "index_doc": index_doc,
         "doc_count": int(node.get("doc_count") or 0),
         "section_count": int(node.get("section_count") or 0),
         "recent_count": int(node.get("recent_count") or 0),
@@ -885,8 +973,78 @@ def render_directory_overview(overview: dict | None) -> str:
         '<span id="nm-dir-graph-scale-label">100%</span>'
         '<button id="nm-dir-graph-scale-fit" type="button">适应</button>'
         "</div>"
+        + _render_dir_index_panel(graph_data)
         + _render_directory_graph(tree, project)
         + f'<script type="application/json" id="nm-dir-graph-data">{graph_json}</script>'
+        + "</section>"
+    )
+
+
+def _dir_children_links(node: dict) -> str:
+    """相关目录：当前目录的直接子目录（点击在图上把该子目录设为新的根）。"""
+    children = [c for c in (node.get("children") or []) if str(c.get("path") or "")]
+    if not children:
+        return ""
+    links = "".join(
+        '<a class="nm-dir-child" href="#nm-dir='
+        + _escape(quote(str(c.get("path") or ""), safe=""))
+        + '" data-dir-path="'
+        + _escape(str(c.get("path") or ""))
+        + '">'
+        + _escape(str(c.get("name") or c.get("path") or ""))
+        + f' <span class="nm-dir-child-count">{int(c.get("doc_count") or 0)}</span></a>'
+        for c in sorted(children, key=lambda c: (-int(c.get("doc_count") or 0), str(c.get("name") or "")))
+    )
+    return (
+        '<div class="nm-dir-children"><span class="nm-dir-children-label">相关目录</span>'
+        + links
+        + "</div>"
+    )
+
+
+def _render_dir_index_panel(node: dict) -> str:
+    """目录入口区域：目录名/统计/相关目录（概要），然后是这一层的入口文档（index/README）。
+
+    服务端先渲染根目录的形态；``nm-overview.js`` 在图上切换目录时用同样的结构替换内容，
+    数据来自 ``overview.json`` 里每个目录节点的 ``index_doc``。
+    """
+    path = str(node.get("path") or "")
+    index_doc = node.get("index_doc") or None
+    name = str(node.get("name") or "根目录")
+    stats = (
+        f'{int(node.get("doc_count") or 0)} 篇文档 · '
+        f'{int(node.get("section_count") or 0)} 节 · '
+        f'{len(node.get("children") or [])} 个子目录'
+    )
+    head = (
+        '<div class="nm-dir-summary">'
+        f'<h3 class="nm-dir-summary-title">{_escape(name)}</h3>'
+        f'<div class="nm-dir-summary-stats">{_escape(stats)}</div>'
+        + _dir_children_links(node)
+        + "</div>"
+    )
+    if not index_doc:
+        body = (
+            '<p class="nm-dir-noindex">这个目录没有入口文档（按 index.rst、index.md、'
+            'README.rst、README.md 的顺序找）。</p>'
+        )
+    else:
+        body = (
+            '<div class="nm-dir-index-doc">'
+            f'<div class="nm-dir-index-head">目录入口：<a href="{_escape(str(index_doc.get("path") or ""))}">'
+            f'{_escape(str(index_doc.get("title") or ""))}</a></div>'
+            + (f'<p class="nm-dir-index-snippet">{_escape(str(index_doc.get("snippet") or ""))}</p>'
+               if str(index_doc.get("snippet") or "").strip() else "")
+            + f'<div class="nm-dir-index-body">{index_doc.get("body") or ""}</div>'
+            + ('<p class="nm-dir-index-more">内容较长，只显示前面一部分；'
+               f'<a href="{_escape(str(index_doc.get("path") or ""))}">打开整篇</a></p>'
+               if index_doc.get("truncated") else "")
+            + "</div>"
+        )
+    return (
+        f'<section class="nm-dir-panel" id="nm-dir-panel" data-dir-path="{_escape(path)}">'
+        + head
+        + body
         + "</section>"
     )
 

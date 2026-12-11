@@ -1,6 +1,14 @@
 # 版本历史
 
 ## 未发布
+- Sphinx 风格 `.. toctree::` 的兼容：条目按“相对本文档的 docname”解析（`foo`、`qemu/README`、
+  写成目录名时找该目录的 index/README），`:glob:` 通配符展开成本目录里匹配的笔记，`:caption:`
+  显示成标题，条目显示目标笔记的标题；目标是目录入口文档时显示**目录名**并给目录样式；
+  找不到的条目留在原地并注明，同时进诊断。以前条目只是把字面文字做成 `#doc-*` 链接，
+  `*` 原样输出、相对路径不解析，`.. toctree::` 连 `:caption:` 都不显示。
+- 项目主页的径向下钻增加“目录入口区域”（`#nm-dir-panel`）：目录名与统计、按文档数排序的
+  相关子目录（点一下即下钻）、该目录入口文档的正文（`index.rst`、`index.md`、`README.rst`、
+  `README.md` 顺序找，构建期烘进 `overview.json`，嵌入时改相对链接、去掉整页容器与重复标题）。
 - 修 TODO 里的两个 bug：
   - `nmr check` 报不出 mermaid 图类型的笔误（`.rst` 里 `.. mermaid::` 写 `sflowchart`）。两个原因：
     reST 文件只跑 docutils 检查、根本不看 mermaid；markdown 渲染器靠“代码块内容第一个词在关键字

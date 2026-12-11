@@ -193,14 +193,18 @@ def preprocess_rst(text: str) -> tuple[str, list[tuple[str, str]]]:
     return "\n".join(out), notes
 
 
-def _parse_rst(text: str, source_path: str) -> nodes.document:
+def _parse_rst(text: str, source_path: str, note_path: Path | None = None) -> nodes.document:
+    """rst 源码 -> docutils 节点树（note_path 给出时 toctree 才能解析条目、展开 :glob:）。"""
     _ensure_roles()
+    from notemanager.renderer.directives import ToctreeResolver
+
     text, notes = preprocess_rst(text)
     tree = publish_doctree(
         text, source_path=source_path,
         settings_overrides={
             "report_level": 5, "halt_level": 5,
             "warning_stream": io.StringIO(), "syntax_highlight": "none",
+            "nm_toctree": ToctreeResolver(note_path, None),
         },
     )
     tree._convert_notes = notes  # type: ignore[attr-defined]
@@ -973,7 +977,18 @@ def rewrite_links(tree: nodes.document, ctx: _Context) -> None:
         candidates = 0
         if not refuri:
             continue
-        if refuri.startswith("#ref-"):
+        if refuri.startswith("#docrel-"):
+            # toctree 条目：相对当前笔记目录的 docname（可能不带扩展名、可能是一个目录）
+            rel = refuri[len("#docrel-"):]
+            note_path, html = _resolve_docname(rel, ctx)
+            if note_path is not None:
+                target = html
+                title = _note_title_for_path(html, ctx.index) or note_path.stem
+                variants = {rel, Path(rel).name, Path(rel).with_suffix("").name}
+                auto = shown in variants or not shown
+            else:
+                title = None
+        elif refuri.startswith("#ref-"):
             title, target, candidates = _resolve_label(refuri[len("#ref-"):], ctx.index)
         elif refuri.startswith("#doc-"):
             doc = refuri[len("#doc-"):]
@@ -1019,14 +1034,28 @@ def rewrite_links(tree: nodes.document, ctx: _Context) -> None:
         if candidates > 1:
             desc += f"，有 {candidates} 个候选"
         ctx.report.append(ReportEntry("link", desc))
-    # toctree 容器 → 普通无序列表（里面的链接上面已经处理）
+    # toctree 容器 → 普通无序列表（条目和标题行都是普通内容，链接上面已经处理）
     for c in list(tree.findall(nodes.container)):
-        if set(c.get("classes") or []) & {"toctree"} and c.parent is not None:
-            lst = nodes.bullet_list()
+        if not (set(c.get("classes") or []) & {"toctree"}) or c.parent is None:
+            continue
+        existing = next(
+            (x for x in c.children if isinstance(x, (nodes.bullet_list, nodes.enumerated_list))), None
+        )
+        lst = existing if existing is not None else nodes.bullet_list()
+        if existing is None:
             for item in c.children:
                 if isinstance(item, nodes.list_item):
                     lst += item
-            c.parent.replace(c, lst)
+        # 容器里除列表外还有 caption（rubric）时，把它留在列表前面
+        extra = [x for x in c.children if x is not existing and not isinstance(x, nodes.list_item)]
+        parent = c.parent
+        idx = parent.index(c)
+        parent.remove(c)
+        pos = idx
+        for x in extra:
+            parent.insert(pos, x)
+            pos += 1
+        parent.insert(pos, lst)
 
 
 def _compose_annotated_svg(image_path: Path, overlay_text: str) -> tuple[str | None, str | None]:
@@ -2350,7 +2379,7 @@ def convert_note(project_root: Path | None, source_path: Path, to: str = "md", *
 
     text, enc_warning = _read_text(note)
     if opts.to == "md":
-        tree = _parse_rst(text, str(note))
+        tree = _parse_rst(text, str(note), note)
     else:
         tree = read_md_tree(text, keep_docinfo=opts.keep_docinfo)
     resolve_math_placeholders(tree)
@@ -2387,13 +2416,49 @@ def convert_note(project_root: Path | None, source_path: Path, to: str = "md", *
     return ConvertResult(output=output, text=full_text, report=ctx.report)
 
 
+_DOC_SUFFIXES = (".rst", ".md", ".txt")
+_INDEX_NAMES = ("index", "README")
+
+
+def _resolve_docname(rel: str, ctx: _Context) -> tuple[Path | None, str | None]:
+    """把相对当前笔记目录的 docname 解析成工程里的笔记（补扩展名、目录找入口文档）。"""
+    base = ctx.note_path.parent
+    rel = rel.strip("/")
+    candidates: list[Path] = []
+    direct = (base / rel).resolve()
+    if direct.is_file():
+        candidates.append(direct)
+    for suffix in _DOC_SUFFIXES:
+        cand = direct.with_name(direct.name + suffix)
+        if cand.is_file():
+            candidates.append(cand)
+    if not candidates and direct.is_dir():
+        for name in _INDEX_NAMES:
+            for suffix in _DOC_SUFFIXES:
+                cand = direct / (name + suffix)
+                if cand.is_file():
+                    candidates.append(cand)
+                    break
+            if candidates:
+                break
+    for cand in candidates:
+        try:
+            rel_path = cand.relative_to(ctx.project_root)
+        except ValueError:
+            return cand, None
+        html = rel_path.with_suffix(".html").as_posix()
+        if rel_path.as_posix() in ctx.index.notes or True:
+            return cand, html
+    return None, None
+
+
 def _needs_index(tree: nodes.document) -> bool:
     """树里有跨笔记链接（:ref:、:doc:、带前缀的链接、指向其它笔记的相对链接）才需要工程索引。"""
     for ref in tree.findall(nodes.reference):
         uri = str(ref.get("refuri") or "")
         if not uri:
             continue
-        if uri.startswith(("#ref-", "#doc-")):
+        if uri.startswith(("#ref-", "#doc-", "#docrel-")):
             return True
         if "://" in uri or uri.startswith(("mailto:", "data:", "#")):
             continue

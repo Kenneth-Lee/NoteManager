@@ -518,9 +518,27 @@ def _resolve_doc_links(html: str, current_html_path: str, diag=None) -> str:
         note("info", f"文档引用 → {rel_path}", ref_key)
         return full_tag.replace(f'href="#doc-{doc_path}"', f'href="{rel_path}"')
 
-    return re.sub(
+    html = re.sub(
         r'<a[^>]*href="#doc-([^"]*)"[^>]*>[^<]*</a>',
         replace_doc,
+        html,
+    )
+
+    # toctree 条目：``#docrel-<相对本文档的路径>``。条目本来就是相对当前文档写的
+    # （Sphinx 的 docname 语义），这里直接拼到当前文档所在目录上。
+    def replace_docrel(match):
+        full_tag, doc_path = match.group(0), match.group(1)
+        html_target = doc_path if doc_path.endswith(".html") else doc_path + ".html"
+        current_dir = str(Path(current_html_path).parent)
+        if current_dir and current_dir != ".":
+            html_target = current_dir + "/" + html_target
+        rel_path = _relative_path(current_html_path, html_target)
+        note("info", f"文档引用 → {rel_path}", f"#docrel-{doc_path}")
+        return full_tag.replace(f'href="#docrel-{doc_path}"', f'href="{rel_path}"')
+
+    return re.sub(
+        r'<a[^>]*href="#docrel-([^"]*)"[^>]*>[^<]*</a>',
+        replace_docrel,
         html,
     )
 

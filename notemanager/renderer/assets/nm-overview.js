@@ -35,6 +35,7 @@
     var rootBtn = document.getElementById('nm-dir-root');
     var crumb = document.getElementById('nm-dir-breadcrumb');
     var sidebarBtn = document.getElementById('nm-dir-open-sidebar');
+    var panel = document.getElementById('nm-dir-panel');
     var scaleInput = document.getElementById('nm-dir-graph-scale');
     var scaleLabel = document.getElementById('nm-dir-graph-scale-label');
     var fitBtn = document.getElementById('nm-dir-graph-scale-fit');
@@ -392,9 +393,74 @@
         label.title = path ? ('当前目录 ' + path) : '项目首页';
     }
 
+    /* 目录入口区域（docs/project-overview.md §6.3）：概要 + 相关目录 + 该目录的入口文档
+       （index.rst/index.md/README.rst/README.md，构建期烘进 overview 数据）。
+       结构必须和 overview._render_dir_index_panel 一致，样式才能共用。 */
+    function childLinks(node) {
+        var children = (node.children || []).filter(function (c) {
+            return String(c.path || '');
+        });
+        if (!children.length) return '';
+        children.sort(function (a, b) {
+            return (b.doc_count || 0) - (a.doc_count || 0) ||
+                String(a.name || '').localeCompare(String(b.name || ''));
+        });
+        var html = '<div class="nm-dir-children"><span class="nm-dir-children-label">相关目录</span>';
+        children.forEach(function (c) {
+            var path = String(c.path || '');
+            html += '<a class="nm-dir-child" href="#nm-dir=' + encodeURIComponent(path) +
+                '" data-dir-path="' + esc(path) + '">' +
+                esc(String(c.name || path)) +
+                ' <span class="nm-dir-child-count">' + (c.doc_count || 0) + '</span></a>';
+        });
+        return html + '</div>';
+    }
+
+    function dirPanelMarkup(node) {
+        var index = node.index_doc || null;
+        var stats = (node.doc_count || 0) + ' 篇文档 · ' + (node.section_count || 0) + ' 节 · ' +
+            (node.children || []).length + ' 个子目录';
+        var html = '<div class="nm-dir-summary">' +
+            '<h3 class="nm-dir-summary-title">' + esc(String(node.name || '根目录')) + '</h3>' +
+            '<div class="nm-dir-summary-stats">' + esc(stats) + '</div>' +
+            childLinks(node) + '</div>';
+        if (!index) {
+            html += '<p class="nm-dir-noindex">这个目录没有入口文档（按 index.rst、index.md、' +
+                'README.rst、README.md 的顺序找）。</p>';
+        } else {
+            var snippet = String(index.snippet || '');
+            html += '<div class="nm-dir-index-doc">' +
+                '<div class="nm-dir-index-head">目录入口：<a href="' + esc(index.path) + '">' +
+                esc(index.title || '') + '</a></div>' +
+                (snippet ? '<p class="nm-dir-index-snippet">' + esc(snippet) + '</p>' : '') +
+                '<div class="nm-dir-index-body">' + (index.body || '') + '</div>' +
+                (index.truncated
+                    ? '<p class="nm-dir-index-more">内容较长，只显示前面一部分；<a href="' +
+                      esc(index.path) + '">打开整篇</a></p>'
+                    : '') +
+                '</div>';
+        }
+        return html;
+    }
+
+    function renderDirPanel(node) {
+        if (!panel) return;
+        panel.setAttribute('data-dir-path', String(node.path || ''));
+        panel.innerHTML = dirPanelMarkup(node);
+        panel.querySelectorAll('a.nm-dir-child').forEach(function (link) {
+            link.addEventListener('click', function (event) {
+                var target = byPath[link.getAttribute('data-dir-path')];
+                if (!target) return;
+                event.preventDefault();
+                navigate(target);
+            });
+        });
+    }
+
     function render(node) {
         current = node;
         updateSidebarCurrent(node);
+        renderDirPanel(node);
         // Replace the whole SVG, not its innerHTML.  Assigning an <svg> string
         // as innerHTML of an existing <svg> creates a nested SVG and breaks
         // the viewBox/coordinate system.

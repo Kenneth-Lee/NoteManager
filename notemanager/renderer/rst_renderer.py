@@ -618,7 +618,7 @@ def _swallowed_code_directives(processed: str, doctree, line_map, n_src: int) ->
     return out
 
 
-def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
+def render_rst(content: str, source_path: str = "<string>", diag=None, *, note_path=None) -> dict:
     """Render RST content to HTML.
 
     ``diag`` 给出时，docutils 警告（带行号）与过程计数写入其中（见 docs/source-review.md）。
@@ -631,6 +631,8 @@ def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
     Args:
         content: The RST source text.
         source_path: Source file path for error reporting.
+        note_path: 笔记在磁盘上的绝对路径（可选）。给出时 toctree 才能解析条目、展开
+            ``:glob:``（条目按“相对本文档的 docname”解析）。
 
     Returns:
         Dict with keys: body (str), toc (str), warnings (list[str]).
@@ -679,6 +681,12 @@ def render_rst(content: str, source_path: str = "<string>", diag=None) -> dict:
         "math_output": "MathJax",
         "warning_stream": warning_stream,
     }
+
+    # toctree 要按笔记在磁盘上的位置解析条目（相对本文档的路径、:glob: 展开）
+    from notemanager.renderer.directives import ToctreeResolver
+
+    settings["nm_toctree"] = ToctreeResolver(note_path, diag)
+    settings["nm_diag"] = diag
 
     # Some docutils math backends print parser diagnostics directly to stderr
     # (e.g. "* Unknown command \\iff"), bypassing warning_stream.

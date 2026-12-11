@@ -28,7 +28,8 @@ def test_scan_ref_sites_rst_roles_and_toctree_in_document_order():
     src = "标题\n=====\n\n.. toctree::\n   :maxdepth: 1\n\n   a/index\n   c/x\n\n见 :ref:`label-1` 与 :ref:`标题 <label-2>`\n"
     sites = scan_ref_sites(src, "rst")
     keys = [s[0] for s in sites]
-    assert keys == ["#doc-a/index", "#doc-c/x", "#ref-label-1", "#ref-label-2"], keys
+    # toctree 条目是相对本文档的路径（#docrel-），:ref: 仍是 #ref-
+    assert keys == ["#docrel-a/index", "#docrel-c/x", "#ref-label-1", "#ref-label-2"], keys
     assert [s[1] for s in sites] == [7, 8, 10, 10]
     assert sites[2][2] < sites[3][2]  # 同行按列
 
@@ -44,7 +45,7 @@ def test_pair_ref_lines_uses_first_unused_site_regardless_of_record_order():
     rs = ReviewSet(source_rel="x.rst")
     # 解析器先产出 #ref- 再产出 #doc-，与文档顺序相反
     r_ref = rs.add("error", "引用未解析"); rs.ref_pairs.append((r_ref, "#ref-z"))
-    r_doc = rs.add("info", "文档引用"); rs.ref_pairs.append((r_doc, "#doc-a"))
+    r_doc = rs.add("info", "文档引用"); rs.ref_pairs.append((r_doc, "#docrel-a"))
     pair_ref_lines(rs, ".. toctree::\n\n   a\n\n:ref:`z`\n", "rst")
     assert (r_doc.line, r_ref.line) == (3, 5)
     # 同 key 两次出现按先后对应，配不到的保持 0

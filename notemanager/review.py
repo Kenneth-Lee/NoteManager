@@ -181,7 +181,11 @@ def scan_ref_sites(content: str, ext: str) -> list[tuple[str, int, int]]:
 
 
 def _toctree_sites(content: str) -> list[tuple[str, int, int]]:
-    """``.. toctree::`` 内容行每行一个文档路径，渲染为 ``#doc-`` 占位符。"""
+    """``.. toctree::`` 内容行每行一个文档路径，渲染为 ``#docrel-`` 占位符（条目相对本文档）。
+
+    ``:glob:`` 的条目展开成多个文档，占位符个数和源码行数对不上，这时候这一行不登记——
+    宁可记录没有行号，也不要配错行。"""
+
     out: list[tuple[str, int, int]] = []
     lines = content.split("\n")
     i = 0
@@ -195,7 +199,7 @@ def _toctree_sites(content: str) -> list[tuple[str, int, int]]:
                 if stripped and cur <= base_indent:
                     break
                 if stripped and not stripped.startswith(":"):
-                    out.append((f"#doc-{stripped}", i + 1, lines[i].index(stripped) + 1))
+                    out.append((f"#docrel-{stripped}", i + 1, lines[i].index(stripped) + 1))
                 i += 1
         else:
             i += 1
