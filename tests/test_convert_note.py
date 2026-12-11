@@ -118,7 +118,8 @@ def test_rst_to_md_writes_standard_gfm_blocks(tmp_path):
     assert "```mermaid\ngraph LR; A-->B\n```" in text
     assert "> 引用块" in text
     assert "\n---\n" in text
-    assert '<img src="a_files/pic.png" alt="" width="120px">\n\n*图题*' in text
+    assert "![](a_files/pic.png)\n\n*图题*" in text            # 图片用 md 自己的写法，宽度丢弃并进报告
+    assert any("图片宽度没有保留" in t for t in report)
     assert "第一行  \n第二行" in text
     assert "$$\nE = mc^2\n$$" in text
     assert not [t for t in report if t.startswith("警告") or "自检" in t]
@@ -401,3 +402,44 @@ def test_read_md_tree_builds_sections_and_math():
     assert [m.astext() for m in tree.findall(nodes.math_block)] == ["y"]
     assert isinstance(tree.children[0], nodes.title)       # 第一个一级标题是文档标题
     assert isinstance(tree.children[2], nodes.section)
+
+
+# ---------------------------------------------------------------- 用户反馈的三个点
+
+def test_mermaid_directive_and_unsupported_directive_are_kept(tmp_path):
+    root = _project(tmp_path, {"a.rst": """\
+标题
+====
+
+.. mermaid::
+
+   graph LR; A-->B
+
+.. unknownthing:: 参数
+
+   指令里的内容不能丢
+"""})
+    _, text, report = _convert(root, "a.rst", "md")
+    assert "```mermaid\ngraph LR; A-->B\n```" in text
+    assert "```\n.. unknownthing:: 参数\n\n   指令里的内容不能丢\n```" in text
+    assert any("解析器不认识一段构造" in t for t in report)
+
+
+def test_intended_emphasis_next_to_cjk_is_kept(tmp_path):
+    root = _project(tmp_path, {"a.rst": "标题\n====\n\n本质是给\\**天网**\\染色，这是 *斜体*文字；a * b * c 和 *args 不是强调。\n"})
+    _, text, _ = _convert(root, "a.rst", "md")
+    assert "给**天网**染色" in text                        # 作者写的粗体在 GFM 里就是粗体
+    assert "这是 *斜体*文字" in text
+    assert "a \\* b \\* c 和 \\*args 不是强调" in text    # 真正的字面星号照旧转义
+
+
+def test_cli_downloads_dir(tmp_path, capsys, monkeypatch):
+    root = _project(tmp_path, {"a.rst": "标题\n====\n\n正文\n"})
+    dl = tmp_path / "downloads"
+    dl.mkdir()
+    monkeypatch.setattr(cli, "_downloads_dir", lambda: dl)
+    cli.main(["convert", str(root / "a.rst"), "--to", "md", "--downloads"])
+    assert "已转换" in capsys.readouterr().out
+    assert (dl / "a.md.zip").is_file()
+    cli.main(["convert", str(root / "a.rst"), "--to", "rst" if False else "md", "--downloads", "--dir"])
+    assert (dl / "a.md").is_dir()

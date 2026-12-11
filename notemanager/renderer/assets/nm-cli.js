@@ -82,9 +82,24 @@
     state.killBtn.style.display = running ? '' : 'none';
   }
 
+  /* `nmr convert` 的路径缩写：% 或没写路径都指当前笔记。子进程的 cwd 是本页所在工程目录，
+     所以用相对工程根的路径；没写 -o 时产物放到下载目录（--downloads），别落在工程里。 */
+  function expandConvert(argv) {
+    if (argv[1] !== 'convert') return argv;
+    var p = window.NM_PROFILE || {};
+    var rel = p.source_rel ? String(p.source_rel).replace(/\\/g, '/') : '';
+    if (!rel) return argv;
+    var rest = argv.slice(2), used = false;
+    rest = rest.map(function (t) { if (t === '%') { used = true; return rel; } return t; });
+    if (!used && !rest.some(function (t) { return /\.(rst|md)$/i.test(t); })) { rest.unshift(rel); used = true; }
+    if (used && !rest.some(function (t) { return t === '-o' || t === '--output'; })) rest.push('--downloads');
+    return ['nmr', 'convert'].concat(rest);
+  }
+  window.__nmCliExpandConvert = expandConvert;
+
   function run(argsText) {
     hookEvents();   /* 命令可能在引导脚本刚建好 EventSource 的瞬间就发出，先把监听挂上 */
-    var argv = splitArgs('nmr ' + String(argsText || '').trim());
+    var argv = expandConvert(splitArgs('nmr ' + String(argsText || '').trim()));
     if (argv.length === 1) argv.push('--help');
     ensureDialog();
     state.dialog.classList.add('open');
@@ -190,5 +205,5 @@
     }
     run(text);
     return null;
-  }, { usage: '在本页运行 nmr 子命令，输出显示在对话框里（如 :nmr status、:nmr rebuild -p 0）', args: true });
+  }, { usage: '在本页运行 nmr 子命令，输出显示在对话框里（如 :nmr status、:nmr rebuild -p 0；:nmr convert % --to md 转换当前笔记，% 可省）', args: true });
 })();

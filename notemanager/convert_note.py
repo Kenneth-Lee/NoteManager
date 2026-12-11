@@ -137,15 +137,74 @@ def _ensure_roles():
     register_directives()
 
 
+_MERMAID_DIRECTIVE_RE = re.compile(r"^(\s*)\.\.\s+mermaid::[ \t]*$", re.M | re.I)
+_ROLE_RE = re.compile(r"(?<![:\w]):([a-zA-Z][\w-]*):`([^`\n]*)`")
+_LITERAL_START_RE = re.compile(r"^(\s*)(?:::\s*$|\.\.\s+(?:code-block|code|literal-block|parsed-literal|mermaid|doctest|raw)::)")
+
+
+def _known_roles() -> set[str]:
+    known = {name.lower() for name in getattr(_rst_roles, "_roles", {}).keys()}
+    for name, handler in getattr(_rst_roles, "_role_registry", {}).items():
+        if getattr(handler, "__name__", "") == "unimplemented_role":
+            continue
+        known.add(name.lower())
+    return known
+
+
+_INDEX_DIRECTIVE_RE = re.compile(r"^[ \t]*\.\.\s+index::.*(?:\n[ \t]+.*)*", re.M)
+
+
+def preprocess_rst(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """让 docutils 看到的和 NoteManager 渲染时一致：``.. mermaid::`` 是 NoteManager 支持的写法，
+    docutils 不认识；``.. index::`` 是内部索引设施，删掉；不支持的 role（Sphinx 的 :term: 之类）
+    去掉外壳保留文字，而不是整个变成错误节点。返回 (文本, 报告条目列表)。"""
+    notes: list[tuple[str, str]] = []
+    text = _MERMAID_DIRECTIVE_RE.sub(lambda m: f"{m.group(1)}.. code-block:: mermaid", text)
+    n_index = len(_INDEX_DIRECTIVE_RE.findall(text))
+    if n_index:
+        notes.append(("dropped", f"索引指令 {n_index} 处"))
+    text = _INDEX_DIRECTIVE_RE.sub("", text)
+    known = _known_roles()
+
+    def repl(m: re.Match) -> str:
+        role = m.group(1)
+        if role.lower() in known:
+            return m.group(0)
+        notes.append(("fallback", f"不支持的 role :{role}: 按“{m.group(2)}”纯文本写出"))
+        return m.group(2)
+
+    out: list[str] = []
+    in_literal = False
+    base_indent = 0
+    for line in text.split("\n"):
+        if in_literal:
+            if line.strip() and (len(line) - len(line.lstrip())) <= base_indent:
+                in_literal = False
+            else:
+                out.append(line)
+                continue
+        m = _LITERAL_START_RE.match(line)
+        if m:
+            in_literal = True
+            base_indent = len(m.group(1))
+            out.append(line)
+            continue
+        out.append(_ROLE_RE.sub(repl, line) if ":" in line else line)
+    return "\n".join(out), notes
+
+
 def _parse_rst(text: str, source_path: str) -> nodes.document:
     _ensure_roles()
-    return publish_doctree(
+    text, notes = preprocess_rst(text)
+    tree = publish_doctree(
         text, source_path=source_path,
         settings_overrides={
             "report_level": 5, "halt_level": 5,
             "warning_stream": io.StringIO(), "syntax_highlight": "none",
         },
     )
+    tree._convert_notes = notes  # type: ignore[attr-defined]
+    return tree
 
 
 class _Capture:
@@ -743,6 +802,7 @@ class _Context:
         self.link_notes: list[str] = []      # 文末说明：引用到的笔记标题
         self.link_files: list[str] = []      # 文末说明：引用到的工程内文件
         self.link_unresolved: list[str] = []
+        self._dropped_widths: list[str] = []    # md 目标丢掉的图片宽度（GFM 没有宽度语法）
         self._image_map: dict[str, str] = {}   # 原绝对路径 -> 输出相对地址
         self._image_names: dict[str, str] = {}  # 输出文件名 -> 内容散列
 
@@ -754,8 +814,30 @@ def drop_internal(tree: nodes.document, ctx: _Context) -> None:
     def bump(name):
         counts[name] = counts.get(name, 0) + 1
 
+    for sm in list(tree.findall(nodes.system_message)):
+        if sm.parent is None:
+            continue
+        first_line = sm.astext().strip().split("\n")[0][:120] if sm.astext().strip() else ""
+        raw_blocks = list(sm.findall(nodes.literal_block))
+        if raw_blocks:
+            # docutils 解析不了的构造（不认识的指令等）把原文放在错误节点里：按代码块保留，不丢
+            idx = sm.parent.index(sm)
+            sm.parent.remove(sm)
+            for k, lb in enumerate(raw_blocks):
+                sm.parent.insert(idx + k, nodes.literal_block(lb.astext(), lb.astext()))
+            ctx.report.append(ReportEntry("warning", f"解析器不认识一段构造，已按代码块原样保留：{first_line}"))
+        else:
+            try:
+                level = int(sm.get("level", 0))
+            except (TypeError, ValueError):
+                level = 0
+            if level >= 3:
+                ctx.report.append(ReportEntry("warning", f"源文件解析报错（对方工具也会报）：{first_line}"))
+            if sm.parent is not None:
+                sm.parent.remove(sm)
+        bump("解析消息")
     for cls, label in (
-        (nodes.comment, "注释"), (nodes.system_message, "解析消息"), (nodes.pending, "pending"),
+        (nodes.comment, "注释"), (nodes.pending, "pending"),
         (nodes.target, "锚点"), (nodes.meta, "meta"), (nodes.substitution_definition, "替换定义"),
     ):
         for n in list(tree.findall(cls)):
@@ -1011,6 +1093,8 @@ def collect_images(tree: nodes.document, ctx: _Context) -> None:
         rel = _stage_image(src, ctx, files_dir, report=ctx.report)
         if rel is None:
             continue
+        if img.get("width") and ctx.options.to == "md":
+            ctx._dropped_widths.append(str(img["width"]))
         sidecar = src.with_name(src.name + ".ann.svg")
         if sidecar.is_file() and src.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"):
             svg, err = _compose_annotated_svg(src, sidecar.read_text(encoding="utf-8", errors="replace"))
@@ -1162,6 +1246,18 @@ def _escape_line_start(text: str) -> str:
     if m:
         return text[: len(m.group(0)) - 1] + "\\" + text[len(m.group(0)) - 1:]
     return text
+
+
+_INTENDED_STRONG_RE = re.compile(r"(?<!\\)\\\*\\\*(?=\S)([^*\n]+?)(?<=\S)\\\*\\\*")
+_INTENDED_EM_RE = re.compile(r"(?<!\\)\\\*(?=\S)([^*\n]+?)(?<=\S)\\\*")
+
+
+def _preserve_intended_emphasis(escaped: str) -> str:
+    """作者按 markdown 习惯写的 **强调**：docutils 紧贴中文时不认（NM 页面上也显示成字面），
+    但 GFM 认。转出的 md 里把这类成对的星号还原，让对方看到粗体/斜体；其余星号照旧转义。"""
+    escaped = _INTENDED_STRONG_RE.sub(lambda m: "**" + m.group(1) + "**", escaped)
+    escaped = _INTENDED_EM_RE.sub(lambda m: "*" + m.group(1) + "*", escaped)
+    return escaped
 
 
 def _neutralize_links(text: str) -> str:
@@ -1424,9 +1520,6 @@ class MdWriter(_Writer):
     def image_block(self, n):
         uri = str(n.get("uri") or "")
         alt = n.get("alt", "")
-        width = n.get("width")
-        if width:
-            return [f'<img src="{_htmlmod.escape(uri, quote=True)}" alt="{_htmlmod.escape(alt, quote=True)}" width="{_htmlmod.escape(str(width), quote=True)}">']
         return [f"![{self.esc(alt)}]({uri})"]
 
     def b_figure(self, n):
@@ -1549,7 +1642,7 @@ class MdWriter(_Writer):
     def para(self, n: nodes.Node) -> str:
         """段落级文本：拼软换行、中性化碰巧像链接的方括号和段首的块级记号。"""
         text = _neutralize_links(_merge_soft_newlines(self.inline(n)))
-        return _escape_line_start(text).replace("\x01", "[").replace("\x02", "]")
+        return _escape_line_start(_preserve_intended_emphasis(text)).replace("\x01", "[").replace("\x02", "]")
 
     def esc(self, text: str) -> str:
         # docutils 用 NUL 存源文件里的反斜杠转义（\  -> "\x00 "）：这里还原成普通字符再按 md 规则转义
@@ -2148,13 +2241,14 @@ for _name, _label in _ADMONITION_LABELS.items():
 # 自检：转出的文件重新解析后，纯文本应与处理后的树一致
 # ---------------------------------------------------------------------------
 
-def _tree_text(tree: nodes.document) -> str:
+def _tree_text(tree: nodes.document, *, strip: bool = True) -> str:
     """树的纯文本：Text 节点按存储形式取（docutils 用 NUL 存源文件里的反斜杠转义，这里当作
-    普通字符），和转出文件重新解析后的文本同一口径。"""
+    普通字符），和转出文件重新解析后的文本同一口径。strip 为假时保留空白（还要再做正则处理）。"""
     parts = []
     for t in tree.findall(nodes.Text):
         parts.append(str(t).replace("\x00 ", " ").replace("\x00", ""))
-    return "".join("".join(parts).replace("\\$", "$").split())
+    text = "".join(parts).replace("\\$", "$")
+    return "".join(text.split()) if strip else text
 
 
 _DEDENT_FENCE_RE = re.compile(r"^(?P<ind>(?:[ ]*>[ ]?)*[ ]*)```(?P<lang>[^\n]*)\n(?P<body>.*?)^(?P=ind)```[ \t]*$", re.M | re.S)
@@ -2205,6 +2299,11 @@ def _output_text(text: str, to: str) -> str:
 def self_check(tree: nodes.document, output_text: str, to: str, ctx: _Context) -> None:
     expected = _tree_text(tree)
     got = _output_text(output_text, to)
+    if to == "md":
+        # 星号在两边口径不同：原文里作者写的 **强调** docutils 没认出来（树里是字面），转出的 md
+        # GFM 会当强调渲染掉；Python-Markdown 和 GFM 的强调规则又有差别。自检只看文字，不看星号。
+        expected = expected.replace("*", "").replace("\\", "")
+        got = got.replace("*", "").replace("\\", "")
     for label in _ADMONITION_LABELS.values():
         if label not in expected:
             got = got.replace(label, "")
@@ -2266,6 +2365,10 @@ def convert_note(project_root: Path | None, source_path: Path, to: str = "md", *
         rewrite_links(tree, ctx)
         collect_images(tree, ctx)
         writer_cls = MdWriter if opts.to == "md" else RstWriter
+        for kind, note_text in getattr(tree, "_convert_notes", []) or []:
+            ctx.report.append(ReportEntry(kind, note_text))
+        if ctx._dropped_widths:
+            ctx.report.append(ReportEntry("image", f"{len(ctx._dropped_widths)} 处图片宽度没有保留（GFM 没有宽度语法）"))
         writer = writer_cls(ctx)
         out_name = f"{note.stem}.{opts.to}"
         body_text = writer.write(tree, with_foot=False)

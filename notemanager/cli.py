@@ -1043,9 +1043,13 @@ def cmd_convert(args):
         project_root = Path(_convert_project_dir(args.project))
     from notemanager.convert_note import ConvertError, ConvertOptions, convert_note
 
+    output = Path(args.output).expanduser() if args.output else None
+    if output is None and args.downloads:
+        out_dir = _downloads_dir()
+        output = (out_dir / (f"{note.stem}.{args.to}" if args.dir else f"{note.stem}.{args.to}.zip"))
     options = ConvertOptions(
         to=args.to, links=args.links, keep_docinfo=args.keep_docinfo, as_dir=args.dir,
-        output=Path(args.output).expanduser() if args.output else None, project_root=project_root,
+        output=output, project_root=project_root,
     )
     try:
         result = convert_note(project_root, note, args.to, options=options)
@@ -1058,6 +1062,22 @@ def cmd_convert(args):
         print()
     kind = "目录" if args.dir else "zip"
     print(f"已转换: {note} -> {result.output}（{kind}）")
+
+
+def _downloads_dir() -> Path:
+    """--downloads：产物放到用户的下载目录（xdg 的 DOWNLOAD，退回 ~/Downloads，再退回家目录）。"""
+    import subprocess
+    try:
+        r = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=2)
+        d = Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
+        if d and d.is_dir():
+            return d
+    except Exception:
+        pass
+    for cand in (Path.home() / "Downloads", Path.home() / "下载"):
+        if cand.is_dir():
+            return cand
+    return Path.home()
 
 
 def _convert_project_dir(spec: str) -> str:
@@ -1479,6 +1499,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="跨笔记链接的说明放哪：foot（文末一段，默认）或 inline（每处行内标注）",
     )
     convert_p.add_argument("--keep-docinfo", action="store_true", help="保留文档信息头（默认删除）")
+    convert_p.add_argument(
+        "--downloads", action="store_true",
+        help="没给 -o 时把产物放到下载目录（页面命令栏 :nmr convert %% 会自动带上），而不是当前目录",
+    )
     convert_p.add_argument(
         "--project", "-p",
         help="笔记所在工程（编号或目录）；省略则按配置的工程目录自动判断",
