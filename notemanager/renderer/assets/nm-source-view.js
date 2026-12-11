@@ -531,7 +531,10 @@
     }
     function define(view, names, run, opts) {
       if (!tables[view]) view = '*';
-      var cmd = {names: names.slice(), run: run, usage: (opts && opts.usage) || '', view: view};
+      /* args: 登记时声明这个命令接参数。没声明的命令后面还有字符就按 Vim 报 E488（多余的尾部
+         字符）——参数被静默忽略比“功能未实现”危险：用户以为写到了指定文件，实际只是普通保存。 */
+      var cmd = {names: names.slice(), run: run, usage: (opts && opts.usage) || '', view: view,
+                 args: !!(opts && opts.args)};
       tables[view].unshift(cmd);   // 后登记优先
       return cmd;
     }
@@ -562,6 +565,9 @@
       var finish = function (r) { if (r && r.message) sharedStatus(r.message, !!r.error); return r; };
       if (!cmd) {
         return finish({message: label(view) + '视图没有命令 ' + name + '（:help 查看各视图命令）', error: true});
+      }
+      if (!cmd.args && args.trim()) {
+        return finish({message: 'E488: 多余的尾部字符：' + args.trim(), error: true});
       }
       try {
         return finish(cmd.run(args, name) || null);
@@ -606,7 +612,7 @@
   NmEx.define('*', ['help', 'vimhelp', 'h'], function (args) {
     openHelpProject(String(args || '').trim());
     return null;
-  }, {usage: '打开内置帮助，可带主题'});
+  }, {usage: '打开内置帮助，可带主题', args: true});
   /* :sidebar / :sb：切换左侧文件树侧边栏（可带 on|off|toggle），所有视图可用 */
   function runSidebar(args) {
     if (!window.nmToggleSidebar) return {message: '本页没有侧边栏', error: true};
@@ -614,7 +620,7 @@
     window.nmToggleSidebar(a === 'on' ? false : a === 'off' ? true : undefined);
     return null;
   }
-  NmEx.define('*', ['sidebar', 'sb'], runSidebar, {usage: '切换侧边栏（:sidebar on|off）'});
+  NmEx.define('*', ['sidebar', 'sb'], runSidebar, {usage: '切换侧边栏（:sidebar on|off）', args: true});
   SHARED_EX_HANDLERS.forEach(function (h) { NmEx.define('source', h.names, h.run); });
   /* 编辑器全量命令登记后覆盖这些名字；Vim 键位未开时编辑器委托回退到这里（导航类命令
      不该依赖 Vim）：按名字找只读实现。 */

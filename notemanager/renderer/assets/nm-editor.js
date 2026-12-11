@@ -853,6 +853,26 @@
       });
     }
 
+    /* ex 命令的参数：vim.js 不单独解析 !，它留在 argString 开头。`:w! file`（名字后紧贴 !）
+       是强制写；`:w ! cmd`（! 前有空格）在 Vim 里是把缓冲区送给外部命令，这里没实现——
+       vim.js 丢了那个空格之外的信息，只能靠它区分。bang = 强制，pipe = 外部命令形式，rest = 其余参数 */
+    function nmExArgs(params) {
+      var raw = String((params && params.argString) || '');
+      var s = raw.trim();
+      var pipe = /^\s!/.test(raw);
+      var bang = false;
+      if (s.charAt(0) === '!') { bang = true; s = s.slice(1).trim(); }
+      return {bang: bang, pipe: pipe, rest: s};
+    }
+    function nmRejectPipe(name) {
+      setStatus('不支持 :' + name + ' !{命令}（把缓冲区送给外部命令）；写文件请用 :' + name + ' <文件名>', true);
+    }
+    /* :w <文件名> 的文件名：Vim 里空格写成 "\ "，vim.js 不做这个反转义，这里补上
+       （只动反斜杠+空格；Windows 路径里的反斜杠后面不是空格，不受影响） */
+    function nmExFilePath(rest) {
+      return String(rest || '').replace(/\\ /g, ' ').trim();
+    }
+
     if (CodeMirror.Vim && typeof CodeMirror.Vim.defineEx === 'function') {
       // Ex commands are global to CodeMirror.Vim.  Wrap defineEx so a
       // CodeMirror instance can carry its own local Ex command scope (the
@@ -860,15 +880,37 @@
       // the note-level quit command.
       if (!CodeMirror.Vim.__nmScopedEx) {
         var nmOriginalDefineEx = CodeMirror.Vim.defineEx;
+        /* 不接参数的命令，后面还有字符就按 Vim 报 E488（多余的尾部字符），不再静默忽略。
+           以前 :w ~/tmp/1.rst 的文件名被丢掉、当成普通 :w 把当前笔记保存了，目标文件根本
+           没写——参数被吞比“功能未实现”危险得多。前面的 ! 是强制修饰（:q!、:w! file），不算多余。 */
+        var NM_EX_TAKES_ARGS = {
+          abbreviate: 1, ab: 1, unabbreviate: 1, una: 1, colorscheme: 1, colo: 1, set: 1,
+          help: 1, vimhelp: 1, write: 1, w: 1, wq: 1, x: 1,
+          /* 诊断命令经 __nmRegisterDiagEx 登记进 ex，参数转交名称空间 */
+          diag: 1, goto: 1, cc: 1, filter: 1
+        };
         CodeMirror.Vim.defineEx = function (name, prefix, func) {
           return nmOriginalDefineEx.call(CodeMirror.Vim, name, prefix, function (cm, params) {
+            var arg = nmExArgs(params);
+            if (!NM_EX_TAKES_ARGS[name] && arg.rest) {
+              setStatus('E488: 多余的尾部字符：' + arg.rest, true);
+              return;
+            }
             var local = cm && cm.__nmMermaidEditor;
             if (local) {
               if (name === 'quit') {
                 local.close();
                 return;
               }
+              if (name === 'write') {
+                /* 以前走 vim.js 内置 write → commands.save → apply({stay})；现在 write 被这里接管，
+                   嵌套编辑框的 :w 仍只应用到源文件、留在编辑框。带文件名没有意义。 */
+                if (arg.rest) { local.message('Mermaid 编辑框中不可用：:w <文件名>'); return; }
+                local.apply({stay: true});
+                return;
+              }
               if (name === 'wq' || name === 'x') {
+                if (arg.rest) { local.message('Mermaid 编辑框中不可用：:' + name + ' <文件名>'); return; }
                 local.apply();
                 return;
               }
@@ -2055,7 +2097,7 @@
           }
           CodeMirror.Vim.handleEx(cm, name + (args ? ' ' + args : ''));
           return null;
-        });
+        }, {args: true});   /* 参数交给 CodeMirror ex 逐命令校验（E488 在那边判） */
         /* 诊断命令登记进 CodeMirror ex：共享实现见 nm-source-view.js（只读/临时页也要） */
         window.__nmRegisterDiagEx(cm);
       }
@@ -2192,15 +2234,78 @@
         }
         saveSource({stay: true});
       };
-      CodeMirror.Vim.defineEx('quit', 'q', function () {
+      /* :q[!]（:h :q）：! 丢弃修改直接离开，否则有未保存修改先确认 */
+      CodeMirror.Vim.defineEx('quit', 'q', function (cm, params) {
+        if (nmExArgs(params).bang) {
+          discardSourceChanges();
+          leaveSourceView();
+          return;
+        }
         quitToRender();
       });
-      CodeMirror.Vim.defineEx('wq', 'wq', function () {
-        saveSource({quit: true});
+      /* :wq / :x（:h :wq）：不带文件名 = 保存当前笔记并离开；带文件名 = 把缓冲区写到该文件后
+         离开，当前笔记不动（修改过的内容只进了那个文件）；:x 只在有修改时才写。
+         写到别的文件后缓冲区算“已写”（与 Vim 一致），离开时不再追问。 */
+      CodeMirror.Vim.defineEx('wq', 'wq', function (cm, params) {
+        nmWriteQuit(params, false);
       });
-      CodeMirror.Vim.defineEx('x', 'x', function () {
-        saveSource({quit: true});
+      CodeMirror.Vim.defineEx('x', 'x', function (cm, params) {
+        nmWriteQuit(params, true);
       });
+      /* :w / :write（:h :w）：不带参数保存当前笔记并留在编辑器；带文件名把缓冲区写到该文件，
+         当前笔记不动——以前 write 用的是 vim.js 内置实现：文件名参数被静默丢掉，等同普通 :w。 */
+      CodeMirror.Vim.defineEx('write', 'w', function (cm, params) {
+        var arg = nmExArgs(params);
+        if (arg.pipe) { nmRejectPipe('w'); return; }
+        if (!arg.rest) { saveSource({stay: true}); return; }
+        nmWriteBufferToFile(nmExFilePath(arg.rest), arg.bang, {quit: false}, function () {});
+      });
+      function nmWriteQuit(params, onlyIfDirty) {
+        var arg = nmExArgs(params);
+        if (arg.pipe) { nmRejectPipe('wq'); return; }
+        if (!arg.rest) { saveSource({quit: true}); return; }
+        if (onlyIfDirty && !window.__nmDirty) { leaveSourceView(); return; }
+        nmWriteBufferToFile(nmExFilePath(arg.rest), arg.bang, {quit: true}, function (ok) {
+          if (!ok) return;
+          window.__nmDirty = false;
+          leaveSourceView();
+        });
+      }
+      /* 把当前缓冲区写到任意文件：路径交给 daemon 解析（~ 展开、Windows 的反斜杠/正斜杠都认、
+         相对路径相对工程根目录），错误沿用 Vim 的错误号（E13 已存在需 !，E212 目录不存在）。
+         目标就是当前笔记自己时改走普通保存（那条路会触发重建）。quit 为真时成功后离开编辑器。 */
+      function nmWriteBufferToFile(path, force, opts, done) {
+        var content = cm.getValue() + (initial.endsWith('\n') ? '\n' : '');
+        setStatus('写入 ' + path + '…');
+        fetch('/api/write_file', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json; charset=utf-8'},
+          body: JSON.stringify({
+            project: project,
+            source_rel_path: cfg.source_rel,
+            path: path,
+            content: content,
+            overwrite: !!force,
+          }),
+        }).then(function (r) {
+          return r.json().then(function (d) {
+            if (d && d.same_file) { throw {sameFile: true, path: d.path}; }
+            if (!r.ok || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+            return d;
+          });
+        }).then(function (d) {
+          setStatus('"' + d.path + '" ' + cm.lineCount() + ' 行已写入');
+          if (done) done(true);
+        }).catch(function (e) {
+          if (e && e.sameFile) {
+            /* 写回自己 = 普通 :w / :wq */
+            saveSource({stay: !opts.quit, quit: !!opts.quit});
+            return;
+          }
+          setStatus(e && e.message ? e.message : '写入失败', true);
+          if (done) done(false);
+        });
+      }
     }
 
     function clickSourceButton(id) {

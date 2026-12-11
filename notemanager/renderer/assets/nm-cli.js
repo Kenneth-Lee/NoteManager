@@ -190,5 +190,5 @@
     }
     run(text);
     return null;
-  }, { usage: '在本页运行 nmr 子命令，输出显示在对话框里（如 :nmr status、:nmr rebuild -p 0）' });
+  }, { usage: '在本页运行 nmr 子命令，输出显示在对话框里（如 :nmr status、:nmr rebuild -p 0）', args: true });
 })();

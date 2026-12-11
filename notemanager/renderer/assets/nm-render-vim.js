@@ -81,8 +81,8 @@
       return null;
     };
     /* 渲染表与源码表都有 :diag：从源码视图也能直接开诊断分屏 */
-    NmEx.define('render', ['diag'], openDiag, {usage: '打开诊断分屏（源码 + 诊断），可带行号'});
-    NmEx.define('source', ['diag'], openDiag, {usage: '打开诊断分屏（源码 + 诊断），可带行号'});
+    NmEx.define('render', ['diag'], openDiag, {usage: '打开诊断分屏（源码 + 诊断），可带行号', args: true});
+    NmEx.define('source', ['diag'], openDiag, {usage: '打开诊断分屏（源码 + 诊断），可带行号', args: true});
     NmEx.define('render', ['external', 'ext'], function () {
       return clickButton('nm-open-external', '本页不支持外部编辑');
     }, {usage: '用外部编辑器打开本页源文件'});

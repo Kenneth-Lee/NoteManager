@@ -550,6 +550,23 @@ class WebHandler(BaseHTTPRequestHandler):
                 resp = {"ok": False, "error": str(e)}
             else:
                 resp = {"ok": True, "text": text}
+        elif path == "/api/write_file":
+            # Vim 的 :w {file}：写编辑器缓冲区到任意文件（路径由 daemon 解析，~ 展开、相对工程根）
+            try:
+                pj = int(data.get("project", -1))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "无效工程编号"})
+                return
+            resp = self.daemon_ref.write_text_file(
+                pj,
+                str(data.get("source_rel_path", "")),
+                str(data.get("path", "")),
+                str(data.get("content", "")),
+                bool(data.get("overwrite")),
+            )
+            if resp.get("same_file"):
+                self._send_json(resp)
+                return
         elif path == "/api/save_source":
             try:
                 pj = int(data.get("project", -1))

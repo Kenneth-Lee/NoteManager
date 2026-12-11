@@ -2768,6 +2768,47 @@ class NoteManagerDaemon:
             return None, None
         return root, rel
 
+    def write_text_file(
+        self,
+        project_idx: int,
+        source_rel_posix: str,
+        path: str,
+        content: str,
+        overwrite: bool = False,
+    ) -> dict:
+        """Vim 的 ``:w {file}``：把编辑器缓冲区写到一个任意文件，当前笔记不动。
+
+        路径在这里解析（浏览器只负责原样传来）：``~`` 用 expanduser 展开（Windows 走
+        USERPROFILE，同样有效），Windows 的反斜杠和正斜杠 pathlib 都认，绝对路径照写，
+        相对路径相对工程根目录（这个编辑器的 cwd）。只写普通文件：目标是目录拒绝；
+        已存在必须 overwrite（E13）；父目录不存在不隐式创建（E212）。错误文案沿用 Vim 的
+        错误号，用户一看就知道怎么改。目标就是当前笔记自己时返回 same_file，前端改走
+        普通保存（那条路会触发重建）。"""
+        path = str(path or "").strip()
+        if not path:
+            return {"ok": False, "error": "E32: 没有文件名"}
+        with self._lock:
+            dirs = list(self._observers.keys())
+        if not (0 <= project_idx < len(dirs)):
+            return {"ok": False, "error": "无效工程编号"}
+        root = Path(dirs[project_idx]).resolve()
+        expanded = Path(os.path.expanduser(path))
+        target = (expanded if expanded.is_absolute() else root / expanded).resolve()
+        root_rel, rel = self._validated_source_rel(root, source_rel_posix)
+        if root_rel is not None and rel is not None and target == (root / rel).resolve():
+            return {"ok": False, "same_file": True, "path": str(target)}
+        if target.is_dir():
+            return {"ok": False, "error": f'E212: 无法打开并写入文件 "{path}"（它是个目录）'}
+        if target.exists() and not overwrite:
+            return {"ok": False, "error": f"E13: 文件已存在 (请加 ! 强制执行): {path}"}
+        if not target.parent.is_dir():
+            return {"ok": False, "error": f'E212: 无法打开并写入文件 "{path}"（目录 {target.parent} 不存在）'}
+        try:
+            target.write_text(content, encoding="utf-8", newline="\n")
+        except OSError as e:
+            return {"ok": False, "error": f'E212: 无法打开并写入文件 "{path}"（{e}）'}
+        return {"ok": True, "path": str(target), "bytes": len(content.encode("utf-8"))}
+
     def save_managed_source(self, project_idx: int, source_rel_posix: str, content: str) -> dict:
         """将源码写回磁盘并增量重建该文件。"""
         with self._lock:

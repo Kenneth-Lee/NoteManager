@@ -4601,7 +4601,7 @@ window.nmRevealSidebarDir = function(id) {
     var at = function (i) { var act = actionable(); if (!act.length) return {message: '没有问题记录', error: true}; return null; };
     NmEx.define('warnings', ['next', 'cn'], function () { var r = step(1); return r ? null : (actionable().length ? null : {message: '没有问题记录', error: true}); }, {usage: '下一条问题（不循环，走到头即修完）'});
     NmEx.define('warnings', ['prev', 'cp'], function () { var r = step(-1); return r ? null : (actionable().length ? null : {message: '没有问题记录', error: true}); }, {usage: '上一条问题（不循环）'});
-    NmEx.define('warnings', ['set'], runSet, {usage: 'set quickfix_level=ewi（缩写 qfl）：选择显示的级别，set qfl? 查询'});
+    NmEx.define('warnings', ['set'], runSet, {usage: 'set quickfix_level=ewi（缩写 qfl）：选择显示的级别，set qfl? 查询', args: true});
     NmEx.define('warnings', ['first', 'cfirst'], function () { var act = actionable(); return jumpTo(act[0] || null) ? null : {message: '没有问题记录', error: true}; }, {usage: '第一条'});
     NmEx.define('warnings', ['last', 'clast'], function () { var act = actionable(); return jumpTo(act[act.length - 1] || null) ? null : {message: '没有问题记录', error: true}; }, {usage: '最后一条'});
     NmEx.define('warnings', ['goto', 'cc'], function (args) {
@@ -4609,7 +4609,7 @@ window.nmRevealSidebarDir = function(id) {
       var rec = isNaN(n) ? currentRecord() : act[n - 1];
       if (!rec) return {message: '没有第 ' + (isNaN(n) ? '当前' : n) + ' 条问题', error: true};
       jumpTo(rec); return null;
-    }, {usage: '跳到第 n 条（省略 n 为当前）'});
+    }, {usage: '跳到第 n 条（省略 n 为当前）', args: true});
     NmEx.define('warnings', ['filter'], function (args) {
       var lv = String(args || '').trim().toLowerCase();
       if (!state.hiddenLevels) state.hiddenLevels = {error: false, warn: false, info: true};
@@ -4620,7 +4620,7 @@ window.nmRevealSidebarDir = function(id) {
       state.hiddenLevels[lv] = !state.hiddenLevels[lv];
       persistLevels(); renderList();
       return {message: (state.hiddenLevels[lv] ? '隐藏 ' : '显示 ') + lv, error: false};
-    }, {usage: '不带参数列出级别开关；filter info 切换 info 显示'});
+    }, {usage: '不带参数列出级别开关；filter info 切换 info 显示', args: true});
     NmEx.define('warnings', ['split'], function () {
       if (!window.nmSetDiagSplit) return {message: '本页没有诊断分屏', error: true};
       window.nmSetDiagSplit(!document.body.classList.contains('nm-split-diag'));
