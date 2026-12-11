@@ -67,6 +67,14 @@ window.addEventListener('load', function () { setTimeout(function () {
       out.imgApply = !!d2.querySelector('.nm-zoom-apply');
       out.imgCode = d2.querySelector('.nm-zoom-md').textContent;
       out.imgOrigBtn = !!d2.querySelector('.nm-zoom-orig');
+      /* 滑块改的是预览图的显示宽度：以前只改容器，图片一直按原始尺寸显示（拖滑块“图没变化”） */
+      var r2 = d2.querySelector('input[type=range]');
+      var pv = d2.querySelector('.nm-zoom-image');
+      r2.value = '300'; r2.dispatchEvent(new Event('input'));
+      out.imgW300 = Math.round(pv.getBoundingClientRect().width);
+      r2.value = '120'; r2.dispatchEvent(new Event('input'));
+      out.imgW120 = Math.round(pv.getBoundingClientRect().width);
+      out.imgH120 = Math.round(pv.getBoundingClientRect().height);
       d2.querySelector('.nm-zoom-close').click();
     }
   } catch (e) { out.error = String(e && e.stack || e); }
@@ -98,3 +106,5 @@ def test_mermaid_and_image_share_zoom_dialog(tmp_path):
     assert r["closed"], r
     assert r["imgBtn"] and r["imgApply"] and r["imgOrigBtn"], r
     assert r["imgCode"].startswith("![tiny](_static/tiny.png){width="), r
+    assert r["imgW300"] == 300 and r["imgW120"] == 120, r   # 预览图跟着滑块走，等比缩放
+    assert r["imgH120"] == r["imgW120"], r                   # 10x10 的 png：高度随宽度等比

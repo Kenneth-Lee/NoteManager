@@ -2233,7 +2233,7 @@ body.nm-note-open { overflow: hidden; }
                      cursor: grab; user-select: none; flex: 1; min-height: 240px; }
 .nm-zoom-stage.nm-zoom-dragging { cursor: grabbing; }
 .nm-zoom-stage-inner { display: inline-block; vertical-align: top; }
-.nm-zoom-image { display: block; max-width: none; height: auto; }
+.nm-zoom-image { display: block; width: 100%; max-width: none; height: auto; }
 .nm-zoom-svg svg { display: block; max-width: none; height: auto; }
 .nm-zoom-figure { display: flex; flex-direction: column; width: calc(100vw - 32px); height: calc(100vh - 32px);
                      max-height: none; overflow: hidden; }

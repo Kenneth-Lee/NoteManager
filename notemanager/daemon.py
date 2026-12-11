@@ -4106,6 +4106,10 @@ class NoteManagerDaemon:
             out.relative_to(root_r)
         except ValueError:
             return {"ok": False, "error": "拒绝路径"}
+        # 静默 watcher：资源文件由这里直接同步到 html 目录，再让 watcher 走一遍资源同步分支只会
+        # 多广播一次 build_complete——编辑中的页面还在等这个请求的响应、没被标成“有未保存修改”，
+        # 收到就整页 reload，刚导入/粘贴的资源引用随旧文档一起丢了（和保存源码的 suppress_path 同理）
+        suppress_path(out)
         try:
             out.write_bytes(data)
         except OSError as e:
@@ -4210,6 +4214,7 @@ class NoteManagerDaemon:
             out.relative_to(root_r)
         except ValueError:
             return {"ok": False, "error": "拒绝路径"}
+        suppress_path(out)   # 理由同 save_imported_asset：自己的写入不要触发 watcher 的 build_complete
         try:
             out.write_bytes(data)
         except OSError as e:

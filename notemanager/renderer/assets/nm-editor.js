@@ -376,13 +376,34 @@
       return true;
     }
 
+    /* 上传/导入资源期间抑制整页刷新：服务端把文件写进 _static 之后可能有 build_complete 到达
+       （别的标签页/外部编辑这时触发构建；daemon 自己的写入已在服务端静默），而响应要等资源
+       同步完才回来——此时编辑器还没被标成“有未保存修改”，build_complete 处理器会整页 reload，
+       刚插入的引用随旧文档一起丢了（Ctrl+V 粘贴图片“直接退出编辑、没生效”）。抑制窗口内到达的
+       build_complete 只做渲染面板局部刷新（和 :w 留在编辑框同一条路），请求结束后再留 3 秒。 */
+    var buildReloadSuppressTimer = null;
+    function suppressBuildReloadWhile(start) {
+      window.__nmSuppressBuildReload = true;          /* 先置位，再发请求 */
+      if (buildReloadSuppressTimer) clearTimeout(buildReloadSuppressTimer);
+      function release() {
+        if (buildReloadSuppressTimer) clearTimeout(buildReloadSuppressTimer);
+        buildReloadSuppressTimer = setTimeout(function () {
+          buildReloadSuppressTimer = null;
+          window.__nmSuppressBuildReload = false;
+        }, 3000);
+      }
+      var promise;
+      try { promise = start(); } catch (e) { promise = Promise.reject(e); }
+      return promise.then(function (v) { release(); return v; }, function (e) { release(); throw e; });
+    }
+
     function uploadPasteFile(file) {
       var fd = new FormData();
       fd.append('project', String(project));
       fd.append('source_rel_path', cfg.source_rel);
       fd.append('file', file, file.name || 'paste.png');
       setStatus('上传图片…');
-      fetch('/api/paste_image', { method: 'POST', body: fd })
+      suppressBuildReloadWhile(function () { return fetch('/api/paste_image', { method: 'POST', body: fd }); })
         .then(function (r) {
           return r.json().then(function (d) {
             if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
@@ -729,7 +750,7 @@
       fd.append('source_rel_path', cfg.source_rel);
       fd.append('file', file, file.name || 'resource');
       setStatus('导入资源…');
-      fetch('/api/import_asset', { method: 'POST', body: fd })
+      suppressBuildReloadWhile(function () { return fetch('/api/import_asset', { method: 'POST', body: fd }); })
         .then(function (r) {
           return r.json().then(function (d) {
             if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
@@ -755,7 +776,7 @@
       var btn = importOverlay.querySelector('#nm-import-url-btn');
       btn.disabled = true;
       setStatus('下载资源…');
-      fetch('/api/import_url', {
+      suppressBuildReloadWhile(function () { return fetch('/api/import_url', {
         method: 'POST',
         headers: {'Content-Type': 'application/json; charset=utf-8'},
         body: JSON.stringify({
@@ -763,7 +784,7 @@
           source_rel_path: cfg.source_rel,
           url: url,
         }),
-      })
+      }); })
         .then(function (r) {
           return r.json().then(function (d) {
             if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));

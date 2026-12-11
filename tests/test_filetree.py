@@ -227,6 +227,10 @@ def test_paste_image_goes_to_directory_static(tmp_path):
     static_files = list((root / "sub" / "_static").glob("nm-paste-my-note-*.png"))
     assert len(static_files) == 1
     assert (root / ".NoteManager" / "html" / "sub" / "_static" / static_files[0].name).is_file()
+    # daemon 自己写进 _static 的文件要静默 watcher：否则 0.3 秒后广播 build_complete，正在等
+    # 上传响应的编辑页（还没被标成“有未保存修改”）会被整页 reload，粘贴的引用随旧文档丢失
+    from notemanager.watcher import _is_suppressed
+    assert _is_suppressed(static_files[0].resolve()), "粘贴图片的写入没有 suppress_path"
 
 
 def test_import_local_asset_goes_to_static(tmp_path):
@@ -247,6 +251,8 @@ def test_import_local_asset_goes_to_static(tmp_path):
     assert result["insert_rst"] == "`report.pdf <_static/report.pdf>`_"
     assert (root / "sub" / "_static" / "report.pdf").is_file()
     assert (root / ".NoteManager" / "html" / "sub" / "_static" / "report.pdf").is_file()
+    from notemanager.watcher import _is_suppressed
+    assert _is_suppressed((root / "sub" / "_static" / "report.pdf").resolve()), "导入资源的写入没有 suppress_path"
 
     blocked = daemon.save_imported_asset(
         0, "sub/note.md", "attack.html", b"<script>", "text/html"
