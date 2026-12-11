@@ -158,17 +158,28 @@ class NoteEventHandler(FileSystemEventHandler):
             self._timer.start()
 
     def _on_ignore_file_changed(self):
-        """Reload .nmrignore and rebuild once so include/exclude takes effect."""
+        """Reload .nmrignore and apply the change (only the files it affects).
+
+        忽略规则一变，受影响的是“被纳入/被排除的那几篇”，不需要整工程重建：
+        走分级重建的补齐档（docs/重新构建分级.md）。"""
         self._ignore_rules = load_ignore_rules(self.project_root)
         try:
-            from notemanager.builder import full_build
+            from notemanager.rebuild import tiered_build
 
-            full_build(self.project_root)
+            result = tiered_build(self.project_root)
+            logger.info(".nmrignore 变更后%s", result.get("summary") or "已重建")
             from notemanager.web import notify_event
 
             notify_event("build_complete", {"directory": str(self.project_root)})
         except Exception as e:
             logger.error(".nmrignore 变更后重建失败: %s", e)
+            # 兜底：增量走不通就整工程重建一次，别让忽略规则处于半生效状态
+            try:
+                from notemanager.builder import full_build
+
+                full_build(self.project_root)
+            except Exception:
+                logger.exception("整工程重建也失败: %s", self.project_root)
 
     def on_created(self, event):
         if not event.is_directory and Path(event.src_path).name == ".nmrignore":

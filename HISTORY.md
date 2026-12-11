@@ -1,13 +1,14 @@
 # 版本历史
 
 ## 未发布
-- `nmr rebuild` 分级重建（docs/重新构建分级.md）：以前每次都整工程重建，改一句笔记也要重渲染
-  所有页面。现在比较磁盘与 `.NoteManager/build_state.json`（逐篇 mtime/size、运行时指纹、
-  忽略规则摘要）分三档：没有变化就跳过；只变了少量文件就只重渲染它们（复用既有的增量路径，
-  页面没变就不重写，浏览器不会整站刷新），交叉引用目标变了才重渲染含 `:ref:` 的页面；缺产物、
-  缺摘要、渲染器/模板/样式变过、或变化超过 max(40, 50%) 时退回整工程重建。`nmr rebuild --full`
-  强制整工程；进度第一行给出判据结论。新增 `builder.update_files`（单文件 `update_file` 变成
-  它的薄包装）、`rebuild.plan_rebuild` / `tiered_build`。
+- `nmr rebuild` 分档（docs/重新构建分级.md）：重建只用于**兜底监控看不到的变化**——样式/脚本/
+  模板/渲染器更新（页面里嵌着 `?v=`，只能整工程重建）、daemon 停机期间的编辑、被漏掉的事件、
+  忽略规则或产物被外部动过。日常的笔记增删改仍由文件监控自动增量处理。判据是比较磁盘与
+  `.NoteManager/build_state.json`（逐篇 mtime/size、运行时指纹、忽略规则摘要）：什么都没漏就
+  直接说“监控已经把改动都建好了”并跳过；只漏了几篇就只重做那几篇（没变的页面不重写）；
+  补的篇数超过 max(40, 50%)、缺产物或缺摘要才整工程重建。`nmr rebuild --full` 强制整工程。
+  监控处理 `.nmrignore` 变化也改走补齐档（以前直接 full_build）。新增 `builder.update_files`
+  （单文件 `update_file` 变成薄包装）、`rebuild.plan_rebuild` / `tiered_build`。
 - 修 TODO 里的 `.nmrignore` 目录规则 bug：命中一个目录等于命中它下面的所有内容。以前只拿文件
   自己的相对路径匹配，写 `build`（不带斜杠）或 `_*` 时只忽略根目录下那一层，子目录里的
   `build/`、`_static/`、`sub/build/` 全被扫描进来。

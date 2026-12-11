@@ -1,7 +1,8 @@
-"""分级重建（docs/重新构建分级.md）：只重做变化的文件，其余页面复用。
+"""重建的分档（docs/重新构建分级.md）：重建是兜底，日常改动由文件监控处理。
 
-判据：缺上次状态 / 产物不全 / 渲染器或样式变过 / 变化太多 → 整工程重建；
-没有变化 → 跳过；其余 → 增量（新增、修改、删除 + 全局产物重建）。
+判据：样式/脚本/模板变过、产物不全、没有上次摘要、要补的改动太多 → 整工程重建；
+监控已经把改动建好了 → 什么都不做；监控漏掉的改动（停机期间的编辑、忽略规则变化等）
+→ 只重做那几篇，其余页面复用。
 """
 
 from __future__ import annotations
@@ -42,7 +43,8 @@ def test_noop_when_nothing_changed(tmp_path):
     root = _project(tmp_path, {"a.rst": "A\n=\n\n内容\n"})
     before = (root / ".NoteManager" / "html" / "a.html").stat().st_mtime_ns
     r = R.tiered_build(root)
-    assert r["tier"] == R.NOOP
+    assert r["tier"] == R.UPTODATE
+    assert "监控已经把改动都建好了" in r["summary"]
     assert (root / ".NoteManager" / "html" / "a.html").stat().st_mtime_ns == before
 
 
@@ -55,7 +57,7 @@ def test_incremental_updates_only_changed_pages(tmp_path):
     _bump(root / "a.rst", "A\n=\n\n新内容\n")
 
     r = R.tiered_build(root)
-    assert r["tier"] == R.INCREMENTAL
+    assert r["tier"] == R.CATCHUP
     assert [f.rel_path.as_posix() for f in r["plan"].changed] == ["a.rst"]
     assert "新内容" in _html(root, "a.html")
     # 未修改的页面不重写（浏览器不会因为 rebuild 而全站刷新）
@@ -75,7 +77,7 @@ def test_incremental_handles_added_and_removed(tmp_path):
     (root / "b.rst").unlink()
 
     r = R.tiered_build(root)
-    assert r["tier"] == R.INCREMENTAL
+    assert r["tier"] == R.CATCHUP
     assert [f.rel_path.as_posix() for f in r["plan"].added] == ["c.rst"]
     assert [p.as_posix() for p in r["plan"].removed] == ["b.rst"]
     assert (root / ".NoteManager" / "html" / "c.html").is_file()
@@ -90,13 +92,13 @@ def test_ignore_rule_change_is_incremental(tmp_path):
     (root / ".nmrignore").write_text("sub/\n", encoding="utf-8")
 
     r = R.tiered_build(root)
-    assert r["tier"] == R.INCREMENTAL
+    assert r["tier"] == R.CATCHUP
     assert [p.as_posix() for p in r["plan"].removed] == ["sub/b.rst"]
     assert not (root / ".NoteManager" / "html" / "sub" / "b.html").exists()
     # 取消忽略 → 增量把页面加回来，不需要全量
     (root / ".nmrignore").write_text("", encoding="utf-8")
     r = R.tiered_build(root)
-    assert r["tier"] == R.INCREMENTAL
+    assert r["tier"] == R.CATCHUP
     assert (root / ".NoteManager" / "html" / "sub" / "b.html").is_file()
 
 
@@ -108,7 +110,7 @@ def test_falls_back_to_full_when_state_missing_or_runtime_changed(tmp_path, monk
     full_build(root)
     monkeypatch.setattr(R, "runtime_fingerprint", lambda: "changed-runtime")
     plan = R.plan_rebuild(root)
-    assert plan.tier == R.FULL and "渲染器" in plan.reason
+    assert plan.tier == R.FULL and "监控看不到" in plan.reason
 
 
 def test_falls_back_to_full_when_too_many_changes(tmp_path):
@@ -117,7 +119,7 @@ def test_falls_back_to_full_when_too_many_changes(tmp_path):
     for i in range(R.FULL_MIN_COUNT + 2):
         _bump(root / f"n{i}.rst", f"N{i}\n==\n\n改过\n")
     plan = R.plan_rebuild(root)
-    assert plan.tier == R.FULL and "变化太多" in plan.reason
+    assert plan.tier == R.FULL and "超过门槛" in plan.reason
 
 
 def test_force_full_flag(tmp_path):
@@ -142,7 +144,7 @@ def test_incremental_keeps_refs_and_backlinks_consistent(tmp_path):
     # 删掉被引用的笔记：引用它的页面要跟着重渲染（链接不能指向已删除的页面）
     (root / "b.rst").unlink()
     r = R.tiered_build(root)
-    assert r["tier"] == R.INCREMENTAL
+    assert r["tier"] == R.CATCHUP
     assert r.get("plan")
     a_html = _html(root, "a.html")
     assert "b.html" not in a_html
@@ -153,4 +155,44 @@ def test_progress_lines_mention_tier(tmp_path):
     _bump(root / "a.rst", "A\n=\n\n改过\n")
     lines: list[str] = []
     R.tiered_build(root, progress=lines.append)
-    assert any("增量重建" in line for line in lines), lines
+    assert any("补齐监控遗漏的改动" in line for line in lines), lines
+
+
+def test_watcher_ignore_change_uses_catchup_not_full(tmp_path, monkeypatch):
+    """`.nmrignore` 变更由监控自动处理，而且只补受影响的文件（不是整工程重建）。"""
+    from notemanager import watcher as W
+
+    root = _project(tmp_path, {"a.rst": "A\n=\n\n内容\n", "sub/b.rst": "B\n=\n\n内容\n"})
+    a_before = (root / ".NoteManager" / "html" / "a.html").stat().st_mtime_ns
+    (root / ".nmrignore").write_text("sub/\n", encoding="utf-8")
+
+    handler = W.NoteEventHandler.__new__(W.NoteEventHandler)
+    handler.project_root = root
+    handler.debounce_seconds = 0.3
+    handler._ignore_rules = []
+    calls: list[dict] = []
+    real = R.tiered_build
+
+    def spy(project_root, **kw):
+        result = real(project_root, **kw)
+        calls.append(result)
+        return result
+
+    monkeypatch.setattr(R, "tiered_build", spy)
+    handler._on_ignore_file_changed()
+
+    assert calls and calls[0]["tier"] == R.CATCHUP, calls
+    assert not (root / ".NoteManager" / "html" / "sub" / "b.html").exists()
+    # 没有变化的页面不重写
+    assert (root / ".NoteManager" / "html" / "a.html").stat().st_mtime_ns == a_before
+
+
+def test_rebuild_reports_uptodate_after_offline_edits_are_applied(tmp_path):
+    """停机期间改的笔记：rebuild 补齐一次；再跑一次就报“监控已经建好了”。"""
+    root = _project(tmp_path, {"a.rst": "A\n=\n\n旧\n"})
+    _bump(root / "a.rst", "A\n=\n\n停机期间改的\n")
+    r = R.tiered_build(root)
+    assert r["tier"] == R.CATCHUP
+    assert "停机期间改的" in (root / ".NoteManager" / "html" / "a.html").read_text(encoding="utf-8")
+    r2 = R.tiered_build(root)
+    assert r2["tier"] == R.UPTODATE

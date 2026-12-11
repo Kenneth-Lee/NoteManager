@@ -1461,7 +1461,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rebuild_p = subparsers.add_parser(
         "rebuild",
-        help="重建工程：默认分级重建（只重做变化的文件），--full 强制整工程重建",
+        help="兜底重建（监控看不到的变化：样式/脚本/模板、停机期间的编辑等）；--full 强制整工程重建",
     )
     rebuild_p.add_argument(
         "--project",
