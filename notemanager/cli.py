@@ -1029,6 +1029,57 @@ def cmd_export(args):
     print(path)
 
 
+def cmd_convert(args):
+    """把一篇笔记转成 md 或 rst（图片随 zip 打包）。设计见 docs/单篇笔记格式转换设计.md。
+
+    不依赖 daemon：工程索引用来解析跨笔记链接，按配置的工程目录找笔记所属工程。
+    """
+    note = Path(args.note).expanduser().resolve()
+    if not note.is_file():
+        print(f"错误: 笔记不存在: {note}")
+        sys.exit(1)
+    project_root = None
+    if getattr(args, "project", None):
+        project_root = Path(_convert_project_dir(args.project))
+    from notemanager.convert_note import ConvertError, ConvertOptions, convert_note
+
+    options = ConvertOptions(
+        to=args.to, links=args.links, keep_docinfo=args.keep_docinfo, as_dir=args.dir,
+        output=Path(args.output).expanduser() if args.output else None, project_root=project_root,
+    )
+    try:
+        result = convert_note(project_root, note, args.to, options=options)
+    except ConvertError as e:
+        print(f"错误: {e}")
+        sys.exit(1)
+    report = result.report_text()
+    if report:
+        print(report)
+        print()
+    kind = "目录" if args.dir else "zip"
+    print(f"已转换: {note} -> {result.output}（{kind}）")
+
+
+def _convert_project_dir(spec: str) -> str:
+    """--project：编号按配置里的工程目录列表；否则当目录路径（或目录名）。"""
+    dirs: list[str] = []
+    try:
+        cfg = json.loads((Path.home() / ".NoteManager" / "config.json").read_text(encoding="utf-8"))
+        dirs = [str(d) for d in (cfg.get("directories") or [])]
+    except Exception:
+        dirs = []
+    if spec.isdigit() and int(spec) < len(dirs):
+        return dirs[int(spec)]
+    p = Path(spec).expanduser()
+    if p.is_dir():
+        return str(p.resolve())
+    for d in dirs:
+        if Path(d).name == spec:
+            return d
+    print(f"错误: 找不到工程 {spec}")
+    sys.exit(1)
+
+
 def cmd_view(args):
     """Open a source file in the main (or specified) browser page."""
     if not _ensure_daemon():
@@ -1412,6 +1463,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="输出 zip 路径；默认当前目录下 <工程目录名>.html.zip",
     )
 
+    convert_p = subparsers.add_parser(
+        "convert",
+        help="把一篇笔记转成 md 或 rst（图片随 zip 打包；:nmr convert 在页面命令栏同样可用）",
+    )
+    convert_p.add_argument("note", help="要转换的笔记路径（.rst 或 .md）")
+    convert_p.add_argument("--to", required=True, choices=["md", "rst"], help="目标格式")
+    convert_p.add_argument(
+        "--output", "-o", dest="output",
+        help="产物路径：默认当前目录下 <笔记名>.<格式>.zip；--dir 时是目录",
+    )
+    convert_p.add_argument("--dir", action="store_true", help="直接写出目录，不打包 zip")
+    convert_p.add_argument(
+        "--links", choices=["foot", "inline"], default="foot",
+        help="跨笔记链接的说明放哪：foot（文末一段，默认）或 inline（每处行内标注）",
+    )
+    convert_p.add_argument("--keep-docinfo", action="store_true", help="保留文档信息头（默认删除）")
+    convert_p.add_argument(
+        "--project", "-p",
+        help="笔记所在工程（编号或目录）；省略则按配置的工程目录自动判断",
+    )
+
     search_p = subparsers.add_parser("search", help="在 Web UI 中搜索并显示结果")
     search_p.add_argument(
         "query",
@@ -1508,6 +1580,7 @@ def main(argv: list[str] | None = None):
         "list": cmd_list,
         "rebuild": cmd_rebuild,
         "export": cmd_export,
+        "convert": cmd_convert,
         "search": cmd_search,
         "searche": cmd_searche,
         "view": cmd_view,
