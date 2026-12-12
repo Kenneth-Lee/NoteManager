@@ -126,4 +126,82 @@ def test_annotated_image_svg_mode_keeps_vector_overlay(tmp_path):
 
 def test_renderer_status_shape():
     status = static_render.renderer_status()
-    assert set(status) == {"mermaid", "raster", "chromium", "mmdc"}
+    assert set(status) == {"mermaid", "drawio", "raster", "chromium", "mmdc"}
+
+
+# ---------------------------------------------------------------- drawio
+
+DRAWIO_XML = (
+    '<mxGraphModel dx="800" dy="600" page="1" pageWidth="827" pageHeight="1169">'
+    '<root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+    '<mxCell id="2" value="甲" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;" vertex="1" parent="1">'
+    '<mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>'
+    '<mxCell id="3" value="乙" style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">'
+    '<mxGeometry x="220" y="40" width="120" height="60" as="geometry"/></mxCell>'
+    '</root></mxGraphModel>'
+)
+
+
+@pytest.mark.skipif(not static_render.renderer_status()["drawio"], reason="没有 drawio 渲染器")
+def test_drawio_rendered_to_image(tmp_path):
+    root = _project(tmp_path, {"_static/d.drawio": DRAWIO_XML, "a.rst": "图\n==\n\n.. image:: _static/d.drawio\n"})
+    out, text, report = _convert(root, "a.rst", "md")
+    assert "![d](a_files/d.png)" in text or "![](a_files/d.png)" in text   # auto：PNG
+    png = out / "a_files" / "d.png"
+    assert png.is_file() and png.stat().st_size > 0
+    assert not (out / "a_files" / "d.svg").exists()
+    assert not (out / "a_files" / "d.drawio").exists()
+    assert any("d.drawio → d.png" in t for t in report)
+
+
+@pytest.mark.skipif(not static_render.renderer_status()["drawio"], reason="没有 drawio 渲染器")
+def test_drawio_svg_mode_and_off_mode(tmp_path):
+    root = _project(tmp_path, {"_static/d.drawio": DRAWIO_XML, "a.rst": "图\n==\n\n.. image:: _static/d.drawio\n"})
+    out, text, _report = _convert(root, "a.rst", "md", static_images="svg")
+    assert "(a_files/d.svg)" in text
+    svg = (out / "a_files" / "d.svg").read_text(encoding="utf-8")
+    assert svg.startswith("<svg") and "viewBox" in svg
+
+    out2, text2, report2 = _convert(root, "a.rst", "md", static_images="off")
+    assert "(a_files/d.drawio)" in text2
+    assert (out2 / "a_files" / "d.drawio").is_file()
+    assert any("是 drawio 源文件" in t for t in report2)
+
+
+@pytest.mark.skipif(not static_render.renderer_status()["drawio"], reason="没有 drawio 渲染器")
+def test_drawio_exported_sibling_still_wins(tmp_path):
+    root = _project(tmp_path, {
+        "_static/d.drawio": DRAWIO_XML,
+        "_static/d.drawio.png": PNG,
+        "a.rst": "图\n==\n\n.. image:: _static/d.drawio\n",
+    })
+    out, text, report = _convert(root, "a.rst", "md")
+    assert "![](a_files/d.drawio.png)" in text
+    assert any("改用导出的图 d.drawio.png" in t for t in report)
+    assert (out / "a_files" / "d.drawio.png").read_bytes() == PNG
+
+
+@pytest.mark.skipif(not static_render.renderer_status()["drawio"], reason="没有 drawio 渲染器")
+def test_broken_drawio_falls_back_to_source_file(tmp_path):
+    root = _project(tmp_path, {"_static/bad.drawio": "<not-drawio/>", "a.rst": "图\n==\n\n.. image:: _static/bad.drawio\n"})
+    out, text, report = _convert(root, "a.rst", "md")
+    assert "(a_files/bad.drawio)" in text
+    assert (out / "a_files" / "bad.drawio").is_file()
+    warnings = [t for t in report if "bad.drawio" in t]
+    assert warnings, report
+
+
+@pytest.mark.skipif(not static_render.renderer_status()["drawio"], reason="没有 drawio 渲染器")
+def test_drawio_with_annotation_layer_is_flattened(tmp_path):
+    """drawio 图带 .drawio.ann.svg 时，标注要合进最终图片（否则接收方那边标注就丢了）。"""
+    if not static_render.renderer_status()["raster"]:
+        pytest.skip("没有可用的光栅化工具")
+    root = _project(tmp_path, {
+        "_static/d.drawio": DRAWIO_XML,
+        "_static/d.drawio.ann.svg": ANN,
+        "a.rst": "图\n==\n\n.. image:: _static/d.drawio\n",
+    })
+    out, text, report = _convert(root, "a.rst", "md")
+    assert "(a_files/d.annotated.png)" in text
+    assert (out / "a_files" / "d.annotated.png").stat().st_size > 0
+    assert any("带标注层 → d.annotated.png" in t for t in report)

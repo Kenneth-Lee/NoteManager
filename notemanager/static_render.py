@@ -57,6 +57,7 @@ def renderer_status() -> dict:
     mmdc = _which_mmdc()
     return {
         "mermaid": bool(mmdc or (chromium and MERMAID_JS.is_file())),
+        "drawio": bool(chromium and DRAWIO_JS.is_file()),
         "raster": bool(chromium),
         "chromium": chromium or "",
         "mmdc": mmdc or "",
@@ -210,6 +211,116 @@ def _extract_svg(dom: str, svg_id: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# drawio
+# ---------------------------------------------------------------------------
+
+DRAWIO_JS = _ASSETS / "drawio-viewer-static.min.js"
+
+_DRAWIO_PAGE = """<!doctype html>
+<html><head><meta charset="utf-8"></head><body style="margin:0">
+<div id="host"></div>
+<script src="{js_uri}"></script>
+<script>
+var XMLS = {xmls};
+var host = document.getElementById("host");
+var results = [];
+function unionBBox(svg) {{
+  var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, found = false;
+  Array.prototype.forEach.call(
+    svg.querySelectorAll("rect,ellipse,circle,line,path,text,polygon,polyline,image"),
+    function (el) {{
+      var bb; try {{ bb = el.getBBox(); }} catch (e) {{ return; }}
+      if (!bb || (!bb.width && !bb.height)) return;
+      var m = el.getCTM(); if (!m) return;
+      [[bb.x, bb.y], [bb.x + bb.width, bb.y],
+       [bb.x, bb.y + bb.height], [bb.x + bb.width, bb.y + bb.height]].forEach(function (p) {{
+        var x = m.a * p[0] + m.c * p[1] + m.e, y = m.b * p[0] + m.d * p[1] + m.f;
+        if (x < minX) minX = x; if (y < minY) minY = y;
+        if (x > maxX) maxX = x; if (y > maxY) maxY = y; found = true;
+      }});
+    }});
+  return found ? {{x: minX, y: minY, width: maxX - minX, height: maxY - minY}} : null;
+}}
+function renderOne(idx) {{
+  if (idx >= XMLS.length) {{
+    host.setAttribute("data-nm-results", JSON.stringify(results));
+    return;
+  }}
+  var div = document.createElement("div");
+  div.className = "mxgraph";
+  div.id = "nm-drawio-" + idx;
+  div.setAttribute("data-mxgraph", JSON.stringify({{
+    xml: XMLS[idx], toolbar: "", resize: false, "auto-fit": true, border: 0,
+    lightbox: false, nav: false
+  }}));
+  host.appendChild(div);
+  GraphViewer.createViewerForElement(div, function () {{
+    /* viewer 是异步画的：留一点时间给 foreignObject 里的文字排版 */
+    setTimeout(function () {{
+      try {{
+        var svg = div.querySelector("svg");
+        var bb = svg ? unionBBox(svg) : null;
+        if (!svg || !bb) {{
+          results[idx] = {{ok: false, error: "渲染器没有产出图形（XML 可能不是 drawio 格式）"}};
+        }} else {{
+          var pad = 8;
+          var w = Math.ceil(bb.width) + pad * 2, h = Math.ceil(bb.height) + pad * 2;
+          svg.setAttribute("viewBox", (bb.x - pad) + " " + (bb.y - pad) + " " + w + " " + h);
+          svg.setAttribute("width", w);
+          svg.setAttribute("height", h);
+          svg.style.cssText = "width:" + w + "px;height:" + h + "px;display:block;background:transparent";
+          svg.setAttribute("id", "nm-drawio-svg-" + idx);
+          results[idx] = {{ok: true, w: w, h: h}};
+        }}
+      }} catch (e) {{
+        results[idx] = {{ok: false, error: String(e)}};
+      }}
+      renderOne(idx + 1);
+    }}, 500);
+  }});
+}}
+renderOne(0);
+</script></body></html>
+"""
+
+
+def render_drawio_svg(xmls: list[str], *, timeout: float = 120.0) -> list[tuple[str | None, str | None]]:
+    """把 drawio 源（mxfile / mxGraphModel 文本）渲染成 SVG。和页面用的是同一个渲染器
+    （自托管的 drawio-viewer-static.min.js），所以图的样子和笔记页上一致；一次调用启动一次浏览器。
+    """
+    if not xmls:
+        return []
+    chromium = _which_chromium()
+    if not chromium or not DRAWIO_JS.is_file():
+        return [(None, "没有可用的 drawio 渲染器（需要无头 Chromium）") for _ in xmls]
+    with tempfile.TemporaryDirectory(prefix="nm-drawio-") as td:
+        page = Path(td) / "render.html"
+        page.write_text(
+            _DRAWIO_PAGE.format(js_uri=DRAWIO_JS.as_uri(), xmls=json.dumps(xmls, ensure_ascii=False)),
+            encoding="utf-8",
+        )
+        dom = _chromium_dump_dom(page, timeout)
+    if not dom:
+        return [(None, "无头浏览器没有输出（Chromium 启动失败或超时）") for _ in xmls]
+    payload: list[dict] = []
+    m = re.search(r'data-nm-results="([^"]*)"', dom)
+    if m:
+        try:
+            payload = json.loads(_htmlmod.unescape(m.group(1)))
+        except json.JSONDecodeError:
+            payload = []
+    out: list[tuple[str | None, str | None]] = []
+    for idx in range(len(xmls)):
+        entry = payload[idx] if idx < len(payload) and isinstance(payload[idx], dict) else {}
+        if entry and not entry.get("ok"):
+            out.append((None, str(entry.get("error") or "drawio 渲染失败")))
+            continue
+        svg = _extract_svg(dom, f"nm-drawio-svg-{idx}")
+        out.append((svg, None) if svg else (None, "渲染结果里没有找到 SVG"))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # 光栅化（标注图 → PNG）
 # ---------------------------------------------------------------------------
 
@@ -243,8 +354,27 @@ def _svg_intrinsic_size(svg: str) -> tuple[int, int] | None:
     return max(1, int(round(w))), max(1, int(round(h)))
 
 
+def _scale_svg(svg: str, width: int, height: int) -> str:
+    """把 SVG 的宽度/高度改成目标像素（保留 viewBox，所以内容是等比放大）。"""
+    head = _SVG_SIZE_RE.search(svg)
+    if not head:
+        return svg
+    tag = head.group(0)
+    inner = tag[4:-1]        # 去掉 <svg 和 >
+    # 去掉会和目标尺寸打架的属性：width/height/style（style 里常有 width:100%、max-width）
+    inner = re.sub(r'\s(?:width|height|style)\s*=\s*"[^"]*"', "", inner, flags=re.I)
+    if not re.search(r"\bviewBox\s*=", inner, re.I):
+        size = _svg_intrinsic_size(svg)
+        if size:
+            inner += f' viewBox="0 0 {size[0]} {size[1]}"'
+    new_tag = f"<svg{inner} width=\"{width}\" height=\"{height}\">"
+    return new_tag + svg[head.end():]
+
+
 def render_svg_to_png(svg: str, out_png: Path, *, scale: float = 2.0, timeout: float = 90.0) -> str | None:
-    """把 SVG 光栅化成 PNG；成功返回 None，失败返回原因。"""
+    """把 SVG 光栅化成 PNG；成功返回 None，失败返回原因。
+
+    ``scale`` 是相对 SVG 自身尺寸的倍数（默认 2 倍，文字和线条不发虚）。"""
     chromium = _which_chromium()
     if not chromium:
         return "没有可用的光栅化工具（需要 Chromium 之类的无头浏览器）"
@@ -252,11 +382,12 @@ def render_svg_to_png(svg: str, out_png: Path, *, scale: float = 2.0, timeout: f
     if size is None:
         return "SVG 缺少尺寸（width/height 或 viewBox）"
     width, height = int(size[0] * scale), int(size[1] * scale)
+    scaled = _scale_svg(svg, width, height)
     with tempfile.TemporaryDirectory(prefix="nm-raster-") as td:
         page = Path(td) / "img.html"
         page.write_text(
             "<!doctype html><html><body style=\"margin:0;background:transparent\">"
-            f'<div style="width:{width}px;height:{height}px">{svg}</div>'
+            f"{scaled}"
             "</body></html>",
             encoding="utf-8",
         )

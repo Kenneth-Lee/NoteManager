@@ -1155,6 +1155,91 @@ def render_mermaid_diagrams(tree: nodes.document, ctx: _Context) -> None:
         ctx.report.append(ReportEntry("image", f"mermaid 图 {idx} → {name}"))
 
 
+def render_drawio_diagrams(tree: nodes.document, ctx: _Context) -> None:
+    """把 .drawio 图渲染成静态图片（接收方不一定认 drawio 源文件）。
+
+    优先级：旁边用户导出的 ``.drawio.png`` / ``.drawio.svg`` > 用页面同一个渲染器
+    （drawio-viewer-static.min.js，走无头 Chromium）画出来 > 原样拷贝 + 报告提示。
+    """
+    pending: list[nodes.image] = []
+    for img in tree.findall(nodes.image):
+        uri = str(img.get("uri") or "")
+        if not uri.lower().endswith(".drawio") or "://" in uri or uri.startswith("data:"):
+            continue
+        src = (ctx.note_path.parent / unquote(uri.split("?", 1)[0])).resolve()
+        if not src.is_file():
+            continue
+        if any(src.with_name(src.name + ext).is_file() for ext in (".png", ".svg")):
+            continue        # 用户导出过，交给 collect_images 用那张图
+        pending.append(img)
+    if not pending or ctx.options.static_images == "off":
+        return
+
+    from notemanager.static_render import render_drawio_svg, render_svg_to_png
+
+    xmls: list[str] = []
+    for img in pending:
+        src = (ctx.note_path.parent / unquote(str(img["uri"]).split("?", 1)[0])).resolve()
+        try:
+            xmls.append(src.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            xmls.append("")
+    rendered = render_drawio_svg(xmls)
+    files_dir = ctx.staging / ctx.files_dir
+    want_png = ctx.options.static_images in ("auto", "png")
+    for idx, (img, (svg, err)) in enumerate(zip(pending, rendered), 1):
+        source = (ctx.note_path.parent / unquote(str(img["uri"]).split("?", 1)[0])).resolve()
+        if not svg:
+            ctx.report.append(ReportEntry(
+                "warning", f"{source.name} 没有转成图片，保留 drawio 源文件：{err}",
+            ))
+            continue
+        files_dir.mkdir(parents=True, exist_ok=True)
+        name = f"{source.stem}.svg"
+        (files_dir / name).write_text(svg, encoding="utf-8")
+        rel = f"{ctx.files_dir}/{name}"
+        if want_png:
+            png_name = f"{source.stem}.png"
+            png_err = render_svg_to_png(svg, files_dir / png_name)
+            if png_err:
+                ctx.report.append(ReportEntry(
+                    "warning", f"{source.name} 没能转成 PNG，改用 SVG：{png_err}",
+                ))
+            else:
+                try:
+                    (files_dir / name).unlink()
+                except OSError:
+                    pass
+                rel = f"{ctx.files_dir}/{png_name}"
+                name = png_name
+        # drawio 图也可能带标注层（.drawio.ann.svg）：合并成一张图，否则标注在接收方那边丢了
+        sidecar = source.with_name(source.name + ".ann.svg")
+        annotated = False
+        if sidecar.is_file():
+            if not rel.endswith(".png"):
+                png_name = f"{source.stem}.png"
+                if render_svg_to_png(svg, files_dir / png_name) is None:
+                    rel, name = f"{ctx.files_dir}/{png_name}", png_name
+            merged, merge_err = _compose_annotated_svg(
+                files_dir / Path(rel).name, sidecar.read_text(encoding="utf-8", errors="replace"),
+            )
+            composed_name = f"{source.stem}.annotated.png"
+            if merge_err:
+                ctx.report.append(ReportEntry("warning", f"{source.name} 的标注层没有合并：{merge_err}"))
+            elif render_svg_to_png(merged, files_dir / composed_name) is None:
+                try:
+                    (files_dir / Path(rel).name).unlink()
+                except OSError:
+                    pass
+                rel, name = f"{ctx.files_dir}/{composed_name}", composed_name
+                annotated = True
+                ctx.report.append(ReportEntry("image", f"{source.name} 带标注层 → {composed_name}"))
+        img["uri"] = rel
+        img["alt"] = img.get("alt") or source.stem
+        if not annotated:
+            ctx.report.append(ReportEntry("image", f"{source.name} → {name}"))
+
+
 def collect_images(tree: nodes.document, ctx: _Context) -> None:
     """把引用到的图片拷进输出目录并改写地址；标注层合成独立 SVG；drawio 找用户导出的图。"""
     files_dir = ctx.staging / ctx.files_dir
@@ -1173,7 +1258,8 @@ def collect_images(tree: nodes.document, ctx: _Context) -> None:
             ctx.report.append(ReportEntry("image", f"找不到图片 {uri}，引用保留原样"))
             continue
         if src.suffix.lower() == ".drawio":
-            # drawio 文档的约定：旁边有用户导出的 .drawio.png / .drawio.svg 就用它；接收方渲染不了 .drawio
+            # drawio 文档的约定：旁边有用户导出的 .drawio.png / .drawio.svg 就用它；
+            # 没有导出、也没能渲染成图片时，才原样拷源文件并提示
             exported = next((c for c in (src.with_name(src.name + ".png"), src.with_name(src.name + ".svg")) if c.is_file()), None)
             if exported is not None:
                 ctx.report.append(ReportEntry("image", f"{src.name} 改用导出的图 {exported.name}"))
@@ -2474,6 +2560,7 @@ def convert_note(project_root: Path | None, source_path: Path, to: str = "md", *
         drop_internal(tree, ctx)
         rewrite_links(tree, ctx)
         render_mermaid_diagrams(tree, ctx)     # 动态图 → 静态图片（可选）
+        render_drawio_diagrams(tree, ctx)      # drawio 源 → 静态图片（可选）
         collect_images(tree, ctx)
         writer_cls = MdWriter if opts.to == "md" else RstWriter
         for kind, note_text in getattr(tree, "_convert_notes", []) or []:
