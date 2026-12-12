@@ -7,7 +7,11 @@
     var project = body.getAttribute('data-nm-project') || '';
     if (!project) return;
     var prefix = window.NM_PREFIX || '';
-    var VIEW_KEY = 'nm-views:' + project;
+    /* 保存的视图跨工程共享：以前按工程路径派生的 project_id 分开存（nm-views:<id>），
+       工程换了路径（合并目录、改目录名）就再也看不到旧视图了。视图只是查询串，跟工程走
+       没有意义，所以统一放在一个 key 里；旧的按工程存的那些在首次加载时迁移过来。 */
+    var VIEW_KEY = 'nm-views';
+    var LEGACY_VIEW_PREFIX = 'nm-views:';
     var TYPE_LABELS = {
         chapter: '章节', label: '标签', index: '索引', dtag: '标记',
         grep: '正文', fname: '文件名'
@@ -25,16 +29,47 @@
     var searchTimer = null;
     var queryId = 0;
 
+    function cleanViews(data) {
+        if (!Array.isArray(data)) return [];
+        return data.filter(function (v) { return v && v.name && v.query; });
+    }
+
     function loadViews() {
+        var current = [];
         try {
-            var raw = localStorage.getItem(VIEW_KEY);
-            var data = raw ? JSON.parse(raw) : [];
-            return Array.isArray(data) ? data.filter(function (v) {
-                return v && v.name && v.query;
-            }) : [];
+            current = cleanViews(JSON.parse(localStorage.getItem(VIEW_KEY) || '[]'));
         } catch (e) {
-            return [];
+            current = [];
         }
+        /* 迁移：把旧版本按工程存的视图（nm-views:<project_id>）并到共享列表里。
+           同名以共享列表里的为准；旧 key 保留不删，降级回旧版本时还能用。 */
+        var merged = current.slice();
+        var names = {};
+        merged.forEach(function (v) { names[v.name] = true; });
+        var legacyKeys = [];
+        try {
+            for (var i = 0; i < localStorage.length; i++) {
+                var key = localStorage.key(i);
+                if (key && key.indexOf(LEGACY_VIEW_PREFIX) === 0) legacyKeys.push(key);
+            }
+        } catch (e) {
+            legacyKeys = [];
+        }
+        var migrated = false;
+        legacyKeys.forEach(function (key) {
+            var data = [];
+            try { data = cleanViews(JSON.parse(localStorage.getItem(key) || '[]')); } catch (e) { data = []; }
+            data.forEach(function (v) {
+                if (names[v.name]) return;
+                names[v.name] = true;
+                merged.push(v);
+                migrated = true;
+            });
+        });
+        if (migrated) {
+            try { localStorage.setItem(VIEW_KEY, JSON.stringify(merged)); } catch (e) {}
+        }
+        return merged;
     }
 
     function saveViews() {
