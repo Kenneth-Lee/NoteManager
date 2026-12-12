@@ -1,0 +1,174 @@
+"""控制台的命令行（按 `:`）：help、nmr 子命令和几个常用短写（docs/web-cli.md §控制台）。
+
+控制台没有当前工程，命令行的 cwd 是用户主目录。这里既验证服务端（脚本路由、cwd 兜底），
+也用真浏览器跑一遍“按 : → 输入命令 → 看输出”。
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from notemanager.daemon import NoteManagerDaemon
+from notemanager.web import start_web_server
+
+from test_browser_editor_smoke import _cdp_page_ws, _launch_cdp_chromium
+
+
+def _daemon(tmp_path: Path, monkeypatch) -> NoteManagerDaemon:
+    import notemanager.daemon as DM
+
+    monkeypatch.setattr(DM, "HOME_NM_DIR", tmp_path / ".NoteManager")
+    d = NoteManagerDaemon()
+    d._observers = {}
+    return d
+
+
+def test_console_asset_route_serves_only_whitelist(tmp_path, monkeypatch):
+    d = _daemon(tmp_path, monkeypatch)
+    server = start_web_server(d, 0)
+    port = server.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("GET", "/console/nm-console.js")
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8")
+        assert resp.status == 200
+        assert "javascript" in (resp.getheader("Content-Type") or "")
+        assert "nm-console-cmd" in body and "__nmConsoleCmd" in body
+
+        # 白名单外一律 404（不是一个通用文件服务器）
+        conn.request("GET", "/console/nm-cli.js")
+        assert conn.getresponse().status == 404
+        conn.request("GET", "/console/../../builder.py")
+        assert conn.getresponse().status == 404
+
+        # 控制台页面自己带上脚本与提示
+        conn.request("GET", "/")
+        html = conn.getresponse().read().decode("utf-8")
+        assert '<script src="/console/nm-console.js"></script>' in html
+        assert "控制台也能按" in html
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_cli_cwd_defaults_to_home_without_project(tmp_path, monkeypatch):
+    """页面不属于任何工程（控制台）时，nmr 子进程的 cwd 是用户主目录。"""
+    d = _daemon(tmp_path, monkeypatch)
+    seen: list[str] = []
+    real_popen = __import__("subprocess").Popen
+
+    class FakeProc:
+        def __init__(self, *a, **kw):
+            seen.append(str(kw.get("cwd")))
+            self.stdout = __import__("io").BytesIO(b"")
+            self.pid = 0
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: FakeProc(*a, **kw))
+    r = d.handle_cli({"argv": ["nmr", "status"], "client_id": ""})
+    assert r.get("ok"), r
+    assert seen and seen[0] == str(Path.home()), seen
+    time.sleep(0.2)
+
+
+BROWSER_SCRIPT = """
+(async function () {
+  var out = {};
+  var sent = [];
+  var realFetch = window.fetch;
+  function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 60); }); }
+  window.fetch = function (url, opts) {
+    url = String(url);
+    if (url.indexOf('/api/cli') !== 0) return realFetch.apply(this, arguments);
+    var body = {};
+    try { body = JSON.parse(opts && opts.body || '{}'); } catch (e) {}
+    sent.push(body);
+    return Promise.resolve({ok: true, status: 200,
+      json: function () { return Promise.resolve({ok: true, job: 7}); }});
+  };
+  try {
+    window.__nmConsoleCmd.open();                       // 等价于按 ':'（下面还有直接测按键的）
+    out.open = document.getElementById('nm-console-cmd').classList.contains('open');
+    out.focused = document.activeElement && document.activeElement.tagName === 'INPUT';
+
+    window.__nmConsoleCmd.run('help');
+    out.helpText = document.querySelector('#nm-console-cmd .nm-cc-out').textContent.slice(0, 80);
+
+    window.__nmConsoleCmd.run('nmr add ~/notes');
+    await tick();
+    out.nmrSent = sent[0];
+    out.nmrStatus = document.querySelector('#nm-console-cmd .nm-cc-status').textContent;
+
+    window.__nmConsoleCmd.run('rm "~/some dir"');
+    await tick();
+    out.rmSent = sent[1];
+
+    window.__nmConsoleCmd.run('bogus');
+    out.unknown = document.querySelector('#nm-console-cmd .nm-cc-out').textContent;
+    window.__nmConsoleCmd.close();
+    out.closed = !document.getElementById('nm-console-cmd').classList.contains('open');
+
+    // 在输入框里按 ':' 不该弹出（打字时别打扰）
+    var input = document.createElement('input');
+    document.body.appendChild(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', {key: ':', bubbles: true, cancelable: true}));
+    out.typingColonOpened = document.getElementById('nm-console-cmd').classList.contains('open');
+    input.remove();
+    // 在页面上按 ':' 弹出
+    document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ':', bubbles: true, cancelable: true}));
+    out.colonOpened = document.getElementById('nm-console-cmd').classList.contains('open');
+  } catch (e) { out.error = String(e); }
+  return JSON.stringify(out);
+})()
+"""
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("chromium") is None
+    and __import__("shutil").which("google-chrome") is None,
+    reason="Chromium is not installed",
+)
+def test_console_command_line_in_browser(tmp_path, monkeypatch):
+    d = _daemon(tmp_path, monkeypatch)
+    server = start_web_server(d, 0)
+    port = server.server_address[1]
+    cdp_port = 9411
+    proc = _launch_cdp_chromium(cdp_port)
+    ws = None
+    try:
+        ws = _cdp_page_ws(cdp_port)
+        ws.call(1, "Page.enable")
+        ws.call(2, "Page.navigate", {"url": f"http://127.0.0.1:{port}/"})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        time.sleep(0.8)
+        r = ws.call(3, "Runtime.evaluate",
+                    {"expression": BROWSER_SCRIPT, "returnByValue": True, "awaitPromise": True})
+        assert "value" in r.get("result", {}), r
+        out = json.loads(r["result"]["value"])
+        assert not out.get("error"), out
+        assert out["open"] is True and out["focused"] is True
+        assert "help" in out["helpText"] and "nmr" in out["helpText"]
+        assert out["nmrSent"]["argv"] == ["nmr", "add", "~/notes"]
+        assert out["nmrSent"]["client_id"] is not None
+        assert out["rmSent"]["argv"] == ["nmr", "remove", "~/some dir"]
+        assert "不认识的命令" in out["unknown"]
+        assert out["closed"] is True
+        assert out["typingColonOpened"] is False        # 输入框里按冒号不弹
+        assert out["colonOpened"] is True                # 页面上按冒号弹出
+    finally:
+        if ws is not None:
+            ws.close()
+        proc.kill()
+        server.shutdown()
+        server.server_close()

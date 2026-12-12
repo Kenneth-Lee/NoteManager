@@ -40,7 +40,24 @@ daemon 进程内调 `cli.main()`：
 - 自毁类命令（stop/remove/reload/desktop）执行前 `confirm`。`nmr stop` 之后页面变静态，
   再 `:nmr …` 会报连接失败——daemon 没了，这是预期。
 
-## 4. 边界
+## 4. 控制台（`/`）的命令行
+
+控制台页不属于任何工程，没有工程页那套 NmEx/CodeMirror，所以有一套自足的小实现
+（`renderer/assets/nm-console.js`，经 `/console/nm-console.js` 提供——控制台没有 `_static`，
+这条路由只放行白名单里的文件，不是通用文件服务器）：
+
+- 页面上按 `:` 打开底部命令行（在输入框、可编辑区域里按 `:` 不弹出，免得打字时打扰）；
+  `Esc` 关闭，`Enter` 执行，`↑`/`↓` 翻历史（存在 localStorage）；
+- 命令：`help [主题]`（打开帮助窗口）、`nmr <子命令> [参数…]`（真正的 nmr 子进程，输出经
+  SSE 流回命令行面板）；
+- 常用短写：`add` / `rm` / `rebuild` / `export` / `default` / `status` / `open` / `view` /
+  `search` / `config`，都等价于对应的 `nmr` 子命令（`config`、`open` 是页面跳转）；
+- **cwd 是用户主目录**：控制台没有工程目录，daemon 在“页面不属于任何工程”时用 `Path.home()`
+  作为子进程的 cwd，所以 `:nmr add ~/notes`、`:nmr add notes` 这类相对路径都以 home 为准；
+- `stop`/`remove` 这类会改变运行环境的命令和工程页一样需要确认（`nmr` 子进程自己会问的除外，
+  例如 `nmr remove` 在 CLI 里就是直接执行）。
+
+## 5. 边界
 
 - 不做任意 shell，不做 `:!git …`；那是另一个特性（外部命令白名单）。
 - 关闭对话框不终止命令（有提示）；终止用按钮。

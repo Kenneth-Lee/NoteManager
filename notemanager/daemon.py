@@ -2055,13 +2055,16 @@ class NoteManagerDaemon:
         client_id = str(cmd.get("client_id", "") or "")
         cwd = str(cmd.get("cwd", "") or "")
         if not cwd:
-            # 没指定就按发起页面的工程目录：`:nmr view 学习笔记/x.md` 这类相对路径才对得上
+            # 没指定就按发起页面的工程目录：`:nmr view 学习笔记/x.md` 这类相对路径才对得上；
+            # 控制台页面不属于任何工程，按用户主目录（`:nmr add ~/notes`、相对路径都以 home 为准）
             client = broadcaster.get_client(client_id) if client_id else None
             if client is not None:
                 with self._lock:
                     dirs = list(self._observers.keys())
                 if client.project is not None and 0 <= client.project < len(dirs):
                     cwd = dirs[client.project]
+        if not cwd:
+            cwd = str(Path.home())
         if cwd and not Path(cwd).is_dir():
             cwd = ""
         with self._cli_job_lock:

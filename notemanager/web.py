@@ -251,6 +251,9 @@ class WebHandler(BaseHTTPRequestHandler):
             self._handle_sse()
         elif path.startswith("/api/"):
             self._handle_api_get(path)
+        elif path.startswith("/console/"):
+            self._serve_console_asset(path[len("/console/"):])
+            return
         elif path == "/help" or path.startswith("/help/"):
             self._serve_help_file(path)
         elif path.startswith("/temp/"):
@@ -1011,6 +1014,34 @@ class WebHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    _CONSOLE_ASSETS = {"nm-console.js"}
+
+    def _serve_console_asset(self, name: str) -> None:
+        """控制台页面的脚本（`/console/nm-console.js`）。
+
+        控制台既不属于任何工程，也不在帮助工程里，没地方放 `_static`；这里只放行白名单里的
+        文件，不把它做成通用文件服务器。"""
+        name = urllib.parse.unquote(name.split("?", 1)[0])
+        if name not in self._CONSOLE_ASSETS:
+            self._send_error(404, "not found")
+            return
+        asset = Path(__file__).resolve().parent / "renderer" / "assets" / name
+        if not asset.is_file():
+            self._send_error(404, "not found")
+            return
+        try:
+            data = asset.read_bytes()
+        except OSError as e:
+            self._send_error(500, f"读取脚本失败: {e}")
+            return
+        self.send_response(200)
+        ctype = "application/javascript; charset=utf-8"
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def _serve_help_file(self, path):
         """Serve the lazily-built, read-only packaged help project."""
         try:
@@ -1649,6 +1680,7 @@ function nmOpenHelp(topic) {{
   <li>在下面<b>添加目录</b>：放着你 rst / md / txt 笔记的文件夹，NoteManager 只监控它，不改你的文件。</li>
   <li>在“监控目录”里点工程名进入：<b>Ctrl/⌘ K</b> 搜索、在侧边栏的目录树里点笔记即打开渲染页。</li>
   <li>笔记页按 <code>:</code> 输入 <code>help</code>（或点右上角 <b>?</b>）随时查快捷键与命令；<a href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">先看帮助首页</a>。</li>
+  <li>控制台也能按 <code>:</code> 打开命令行：<code>:nmr add ~/notes</code>、<code>:nmr rm ~/notes</code>、<code>:rebuild</code>、<code>:help</code>（当前目录是用户主目录）。</li>
 </ol>
 </div>
 
@@ -1979,6 +2011,7 @@ window.addEventListener('pageshow', function(e) {{
     if (e.persisted) window.location.reload();
 }});
 </script>
+<script src="/console/nm-console.js"></script>
 </body>
 </html>
 """
