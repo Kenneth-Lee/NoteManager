@@ -2963,7 +2963,7 @@ def test_vim_write_saves_content_via_api(tmp_path):
             captured["payload"] = json.loads(body)
         except Exception:
             captured["raw"] = body
-        data = json.dumps({"ok": True}).encode("utf-8")
+        data = json.dumps({"ok": True, "globals_pending": False}).encode("utf-8")
         handler.send_response(200)
         handler.send_header("Content-Type", "application/json; charset=utf-8")
         handler.send_header("Content-Length", str(len(data)))
@@ -3027,6 +3027,63 @@ window.addEventListener('load', function () {
     assert payload["source_rel_path"] == "a.md", payload
     assert "新增保存内容" in payload["content"], payload
     assert "保存前正文" in payload["content"], payload
+
+
+def test_save_switches_to_render_before_globals_finish(tmp_path):
+    """保存只等页面阶段：响应带着 globals_pending=True 回来时，浏览器必须已经
+    切到渲染页并显示新正文；后台索引/关系完成前状态栏说明“后台更新索引…”。"""
+    ui = _make_project(tmp_path, "# Save\n\n保存前正文\n")
+    page = ui / "a.html"
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", "0"))
+        if length:
+            handler.rfile.read(length)
+        data = json.dumps({"ok": True, "globals_pending": True}).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+
+    def serve_mutator(path, n):
+        # 第一次是页面加载；保存后的局部刷新取到“新产物”。
+        if n >= 2 and path.endswith("/a.html"):
+            return page.read_text(encoding="utf-8").replace("保存前正文", "保存后正文")
+        return None
+
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        var cm = window.__nmCM;
+        cm.setValue('# Save\\n\\n保存后正文\\n');
+        document.getElementById('nm-source-save').click();
+      } catch (e) { out.error = String(e); }
+      setTimeout(function () {
+        out.render = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
+        out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
+        var panel = document.getElementById('nm-panel-render');
+        out.body = !!(panel && panel.textContent.indexOf('保存后正文') >= 0);
+        document.title = JSON.stringify(out);
+      }, 1500);
+    }, 1500);
+  }, 1500);
+});
+</script>""",
+        api_handler=api_handler,
+        serve_mutator=serve_mutator,
+        budget_ms=9000,
+    )
+    assert "error" not in result, result
+    assert result["render"] == "render", result
+    assert result["body"] is True, result
+    assert result["status"] == "已保存，后台更新索引…", result
 
 
 def test_view_switch_keeps_position(tmp_path):

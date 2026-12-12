@@ -7,7 +7,14 @@ import json
 import re
 from pathlib import Path
 
-from notemanager.builder import _page_build_seq, full_build, remove_file, update_file
+from notemanager.builder import (
+    _page_build_seq,
+    full_build,
+    rebuild_globals_only,
+    remove_file,
+    update_file,
+    update_pages,
+)
 from notemanager.renderer.template import wrap_html
 
 
@@ -43,6 +50,30 @@ def test_build_seq_is_monotonic_and_stamped_on_pages(tmp_path: Path):
 
     remove_file(tmp_path, tmp_path / "a.rst")
     assert _status(tmp_path)["build_seq"] == 3
+    assert _page_build_seq() == 0
+
+
+def test_update_pages_defers_globals_but_keeps_one_seq(tmp_path: Path):
+    """编辑器保存的页面阶段不写 status；后台全局阶段补写时沿用同一个序号。
+
+    页面阶段拿 status 的号 +1，但 status 还没写；后台 rebuild_globals_only 再读 status
+    时仍拿到同一个号，页面与 status 最终同号，浏览器不会因为“工程比页面新”多刷一次。
+    """
+    (tmp_path / "a.rst").write_text("a\n=====\n\n旧正文\n", encoding="utf-8")
+    html = tmp_path / ".NoteManager" / "html"
+    full_build(tmp_path)
+    before = _status(tmp_path)["build_seq"]
+
+    result = update_pages(tmp_path, tmp_path / "a.rst", refresh_static_assets=False)
+    assert result["globals_pending"] is True
+    assert _page_seq(html / "a.html") == before + 1
+    assert _status(tmp_path)["build_seq"] == before, "页面阶段不应写 status"
+
+    rebuild_globals_only(
+        tmp_path, refresh_static_assets=False, refresh_project_assets=False,
+    )
+    assert _status(tmp_path)["build_seq"] == before + 1
+    assert _page_seq(html / "a.html") == before + 1
     assert _page_build_seq() == 0
 
 

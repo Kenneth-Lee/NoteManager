@@ -1286,7 +1286,7 @@ def _appearance_inject(text: str) -> str:
 def notify_event(event_type: str, data: dict = None):
     """Public function for daemon to broadcast events to all web clients."""
     payload = dict(data or {})
-    if event_type == "build_complete":
+    if event_type in ("build_complete", "build_failed"):
         payload = _enrich_build_complete_event(payload)
     broadcaster.broadcast(event_type, payload)
 

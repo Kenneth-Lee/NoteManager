@@ -230,7 +230,12 @@
     document.addEventListener('nm-render-refreshed', function (e) {
       var d = e && e.detail;
       if (d && d.ok) {
-        if (!window.__nmDirty) setStatus('已保存，渲染已同步');
+        if (!window.__nmDirty) {
+          // 页面阶段已经写完，但全局索引/关系还在后台：状态栏说清楚，别让用户
+          // 以为搜索索引也已经同步了。build_complete 到达后这个标志会先清掉。
+          if (window.__nmSelfSaveGlobalsPending) setStatus('已保存，后台更新索引…');
+          else setStatus('已保存，渲染已同步');
+        }
       } else {
         setStatus('渲染同步失败: ' + (d && d.error || '未知错误'), true);
       }
@@ -298,6 +303,13 @@
         } catch (e) {}
       }
       if (options.stay) window.__nmSuppressBuildReload = true;
+      /* 这次保存触发的 build_complete 只做渲染面板局部刷新，不整页 reload：
+         全局产物在页面返回之后才建完，事件到达时页面已经不是 dirty，旧的“靠 dirty
+         拦住 reload”不成立。窗口取得比后台索引重建长得多；窗口内到达的构建事件都由
+         __nmRefreshRenderPanel 消化。 */
+      window.__nmSelfSaveBuildUntil = Date.now() + 600000;
+      window.__nmSelfSaveBuildSeen = false;
+      window.__nmSelfSaveGlobalsPending = true;
       setStatus('保存中…');
       fetch('/api/save_source', {
         method: 'POST',
@@ -320,11 +332,19 @@
           if (d.ok) {
             window.__nmInitialSource = cm.getValue();
             window.__nmDirty = false;
+            /* globals_pending=false：内容没变或首次构建已经整站建完，没有后台阶段。
+               后台 build_complete 若比这个响应先到（极小概率），按已看到处理，避免
+               状态栏永远停在“后台更新索引…”。 */
+            var pending = d.globals_pending !== false && !window.__nmSelfSaveBuildSeen;
+            window.__nmSelfSaveGlobalsPending = pending;
+            /* 只有确实还在等后台阶段才维持“不整页 reload”的窗口；seen=true 说明
+               build_complete 已经先到并处理过了，再挂 10 分钟会误伤后面的外部构建。 */
+            window.__nmSelfSaveBuildUntil = pending ? Date.now() + 600000 : 0;
             if (options.stay) {
-              setStatus('已保存');
+              setStatus(pending ? '已保存，后台更新索引…' : '已保存');
               try { cm.focus(); } catch (e) {}
-              // update_file emits build_complete while the request is in
-              // flight; keep the source tab open instead of reloading it.
+              // 后台全局阶段完成前保持源码页签不整页 reload；其余事件仍走
+              // __nmSelfSaveBuildUntil 的窗口判断。
               setTimeout(function () {
                 window.__nmSuppressBuildReload = false;
               }, 3000);
@@ -333,7 +353,7 @@
             window.__nmSuppressBuildReload = false;
             if (options.quit && window.nmExitSplit) window.nmExitSplit();
             switchToRenderTab();
-            setStatus('已保存，正在刷新…');
+            setStatus(pending ? '已保存，后台更新索引…' : '已保存，正在刷新…');
             /* 保存后不整页 reload：直接取回新产物换掉渲染面板（和分屏保存同一条路）。
                整页 reload 偶发拿到浏览器的旧副本（Firefox 下反复出现“保存后渲染没变”），
                局部刷新走 fetch(cache: 'reload') 不经过页面缓存；失败再退回 reload。 */
@@ -341,15 +361,19 @@
             try { refreshed = window.__nmRefreshRenderPanel && window.__nmRefreshRenderPanel(); } catch (e) {}
             if (!refreshed) { window.location.reload(); return; }
             Promise.resolve(refreshed).then(function (ok) {
-              if (ok) setStatus('已保存');
-              else window.location.reload();
+              if (!ok) { window.location.reload(); return; }
+              if (!window.__nmSelfSaveGlobalsPending) setStatus('已保存');
             }).catch(function () { window.location.reload(); });
           } else {
+            window.__nmSelfSaveBuildUntil = 0;
+            window.__nmSelfSaveGlobalsPending = false;
             window.__nmSuppressBuildReload = false;
             setStatus(d.error || '保存失败', true);
           }
         })
         .catch(function (err) {
+          window.__nmSelfSaveBuildUntil = 0;
+          window.__nmSelfSaveGlobalsPending = false;
           window.__nmSuppressBuildReload = false;
           try { sessionStorage.removeItem('nm-split-restore'); } catch (e) {}
           setStatus(err && err.message ? err.message : '网络错误', true);

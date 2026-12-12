@@ -542,6 +542,18 @@ class NoteManagerDaemon:
         self._load_web_state()
         self._stale_dirs: dict[str, str] = {}
         self._stale_dirs_lock = threading.Lock()
+        self._init_save_build_state()
+
+    def _init_save_build_state(self) -> None:
+        """编辑器保存的两阶段构建状态（见 save_managed_source）。
+
+        单独抽成方法，测试里用 ``object.__new__`` 造 daemon 时也能补上；每个工程一把
+        构建锁，串行化页面阶段与后台全局阶段，避免同一份索引/页面被并发写。
+        """
+        self._save_build_lock = threading.Lock()
+        self._save_project_locks: dict[str, threading.Lock] = {}
+        self._save_globals_timers: dict[str, threading.Timer] = {}
+        self._save_globals_gen: dict[str, int] = {}
 
     # ---- Web page (SSE client) registry ---------------------------------
     @staticmethod
@@ -2867,8 +2879,68 @@ class NoteManagerDaemon:
             return {"ok": False, "error": f'E212: 无法打开并写入文件 "{path}"（{e}）'}
         return {"ok": True, "path": str(target), "bytes": len(content.encode("utf-8"))}
 
+    def _save_project_lock(self, root: Path) -> threading.Lock:
+        """同一工程的页面阶段/后台全局阶段共用一把锁，避免并发写产物。"""
+        key = str(Path(root).resolve())
+        with self._save_build_lock:
+            lock = self._save_project_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._save_project_locks[key] = lock
+            return lock
+
+    def _schedule_globals_build(self, root: Path, delay: float = 0.35) -> None:
+        """页面写完后稍等一个短窗口，再后台重建全局产物。
+
+        窗口用来合并连续保存：用户连按 :w 时页面阶段各走各的（很快），全局产物只建
+        最后一次。等待期间页面已经可见，浏览器不会再停在“保存中…”。
+        """
+        key = str(Path(root).resolve())
+        with self._save_build_lock:
+            self._save_globals_gen[key] = self._save_globals_gen.get(key, 0) + 1
+            gen = self._save_globals_gen[key]
+            old = self._save_globals_timers.pop(key, None)
+            if old is not None:
+                old.cancel()
+            timer = threading.Timer(delay, self._run_globals_build, args=(key, gen))
+            timer.daemon = True
+            self._save_globals_timers[key] = timer
+            timer.start()
+
+    def _run_globals_build(self, key: str, gen: int) -> None:
+        """后台重建全局产物；完成后广播 build_complete，失败广播 build_failed。"""
+        with self._save_build_lock:
+            if self._save_globals_gen.get(key) != gen:
+                return  # 有更新的保存排了队，这次结果会过期，直接让位
+            self._save_globals_timers.pop(key, None)
+        root = Path(key)
+        with self._save_project_lock(root):
+            # 等锁期间可能又来了保存；那时页面阶段已经写进新内容，这次全局重建让位给新任务。
+            with self._save_build_lock:
+                if self._save_globals_gen.get(key) != gen:
+                    return
+            try:
+                from notemanager.builder import rebuild_globals_only
+
+                rebuild_globals_only(
+                    root,
+                    refresh_static_assets=False,
+                    refresh_project_assets=False,
+                )
+            except Exception as e:
+                logger.exception("保存后重建全局产物失败: %s", root)
+                self._notify_change("build_failed", {"directory": key, "error": str(e)})
+                return
+        self._notify_change("build_complete", {"directory": key})
+
     def save_managed_source(self, project_idx: int, source_rel_posix: str, content: str) -> dict:
-        """将源码写回磁盘并增量重建该文件。"""
+        """将源码写回磁盘并增量重建该文件。
+
+        编辑器保存拆成两段：页面阶段（渲染当前文件、写 HTML）同步完成再返回，让浏览器
+        马上切回渲染视图；全局产物（搜索索引/关系/概览/首页/状态）交给后台，完成后用
+        SSE ``build_complete`` 通知页面局部刷新。返回的 ``globals_pending`` 告诉前端是否
+        还要等一次后台完成。
+        """
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
@@ -2877,35 +2949,39 @@ class NoteManagerDaemon:
         if rel is None:
             return {"ok": False, "error": "非法源文件路径"}
         abs_src = (root / rel).resolve()
+        project_lock = self._save_project_lock(root)
         try:
-            old = abs_src.read_text(encoding="utf-8")
-            if old == content:
-                return {"ok": True}
-        except OSError:
-            pass
-        try:
-            suppress_path(abs_src)
-            abs_src.write_text(content, encoding="utf-8", newline="\n")
+            with project_lock:
+                try:
+                    old = abs_src.read_text(encoding="utf-8")
+                    if old == content:
+                        return {"ok": True, "globals_pending": False}
+                except OSError:
+                    pass
+                suppress_path(abs_src)
+                abs_src.write_text(content, encoding="utf-8", newline="\n")
+                from notemanager.builder import update_pages
+
+                page_result = update_pages(
+                    root,
+                    abs_src,
+                    refresh_static_assets=False,
+                    refresh_project_assets=False,
+                )
         except OSError as e:
             return {"ok": False, "error": str(e)}
-        try:
-            from notemanager.builder import update_file
-
-            update_file(
-                root,
-                abs_src,
-                refresh_static_assets=False,
-                refresh_project_assets=False,
-            )
         except Exception as e:
-            logger.exception("保存后重建失败")
-            return {"ok": False, "error": f"重建失败: {e}"}
-        # 保存路径必须显式广播 build_complete：update_file 只写 html 产物，
-        # 而 watcher 只监听 .md/.rst/.txt 源文件且该源文件已被 suppress_path
-        # 静默（防自噬），浏览器页面依赖 SSE 才能得知内容已更新。与
-        # create/delete 等修改路径对齐，在这里统一通知。
-        self._notify_change("build_complete", {"directory": str(root.resolve())})
-        return {"ok": True}
+            logger.exception("保存后渲染页面失败")
+            return {"ok": False, "error": f"渲染失败: {e}"}
+
+        pending = bool(page_result.get("globals_pending"))
+        if page_result.get("reason") == "no previous build":
+            # 首次构建已经整站建完，没有单独的全局阶段要等。
+            self._notify_change("build_complete", {"directory": str(root.resolve())})
+            pending = False
+        elif pending:
+            self._schedule_globals_build(root)
+        return {"ok": True, "globals_pending": pending}
 
     def create_note_same_dir(
         self,

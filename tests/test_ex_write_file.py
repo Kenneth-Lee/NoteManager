@@ -26,6 +26,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     return new Promise(function (resolve) {
       setTimeout(function () {
         var payload = {ok: true}, status = 200;
+        if (url === '/api/save_source') payload = {ok: true, globals_pending: false};
         if (url === '/api/write_file') {
           if (body.path === '/tmp/e13.rst') { payload = {ok: false, error: 'E13: 文件已存在 (请加 ! 强制执行): /tmp/e13.rst'}; status = 400; }
           else if (body.path === 'notes/a.rst') { payload = {ok: false, same_file: true, path: '/proj/notes/a.rst'}; }

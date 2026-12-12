@@ -433,8 +433,23 @@ def update_file(
     )
 
 
-@_stamps_build_seq
-def update_files(
+@dataclass
+class _PageBuildContext:
+    """页面阶段抽出来的工程事实，供同一线程紧接着重建全局产物时复用。"""
+
+    project_root: Path
+    html_dir: Path
+    index_dir: Path
+    nm_dir: Path
+    files: list[FileInfo]
+    ui_plugin: UiPluginBundle
+    ref_labels: dict
+    rst_index_dirs: dict
+    rst_title_index_roles: dict
+    dtags_per_doc: dict
+
+
+def _update_pages(
     project_root: str | Path,
     file_paths: Sequence[str | Path],
     *,
@@ -442,20 +457,18 @@ def update_files(
     refresh_static_assets: bool = True,
     refresh_project_assets: bool = False,
     progress: Callable[[str], None] | None = None,
-) -> dict:
-    """Incrementally update a batch of files (changed/new + removed) and refresh global artifacts.
+) -> tuple[dict, _PageBuildContext | None]:
+    """增量更新页面，不重建全局产物。
 
-    This is the incremental counterpart of :func:`full_build`: it re-renders only the files
-    given in ``file_paths``, deletes the pages of ``removed``, re-renders pages whose free-ref
-    targets changed, and then rebuilds the global artifacts (search index, dtag index,
-    relations, activity, assets, overview, landing page, status, manifest) from the pages
-    already on disk.  Used by the watcher, the editor save path and the tiered rebuild
-    (see docs/重新构建分级.md).
-
-    Returns a summary dict: ``{"rendered": n, "removed": n, "rerendered": n}``.
+    返回 ``(result, context)``：``context`` 非空表示页面已写盘、调用方随后应重建全局
+    产物；为空表示没有笔记改动（或首次构建已由 ``full_build`` 完成），不需要再建。
     """
     project_root = Path(project_root).resolve()
     note_exts = (".rst", ".md", ".txt")
+    if isinstance(file_paths, (str, Path)):
+        file_paths = [file_paths]
+    if isinstance(removed, (str, Path)):
+        removed = [removed]
 
     # 非笔记文件（图片、附件…）不是这里的输入：直接返回，别去动页面和状态
     wanted: list[Path] = []
@@ -471,7 +484,7 @@ def update_files(
         if rel.suffix.lower() in note_exts:
             wanted_removed.append(rel)
     if not wanted and not wanted_removed:
-        return {"rendered": 0, "removed": 0, "rerendered": 0, "skipped": "非笔记文件"}
+        return {"rendered": 0, "removed": 0, "rerendered": 0, "skipped": "非笔记文件"}, None
 
     ui_plugin = _load_ui_plugin_bundle(project_root)
 
@@ -483,7 +496,7 @@ def update_files(
     if not nm_dir.exists():
         # No build yet: nothing to reuse.
         full_build(project_root, progress=progress)
-        return {"rendered": 0, "removed": 0, "rerendered": 0, "reason": "no previous build"}
+        return {"rendered": 0, "removed": 0, "rerendered": 0, "reason": "no previous build"}, None
 
     static_dir.mkdir(parents=True, exist_ok=True)
     if refresh_static_assets:
@@ -507,6 +520,10 @@ def update_files(
     for rel in wanted_removed:
         if rel not in removed_rels:
             removed_rels.append(rel)
+
+    if not targets and not removed_rels:
+        # 文件被 .nmrignore 排除、或写到了扫描范围外：没有页面要动，也不需要重建全局产物。
+        return {"rendered": 0, "removed": 0, "rerendered": 0, "skipped": "不在构建范围内"}, None
 
     rendered: dict[Path, dict] = {}
     for fi in targets:
@@ -586,13 +603,86 @@ def update_files(
             )
             rerendered += 1
 
-    _rebuild_globals(
-        project_root, html_dir, index_dir, nm_dir, files, ui_plugin,
-        ref_labels=ref_labels, rst_index_dirs=rst_index_dirs,
-        rst_title_index_roles=rst_title_index_roles, dtags_per_doc=dtags_per_doc,
+    result = {"rendered": len(targets), "removed": removed_count, "rerendered": rerendered}
+    return result, _PageBuildContext(
+        project_root=project_root,
+        html_dir=html_dir,
+        index_dir=index_dir,
+        nm_dir=nm_dir,
+        files=files,
+        ui_plugin=ui_plugin,
+        ref_labels=ref_labels,
+        rst_index_dirs=rst_index_dirs,
+        rst_title_index_roles=rst_title_index_roles,
+        dtags_per_doc=dtags_per_doc,
+    )
+
+
+@_stamps_build_seq
+def update_files(
+    project_root: str | Path,
+    file_paths: Sequence[str | Path],
+    *,
+    removed: Sequence[str | Path] = (),
+    refresh_static_assets: bool = True,
+    refresh_project_assets: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> dict:
+    """Incrementally update a batch of files (changed/new + removed) and refresh global artifacts.
+
+    This is the incremental counterpart of :func:`full_build`: it re-renders only the files
+    given in ``file_paths``, deletes the pages of ``removed``, re-renders pages whose free-ref
+    targets changed, and then rebuilds the global artifacts (search index, dtag index,
+    relations, activity, assets, overview, landing page, status, manifest) from the pages
+    already on disk.  Used by the watcher and the tiered rebuild (see docs/重新构建分级.md);
+    编辑器保存走 :func:`update_pages` + 后台 ``rebuild_globals_only``，不阻塞保存响应。
+
+    Returns a summary dict: ``{"rendered": n, "removed": n, "rerendered": n}``.
+    """
+    result, context = _update_pages(
+        project_root, file_paths,
+        removed=removed,
+        refresh_static_assets=refresh_static_assets,
+        refresh_project_assets=refresh_project_assets,
         progress=progress,
     )
-    return {"rendered": len(targets), "removed": removed_count, "rerendered": rerendered}
+    if context is not None:
+        _rebuild_globals(
+            context.project_root, context.html_dir, context.index_dir, context.nm_dir,
+            context.files, context.ui_plugin,
+            ref_labels=context.ref_labels, rst_index_dirs=context.rst_index_dirs,
+            rst_title_index_roles=context.rst_title_index_roles,
+            dtags_per_doc=context.dtags_per_doc, progress=progress,
+        )
+    return result
+
+
+@_stamps_build_seq
+def update_pages(
+    project_root: str | Path,
+    file_paths: Sequence[str | Path],
+    *,
+    removed: Sequence[str | Path] = (),
+    refresh_static_assets: bool = True,
+    refresh_project_assets: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> dict:
+    """只更新页面（含交叉引用重渲染），把全局产物留给调用方稍后重建。
+
+    编辑器保存走这条路：页面写好后立即让浏览器回到渲染视图，索引/关系/概览等
+    ``rebuild_globals_only`` 在后台补。返回的 dict 带 ``globals_pending``：True 表示页面
+    已更新、还需要重建全局产物；False 表示没有笔记改动或首次构建已经完整建过。
+    """
+    result, context = _update_pages(
+        project_root, file_paths,
+        removed=removed,
+        refresh_static_assets=refresh_static_assets,
+        refresh_project_assets=refresh_project_assets,
+        progress=progress,
+    )
+    result = dict(result)
+    result["globals_pending"] = context is not None
+    return result
 
 
 @_stamps_build_seq
@@ -3101,6 +3191,19 @@ window.nmRevealSidebarDir = function(id) {
             window.focus();
         });
         listen('build_complete', function(e) {
+            /* 这次页面保存的全局阶段完成：页面本身已经在保存响应里换新，这里只补
+               关系/索引等派生产物，并让状态栏从“后台更新索引…”落到“已渲染同步”。
+               不能走下面的整页 reload：此时页面早已不是 dirty，reload 会打断用户。 */
+            if (window.__nmSelfSaveBuildUntil && Date.now() < window.__nmSelfSaveBuildUntil) {
+                window.__nmSelfSaveBuildSeen = true;
+                window.__nmSelfSaveGlobalsPending = false;
+                // 这次保存的后台阶段已经结束，恢复普通的“构建完成”处理（外部改动仍可整页刷新）。
+                window.__nmSelfSaveBuildUntil = 0;
+                if (typeof window.__nmRefreshRenderPanel === 'function') {
+                    window.__nmRefreshRenderPanel();
+                }
+                return;
+            }
             // A page that is creating/deleting a note is about to navigate to a
             // different URL; don't let this event reload the current page first.
             if (window.__nmSuppressBuildReload) {
@@ -3137,6 +3240,32 @@ window.nmRevealSidebarDir = function(id) {
                 // Ignore sessionStorage errors; fall back to a plain reload.
             }
             window.location.reload();
+        });
+        listen('build_failed', function(e) {
+            var data;
+            try { data = JSON.parse(e.data); } catch (err) { return; }
+            var parts = window.location.pathname.split('/').filter(function(s) { return s; });
+            var cur = (parts.length >= 2 && parts[0] === 'p') ? parseInt(parts[1], 10) : null;
+            if (data.project !== undefined && data.project !== null && cur !== data.project) return;
+            window.__nmSelfSaveGlobalsPending = false;
+            var st = document.getElementById('nm-source-status');
+            if (st) { st.textContent = '已保存，但后台索引/关系重建失败'; st.style.color = '#f88'; }
+            var msg = '保存已写入，但后台索引/关系重建失败：' + (data.error || '未知错误');
+            var el = document.getElementById('nm-build-toast');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'nm-build-toast';
+                el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:5000;'
+                    + 'max-width:min(720px,92vw);background:#fff3e0;color:#4e2c00;'
+                    + 'border:1px solid #ffb74d;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.18);'
+                    + 'font:12px/1.5 -apple-system,"Segoe UI",sans-serif;padding:8px 10px;';
+                document.body.appendChild(el);
+            }
+            el.textContent = msg + '（可运行 nmr rebuild 重试；页面正文已保存）';
+            clearTimeout(el._nmTimer);
+            el._nmTimer = setTimeout(function() {
+                if (el.parentNode) el.parentNode.removeChild(el);
+            }, 15000);
         });
     })();
 })();
