@@ -155,3 +155,46 @@ def test_save_query_from_palette_goes_to_global_key(tmp_path):
         ws.close()
         proc.kill()
         srv.shutdown()
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("chromium") is None and __import__("shutil").which("google-chrome") is None,
+    reason="Chromium is not installed",
+)
+def test_sidebar_search_has_save_view_button(tmp_path):
+    """侧边栏搜索结果里要有显眼的“保存视图”按钮（命令面板里那个藏在结果后面，不好找）。"""
+    ui = _project(tmp_path)
+    srv, proc, ws, url = _launch(ui)
+    try:
+        ws.call(2, "Page.navigate", {"url": url})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        time.sleep(0.8)
+        script = """(function(){
+          localStorage.clear();
+          window.prompt = function () { return '侧栏视图'; };
+          var box = document.getElementById('nm-search');
+          box.value = 'chapter:A';
+          box.dispatchEvent(new Event('input', {bubbles:true}));
+          return new Promise(function (resolve) {
+            setTimeout(function () {
+              var btn = document.querySelector('#nm-sidebar-search-results [data-nm-save-query]');
+              var out = {hasButton: !!btn, label: btn ? btn.textContent : ''};
+              if (btn) btn.click();
+              setTimeout(function () {
+                out.saved = JSON.parse(localStorage.getItem('nm-views') || '[]');
+                resolve(JSON.stringify(out));
+              }, 200);
+            }, 500);
+          });
+        })()"""
+        r = ws.call(3, "Runtime.evaluate",
+                    {"expression": script, "returnByValue": True, "awaitPromise": True})
+        assert "value" in r.get("result", {}), r
+        out = json.loads(r["result"]["value"])
+        assert out["hasButton"] is True, out
+        assert out["label"].strip() == "保存视图", out
+        assert out["saved"] == [{"name": "侧栏视图", "query": "chapter:A"}], out
+    finally:
+        ws.close()
+        proc.kill()
+        srv.shutdown()

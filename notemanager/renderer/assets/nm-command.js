@@ -466,6 +466,8 @@
 
     window.nmOpenCommandPalette = openPalette;
     window.nmOpenShortcutsHelp = openShortcutsHelp;
+    /* 侧边栏搜索结果的“保存视图”按钮走这里：把当前查询存成视图（名字可以改） */
+    window.nmSaveView = function (query) { saveView(query); };
 
     renderHomeViews();
 })();

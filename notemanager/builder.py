@@ -2306,6 +2306,12 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .nm-reading-empty { color: #aaa; font-size: 12px; margin: 4px 0; }
 
 /* Saved search views + command palette */
+/* 搜索结果头部的“保存视图” */
+.nm-result-save { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; }
+.nm-save-view-btn { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 10px;
+    border: 1px solid #c5b3e0; background: #f3ecfa; color: #6a1b9a; cursor: pointer; }
+.nm-save-view-btn:hover { background: #e9dcf7; }
+.nm-result-save-hint { font-size: 11px; color: #9e9e9e; }
 .nm-saved-views { margin: 10px 0 22px; }
 .nm-saved-views-heading { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .nm-saved-views-heading h2 { font-size: 15px; margin: 0; }
@@ -2812,9 +2818,22 @@ window.nmRevealSidebarDir = function(id) {
         return '<span class="nm-type-badge nm-type-' + type + '">' + label + '</span>';
     }
 
+    function saveViewButton(query) {
+        /* 保存这一个查询，之后在首页“快捷视图”里一键重跑（命令面板里也有同样的动作，
+           但那藏在一串结果后面，这里给个显眼的入口） */
+        var q = String(query || '').trim();
+        if (!q) return '';
+        return '<div class="nm-result-save">' +
+            '<button type="button" class="nm-save-view-btn" data-nm-save-query="' +
+            escAttr(q) + '" title="把这个查询保存到首页“快捷视图”，以后一键重跑">保存视图</button>' +
+            '<span class="nm-result-save-hint">或按 Ctrl/⌘ K 面板里选“保存查询为视图”</span>' +
+            '</div>';
+    }
+
     function renderResults(query, results) {
-        if (!results.length) return '<div class="nm-no-results">无搜索结果</div>';
-        var html = '<div class="nm-result-count">找到 ' + results.length + ' 个结果</div>';
+        if (!results.length) return '<div class="nm-no-results">无搜索结果</div>' + saveViewButton(query);
+        var html = '<div class="nm-result-count">找到 ' + results.length + ' 个结果</div>' +
+            saveViewButton(query);
         var parsedQuery = parseQuery(query).query;
         for (var i = 0; i < results.length; i++) {
             var doc = results[i];
@@ -2934,6 +2953,19 @@ window.nmRevealSidebarDir = function(id) {
             } catch (err) {}
         });
     }
+
+    /* 搜索结果里的“保存视图”按钮（事件委托：结果区每次重渲染都不用重新绑） */
+    document.addEventListener('click', function (event) {
+        var btn = event.target && event.target.closest && event.target.closest('[data-nm-save-query]');
+        if (!btn) return;
+        event.preventDefault();
+        var query = btn.getAttribute('data-nm-save-query') || '';
+        if (window.nmSaveView) {
+            window.nmSaveView(query);
+        } else if (window.nmOpenCommandPalette) {
+            window.nmOpenCommandPalette();
+        }
+    });
 
     searchInput.addEventListener('input', function() {
         clearTimeout(debounceTimer);
