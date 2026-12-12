@@ -52,15 +52,26 @@ window.addEventListener('load', function () { setTimeout(function () {
 
 
 def test_ref_with_search_syntax_gets_hint(tmp_path):
-    """:ref:`grep <grep:gq>` 把搜索框语法当标签：错误信息要告诉用户搜索链接的写法。"""
+    """:ref:`grep <grep:gq>` 把搜索语法当标签：诊断要给出正确写法（去掉 :ref:，直接写成链接）。
+
+    搜索链接现在只有两种写法：构建期解析的 `` `文字 <grep:正则>`_ ``（以及 dtag:/index:/
+    chapter:/fname:）和运行时在侧栏执行搜索的 `` `文字 <nmr:grep:…>`_ ``。拿 :ref: 包住它们
+    都会失败，提示要分别说清楚。
+    """
     from notemanager.builder import full_build
     root = tmp_path / "project"
     root.mkdir()
     (root / "a.rst").write_text("标题\n====\n\n:ref:`grep <grep:gq>` 这是一个链接。\n", encoding="utf-8")
     full_build(root)
     diag = (root / ".NoteManager" / "html" / "_diag" / "a.txt").read_text(encoding="utf-8")
-    assert "未解析" in diag and "`grep <nmr:grep:gq>`_" in diag and "nmr:search:" in diag, diag
-    (root / "a.rst").write_text("标题\n====\n\n:ref:`grep <nmr:grep:gq>`\n", encoding="utf-8")
+    assert "没有命中（gq）" in diag, diag
+    assert ":ref:` 只解析标签/标题/索引词" in diag, diag
+    assert "`文字 <grep:gq>`_" in diag, diag
+
+    (root / "a.rst").write_text(
+        "标题\n====\n\n:ref:`数学 <nmr:search:数学>`\n\n:ref:`标题 <dtag:Linux>`\n", encoding="utf-8"
+    )
     full_build(root)
     diag = (root / ".NoteManager" / "html" / "_diag" / "a.txt").read_text(encoding="utf-8")
-    assert "去掉角色写成 `grep <nmr:grep:gq>`_" in diag and "nmr:nmr:" not in diag, diag
+    assert "nmr:search:数学" in diag and "`:ref:` 不能用来写搜索链接" in diag, diag
+    assert "nmr:nmr:" not in diag, diag

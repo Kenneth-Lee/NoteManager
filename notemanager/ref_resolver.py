@@ -326,6 +326,28 @@ def _prefix_links_to_placeholders(html: str) -> str:
     return _PREFIX_LINK_RE.sub(repl, html)
 
 
+_SEARCH_PREFIXES = ("grep", "dtag", "index", "chapter", "fname")
+
+
+def _ref_misuse_hint(raw_label: str) -> str:
+    """``:ref:`` 被用成搜索链接时给出正确写法（否则用户只会看到“没有命中/未解析”）。
+
+    ``:ref:`文字 <grep:正则>``` 是拿 ``:ref:`` 包住了搜索链接；``:ref:`文字 <nmr:grep:…>```
+    是更早的方案（已取消）。两种都提示成现在支持的写法：`` `文字 <grep:正则>`_ ``。
+    """
+    label = str(raw_label or "").strip()
+    lowered = label.lower()
+    if lowered.startswith("nmr:"):
+        # nmr:grep: / nmr:search: 是“点开才在侧栏执行搜索”的运行时链接，同样不能被 :ref: 包住
+        return (f"`:ref:` 不能用来写搜索链接；去掉 ``:ref:``，直接写 "
+                f"`` `文字 <{label}>`_ ``")
+    head, _, tail = label.partition(":")
+    if head.lower() in _SEARCH_PREFIXES and tail.strip():
+        return (f"`:ref:` 只解析标签/标题/索引词；这看起来是搜索链接，去掉 ``:ref:``，"
+                f"直接写 `` `文字 <{label}>`_ ``（构建期会解析成链接，解析不出时点开执行搜索）")
+    return ""
+
+
 def _resolve_ref_links(
     html: str,
     current_html_path: str,
@@ -449,7 +471,9 @@ def _resolve_ref_links(
                 note("error", f"grep 引用「{shown}」正则无效：{error}", ref_key)
                 return match.group(2)
             if not hits:
-                note("warn", f"grep 引用「{shown}」没有命中（{pattern}）", ref_key)
+                hint = _ref_misuse_hint(label)
+                msg = f"grep 引用「{shown}」没有命中（{pattern}）"
+                note("warn", f"{msg}；{hint}" if hint else msg, ref_key)
                 return match.group(2)
             if len(hits) <= 20:
                 return link_targets(hits, shown)
@@ -475,6 +499,9 @@ def _resolve_ref_links(
         # Label and free target not found: remove the placeholder link,
         # keeping the visible text.
         msg = f"引用「{shown}」未解析，已原样保留为文本（标签「{label}」不存在）"
+        hint = _ref_misuse_hint(label)
+        if hint:
+            msg += "；" + hint
         note("error", msg, ref_key)
         return match.group(2)
 

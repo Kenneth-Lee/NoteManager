@@ -946,16 +946,23 @@ _LITERAL_BLOCK_RE = re.compile(
 _ENTITY_RE = re.compile(r"&(?!(?:#\d+|#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);)")
 
 
+_ESCAPED_ENTITY_RE = re.compile(r"&amp;(#\d+|#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);")
+
+
 def _escape_literal_blocks(html: str) -> str:
     """Escape literal-block text before the browser parses it as HTML.
 
     docutils' html5 writer leaves a literal block unchanged when it starts
     with something that resembles a tag, so source such as ``<AI的答复>``
-    would otherwise disappear as an unknown HTML element.
+    would otherwise disappear as an unknown HTML element. After docutils:
+    a raw ``<`` is already ``&lt;``，while a *written* entity ``&lt;`` became
+    ``&amp;lt;``——把后者还原一层，字面块里的实体和正文一样按实体解释
+    （``&lt;`` 显示成 ``<``），裸的尖括号仍然是原样的文字。
     """
     def repl(match):
         content = _ENTITY_RE.sub("&amp;", match.group(2))
         content = content.replace("<", "&lt;").replace(">", "&gt;")
+        content = _ESCAPED_ENTITY_RE.sub(r"&\1;", content)
         return match.group(1) + content + match.group(3)
 
     return _LITERAL_BLOCK_RE.sub(repl, html)
