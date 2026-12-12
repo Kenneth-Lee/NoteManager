@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -196,3 +197,34 @@ def test_rebuild_reports_uptodate_after_offline_edits_are_applied(tmp_path):
     assert "停机期间改的" in (root / ".NoteManager" / "html" / "a.html").read_text(encoding="utf-8")
     r2 = R.tiered_build(root)
     assert r2["tier"] == R.UPTODATE
+
+
+def test_ignore_change_without_note_changes_refreshes_globals(tmp_path):
+    """忽略规则只影响非笔记文件（图片目录）时：页面不动，但 assets.json 等全局产物要刷新。
+
+    回归：以前这种情况算出“0 个变化”，增量入口以“非笔记文件”为由直接返回，assets.json 停在
+    上一次构建的样子——用户看到“未引用的资源”永远是空的（合并工程 + `.nmrignore` 里写了 `_*`）。
+    """
+    root = _project(tmp_path, {
+        "_static/used.png": "PNG",
+        "_static/orphan.png": "PNG",
+        "a.rst": "A\n=\n\n.. image:: _static/used.png\n",
+    })
+    (root / ".nmrignore").write_text("_*\n", encoding="utf-8")
+    full_build(root)
+    assets = root / ".NoteManager" / "html" / "_index" / "assets.json"
+    assert json.loads(assets.read_text(encoding="utf-8"))["assets"] == {}
+
+    a_before = (root / ".NoteManager" / "html" / "a.html").stat().st_mtime_ns
+    (root / ".nmrignore").write_text("", encoding="utf-8")     # 去掉过滤
+    r = R.tiered_build(root)
+    assert r["tier"] == R.CATCHUP
+    assert r["plan"].dirty_count == 0                      # 笔记一篇都没变
+    assert "只重建索引" in r["summary"] or "页面不重写" in r["summary"], r["summary"]
+
+    data = json.loads(assets.read_text(encoding="utf-8"))
+    assert "a_files-missing-should-not-appear" not in data["assets"]
+    assert data["orphans"] == ["_static/orphan.png"], data["orphans"]
+    assert data["assets"]["_static/used.png"]["referenced_by"][0]["source_path"] == "a.rst"
+    # 页面没重写
+    assert (root / ".NoteManager" / "html" / "a.html").stat().st_mtime_ns == a_before

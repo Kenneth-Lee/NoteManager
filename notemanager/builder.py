@@ -595,6 +595,46 @@ def update_files(
     return {"rendered": len(targets), "removed": removed_count, "rerendered": rerendered}
 
 
+@_stamps_build_seq
+def rebuild_globals_only(
+    project_root: str | Path,
+    *,
+    progress: Callable[[str], None] | None = None,
+    refresh_static_assets: bool = True,
+    refresh_project_assets: bool = True,
+) -> None:
+    """只重建全局产物：页面一个都不动（索引、dtag、关系、活动、资源、概览、首页、状态）。
+
+    用在“文件集合没变、但影响全局的东西变了”的场合——最典型的是 `.nmrignore` 只改了和笔记
+    无关的部分（图片目录之类）：页面不需要重写，可 `assets.json`、概览、首页里的数字都得跟着变。
+    重建档（rebuild.tiered_build）在“忽略规则变过、没有笔记增删改”时走这里。
+    """
+    root = Path(project_root).resolve()
+    nm_dir = root / ".NoteManager"
+    html_dir = nm_dir / "html"
+    index_dir = html_dir / "_index"
+    ui_plugin = _load_ui_plugin_bundle(root)
+    static_dir = html_dir / "_static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+    if refresh_static_assets:
+        _copy_static_assets(static_dir)
+    _copy_ui_plugin_assets(static_dir, ui_plugin)
+    if refresh_project_assets:
+        _copy_project_assets(root, html_dir)
+
+    files = scan_directory(root)
+    ref_labels, _ref_candidates = extract_labels(root, files, with_candidates=True)
+    rst_index_dirs = extract_rst_index_directives(files)
+    rst_title_index_roles = extract_rst_title_index_roles(files)
+    dtags_per_doc = extract_dtags_from_sources(files)
+    _rebuild_globals(
+        root, html_dir, index_dir, nm_dir, files, ui_plugin,
+        ref_labels=ref_labels, rst_index_dirs=rst_index_dirs,
+        rst_title_index_roles=rst_title_index_roles, dtags_per_doc=dtags_per_doc,
+        progress=progress,
+    )
+
+
 def _delete_page(html_dir: Path, rel: Path) -> int:
     """删除一篇笔记的产物（页面、诊断记录）；返回删掉的页面数。"""
     html_rel = rel.with_suffix(".html")

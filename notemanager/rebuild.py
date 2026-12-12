@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from notemanager.builder import full_build, read_project_state, update_files
+from notemanager.builder import full_build, read_project_state, rebuild_globals_only, update_files
 from notemanager.scan_manifest import build_manifest_payload, runtime_fingerprint
 from notemanager.scanner import FileInfo, scan_directory
 
@@ -58,6 +58,8 @@ class RebuildPlan:
             return f"监控已经把改动都建好了，不用重建（{self.total} 篇；要强制重来请用 --full）"
         if self.tier == FULL:
             return f"整工程重建：{self.reason}（{self.total} 篇）"
+        if self.dirty_count == 0:
+            return f"{self.reason or '只影响全局产物的改动'}：页面不重写，只重建索引/概览/资源索引"
         reuse = max(0, self.total - self.dirty_count)
         return (
             f"补齐监控遗漏的改动：{self.dirty_count} 篇"
@@ -162,6 +164,9 @@ def tiered_build(
 
     if plan.tier == FULL:
         full_build(root, progress=progress)
+    elif plan.dirty_count == 0:
+        # 文件集合没变，只是影响全局的东西变了（典型：忽略规则改了和笔记无关的部分）
+        rebuild_globals_only(root, progress=progress)
     else:
         changed_paths = [f.path for f in plan.added] + [f.path for f in plan.changed]
         update_files(
