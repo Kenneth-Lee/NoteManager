@@ -3015,6 +3015,13 @@ window.nmRevealSidebarDir = function(id) {
         searchData = null;
         searchDataPrefix = null;
     };
+    window.nmRefreshSearchResults = function() {
+        // 后台索引更新后，如果搜索结果正显示着，直接重跑当前查询；不要等用户再输入。
+        if (!searchInput || !sidebarResults) return;
+        if (sidebarResults.style.display !== 'block') return;
+        var q = String(searchInput.value || '').trim();
+        if (q) showSearchResults(q, false);
+    };
 
     /* 在线页面优先问 daemon 查 SQLite；只有 API 不可用（导出页、静态服务器、
        daemon 停机）才退回下载 search_index.json。 */
@@ -3383,6 +3390,9 @@ window.nmRevealSidebarDir = function(id) {
                 if (typeof window.nmInvalidateSearchIndex === 'function') {
                     window.nmInvalidateSearchIndex();
                 }
+                if (typeof window.nmRefreshSearchResults === 'function') {
+                    window.nmRefreshSearchResults();
+                }
                 if (typeof window.nmReloadRelations === 'function') {
                     window.nmReloadRelations();
                 }
@@ -3404,6 +3414,9 @@ window.nmRevealSidebarDir = function(id) {
                 // 决定刷不刷——诊断分屏/普通源码页签以前在这里被整个吞掉。
                 if (typeof window.nmInvalidateSearchIndex === 'function') {
                     window.nmInvalidateSearchIndex();
+                }
+                if (typeof window.nmRefreshSearchResults === 'function') {
+                    window.nmRefreshSearchResults();
                 }
                 if (typeof window.nmReloadRelations === 'function') {
                     window.nmReloadRelations();
@@ -3435,6 +3448,9 @@ window.nmRevealSidebarDir = function(id) {
                 if (currentPath && data.affected_html.indexOf(currentPath) < 0) {
                     if (typeof window.nmInvalidateSearchIndex === 'function') {
                         window.nmInvalidateSearchIndex();
+                    }
+                    if (typeof window.nmRefreshSearchResults === 'function') {
+                        window.nmRefreshSearchResults();
                     }
                     if (typeof window.nmReloadRelations === 'function') {
                         window.nmReloadRelations();
