@@ -124,9 +124,7 @@ class NoteEventHandler(FileSystemEventHandler):
                     self._pending.clear()
                     self._timer = None
 
-                from notemanager.builder import (
-                    rebuild_globals_only, sync_project_asset, update_file, remove_file,
-                )
+                from notemanager.builder import sync_project_asset, update_file, remove_file
                 from notemanager.index_update import project_lock, update_note
 
                 source_changed = False
@@ -176,18 +174,6 @@ class NoteEventHandler(FileSystemEventHandler):
                             logger.error("处理 %s 时出错: %s", fpath, e)
                             source_changed = True
 
-                    if index_updated:
-                        try:
-                            rebuild_globals_only(
-                                self.project_root,
-                                refresh_static_assets=False,
-                                refresh_project_assets=False,
-                                write_search_relations=False,
-                            )
-                        except Exception as e:
-                            logger.error("索引更新后重建全局产物失败: %s", e)
-                            source_changed = True
-
                 if source_changed:
                     try:
                         from notemanager.index_db import mark_dirty
@@ -196,18 +182,42 @@ class NoteEventHandler(FileSystemEventHandler):
                     except Exception:
                         pass
 
-                # Notify web clients about file changes
+                # Notify web clients immediately: page HTML/SQLite/search/relations are current.
                 try:
                     from notemanager.web import notify_event
+
                     payload = {"directory": str(self.project_root)}
                     if index_updated and not affected_unknown:
-                        # 根索引页展示最近更新/统计，任何外部增删改都应让它刷新；
-                        # 笔记页不在列表里，所以不会因此打断当前阅读。
-                        affected_html.add("index.html")
                         payload["affected_html"] = sorted(affected_html)
                     notify_event("build_complete", payload)
                 except Exception:
                     pass
+
+                # Overview/home/activity/assets/status are O(N): let them catch up after
+                # the user stops touching files.  Only index/topics pages need the late event.
+                if index_updated and not source_changed:
+                    try:
+                        from notemanager import idle_refresh
+                        from notemanager.web import notify_event
+
+                        def _idle_done(root: Path) -> None:
+                            notify_event("build_complete", {
+                                "directory": str(root),
+                                "affected_html": ["index.html", "topics.html"],
+                            })
+
+                        def _idle_error(root: Path, exc: Exception) -> None:
+                            notify_event("build_failed", {
+                                "directory": str(root), "error": str(exc),
+                            })
+
+                        idle_refresh.schedule(
+                            self.project_root,
+                            on_complete=_idle_done,
+                            on_error=_idle_error,
+                        )
+                    except Exception:
+                        logger.debug("调度空闲全局刷新失败", exc_info=True)
 
             self._timer = threading.Timer(self.debounce_seconds, process)
             self._timer.daemon = True

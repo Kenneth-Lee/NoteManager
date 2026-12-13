@@ -2964,7 +2964,11 @@ class NoteManagerDaemon:
                 logger.exception("保存后重建全局产物失败: %s", root)
                 self._notify_change("build_failed", {"directory": key, "error": str(e)})
                 return
-        self._notify_change("build_complete", {"directory": key})
+        # 全局产物完成只对概览/首页有意义；普通笔记页不要因为这次扫描整页刷新。
+        self._notify_change("build_complete", {
+            "directory": key,
+            "affected_html": ["index.html", "topics.html"],
+        })
 
     def save_managed_source(self, project_idx: int, source_rel_posix: str, content: str) -> dict:
         """将源码写回磁盘并增量重建该文件。
@@ -3004,6 +3008,7 @@ class NoteManagerDaemon:
                         "build_seq": indexed.build_seq,
                         "affected": indexed.affected,
                         "written": indexed.written,
+                        "affected_paths": list(indexed.affected_paths),
                     }
                 else:
                     from notemanager.builder import update_pages
@@ -3027,6 +3032,15 @@ class NoteManagerDaemon:
             self._notify_change("build_complete", {"directory": str(root.resolve())})
             pending = False
         elif pending:
+            # 页面/SQLite/搜索/关系已经可用，先让受影响页面立刻刷新；概览等 O(N)
+            # 产物由空闲定时器后来补，完成时只通知 index/topics 刷新。
+            payload = {"directory": str(root.resolve())}
+            affected = page_result.get("affected_paths") or []
+            if affected:
+                payload["affected_html"] = [
+                    Path(p).with_suffix(".html").as_posix() for p in affected
+                ]
+            self._notify_change("build_complete", payload)
             self._schedule_globals_build(root)
         return {
             "ok": True,
@@ -3268,7 +3282,7 @@ class NoteManagerDaemon:
         if indexed is not None:
             payload["affected_html"] = [
                 Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
-            ] + ["index.html"]
+            ]
         self._notify_change("build_complete", payload)
         return {
             "ok": True,
@@ -3489,7 +3503,7 @@ class NoteManagerDaemon:
         if indexed is not None:
             payload["affected_html"] = [
                 Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
-            ] + ["index.html"]
+            ]
         notify = getattr(self, "_notify_change", None)
         if notify is not None:
             notify("build_complete", payload)
@@ -3622,7 +3636,7 @@ class NoteManagerDaemon:
         if indexed is not None:
             payload["affected_html"] = [
                 Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
-            ] + ["index.html"]
+            ]
         self._notify_change("build_complete", payload)
         return {
             "ok": True,

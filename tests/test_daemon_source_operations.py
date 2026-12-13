@@ -135,8 +135,9 @@ def test_save_managed_source_broadcasts_build_failed(tmp_path, monkeypatch):
     assert result["ok"] is True, result
     assert result["globals_pending"] is True
     assert done.wait(5), calls
-    name, data = calls[0]
-    assert name == "build_failed"
+    failed = [item for item in calls if item[0] == "build_failed"]
+    assert failed, calls
+    _name, data = failed[-1]
     assert data["directory"] == str(root.resolve()), data
     assert "index boom" in data["error"], data
     assert "still saved" in (root / ".NoteManager" / "html" / "a.html").read_text(encoding="utf-8")
