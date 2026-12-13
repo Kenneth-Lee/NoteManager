@@ -186,6 +186,48 @@ def install_wheels(py_dir: Path, wheels: list[Path]) -> None:
                 raise SystemExit(f"wheel 里有可疑路径: {whl.name}!{name}")
 
 
+def check_sqlite_runtime(py_dir: Path) -> None:
+    """确认私有 Python 自带可用的 sqlite3；Windows 上再实跑一次 FTS5。
+
+    ``sqlite3`` 是 CPython 标准库的一部分，但 embeddable 包是手工裁剪的：漏掉
+    ``_sqlite3.pyd`` 或 ``sqlite3.dll`` 时，装出来的 NoteManager 会在首次保存才
+    报错。这里把“文件在”升级为“模块能导入、FTS5 能建表”。
+    """
+    for name in ("_sqlite3.pyd", "sqlite3.dll"):
+        path = py_dir / name
+        if not path.is_file():
+            raise SystemExit(f"私有 Python 缺少 {name}，无法启用索引库: {path}")
+    stdlib = next(py_dir.glob("python*[0-9].zip"), None)
+    has_sqlite3_pkg = False
+    if stdlib is not None:
+        with zipfile.ZipFile(stdlib) as zf:
+            has_sqlite3_pkg = any(name.startswith("sqlite3/") for name in zf.namelist())
+    if not has_sqlite3_pkg:
+        raise SystemExit(f"私有 Python 的 stdlib zip 缺少 sqlite3 包: {stdlib}")
+
+    if os.name != "nt":
+        log("sqlite3 文件布局检查通过；FTS5 实跑留到 Windows 构建机/CI")
+        return
+    probe = (
+        "import sqlite3;"
+        "con=sqlite3.connect(':memory:');"
+        "con.execute('CREATE VIRTUAL TABLE t USING fts5(x)');"
+        "con.execute(\"INSERT INTO t VALUES ('hello')\");"
+        "assert con.execute(\"SELECT count(*) FROM t WHERE t MATCH 'hello'\").fetchone()[0] == 1;"
+        "print(sqlite3.sqlite_version)"
+    )
+    result = subprocess.run(
+        [str(py_dir / "python.exe"), "-c", probe],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    if result.returncode != 0:
+        raise SystemExit(
+            "私有 Python 的 sqlite3/FTS5 自检失败：\n"
+            f"{result.stdout}\n{result.stderr}"
+        )
+    log(f"sqlite3/FTS5 自检通过（SQLite {result.stdout.strip()}）")
+
+
 def write_launchers(py_dir: Path) -> None:
     (py_dir / "nmr.cmd").write_text(NM_CMD, encoding="utf-8", newline="\r\n")
     (py_dir / "notemanager.cmd").write_text(NM_CMD, encoding="utf-8", newline="\r\n")
@@ -246,10 +288,12 @@ def main() -> int:
     stage_python(zip_path)
     wheels = download_wheels(cache / "wheels")
     install_wheels(STAGE / "python", [*wheels, own])
+    check_sqlite_runtime(STAGE / "python")
     write_launchers(STAGE / "python")
     copy_assets()
     # 自检：staging 里用 python.exe 跑不了（Linux），只检查文件布局
     required = ["python/python.exe", "python/pythonw.exe", "python/nmr.cmd",
+                "python/_sqlite3.pyd", "python/sqlite3.dll",
                 "python/Lib/site-packages/notemanager/cli.py", "python/Lib/site-packages/docutils/__init__.py"]
     missing = [r for r in required if not (STAGE / r).is_file()]
     if missing:
