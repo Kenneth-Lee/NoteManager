@@ -1182,17 +1182,6 @@ document.addEventListener('click',function(e){{
         if(p)p.classList.remove('show');
     }}
 }});
-/* TOC link smooth scroll */
-document.querySelectorAll('.nm-sidebar-toc a').forEach(function(a){{
-    a.addEventListener('click',function(e){{
-        var href=this.getAttribute('href');
-        if(href.charAt(0)==='#'){{
-            e.preventDefault();
-            var t=document.getElementById(href.substring(1));
-            if(t)t.scrollIntoView({{behavior:'smooth',block:'start'}});
-        }}
-    }});
-}});
 /* Math rendering: 首次加载只做 KaTeX；mermaid 由 DOMContentLoaded 统一渲染，
    保存后的局部刷新走 __nmEnhanceRenderPanel（带防重）。 */
 if(typeof renderMathInElement!=='undefined')renderMathInElement(document.getElementById('nm-panel-render'),{{delimiters:[{{left:'$$',right:'$$',display:true}},{{left:'$',right:'$',display:false}},{{left:'\\\\[',right:'\\\\]',display:true}},{{left:'\\\\(',right:'\\\\)',display:false}},{{left:'\\\\begin{{equation*}}',right:'\\\\end{{equation*}}',display:true}},{{left:'\\\\begin{{equation}}',right:'\\\\end{{equation}}',display:true}},{{left:'\\\\begin{{align*}}',right:'\\\\end{{align*}}',display:true}},{{left:'\\\\begin{{align}}',right:'\\\\end{{align}}',display:true}}],throwOnError:false,strict:'ignore'}});

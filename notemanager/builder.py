@@ -2850,6 +2850,18 @@ window.nmRevealSidebarDir = function(id) {
     if (!searchInput) return;
 
     var sidebarToc = document.getElementById('nm-sidebar-toc');
+    /* 目录内容会在保存后局部换新（innerHTML），所以平滑滚动用事件委托，
+       不能在加载时逐个 anchor 绑监听。 */
+    document.addEventListener('click', function(event) {
+        var a = event.target.closest && event.target.closest('.nm-sidebar-toc a');
+        if (!a || event.defaultPrevented) return;
+        var href = a.getAttribute('href') || '';
+        if (href.charAt(0) !== '#') return;
+        var target = document.getElementById(href.slice(1));
+        if (!target) return;
+        event.preventDefault();
+        target.scrollIntoView({behavior: 'smooth', block: 'start'});
+    }, false);
     var sidebarResults = document.getElementById('nm-sidebar-search-results');
     var sidebarViewTocBtn = document.getElementById('nm-sidebar-view-toc');
     var sidebarViewResultsBtn = document.getElementById('nm-sidebar-view-results');
@@ -3237,16 +3249,15 @@ window.nmRevealSidebarDir = function(id) {
     document.querySelectorAll('#nm-panel-render a[href^="nmr:"]').forEach(function(a) {
         a.title = '在工程内搜索：' + a.getAttribute('href').slice(4);
     });
-    document.querySelectorAll('.nm-dtag-badge').forEach(function(badge) {
-        badge.addEventListener('click', function() {
-            var tag = this.getAttribute('data-dtag');
-            if (tag) {
-                searchInput.value = 'dtag:' + tag;
-                loadIndex().then(function() {
-                    showSearchResults('dtag:' + tag, false);
-                }).catch(showIndexLoadError);
-            }
-        });
+    document.addEventListener('click', function(event) {
+        var badge = event.target.closest && event.target.closest('.nm-dtag-badge');
+        if (!badge) return;
+        var tag = badge.getAttribute('data-dtag');
+        if (!tag) return;
+        searchInput.value = 'dtag:' + tag;
+        loadIndex().then(function() {
+            showSearchResults('dtag:' + tag, false);
+        }).catch(showIndexLoadError);
     });
     (function() {
         /* 经平台脚本的登记表挂监听：后台标签页回前台会换 EventSource 对象，直接绑在
@@ -3293,6 +3304,9 @@ window.nmRevealSidebarDir = function(id) {
                 if (typeof window.nmInvalidateSearchIndex === 'function') {
                     window.nmInvalidateSearchIndex();
                 }
+                if (typeof window.nmReloadRelations === 'function') {
+                    window.nmReloadRelations();
+                }
                 // 当前页的渲染在保存响应后已经刷新过，后台索引/关系更新不再弹提示，
                 // 也不重复刷新页面正文；只有当时刷新失败（renderDone=false）才补一次。
                 // 如果保存响应后的刷新还在进行中，保留 noticeActive 让那一次刷新负责收尾。
@@ -3311,6 +3325,9 @@ window.nmRevealSidebarDir = function(id) {
                 // 决定刷不刷——诊断分屏/普通源码页签以前在这里被整个吞掉。
                 if (typeof window.nmInvalidateSearchIndex === 'function') {
                     window.nmInvalidateSearchIndex();
+                }
+                if (typeof window.nmReloadRelations === 'function') {
+                    window.nmReloadRelations();
                 }
                 if (typeof window.__nmRefreshRenderPanel === 'function') {
                     window.__nmRefreshRenderPanel();
@@ -3339,6 +3356,9 @@ window.nmRevealSidebarDir = function(id) {
                 if (currentPath && data.affected_html.indexOf(currentPath) < 0) {
                     if (typeof window.nmInvalidateSearchIndex === 'function') {
                         window.nmInvalidateSearchIndex();
+                    }
+                    if (typeof window.nmReloadRelations === 'function') {
+                        window.nmReloadRelations();
                     }
                     return;
                 }
@@ -3760,6 +3780,36 @@ window.nmRevealSidebarDir = function(id) {
                         var newEl = doc.getElementById(id);
                         if (oldEl && newEl) oldEl.textContent = newEl.textContent;
                     });
+                    /* 目录和标签也在页面 HTML 里，不只正文：保存改了标题/章节/标签时
+                       必须一起换，否则侧边栏还停在旧目录。事件已改为委托，换 innerHTML 安全。 */
+                    var oldToc = document.getElementById('nm-sidebar-toc');
+                    var freshToc = doc.getElementById('nm-sidebar-toc');
+                    if (oldToc && freshToc) {
+                        var tocScroll = oldToc.scrollTop;
+                        oldToc.innerHTML = freshToc.innerHTML;
+                        oldToc.scrollTop = tocScroll;
+                    }
+                    var oldDtags = document.querySelector('.nm-sidebar .nm-sidebar-dtags');
+                    var freshDtags = doc.querySelector('.nm-sidebar .nm-sidebar-dtags');
+                    if (oldDtags && freshDtags) {
+                        oldDtags.innerHTML = freshDtags.innerHTML;
+                    } else if (oldDtags) {
+                        oldDtags.remove();
+                    } else if (freshDtags && oldToc && oldToc.parentNode) {
+                        oldToc.parentNode.insertBefore(freshDtags.cloneNode(true), oldToc.nextSibling);
+                    }
+                    if (typeof window.nmReloadRelations === 'function') {
+                        // #nm-related 在渲染面板里，刚被 innerHTML 换成新的空节点。
+                        window.nmReloadRelations();
+                    }
+                    var oldDelete = document.getElementById('nm-delete-current');
+                    var freshDelete = doc.getElementById('nm-delete-current');
+                    if (oldDelete && freshDelete) {
+                        oldDelete.setAttribute(
+                            'data-nm-delete-title',
+                            freshDelete.getAttribute('data-nm-delete-title') || ''
+                        );
+                    }
                     var freshWarn = doc.getElementById('nm-panel-warnings');
                     if (freshWarn && warningsPanel) {
                         warningsPanel.setAttribute('data-nm-errors', freshWarn.getAttribute('data-nm-errors') || '0');

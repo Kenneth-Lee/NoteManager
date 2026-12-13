@@ -322,28 +322,60 @@ def _tag_mermaid_lines(html: str, source: str, diag=None) -> str:
     return html
 
 
-_FENCE_RE = re.compile(r"^```([^\n`]*)", re.MULTILINE)
+_FENCE_BLOCK_RE = re.compile(
+    r"^[ \t]{0,3}(?P<fence>`{3,}|~{3,})[ \t]*(?P<lang>[^\n`]*)\n"
+    r"(?P<body>.*?)"
+    r"^[ \t]{0,3}(?P=fence)[ \t]*$",
+    re.MULTILINE | re.DOTALL,
+)
+_HIGHLIGHT_BLOCK_RE = re.compile(
+    r'<div class="highlight">(.*?)</div>', re.DOTALL,
+)
+
+
+def _plain_code(inner: str) -> str:
+    text = re.sub(r"<[^>]+>", "", inner)
+    text = _htmlmod.unescape(text)
+    return text.replace("\r\n", "\n").strip("\n").rstrip()
 
 
 def _tag_code_languages(html: str, source: str) -> str:
-    """codehilite 不保留围栏的语言名：按顺序把源码里 ```lang 的 lang 标到 <div class="highlight">
-    的 data-nm-lang 上，页面代码框的标题栏据此显示语言，下一步也据此认出 mermaid 块。
-    缩进代码块没有语言名，数量对不上时剩下的不标。"""
-    # 围栏的开/闭两行都会匹配：按开、闭、开、闭交替，只取开行
-    all_fences = [m.group(1).strip() for m in _FENCE_RE.finditer(source)]
-    fences = [lang for i, lang in enumerate(all_fences) if i % 2 == 0]
+    """Tag only fenced code blocks with their language.
+
+    codehilite emits the same ``<div class="highlight">`` wrapper for fenced and
+    indented code blocks.  The old code tagged wrappers purely by order, so an
+    indented paragraph before a ``mermaid`` fence got ``data-nm-lang="mermaid"``
+    and was rendered as a diagram.  Match each wrapper to the next fenced block
+    by its code text instead; wrappers that don't match a fence stay untagged.
+    """
+    fences = [
+        (m.group("lang").strip(), _plain_code(m.group("body")))
+        for m in _FENCE_BLOCK_RE.finditer(source)
+    ]
     if not fences:
         return html
-    idx = [0]
+    idx = 0
 
     def repl(m):
-        i = idx[0]; idx[0] += 1
-        lang = fences[i] if i < len(fences) else ""
+        nonlocal idx
+        content = _plain_code(m.group(1))
+        j = idx
+        while j < len(fences) and fences[j][1] != content:
+            j += 1
+        if j >= len(fences):
+            # 缩进代码块：不匹配任何围栏，保持无语言标记。
+            return m.group(0)
+        lang = fences[j][0]
+        idx = j + 1
         if not lang:
             return m.group(0)
-        return f'<div class="highlight" data-nm-lang="{_htmlmod.escape(lang, quote=True)}">'
+        return (
+            '<div class="highlight" data-nm-lang="'
+            + _htmlmod.escape(lang, quote=True) + '">'
+            + m.group(1) + "</div>"
+        )
 
-    return re.sub(r'<div class="highlight">', repl, html)
+    return _HIGHLIGHT_BLOCK_RE.sub(repl, html)
 
 
 _MERMAID_LANG_BLOCK_RE = re.compile(

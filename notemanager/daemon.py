@@ -3246,7 +3246,7 @@ class NoteManagerDaemon:
         if indexed is not None:
             payload["affected_html"] = [
                 Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
-            ]
+            ] + ["index.html"]
         self._notify_change("build_complete", payload)
         return {
             "ok": True,
@@ -3467,7 +3467,7 @@ class NoteManagerDaemon:
         if indexed is not None:
             payload["affected_html"] = [
                 Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
-            ]
+            ] + ["index.html"]
         notify = getattr(self, "_notify_change", None)
         if notify is not None:
             notify("build_complete", payload)
@@ -3600,7 +3600,7 @@ class NoteManagerDaemon:
         if indexed is not None:
             payload["affected_html"] = [
                 Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
-            ]
+            ] + ["index.html"]
         self._notify_change("build_complete", payload)
         return {
             "ok": True,

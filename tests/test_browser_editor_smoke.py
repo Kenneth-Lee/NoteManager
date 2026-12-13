@@ -3354,6 +3354,33 @@ def cm_line_text(src: str, line1: int) -> str:
     return lines[line1 - 1] if 0 < line1 <= len(lines) else ""
 
 
+def test_render_panel_refresh_reloads_relations_panel(tmp_path):
+    """#nm-related 在渲染面板里，局部刷新换掉节点后必须重新取回来并加载关系。"""
+    ui = _make_project(tmp_path, "# A\n\n正文\n")
+    root = ui.parents[1]
+    (root / "c.md").write_text("# C\n\n[链接](a.md)\n", encoding="utf-8")
+    full_build(root)
+    page = ui / "a.html"
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    out.before = (document.getElementById('nm-related').textContent || '').indexOf('被引用') >= 0;
+    window.__nmRefreshRenderPanel();
+    setTimeout(function () {
+      var el = document.getElementById('nm-related');
+      out.after = (el && el.textContent || '').indexOf('被引用') >= 0;
+      document.title = JSON.stringify(out);
+    }, 1600);
+  }, 1200);
+});
+</script>""",
+        budget_ms=9000,
+    )
+    assert result.get("before") is True, result
+    assert result.get("after") is True, result
 def test_split_save_refreshes_render_panel_locally(tmp_path):
     """分屏编辑中保存（:w，stay 模式）触发 rebuild 后，build_complete 不再
     被静默吞掉：__nmRefreshRenderPanel 局部刷新渲染面板——替换内容、
@@ -3374,6 +3401,11 @@ def test_split_save_refreshes_render_panel_locally(tmp_path):
         # 模拟保存+rebuild 完成后的新产物：新标题、新正文、新 mermaid、新公式
         mutated = original
         mutated = mutated.replace("<title>", "<title>v2 ", 1)
+        mutated = mutated.replace(
+            '<div id="nm-sidebar-toc" class="nm-sidebar-toc">',
+            '<div id="nm-sidebar-toc" class="nm-sidebar-toc"><div>NEW-TOC</div>',
+            1,
+        )
         mutated = mutated.replace("保存前正文", "REFRESHED-CONTENT")
         mutated = mutated.replace("A-->B", "C-->D")
         mutated = mutated.replace("$x^2$", "$y^2$")
@@ -3400,6 +3432,8 @@ window.addEventListener('load', function () {
         out.katexHtml = !!rp.querySelector('.katex');
         out.katexY = rp.textContent.indexOf('y') >= 0;
         out.titleAfter = document.title;
+        out.toc = ((document.getElementById('nm-sidebar-toc') || {}).textContent || '')
+            .indexOf('NEW-TOC') >= 0;
         out.status = (document.getElementById('nm-source-status') || {}).textContent;
         // 内嵌源码也要换新：quickfix 记录按行内容重定位读它，不换会让保存后的记录错位
         out.srcJsonAfter = ((document.getElementById('nm-source-json') || {}).textContent || '').indexOf('REFRESHED-CONTENT') >= 0;
@@ -3430,6 +3464,7 @@ window.addEventListener('load', function () {
     assert result["katexHtml"] is True, result
     assert result["katexY"] is True, result
     assert "v2" in result["titleAfter"], result
+    assert result["toc"] is True, result
     # 非保存触发的局部刷新不写“已保存/已同步”，避免后台更新被误报成当前页状态。
     assert result["status"] == "", result
 

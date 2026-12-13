@@ -200,6 +200,9 @@ class NoteEventHandler(FileSystemEventHandler):
                     from notemanager.web import notify_event
                     payload = {"directory": str(self.project_root)}
                     if index_updated and not affected_unknown:
+                        # 根索引页展示最近更新/统计，任何外部增删改都应让它刷新；
+                        # 笔记页不在列表里，所以不会因此打断当前阅读。
+                        affected_html.add("index.html")
                         payload["affected_html"] = sorted(affected_html)
                     notify_event("build_complete", payload)
                 except Exception:
