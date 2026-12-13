@@ -3066,12 +3066,14 @@ window.addEventListener('load', function () {
         document.getElementById('nm-source-save').click();
       } catch (e) { out.error = String(e); }
       setTimeout(function () {
+        var notice = document.querySelector('.nm-render-notice.show');
+        out.notice = notice ? (notice.textContent || '') : '';
+      }, 400);
+      setTimeout(function () {
         out.render = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
         out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
         var panel = document.getElementById('nm-panel-render');
         out.body = !!(panel && panel.textContent.indexOf('保存后正文') >= 0);
-        var notice = document.querySelector('.nm-render-notice.show');
-        out.notice = notice ? (notice.textContent || '') : '';
         document.title = JSON.stringify(out);
       }, 1500);
     }, 1500);
@@ -3085,8 +3087,10 @@ window.addEventListener('load', function () {
     assert "error" not in result, result
     assert result["render"] == "render", result
     assert result["body"] is True, result
-    assert result["status"] == "已保存，后台更新索引…", result
-    assert "索引" in result["notice"] or "已保存" in result["notice"], result
+    assert result["status"] == "已保存", result
+    # 后台索引更新不弹给用户；当前渲染同步完只留短暂的“已保存”。
+    assert "索引" not in result["notice"], result
+    assert "已保存" in result["notice"], result
 
 
 def test_split_vim_write_refreshes_render_panel_immediately(tmp_path):
@@ -3142,11 +3146,13 @@ window.addEventListener('load', function () {
           }
         } catch (e) { out.error = String(e); }
         setTimeout(function () {
+          var notice = document.querySelector('.nm-render-notice.show');
+          out.notice = notice ? (notice.textContent || '') : '';
+        }, 400);
+        setTimeout(function () {
           out.split = document.body.classList.contains('nm-split');
           var panel = document.getElementById('nm-panel-render');
           out.body = !!(panel && panel.textContent.indexOf('分屏新正文') >= 0);
-          var notice = document.querySelector('.nm-render-notice.show');
-          out.notice = notice ? (notice.textContent || '') : '';
           out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
           document.title = JSON.stringify(out);
         }, 1400);
@@ -3162,7 +3168,8 @@ window.addEventListener('load', function () {
     assert "error" not in result, result
     assert result["split"] is True, result
     assert result["body"] is True, result
-    assert "渲染" in result["notice"] or "已保存" in result["notice"], result
+    assert "已保存" in result["notice"], result
+    assert "索引" not in result["notice"], result
     assert "已保存" in result["status"], result
 
 
@@ -3423,7 +3430,8 @@ window.addEventListener('load', function () {
     assert result["katexHtml"] is True, result
     assert result["katexY"] is True, result
     assert "v2" in result["titleAfter"], result
-    assert "渲染已同步" in result["status"], result
+    # 非保存触发的局部刷新不写“已保存/已同步”，避免后台更新被误报成当前页状态。
+    assert result["status"] == "", result
 
 
 # ---------------------------------------------------------------------------

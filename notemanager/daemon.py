@@ -2928,10 +2928,15 @@ class NoteManagerDaemon:
             try:
                 from notemanager.builder import rebuild_globals_only
 
+                started = time.perf_counter()
                 rebuild_globals_only(
                     root,
                     refresh_static_assets=False,
                     refresh_project_assets=False,
+                )
+                logger.info(
+                    "保存后后台产物更新完成: %s（%.2fs）",
+                    root, time.perf_counter() - started,
                 )
             except Exception as e:
                 logger.exception("保存后重建全局产物失败: %s", root)

@@ -284,18 +284,16 @@
     document.addEventListener('nm-render-refreshed', function (e) {
       var d = e && e.detail;
       if (d && d.ok) {
-        if (!window.__nmDirty) {
-          // 页面阶段已经写完，但全局索引/关系还在后台：状态栏和渲染面板都说清楚，
-          // 别让用户以为搜索索引也已经同步了。build_complete 到达后这个标志会先清掉。
-          if (window.__nmSelfSaveGlobalsPending) {
-            setStatus('已保存，后台更新索引…');
-            showRenderNotice('已保存，正在更新索引…', false, 0);
-          } else {
-            setStatus('已保存，渲染已同步');
-            showRenderNotice('已保存，渲染已同步', false, 1800);
-          }
+        if (!window.__nmDirty && window.__nmSaveNoticeActive) {
+          // 只报告“当前渲染是否已经追上保存”。后台索引/关系更新不弹给用户，
+          // 由 daemon 日志定位；否则用户会以为当前渲染一直不是最新的。
+          window.__nmSaveNoticeActive = false;
+          window.__nmSelfSaveRenderDone = true;
+          setStatus('已保存');
+          showRenderNotice('已保存', false, 1200);
         }
       } else {
+        window.__nmSaveNoticeActive = false;
         var msg = (d && d.error) || '未知错误';
         setStatus('渲染同步失败: ' + msg, true);
         showRenderNotice('渲染同步失败：' + msg, true, 8000);
@@ -371,6 +369,8 @@
       window.__nmSelfSaveBuildUntil = Date.now() + 600000;
       window.__nmSelfSaveBuildSeen = false;
       window.__nmSelfSaveGlobalsPending = true;
+      window.__nmSaveNoticeActive = true;
+      window.__nmSelfSaveRenderDone = false;
       setStatus('保存中…');
       showRenderNotice('保存中…', false, 0);
       fetch('/api/save_source', {
@@ -403,8 +403,8 @@
                build_complete 已经先到并处理过了，再挂 10 分钟会误伤后面的外部构建。 */
             window.__nmSelfSaveBuildUntil = pending ? Date.now() + 600000 : 0;
             if (options.stay) {
-              setStatus(pending ? '已保存，后台更新索引…' : '已保存');
-              showRenderNotice(pending ? '已保存，正在更新渲染…' : '已保存，渲染已同步', false, 0);
+              setStatus('已保存，正在更新渲染…');
+              showRenderNotice('已保存，正在更新渲染…', false, 0);
               try { cm.focus(); } catch (e) {}
               // 分屏时页面阶段已经写好当前页 HTML，立即局部刷新渲染面板；
               // 不能等后台 build_complete，否则源码和渲染会短暂/长时间不同步。
@@ -413,6 +413,7 @@
                 stayRefreshed = window.__nmRefreshRenderPanel && window.__nmRefreshRenderPanel();
               } catch (e) {}
               if (!stayRefreshed) {
+                window.__nmSaveNoticeActive = false;
                 showRenderNotice('渲染面板刷新失败，可切到渲染页手动刷新', true, 8000);
               }
               // 后台全局阶段完成前保持源码页签不整页 reload；其余事件仍走
@@ -425,8 +426,8 @@
             window.__nmSuppressBuildReload = false;
             if (options.quit && window.nmExitSplit) window.nmExitSplit();
             switchToRenderTab();
-            setStatus(pending ? '已保存，后台更新索引…' : '已保存，正在刷新…');
-            showRenderNotice(pending ? '已保存，正在更新渲染…' : '已保存，正在刷新…', false, 0);
+            setStatus('已保存，正在更新渲染…');
+            showRenderNotice('已保存，正在更新渲染…', false, 0);
             /* 保存后不整页 reload：直接取回新产物换掉渲染面板（和分屏保存同一条路）。
                整页 reload 偶发拿到浏览器的旧副本（Firefox 下反复出现“保存后渲染没变”），
                局部刷新走 fetch(cache: 'reload') 不经过页面缓存；失败再退回 reload。 */
@@ -435,11 +436,12 @@
             if (!refreshed) { window.location.reload(); return; }
             Promise.resolve(refreshed).then(function (ok) {
               if (!ok) { window.location.reload(); return; }
-              if (!window.__nmSelfSaveGlobalsPending) setStatus('已保存');
             }).catch(function () { window.location.reload(); });
           } else {
             window.__nmSelfSaveBuildUntil = 0;
             window.__nmSelfSaveGlobalsPending = false;
+            window.__nmSaveNoticeActive = false;
+            window.__nmSelfSaveRenderDone = false;
             window.__nmSuppressBuildReload = false;
             setStatus(d.error || '保存失败', true);
             showRenderNotice(d.error || '保存失败', true, 8000);
@@ -448,6 +450,8 @@
         .catch(function (err) {
           window.__nmSelfSaveBuildUntil = 0;
           window.__nmSelfSaveGlobalsPending = false;
+          window.__nmSaveNoticeActive = false;
+          window.__nmSelfSaveRenderDone = false;
           window.__nmSuppressBuildReload = false;
           try { sessionStorage.removeItem('nm-split-restore'); } catch (e) {}
           var msg = err && err.message ? err.message : '网络错误';

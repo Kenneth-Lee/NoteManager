@@ -3293,7 +3293,12 @@ window.nmRevealSidebarDir = function(id) {
                 if (typeof window.nmInvalidateSearchIndex === 'function') {
                     window.nmInvalidateSearchIndex();
                 }
-                if (typeof window.__nmRefreshRenderPanel === 'function') {
+                // 当前页的渲染在保存响应后已经刷新过，后台索引/关系更新不再弹提示，
+                // 也不重复刷新页面正文；只有当时刷新失败（renderDone=false）才补一次。
+                // 如果保存响应后的刷新还在进行中，保留 noticeActive 让那一次刷新负责收尾。
+                if (window.__nmSelfSaveRenderDone) {
+                    window.__nmSaveNoticeActive = false;
+                } else if (typeof window.__nmRefreshRenderPanel === 'function') {
                     window.__nmRefreshRenderPanel();
                 }
                 return;
