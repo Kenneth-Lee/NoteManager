@@ -111,7 +111,8 @@ def test_ex_write_file_and_trailing_characters(tmp_path):
     assert r["afterWPipe"]["status"].startswith("不支持 :w !") and r["afterWPipe"]["wroteCat"] is False, r
     assert not r["afterCc3"].startswith("E488"), r                 # 诊断命令 :cc <n> 接参数，不误报
     assert r["afterSet"] == "tw=99", r                           # 接参数的命令照常：设置生效、查询回显
-    assert r["afterSameFile"] == {"status": "已保存", "last": "/api/save_source"}, r   # 写回自己 = 普通 :w
+    assert r["afterSameFile"]["last"] == "/api/save_source", r   # 写回自己 = 普通 :w
+    assert r["afterSameFile"]["status"] in ("已保存", "已保存，渲染已同步"), r
 
     wq = r["afterWqFile"]
     assert wq["render"] is True and wq["dirty"] is False, "wq <文件> 写完应离开编辑器"

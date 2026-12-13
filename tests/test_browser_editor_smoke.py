@@ -3019,7 +3019,7 @@ window.addEventListener('load', function () {
     assert result["dialog"] is True, result
     assert result["enterSent"] is True, result
     # 状态栏必须离开"保存中…"（ReferenceError 时永远停在那里）
-    assert result["statusbar"] == "已保存", result
+    assert result["statusbar"] in ("已保存", "已保存，渲染已同步"), result
     # 保存请求确实发出，且携带正确工程号、路径与修改后的内容
     payload = captured.get("payload")
     assert payload, captured
@@ -3070,6 +3070,8 @@ window.addEventListener('load', function () {
         out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
         var panel = document.getElementById('nm-panel-render');
         out.body = !!(panel && panel.textContent.indexOf('保存后正文') >= 0);
+        var notice = document.querySelector('.nm-render-notice.show');
+        out.notice = notice ? (notice.textContent || '') : '';
         document.title = JSON.stringify(out);
       }, 1500);
     }, 1500);
@@ -3084,6 +3086,84 @@ window.addEventListener('load', function () {
     assert result["render"] == "render", result
     assert result["body"] is True, result
     assert result["status"] == "已保存，后台更新索引…", result
+    assert "索引" in result["notice"] or "已保存" in result["notice"], result
+
+
+def test_split_vim_write_refreshes_render_panel_immediately(tmp_path):
+    """:w 留在分屏时，页面阶段写完就应立即刷新渲染面板，不能等后台 build_complete。"""
+    ui = _make_project(tmp_path, "# Save\n\n分屏旧正文\n")
+    page = ui / "a.html"
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", "0"))
+        if length:
+            handler.rfile.read(length)
+        data = json.dumps({"ok": True, "globals_pending": False}).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+
+    def serve_mutator(path, n):
+        if n >= 2 and path.endswith("/a.html"):
+            return page.read_text(encoding="utf-8").replace("分屏旧正文", "分屏新正文")
+        return None
+
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var split = document.getElementById('nm-split-btn');
+      if (split) split.click();
+      setTimeout(function () {
+        var out = {};
+        try {
+          var cm = window.__nmCM;
+          cm.setOption('keyMap', 'vim');
+          cm.setValue('# Save\\n\\n分屏新正文\\n');
+          var ta = cm.getInputField();
+          function fireKey(el, type, key, code, keyCode) {
+            var ev = new KeyboardEvent(type,
+              {key: key, code: code, bubbles: true, cancelable: true});
+            Object.defineProperty(ev, 'keyCode', {value: keyCode});
+            Object.defineProperty(ev, 'charCode', {value: keyCode});
+            el.dispatchEvent(ev);
+          }
+          fireKey(ta, 'keydown', 'Escape', 'Escape', 27);
+          fireKey(ta, 'keypress', ':', 'Semicolon', 58);
+          var inp = document.querySelector('.CodeMirror-dialog input');
+          if (inp) {
+            inp.value = 'w';
+            fireKey(inp, 'keydown', 'Enter', 'Enter', 13);
+          }
+        } catch (e) { out.error = String(e); }
+        setTimeout(function () {
+          out.split = document.body.classList.contains('nm-split');
+          var panel = document.getElementById('nm-panel-render');
+          out.body = !!(panel && panel.textContent.indexOf('分屏新正文') >= 0);
+          var notice = document.querySelector('.nm-render-notice.show');
+          out.notice = notice ? (notice.textContent || '') : '';
+          out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
+          document.title = JSON.stringify(out);
+        }, 1400);
+      }, 500);
+    }, 1200);
+  }, 1000);
+});
+</script>""",
+        api_handler=api_handler,
+        serve_mutator=serve_mutator,
+        budget_ms=10000,
+    )
+    assert "error" not in result, result
+    assert result["split"] is True, result
+    assert result["body"] is True, result
+    assert "渲染" in result["notice"] or "已保存" in result["notice"], result
+    assert "已保存" in result["status"], result
 
 
 def test_view_switch_keeps_position(tmp_path):

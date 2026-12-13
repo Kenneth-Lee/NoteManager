@@ -2777,6 +2777,23 @@ a.nm-g-node { cursor: pointer; }
 @media (max-width: 700px) {
     .nm-overview-columns { grid-template-columns: 1fr; }
 }
+/* 分屏/保存后的渲染面板浮动提示：让用户在看渲染结果时也能注意到后台状态。 */
+.nm-render-notice {
+    position: fixed; z-index: 4200; display: none; align-items: center; gap: 8px;
+    max-width: min(440px, 82vw); padding: 8px 12px; border-radius: 8px;
+    background: rgba(255, 255, 255, .96); color: #37474f; font-size: 12px; line-height: 1.5;
+    border: 1px solid #cfd8dc; box-shadow: 0 6px 20px rgba(0, 0, 0, .16);
+    pointer-events: none; transition: opacity .18s ease;
+}
+.nm-render-notice.show { display: flex; }
+.nm-render-notice.error { color: #b71c1c; border-color: #ef9a9a; background: rgba(255, 235, 238, .97); }
+.nm-render-notice .nm-spinner {
+    width: 13px; height: 13px; flex: 0 0 auto; border-radius: 50%;
+    border: 2px solid #bbdefb; border-top-color: #1565c0;
+    animation: nm-render-notice-spin .8s linear infinite;
+}
+.nm-render-notice.error .nm-spinner { display: none; }
+@keyframes nm-render-notice-spin { to { transform: rotate(360deg); } }
 """
 
 _DEFAULT_JS = """\
@@ -3334,6 +3351,9 @@ window.nmRevealSidebarDir = function(id) {
             el._nmTimer = setTimeout(function() {
                 if (el.parentNode) el.parentNode.removeChild(el);
             }, 15000);
+            try {
+                document.dispatchEvent(new CustomEvent('nm-build-failed', { detail: msg }));
+            } catch (err) {}
         });
     })();
 })();

@@ -226,18 +226,79 @@
       statusEl.style.color = isErr ? '#f88' : '#98c379';
     }
 
+    /* 分屏时源码和渲染并排，状态栏在源码侧，用户很可能只盯着渲染结果。
+       用一个浮在渲染面板左上角的小提示表达“保存/渲染进度”，不挡操作。 */
+    var renderNoticeEl = null;
+    var renderNoticeTimer = null;
+    function ensureRenderNotice() {
+      if (renderNoticeEl) return renderNoticeEl;
+      renderNoticeEl = document.createElement('div');
+      renderNoticeEl.className = 'nm-render-notice';
+      renderNoticeEl.innerHTML =
+        '<span class="nm-spinner"></span><span class="nm-render-notice-text"></span>';
+      renderNoticeEl.style.display = 'none';
+      document.body.appendChild(renderNoticeEl);
+      return renderNoticeEl;
+    }
+    function placeRenderNotice() {
+      if (!renderNoticeEl || !renderNoticeEl.classList.contains('show')) return;
+      var panel = document.getElementById('nm-panel-render');
+      if (!panel) return;
+      var rect = panel.getBoundingClientRect();
+      var left = rect.width > 40 ? rect.left + 12 : 12;
+      var top = rect.height > 40 ? rect.top + 12 : 12;
+      renderNoticeEl.style.left = Math.max(12, left) + 'px';
+      renderNoticeEl.style.top = Math.max(12, top) + 'px';
+    }
+    function showRenderNotice(msg, isErr, autoHideMs) {
+      var el = ensureRenderNotice();
+      var textEl = el.querySelector('.nm-render-notice-text');
+      if (textEl) textEl.textContent = msg || '';
+      el.classList.toggle('error', !!isErr);
+      el.classList.add('show');
+      el.style.display = 'flex';
+      placeRenderNotice();
+      clearTimeout(renderNoticeTimer);
+      if (autoHideMs) {
+        renderNoticeTimer = setTimeout(function () {
+          if (renderNoticeEl) {
+            renderNoticeEl.classList.remove('show');
+            renderNoticeEl.style.display = 'none';
+          }
+        }, autoHideMs);
+      }
+    }
+    function hideRenderNotice() {
+      if (renderNoticeEl) {
+        renderNoticeEl.classList.remove('show');
+        renderNoticeEl.style.display = 'none';
+      }
+    }
+    window.addEventListener('resize', placeRenderNotice);
+    document.addEventListener('nm-build-failed', function (e) {
+      var msg = (e && e.detail) || '后台更新失败';
+      showRenderNotice(msg, true, 12000);
+    });
+
     // 分屏保存后渲染面板局部刷新的结果反馈（__nmRefreshRenderPanel 派发）。
     document.addEventListener('nm-render-refreshed', function (e) {
       var d = e && e.detail;
       if (d && d.ok) {
         if (!window.__nmDirty) {
-          // 页面阶段已经写完，但全局索引/关系还在后台：状态栏说清楚，别让用户
-          // 以为搜索索引也已经同步了。build_complete 到达后这个标志会先清掉。
-          if (window.__nmSelfSaveGlobalsPending) setStatus('已保存，后台更新索引…');
-          else setStatus('已保存，渲染已同步');
+          // 页面阶段已经写完，但全局索引/关系还在后台：状态栏和渲染面板都说清楚，
+          // 别让用户以为搜索索引也已经同步了。build_complete 到达后这个标志会先清掉。
+          if (window.__nmSelfSaveGlobalsPending) {
+            setStatus('已保存，后台更新索引…');
+            showRenderNotice('已保存，正在更新索引…', false, 0);
+          } else {
+            setStatus('已保存，渲染已同步');
+            showRenderNotice('已保存，渲染已同步', false, 1800);
+          }
         }
       } else {
-        setStatus('渲染同步失败: ' + (d && d.error || '未知错误'), true);
+        var msg = (d && d.error) || '未知错误';
+        setStatus('渲染同步失败: ' + msg, true);
+        showRenderNotice('渲染同步失败：' + msg, true, 8000);
       }
     });
 
@@ -311,6 +372,7 @@
       window.__nmSelfSaveBuildSeen = false;
       window.__nmSelfSaveGlobalsPending = true;
       setStatus('保存中…');
+      showRenderNotice('保存中…', false, 0);
       fetch('/api/save_source', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
@@ -342,7 +404,17 @@
             window.__nmSelfSaveBuildUntil = pending ? Date.now() + 600000 : 0;
             if (options.stay) {
               setStatus(pending ? '已保存，后台更新索引…' : '已保存');
+              showRenderNotice(pending ? '已保存，正在更新渲染…' : '已保存，渲染已同步', false, 0);
               try { cm.focus(); } catch (e) {}
+              // 分屏时页面阶段已经写好当前页 HTML，立即局部刷新渲染面板；
+              // 不能等后台 build_complete，否则源码和渲染会短暂/长时间不同步。
+              var stayRefreshed = false;
+              try {
+                stayRefreshed = window.__nmRefreshRenderPanel && window.__nmRefreshRenderPanel();
+              } catch (e) {}
+              if (!stayRefreshed) {
+                showRenderNotice('渲染面板刷新失败，可切到渲染页手动刷新', true, 8000);
+              }
               // 后台全局阶段完成前保持源码页签不整页 reload；其余事件仍走
               // __nmSelfSaveBuildUntil 的窗口判断。
               setTimeout(function () {
@@ -354,6 +426,7 @@
             if (options.quit && window.nmExitSplit) window.nmExitSplit();
             switchToRenderTab();
             setStatus(pending ? '已保存，后台更新索引…' : '已保存，正在刷新…');
+            showRenderNotice(pending ? '已保存，正在更新渲染…' : '已保存，正在刷新…', false, 0);
             /* 保存后不整页 reload：直接取回新产物换掉渲染面板（和分屏保存同一条路）。
                整页 reload 偶发拿到浏览器的旧副本（Firefox 下反复出现“保存后渲染没变”），
                局部刷新走 fetch(cache: 'reload') 不经过页面缓存；失败再退回 reload。 */
@@ -369,6 +442,7 @@
             window.__nmSelfSaveGlobalsPending = false;
             window.__nmSuppressBuildReload = false;
             setStatus(d.error || '保存失败', true);
+            showRenderNotice(d.error || '保存失败', true, 8000);
           }
         })
         .catch(function (err) {
@@ -376,7 +450,9 @@
           window.__nmSelfSaveGlobalsPending = false;
           window.__nmSuppressBuildReload = false;
           try { sessionStorage.removeItem('nm-split-restore'); } catch (e) {}
-          setStatus(err && err.message ? err.message : '网络错误', true);
+          var msg = err && err.message ? err.message : '网络错误';
+          setStatus(msg, true);
+          showRenderNotice(msg, true, 8000);
         });
     }
 
