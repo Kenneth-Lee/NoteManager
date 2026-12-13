@@ -458,6 +458,10 @@ class WebHandler(BaseHTTPRequestHandler):
             except ValueError:
                 lines = 300
             resp = self.daemon_ref.get_log_tail(lines)
+        elif path == "/api/export_progress":
+            parsed = urllib.parse.urlparse(self.path)
+            params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
+            resp = self.daemon_ref.export_progress((params.get("project") or [""])[0])
         elif path == "/api/add_progress":
             parsed = urllib.parse.urlparse(self.path)
             params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
@@ -1530,7 +1534,7 @@ def _render_panel(daemon_ref) -> str:
   <td>{status_text}</td>
   <td>
     <button onclick='rebuildProject({i}, {d_js})'>重建</button>
-    <button onclick='exportZip({i})'>导出ZIP</button>
+    <button onclick='exportZip({i}, this)'>导出ZIP</button>
     <button onclick='setDefaultProject({i}, {d_js})'>默认</button>
     <button class="danger" onclick='removeProject({i}, {d_js})'>移除</button>
   </td>
@@ -1738,12 +1742,14 @@ function nmOpenHelp(topic) {{
 </div>
 
 <script>
+var toastTimer = null;
 function showToast(msg, duration) {{
     duration = duration || 2000;
     var t = document.getElementById('toast');
     t.textContent = msg;
     t.style.display = 'block';
-    setTimeout(function() {{ t.style.display = 'none'; }}, duration);
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function() {{ t.style.display = 'none'; toastTimer = null; }}, duration);
 }}
 
 function escHtml(s) {{
@@ -1886,8 +1892,27 @@ function rebuildProject(idx, dir) {{
     }});
 }}
 
-function exportZip(idx) {{
-    showToast('正在导出…');
+window.__nmExportBusy = window.__nmExportBusy || {{}};
+function exportZip(idx, btn) {{
+    if (window.__nmExportBusy[idx]) return;
+    window.__nmExportBusy[idx] = true;
+    var label = btn ? btn.textContent : '';
+    if (btn) {{ btn.disabled = true; btn.textContent = '导出中…'; }}
+    showToast('正在导出：准备文件…', 600000);
+    var poll = setInterval(function() {{
+        fetch('/api/export_progress?project=' + encodeURIComponent(idx), {{cache: 'no-store'}})
+            .then(function(r) {{ return r.json(); }})
+            .then(function(d) {{
+                if (d && d.ok && d.active) {{
+                    showToast('正在导出：' + (d.message || '准备中') + '…', 600000);
+                }}
+            }}).catch(function() {{}});
+    }}, 700);
+    function finish() {{
+        clearInterval(poll);
+        window.__nmExportBusy[idx] = false;
+        if (btn) {{ btn.disabled = false; btn.textContent = label || '导出ZIP'; }}
+    }}
     fetch('/api/export_zip', {{
         method: 'POST',
         headers: {{'Content-Type': 'application/json'}},
@@ -1913,8 +1938,10 @@ function exportZip(idx) {{
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
+        finish();
         showToast('已开始下载');
     }}).catch(function(e) {{
+        finish();
         showToast('错误: ' + (e.message || e), 4000);
     }});
 }}
@@ -1963,7 +1990,7 @@ function refreshProjects(data) {{
         html += '<td>' + statusText + '</td>';
         html += '<td class="actions">';
         var ocRebuild = 'rebuildProject(' + i + ', ' + JSON.stringify(d) + ')';
-        var ocExport = 'exportZip(' + i + ')';
+        var ocExport = 'exportZip(' + i + ', this)';
         var ocDefault = 'setDefaultProject(' + i + ', ' + JSON.stringify(d) + ')';
         var ocRemove = 'removeProject(' + i + ', ' + JSON.stringify(d) + ')';
         html += '<button onclick="' + escOnclick(ocRebuild) + '">重建</button> ';

@@ -556,6 +556,8 @@ class NoteManagerDaemon:
         self._add_job_lock = threading.Lock()
         self._add_jobs: dict[int, dict] = {}
         self._add_next_id = 1
+        self._export_progress_lock = threading.Lock()
+        self._export_progress: dict[int, dict] = {}
         # WebUI 里跑 `nmr …`（docs/web-cli.md）：daemon 替页面起一个真正的 nmr 子进程，
         # 逐行把输出经 SSE 推回发起的页面；不在进程内调 cli.main()——那会经 socket 回连
         # daemon，和 API 线程持有的锁纠缠。每个任务留最近 N 行给页面重连后补看。
@@ -1495,10 +1497,55 @@ class NoteManagerDaemon:
         if not 0 <= project_idx < len(dirs):
             raise ValueError("无效工程编号")
         root = Path(dirs[project_idx])
+        lock = self._export_progress_lock
+        with lock:
+            state = self._export_progress.get(project_idx)
+            if state and state.get("active"):
+                raise ValueError("导出正在进行中，请等待当前导出完成")
+            self._export_progress[project_idx] = {
+                "active": True, "message": "准备导出…", "started": time.time(),
+            }
+
+        def progress(message: str) -> None:
+            logger.info("%s", message)
+            with lock:
+                state = self._export_progress.get(project_idx)
+                if state and state.get("active"):
+                    state["message"] = message.strip()
+
         logger.info("导出 mobile zip: %s", root)
-        return export_mobile_html_zip_bytes(
-            root, progress=lambda m: logger.info("%s", m),
-        )
+        try:
+            blob, name = export_mobile_html_zip_bytes(root, progress=progress)
+        except Exception as exc:
+            with lock:
+                self._export_progress[project_idx] = {
+                    "active": False, "message": str(exc), "started": time.time(),
+                }
+            raise
+        with lock:
+            self._export_progress[project_idx] = {
+                "active": False, "message": "完成", "started": time.time(),
+            }
+        return blob, name
+
+    def export_progress(self, project_idx: int) -> dict:
+        try:
+            project_idx = int(project_idx)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "无效工程编号"}
+        lock = getattr(self, "_export_progress_lock", None)
+        states = getattr(self, "_export_progress", {})
+        if lock is None:
+            return {"ok": True, "active": False, "message": ""}
+        with lock:
+            state = dict(states.get(project_idx) or {})
+        started = float(state.get("started") or 0)
+        return {
+            "ok": True,
+            "active": bool(state.get("active")),
+            "message": str(state.get("message") or ""),
+            "elapsed": round(max(0.0, time.time() - started), 1) if started else 0,
+        }
 
     def convert_note_zip(
         self, project_idx: int, source_rel_posix: str, to: str, *,

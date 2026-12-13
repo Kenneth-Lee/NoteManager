@@ -41,6 +41,8 @@ def test_control_panel_has_popup_logs_and_manual_path_add(monkeypatch):
     assert ">浏览<" not in page   # 不提供“浏览目录”按钮（bootstrap 注释里有“浏览器”一词）
     assert "/api/logs" in page
     assert "/api/add_async" in page
+    assert "/api/export_progress" in page
+    assert "__nmExportBusy" in page
 
 
 def test_control_panel_marks_stale_projects():

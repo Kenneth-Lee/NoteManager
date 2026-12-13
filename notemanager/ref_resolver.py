@@ -5,6 +5,7 @@ links in rendered HTML.
 """
 
 import json
+import posixpath
 from html import escape as html_escape
 from urllib.parse import quote
 from html import unescape as html_unescape
@@ -526,21 +527,7 @@ def _resolve_doc_links(html: str, current_html_path: str, diag=None) -> str:
         full_tag = match.group(0)
         doc_path = match.group(1)
         ref_key = f"#doc-{doc_path}"
-
-        # Convert doc path to html path (add .html if needed)
-        if not doc_path.endswith(".html"):
-            html_target = doc_path + ".html"
-        else:
-            html_target = doc_path
-
-        # If target has no directory component, resolve relative to current
-        # file's directory (e.g. toctree entry "工具链" in "ocaml/index.html"
-        # should become "ocaml/工具链.html")
-        if not Path(html_target).parent.parts:
-            current_dir = str(Path(current_html_path).parent)
-            if current_dir and current_dir != ".":
-                html_target = current_dir + "/" + html_target
-
+        html_target = _doc_target(current_html_path, doc_path)
         rel_path = _relative_path(current_html_path, html_target)
         note("info", f"文档引用 → {rel_path}", ref_key)
         return full_tag.replace(f'href="#doc-{doc_path}"', f'href="{rel_path}"')
@@ -555,10 +542,7 @@ def _resolve_doc_links(html: str, current_html_path: str, diag=None) -> str:
     # （Sphinx 的 docname 语义），这里直接拼到当前文档所在目录上。
     def replace_docrel(match):
         full_tag, doc_path = match.group(0), match.group(1)
-        html_target = doc_path if doc_path.endswith(".html") else doc_path + ".html"
-        current_dir = str(Path(current_html_path).parent)
-        if current_dir and current_dir != ".":
-            html_target = current_dir + "/" + html_target
+        html_target = _doc_target(current_html_path, doc_path)
         rel_path = _relative_path(current_html_path, html_target)
         note("info", f"文档引用 → {rel_path}", f"#docrel-{doc_path}")
         return full_tag.replace(f'href="#docrel-{doc_path}"', f'href="{rel_path}"')
@@ -568,6 +552,31 @@ def _resolve_doc_links(html: str, current_html_path: str, diag=None) -> str:
         replace_docrel,
         html,
     )
+
+
+def _doc_target(current_html_path: str, doc_path: str) -> str:
+    """Resolve a Sphinx docname/path to a root-relative HTML target.
+
+    ``:doc:`` paths and toctree entries are relative to the *current document*
+    (``source/01.rst`` + ``ext/x`` -> ``source/ext/x.html``).  A leading ``/``
+    is Sphinx's project-root absolute form.  Normalize ``..`` before computing
+    the href, otherwise a nested page gets a link like ``../ext/x.html`` that
+    points outside the exported tree.
+    """
+    path, sep, fragment = doc_path.partition("#")
+    if not path.endswith(".html"):
+        path += ".html"
+    if path.startswith("/"):
+        target = path.lstrip("/")
+    else:
+        current_dir = Path(current_html_path).parent
+        target = (current_dir / path).as_posix() if current_dir.parts else path
+    target = posixpath.normpath(target)
+    if target.startswith("../") or target == "..":
+        # A reference escaping the project root is invalid; leave it as a
+        # relative href for the diagnostics/fallback to expose.
+        return target + (("#" + fragment) if sep else "")
+    return target + (("#" + fragment) if sep else "")
 
 
 def _relative_path(from_path: str, to_path: str) -> str:
@@ -580,12 +589,13 @@ def _relative_path(from_path: str, to_path: str) -> str:
     Returns:
         Relative path, e.g. "../futex.html"
     """
+    to_path, sep, fragment = to_path.partition("#")
     from_dir = Path(from_path).parent
     to = Path(to_path)
 
     try:
         rel = to.relative_to(from_dir)
-        return str(rel)
+        return str(rel) + (("#" + fragment) if sep else "")
     except ValueError:
         pass
 
@@ -605,4 +615,4 @@ def _relative_path(from_path: str, to_path: str) -> str:
     downs = to_parts[common:]
 
     result = "/".join([".."] * ups + downs + [to.name])
-    return result
+    return result + (("#" + fragment) if sep else "")
