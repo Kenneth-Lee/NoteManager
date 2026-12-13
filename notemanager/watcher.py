@@ -181,6 +181,12 @@ class NoteEventHandler(FileSystemEventHandler):
                         mark_dirty(self.project_root)
                     except Exception:
                         pass
+                    try:
+                        from notemanager import idle_refresh
+
+                        idle_refresh.schedule(self.project_root, repair_index=True)
+                    except Exception:
+                        logger.debug("调度索引库修复失败", exc_info=True)
 
                 # Notify web clients immediately: page HTML/SQLite/search/relations are current.
                 try:

@@ -30,8 +30,9 @@ def schedule(
     delay: float = IDLE_DELAY,
     on_complete: Callable[[Path], None] | None = None,
     on_error: Callable[[Path, Exception], None] | None = None,
+    repair_index: bool = False,
 ) -> None:
-    """(Re)schedule one idle global rebuild for a project."""
+    """(Re)schedule one idle global rebuild or SQLite repair for a project."""
     key = str(Path(project_root).resolve())
     with _LOCK:
         _GENERATION[key] = _GENERATION.get(key, 0) + 1
@@ -39,13 +40,15 @@ def schedule(
         old = _TIMERS.pop(key, None)
         if old is not None:
             old.cancel()
-        timer = threading.Timer(delay, _run, args=(key, gen, on_complete, on_error))
+        timer = threading.Timer(
+            delay, _run, args=(key, gen, on_complete, on_error, repair_index),
+        )
         timer.daemon = True
         _TIMERS[key] = timer
         timer.start()
 
 
-def _run(key: str, gen: int, on_complete, on_error) -> None:
+def _run(key: str, gen: int, on_complete, on_error, repair_index: bool) -> None:
     with _LOCK:
         if _GENERATION.get(key) != gen:
             return
@@ -56,19 +59,30 @@ def _run(key: str, gen: int, on_complete, on_error) -> None:
             if _GENERATION.get(key) != gen:
                 return
         try:
-            from notemanager.builder import rebuild_globals_only
-
             started = time.perf_counter()
-            rebuild_globals_only(
-                root,
-                refresh_static_assets=False,
-                refresh_project_assets=False,
-                write_search_relations=False,
-            )
-            logger.info(
-                "空闲全局产物更新完成: %s（%.2fs）",
-                root, time.perf_counter() - started,
-            )
+            if repair_index:
+                from notemanager.index_db import needs_rebuild, rebuild_index
+
+                if not needs_rebuild(root):
+                    return
+                status = rebuild_index(root)
+                logger.info(
+                    "空闲索引库修复完成: %s（%d 篇，%.2fs）",
+                    root, status.note_count, time.perf_counter() - started,
+                )
+            else:
+                from notemanager.builder import rebuild_globals_only
+
+                rebuild_globals_only(
+                    root,
+                    refresh_static_assets=False,
+                    refresh_project_assets=False,
+                    write_search_relations=False,
+                )
+                logger.info(
+                    "空闲全局产物更新完成: %s（%.2fs）",
+                    root, time.perf_counter() - started,
+                )
         except Exception as exc:
             logger.exception("空闲全局产物更新失败: %s", root)
             if on_error is not None:

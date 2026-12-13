@@ -2987,6 +2987,7 @@ class NoteManagerDaemon:
         abs_src = (root / rel).resolve()
         project_lock = self._save_project_lock(root)
         page_result = None
+        indexed = None
         try:
             with project_lock:
                 try:
@@ -3020,6 +3021,12 @@ class NoteManagerDaemon:
                         refresh_project_assets=False,
                     )
                     page_result["indexed"] = False
+                    try:
+                        from notemanager.idle_refresh import schedule
+
+                        schedule(root, repair_index=True)
+                    except Exception:
+                        pass
         except OSError as e:
             return {"ok": False, "error": str(e)}
         except Exception as e:
@@ -3263,6 +3270,12 @@ class NoteManagerDaemon:
                     refresh_project_assets=False,
                 )
                 _mark_index_dirty_safe(root_r)
+                try:
+                    from notemanager.idle_refresh import schedule
+
+                    schedule(root_r, repair_index=True)
+                except Exception:
+                    pass
         except Exception as e:
             try:
                 if new_abs.is_file():
@@ -3493,6 +3506,12 @@ class NoteManagerDaemon:
                     refresh_project_assets=False,
                 )
                 _mark_index_dirty_safe(root_r)
+                try:
+                    from notemanager.idle_refresh import schedule
+
+                    schedule(root_r, repair_index=True)
+                except Exception:
+                    pass
         except Exception as e:
             logger.exception("重命名后重建失败")
             return {"ok": False, "error": f"重命名后重建失败: {e}"}
@@ -3613,6 +3632,12 @@ class NoteManagerDaemon:
 
                 remove_file(root, abs_src)
                 _mark_index_dirty_safe(root_r)
+                try:
+                    from notemanager.idle_refresh import schedule
+
+                    schedule(root_r, repair_index=True)
+                except Exception:
+                    pass
         except Exception as e:
             logger.exception("删除笔记后更新索引失败")
             if batch is not None:
@@ -4742,6 +4767,14 @@ class NoteManagerDaemon:
                     observer.start()
                     with self._lock:
                         self._observers[directory] = observer
+                    try:
+                        from notemanager.idle_refresh import schedule
+
+                        # 启动时若索引库缺失/dirty/版本不匹配，空闲后自动修复；
+                        # 不阻塞启动，也不和用户刚打开页面抢锁。
+                        schedule(Path(directory), delay=10.0, repair_index=True)
+                    except Exception:
+                        logger.debug("调度启动索引修复失败: %s", directory, exc_info=True)
                 except Exception as e:
                     logger.error("恢复监控失败: %s: %s", directory, e)
             else:
