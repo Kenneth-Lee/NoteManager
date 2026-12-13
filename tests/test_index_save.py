@@ -208,3 +208,33 @@ def test_watcher_external_edit_updates_index_without_dirty(tmp_path: Path):
                     break
         time.sleep(0.15)
     assert found
+
+def test_watcher_new_file_event_carries_affected_html(tmp_path: Path, monkeypatch):
+    root = _project(tmp_path)
+    import notemanager.web as web_mod
+
+    events: list[dict] = []
+    monkeypatch.setattr(web_mod, "notify_event", lambda name, data=None: events.append(dict(data or {})))
+    from notemanager.watcher import NoteEventHandler
+
+    handler = NoteEventHandler(root, debounce_seconds=0.05)
+    new = root / "新笔记.md"
+    new.write_text("# 新笔记\n\n## 新章节\n\n正文\n", encoding="utf-8")
+    handler._schedule_update(str(new), "created")
+    import time
+
+    deadline = time.time() + 8
+    payload = None
+    while time.time() < deadline:
+        for data in events:
+            if "affected_html" in data:
+                payload = data
+                break
+        if payload is not None:
+            break
+        time.sleep(0.1)
+    assert payload is not None, events
+    affected = payload["affected_html"]
+    assert "新笔记.html" in affected, affected
+    # 当前测试里 a.md/c.md 和这个新文件没有引用关系，不应把它们的页面算进 affected。
+    assert "a.html" not in affected and "c.html" not in affected, affected

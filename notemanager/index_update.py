@@ -51,6 +51,7 @@ def open_usable_index(project_root: str | Path):
             (index.get_meta("dirty") or "") == "1"
             or not index.get_meta("source")
             or index.get_meta("refs_ready") != "1"
+            or index.get_meta("facts_version") != str(index_db.INDEX_FACTS_VERSION)
         ):
             index.close()
             return None
@@ -65,6 +66,7 @@ class UpdateResult:
     build_seq: int
     affected: int
     written: int
+    affected_paths: tuple[str, ...] = ()
 
 
 def _mark_dirty(index) -> None:
@@ -75,6 +77,13 @@ def _mark_dirty(index) -> None:
         logger.debug("标记索引库 dirty 失败", exc_info=True)
 
 
+def _relative(root: Path, path: str | Path) -> Path:
+    p = Path(path)
+    if p.is_absolute():
+        return p.resolve().relative_to(root)
+    return p
+
+
 def update_note(project_root: str | Path, rel_path: str | Path) -> UpdateResult | None:
     """Incrementally update one already-written note.
 
@@ -82,7 +91,7 @@ def update_note(project_root: str | Path, rel_path: str | Path) -> UpdateResult 
     legacy page path in that case. Source content must already be on disk.
     """
     root = Path(project_root).resolve()
-    rel = Path(rel_path)
+    rel = _relative(root, rel_path)
     with project_lock(root):
         index = open_usable_index(root)
         if index is None:
@@ -142,7 +151,14 @@ def update_note(project_root: str | Path, rel_path: str | Path) -> UpdateResult 
                 with index.transaction():
                     for afacts in affected_facts:
                         index.sync_note(afacts, build_seq=seq)
-            return UpdateResult(build_seq=seq, affected=len(affected), written=len(written))
+            return UpdateResult(
+                build_seq=seq,
+                affected=len(affected),
+                written=len(written),
+                affected_paths=tuple(sorted(
+                    {rel.as_posix()} | {p.as_posix() for p in affected}
+                )),
+            )
         except Exception:
             _mark_dirty(index)
             logger.exception("索引增量更新失败: %s", rel)
@@ -199,7 +215,7 @@ def _render_affected_and_sync(
 def remove_note(project_root: str | Path, rel_path: str | Path) -> UpdateResult | None:
     """Remove one note from the index and re-render pages that referenced it."""
     root = Path(project_root).resolve()
-    rel = Path(rel_path)
+    rel = _relative(root, rel_path)
     with project_lock(root):
         index = open_usable_index(root)
         if index is None:
@@ -218,7 +234,14 @@ def remove_note(project_root: str | Path, rel_path: str | Path) -> UpdateResult 
             )
             with index.transaction():
                 index.set_meta("dirty", "0")
-            return UpdateResult(build_seq=seq, affected=len(affected), written=written)
+            return UpdateResult(
+                build_seq=seq,
+                affected=len(affected),
+                written=written,
+                affected_paths=tuple(sorted(
+                    {rel.as_posix()} | {p.as_posix() for p in affected}
+                )),
+            )
         except Exception:
             _mark_dirty(index)
             logger.exception("索引删除更新失败: %s", rel)
@@ -234,8 +257,8 @@ def rename_note(
 ) -> UpdateResult | None:
     """Rename one note in the index and re-render pages affected by old/new keys."""
     root = Path(project_root).resolve()
-    old_rel = Path(old_rel_path)
-    new_rel = Path(new_rel_path)
+    old_rel = _relative(root, old_rel_path)
+    new_rel = _relative(root, new_rel_path)
     with project_lock(root):
         index = open_usable_index(root)
         if index is None:
@@ -286,7 +309,13 @@ def rename_note(
                 root, index, affected, doc_paths=doc_paths, seq=seq,
             )
             return UpdateResult(
-                build_seq=seq, affected=len(affected), written=written_count,
+                build_seq=seq,
+                affected=len(affected),
+                written=written_count,
+                affected_paths=tuple(sorted(
+                    {old_rel.as_posix(), new_rel.as_posix()}
+                    | {p.as_posix() for p in affected}
+                )),
             )
         except Exception:
             _mark_dirty(index)

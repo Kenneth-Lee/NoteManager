@@ -131,6 +131,13 @@ class NoteEventHandler(FileSystemEventHandler):
 
                 source_changed = False
                 index_updated = False
+                affected_unknown = False
+                affected_html: set[str] = set()
+
+                def _add_affected_paths(result) -> None:
+                    for rel in result.affected_paths:
+                        affected_html.add(Path(rel).with_suffix(".html").as_posix())
+
                 with project_lock(self.project_root):
                     for fpath, etype in pending.items():
                         try:
@@ -142,15 +149,20 @@ class NoteEventHandler(FileSystemEventHandler):
                             if etype == "deleted":
                                 from notemanager.index_update import remove_note
 
-                                if remove_note(self.project_root, fpath) is not None:
+                                result = remove_note(self.project_root, fpath)
+                                if result is not None:
                                     index_updated = True
+                                    _add_affected_paths(result)
                                 else:
                                     remove_file(self.project_root, fpath)
                                     source_changed = True
+                                    affected_unknown = True
                             else:
                                 if Path(fpath).exists():
-                                    if update_note(self.project_root, fpath) is not None:
+                                    result = update_note(self.project_root, fpath)
+                                    if result is not None:
                                         index_updated = True
+                                        _add_affected_paths(result)
                                     else:
                                         update_file(
                                             self.project_root,
@@ -159,6 +171,7 @@ class NoteEventHandler(FileSystemEventHandler):
                                             refresh_project_assets=False,
                                         )
                                         source_changed = True
+                                        affected_unknown = True
                         except Exception as e:
                             logger.error("处理 %s 时出错: %s", fpath, e)
                             source_changed = True
@@ -185,7 +198,10 @@ class NoteEventHandler(FileSystemEventHandler):
                 # Notify web clients about file changes
                 try:
                     from notemanager.web import notify_event
-                    notify_event("build_complete", {"directory": str(self.project_root)})
+                    payload = {"directory": str(self.project_root)}
+                    if index_updated and not affected_unknown:
+                        payload["affected_html"] = sorted(affected_html)
+                    notify_event("build_complete", payload)
                 except Exception:
                     pass
 

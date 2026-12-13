@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 
 INDEX_DB_NAME = "index.db"
 SCHEMA_VERSION = 1
+# 逐篇事实/搜索条目/反向索引语义的版本。改动 note_facts/ref_resolver/indexer
+# 的抽取规则时要加一，强制下一次 rebuild 重建索引库。
+INDEX_FACTS_VERSION = 2
 
 
 class IndexUnavailable(RuntimeError):
@@ -786,6 +789,7 @@ def rebuild_index(project_root: str | Path, *, full: bool = True) -> IndexStatus
             index.set_meta("source", "static-artifacts")
             index.set_meta("fts5", "1" if index.capabilities.fts5 else "0")
             index.set_meta("refs_ready", "1")
+            index.set_meta("facts_version", str(INDEX_FACTS_VERSION))
             index.set_meta("dirty", "0")
         counts = index.counts()
         return IndexStatus(
@@ -812,6 +816,7 @@ def needs_rebuild(project_root: str | Path) -> bool:
                 (index.get_meta("dirty") or "") == "1"
                 or not index.get_meta("source")
                 or index.get_meta("refs_ready") != "1"
+                or index.get_meta("facts_version") != str(INDEX_FACTS_VERSION)
             )
     except Exception:
         return True

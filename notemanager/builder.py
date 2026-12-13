@@ -3313,6 +3313,14 @@ window.nmRevealSidebarDir = function(id) {
             if (parts.length < 2 || parts[0] !== 'p') return;
             var cur = parseInt(parts[1], 10);
             if (isNaN(cur) || cur !== data.project) return;
+            /* 外部新建/删除/改名可能只影响索引，不影响当前页正文。watcher 会带上
+               affected_html；当前页不在列表里就不整页刷新，避免“后台加了一篇笔记，
+               正在看的页面突然刷新”。没有 affected_html 的全局重建仍按旧逻辑刷新。 */
+            if (Array.isArray(data.affected_html)) {
+                var currentPath = document.body
+                    ? (document.body.getAttribute('data-nm-page-path') || '') : '';
+                if (currentPath && data.affected_html.indexOf(currentPath) < 0) return;
+            }
             // Break potential reload loops: if build_complete is emitted on
             // reconnect or too frequently, we only reload once per time window.
             try {

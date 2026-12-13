@@ -3237,7 +3237,12 @@ class NoteManagerDaemon:
             project_idx,
             "/".join(quote(part, safe="") for part in Path(html_rel).parts),
         )
-        self._notify_change("build_complete", {"directory": str(root_r)})
+        payload = {"directory": str(root_r)}
+        if indexed is not None:
+            payload["affected_html"] = [
+                Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
+            ]
+        self._notify_change("build_complete", payload)
         return {
             "ok": True,
             "source_rel_path": new_rel,
@@ -3453,7 +3458,14 @@ class NoteManagerDaemon:
 
         if indexed is not None:
             self._schedule_globals_build(root_r)
-            self._notify_change("build_complete", {"directory": str(root_r)})
+        payload = {"directory": str(root_r)}
+        if indexed is not None:
+            payload["affected_html"] = [
+                Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
+            ]
+        notify = getattr(self, "_notify_change", None)
+        if notify is not None:
+            notify("build_complete", payload)
         return {
             "ok": True,
             "source_rel_path": new_rel.as_posix(),
@@ -3579,7 +3591,12 @@ class NoteManagerDaemon:
                     generated.unlink()
             except (OSError, ValueError):
                 pass
-        self._notify_change("build_complete", {"directory": str(root_r)})
+        payload = {"directory": str(root_r)}
+        if indexed is not None:
+            payload["affected_html"] = [
+                Path(p).with_suffix(".html").as_posix() for p in indexed.affected_paths
+            ]
+        self._notify_change("build_complete", payload)
         return {
             "ok": True,
             "redirect_html": "index.html",
@@ -4638,7 +4655,6 @@ class NoteManagerDaemon:
                         reason = "启动时检测到源文件或渲染资源变化"
                         with self._stale_dirs_lock:
                             self._stale_dirs[directory] = reason
-                        _mark_index_dirty_safe(Path(directory))
                         logger.warning(
                             "检测到变更，未自动重建；请执行 nmr rebuild: %s",
                             directory,

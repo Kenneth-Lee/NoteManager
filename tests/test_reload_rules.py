@@ -227,6 +227,42 @@ def test_reload_by_build_seq_not_by_timestamp(tmp_path):
         server.close()
 
 
+def test_build_complete_for_unaffected_page_does_not_reload(tmp_path):
+    """后台新增/改动别的笔记时，当前页不在 affected_html 里就不整页刷新。"""
+    ui = _make_project(tmp_path, "标题\n=====\n\n正文\n", ext=".rst")
+    page = ui / "a.html"
+    seq = _page_seq(page.read_text(encoding="utf-8"))
+    future = (datetime.now() + timedelta(hours=1)).isoformat()
+    server = _ReloadServer(page, _init_payload(seq, future))
+    port = random.randint(24000, 39000)
+    proc = _launch_cdp_chromium(port)
+    ws = None
+    try:
+        ws = _cdp_page_ws(port)
+        _open(ws, server, 1)
+        server.push("build_complete", {
+            "project": 0,
+            "affected_html": ["other.html"],
+        })
+        time.sleep(1.5)
+        assert server.page_gets == 1, "当前页不在 affected_html，不该刷新"
+
+        server.push("build_complete", {
+            "project": 0,
+            "affected_html": [server.page_name],
+        })
+        assert server.wait_page_gets(2), "当前页在 affected_html，应刷新一次"
+    finally:
+        if ws:
+            ws.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        server.close()
+
+
 def test_legacy_page_without_build_seq_keeps_background_refresh(tmp_path):
     ui = _make_project(tmp_path, "标题\n=====\n\n正文\n", ext=".rst")
     page = ui / "a.html"
