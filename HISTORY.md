@@ -1,6 +1,9 @@
 # 版本历史
 
 ## 0.9.0（2026-12-12）
+- Phase 3：在线搜索和文档关系面板改为查 SQLite（`/api/index/search`、
+  `/api/index/relations`），页面不再下载 23MB/5MB 静态 JSON；日常保存后台不再重写这两个
+  大文件，`nmr rebuild`/`nmr export` 继续 bake 静态回退。查询层与静态 JSON 有 parity 测试。
 - 修无头 Chromium 在只读 HOME/受限环境下无法创建默认 profile、导致 mermaid/drawio/标注图
   转换全部回退的问题：每次调用显式给临时 `--user-data-dir`，不再依赖用户目录。
 - 保存后的局部刷新补齐页面派生数据：侧边栏目录、侧边栏标签、文档关系面板、删除按钮标题

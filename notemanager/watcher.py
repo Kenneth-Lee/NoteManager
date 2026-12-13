@@ -182,6 +182,7 @@ class NoteEventHandler(FileSystemEventHandler):
                                 self.project_root,
                                 refresh_static_assets=False,
                                 refresh_project_assets=False,
+                                write_search_relations=False,
                             )
                         except Exception as e:
                             logger.error("索引更新后重建全局产物失败: %s", e)

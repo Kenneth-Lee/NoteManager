@@ -3358,6 +3358,84 @@ def cm_line_text(src: str, line1: int) -> str:
     return lines[line1 - 1] if 0 < line1 <= len(lines) else ""
 
 
+def test_search_uses_index_api_when_available(tmp_path):
+    ui = _make_project(tmp_path, "# Search\n\n正文\n")
+    page = ui / "a.html"
+    calls = []
+
+    def serve(path, n):
+        if path.startswith("/api/index/search"):
+            calls.append(path)
+            return json.dumps({
+                "ok": True,
+                "results": [{
+                    "type": "fname", "title": "API-ONLY", "path": "a.html",
+                    "text": "api", "snippet": "api sentinel",
+                }],
+            }, ensure_ascii=False)
+        return None
+
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    window.nmRunSearch('APIQUERY');
+    setTimeout(function () {
+      var out = {};
+      out.text = (document.getElementById('nm-sidebar-search-results') || {}).textContent || '';
+      document.title = JSON.stringify(out);
+    }, 1200);
+  }, 1000);
+});
+</script>""",
+        serve_mutator=serve,
+        budget_ms=9000,
+    )
+    assert calls, "搜索应走 /api/index/search"
+    assert "API-ONLY" in result["text"], result
+
+
+def test_relations_use_index_api_when_available(tmp_path):
+    ui = _make_project(tmp_path, "# A\n\n正文\n")
+    page = ui / "a.html"
+    calls = []
+
+    def serve(path, n):
+        if path.startswith("/api/index/relations"):
+            calls.append(path)
+            return json.dumps({
+                "ok": True,
+                "doc": {
+                    "title": "A",
+                    "backlinks": [{"path": "b.html", "title": "API-BACKLINK", "snippet": ""}],
+                    "outgoing": [], "related": [], "same_dir": [],
+                    "backlink_count": 1, "outgoing_count": 0,
+                    "related_count": 0, "same_dir_count": 0,
+                    "orphan": False,
+                },
+            }, ensure_ascii=False)
+        return None
+
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    var el = document.getElementById('nm-related');
+    out.text = el ? (el.textContent || '') : '';
+    document.title = JSON.stringify(out);
+  }, 1800);
+});
+</script>""",
+        serve_mutator=serve,
+        budget_ms=9000,
+    )
+    assert calls, "关系面板应走 /api/index/relations"
+    assert "API-BACKLINK" in result["text"], result
+
+
 def test_render_panel_refresh_reloads_relations_panel(tmp_path):
     """#nm-related 在渲染面板里，局部刷新换掉节点后必须重新取回来并加载关系。"""
     ui = _make_project(tmp_path, "# A\n\n正文\n")

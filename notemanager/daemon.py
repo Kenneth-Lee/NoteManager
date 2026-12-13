@@ -2933,6 +2933,7 @@ class NoteManagerDaemon:
                     root,
                     refresh_static_assets=False,
                     refresh_project_assets=False,
+                    write_search_relations=False,
                 )
                 logger.info(
                     "保存后后台产物更新完成: %s（%.2fs）",
@@ -4485,6 +4486,42 @@ class NoteManagerDaemon:
             "insert_markdown": f"![]({rel_insert})",
             "insert_rst": f".. image:: {rel_insert}",
         }
+
+    def _api_project_root(self, project):
+        """Resolve the exact project index used by a page URL for index APIs."""
+        with self._lock:
+            dirs = list(self._observers.keys())
+        if not dirs:
+            return None
+        try:
+            idx = int(project)
+        except (TypeError, ValueError):
+            idx = self._resolve_project_index(project, dirs)
+        if idx is None or not (0 <= idx < len(dirs)):
+            return None
+        return Path(dirs[idx]).resolve()
+
+    def index_search(self, project, query: str, limit: int = 200) -> dict:
+        root = self._api_project_root(project)
+        if root is None:
+            return {"ok": False, "error": "无效工程编号"}
+        from notemanager.index_query import search
+
+        results = search(root, query, limit=limit)
+        if results is None:
+            return {"ok": False, "fallback": True, "error": "索引库不可用"}
+        return {"ok": True, "results": results}
+
+    def index_relations(self, project, path: str) -> dict:
+        root = self._api_project_root(project)
+        if root is None:
+            return {"ok": False, "error": "无效工程编号"}
+        from notemanager.index_query import relations_for
+
+        doc = relations_for(root, path)
+        if doc is None:
+            return {"ok": False, "fallback": True, "error": "索引库不可用"}
+        return {"ok": True, "doc": doc}
 
     def _resolve_project_index(self, project, dirs):
         """Resolve a project identifier (index, name, or None) to an index."""

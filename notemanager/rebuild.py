@@ -118,7 +118,11 @@ def plan_rebuild(project_root: str | Path, *, force_full: bool = False) -> Rebui
         added=added, changed=changed, removed=removed, total=total,
     )
     if plan.dirty_count == 0:
-        if str(state.get("ignore_digest") or "") == build_manifest_payload(root, files).get("ignore_digest", ""):
+        if (nm_dir / "search_relations_stale").is_file():
+            # 日常保存走 SQLite，不再重写大 JSON；nmr rebuild 要把静态回退补烘焙。
+            plan.tier = CATCHUP
+            plan.reason = "搜索/关系静态回退需要刷新"
+        elif str(state.get("ignore_digest") or "") == build_manifest_payload(root, files).get("ignore_digest", ""):
             plan.tier = UPTODATE
         else:
             # 忽略规则变了但文件集合没变（比如 ignore 的只是非笔记文件）：只要刷新全局产物

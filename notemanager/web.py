@@ -404,6 +404,22 @@ class WebHandler(BaseHTTPRequestHandler):
     def _handle_api_get(self, path):
         if path == "/api/status":
             resp = self.daemon_ref.get_status()
+        elif path == "/api/index/search":
+            parsed = urllib.parse.urlparse(self.path)
+            params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
+            project = (params.get("project") or [""])[0]
+            query = (params.get("q") or [""])[0]
+            try:
+                limit = int((params.get("limit") or ["200"])[0])
+            except ValueError:
+                limit = 200
+            resp = self.daemon_ref.index_search(project, query, limit=limit)
+        elif path == "/api/index/relations":
+            parsed = urllib.parse.urlparse(self.path)
+            params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
+            project = (params.get("project") or [""])[0]
+            page_path = (params.get("path") or [""])[0]
+            resp = self.daemon_ref.index_relations(project, page_path)
         elif path == "/api/list":
             resp = self.daemon_ref.list_directories()
         elif path.startswith("/api/quickfix/"):

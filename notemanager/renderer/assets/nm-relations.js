@@ -88,55 +88,86 @@
         return box;
     }
 
+    function renderDoc(doc) {
+        if (!doc) return;
+        var hasAny = (doc.same_dir || []).length ||
+            (doc.backlinks || []).length || (doc.outgoing || []).length ||
+            (doc.related || []).length;
+        if (!hasAny && !doc.orphan) return;
+
+        var panel = document.createElement('section');
+        panel.className = 'nm-related-panel';
+        var heading = document.createElement('div');
+        heading.className = 'nm-related-heading';
+        var h2 = document.createElement('h2');
+        h2.textContent = '文档关系';
+        heading.appendChild(h2);
+        if (doc.orphan) {
+            var badge = document.createElement('span');
+            badge.className = 'nm-related-orphan';
+            badge.textContent = '孤立文档';
+            badge.title = '没有入链，也没有出链';
+            heading.appendChild(badge);
+        }
+        panel.appendChild(heading);
+        var grid = document.createElement('div');
+        grid.className = 'nm-related-grid';
+        grid.appendChild(renderList(
+            '同目录', doc.same_dir || [], '这个目录没有其他笔记',
+            doc.same_dir_count, directoryHref()
+        ));
+        grid.appendChild(renderList('被引用', doc.backlinks || [], '还没有其他文档链接到这里', doc.backlink_count));
+        grid.appendChild(renderList('引用', doc.outgoing || [], '这篇文档没有内部链接', doc.outgoing_count));
+        grid.appendChild(renderList('相关文档', doc.related || [], '没有找到明显相关的文档', doc.related_count));
+        panel.appendChild(grid);
+        el.appendChild(panel);
+    }
+
     var loadSeq = 0;
-    function load() {
-        if (!refreshRefs()) return;
-        var seq = ++loadSeq;
-        el.innerHTML = '';
-        el.hidden = false;
-        // relations.json 在保存后由后台重建；加时间戳绕过代理/磁盘缓存。
+
+    function loadStatic(seq) {
         var url = src + (src.indexOf('?') >= 0 ? '&' : '?') + '_nm=' + Date.now();
         fetch(url, {cache: 'no-store'}).then(function (r) {
             if (!r.ok) throw new Error('relations fetch failed');
             return r.json();
         }).then(function (data) {
             if (seq !== loadSeq) return;
-            var doc = data && data.docs && data.docs[path];
-            if (!doc) return;
-            var hasAny = (doc.same_dir || []).length ||
-                (doc.backlinks || []).length || (doc.outgoing || []).length ||
-                (doc.related || []).length;
-            if (!hasAny && !doc.orphan) return;
-
-            var panel = document.createElement('section');
-            panel.className = 'nm-related-panel';
-            var heading = document.createElement('div');
-            heading.className = 'nm-related-heading';
-            var h2 = document.createElement('h2');
-            h2.textContent = '文档关系';
-            heading.appendChild(h2);
-            if (doc.orphan) {
-                var badge = document.createElement('span');
-                badge.className = 'nm-related-orphan';
-                badge.textContent = '孤立文档';
-                badge.title = '没有入链，也没有出链';
-                heading.appendChild(badge);
-            }
-            panel.appendChild(heading);
-            var grid = document.createElement('div');
-            grid.className = 'nm-related-grid';
-            grid.appendChild(renderList(
-                '同目录', doc.same_dir || [], '这个目录没有其他笔记',
-                doc.same_dir_count, directoryHref()
-            ));
-            grid.appendChild(renderList('被引用', doc.backlinks || [], '还没有其他文档链接到这里', doc.backlink_count));
-            grid.appendChild(renderList('引用', doc.outgoing || [], '这篇文档没有内部链接', doc.outgoing_count));
-            grid.appendChild(renderList('相关文档', doc.related || [], '没有找到明显相关的文档', doc.related_count));
-            panel.appendChild(grid);
-            el.appendChild(panel);
+            renderDoc(data && data.docs && data.docs[path]);
         }).catch(function () {
             // Relations are optional; never break the document page.
             if (seq === loadSeq) el.hidden = true;
+        });
+    }
+
+    function apiDoc() {
+        var profile = window.NM_PROFILE || {};
+        if (profile.project_num === null || profile.project_num === undefined) {
+            return Promise.reject(new Error('no project'));
+        }
+        var url = '/api/index/relations?project=' + encodeURIComponent(profile.project_num)
+            + '&path=' + encodeURIComponent(path);
+        return fetch(url, {cache: 'no-store'}).then(function (r) {
+            if (!r.ok) throw new Error('relations api HTTP ' + r.status);
+            return r.json();
+        }).then(function (data) {
+            if (!data || !data.ok || !Object.prototype.hasOwnProperty.call(data, 'doc')) {
+                throw new Error('relations api unavailable');
+            }
+            return data.doc;
+        });
+    }
+
+    function load() {
+        if (!refreshRefs()) return;
+        var seq = ++loadSeq;
+        el.innerHTML = '';
+        el.hidden = false;
+        apiDoc().then(function (doc) {
+            if (seq !== loadSeq) return;
+            renderDoc(doc);
+        }).catch(function () {
+            if (seq !== loadSeq) return;
+            loadStatic(seq);
         });
     }
     window.nmReloadRelations = load;

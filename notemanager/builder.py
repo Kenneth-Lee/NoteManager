@@ -360,6 +360,12 @@ def full_build(
 
     write_scan_manifest(nm_dir, build_manifest_payload(project_root, files))
     write_project_state(project_root, files)
+    try:
+        (nm_dir / "search_relations_stale").unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
 
     return nm_dir
 
@@ -692,6 +698,7 @@ def rebuild_globals_only(
     progress: Callable[[str], None] | None = None,
     refresh_static_assets: bool = True,
     refresh_project_assets: bool = True,
+    write_search_relations: bool = True,
 ) -> None:
     """只重建全局产物：页面一个都不动（索引、dtag、关系、活动、资源、概览、首页、状态）。
 
@@ -721,8 +728,27 @@ def rebuild_globals_only(
         root, html_dir, index_dir, nm_dir, files, ui_plugin,
         ref_labels=ref_labels, rst_index_dirs=rst_index_dirs,
         rst_title_index_roles=rst_title_index_roles, dtags_per_doc=dtags_per_doc,
-        progress=progress,
+        progress=progress, write_search_relations=write_search_relations,
     )
+
+
+def _current_index_entry_count(project_root: Path, nm_dir: Path) -> int:
+    """Keep status.json's index_count meaningful when the live path skips JSON bake."""
+    try:
+        from notemanager.index_db import open_index
+
+        index = open_index(project_root)
+        try:
+            row = index.conn.execute("SELECT COUNT(*) FROM search_entries").fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            index.close()
+    except Exception:
+        try:
+            data = json.loads((nm_dir / "status.json").read_text(encoding="utf-8"))
+            return int(data.get("index_count") or 0)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return 0
 
 
 def _delete_page(html_dir: Path, rel: Path) -> int:
@@ -759,8 +785,14 @@ def _rebuild_globals(
     rst_title_index_roles,
     dtags_per_doc,
     progress: Callable[[str], None] | None = None,
+    write_search_relations: bool = True,
 ) -> None:
-    """Rebuild the project-wide artifacts from the pages already on disk."""
+    """Rebuild the project-wide artifacts from the pages already on disk.
+
+    ``write_search_relations=False`` keeps live saves from rewriting the 23MB
+    search index / 5MB relations JSON on every edit; online pages query SQLite,
+    while full rebuilds and exports still bake the static fallback.
+    """
     def p(msg: str) -> None:
         if progress:
             progress(msg)
@@ -783,11 +815,14 @@ def _rebuild_globals(
         })
 
     index_dir.mkdir(parents=True, exist_ok=True)
-    p("  重建搜索索引…")
-    index_count = build_index(
-        documents, index_dir, ref_labels, rst_index_dirs, dtags_per_doc,
-        rst_title_index_roles,
-    )
+    if write_search_relations:
+        p("  重建搜索索引…")
+        index_count = build_index(
+            documents, index_dir, ref_labels, rst_index_dirs, dtags_per_doc,
+            rst_title_index_roles,
+        )
+    else:
+        index_count = _current_index_entry_count(project_root, nm_dir)
     (index_dir / "ref_labels.json").write_text(
         json.dumps(ref_labels, ensure_ascii=False, indent=2), encoding="utf-8",
     )
@@ -796,7 +831,23 @@ def _rebuild_globals(
         json.dumps(dtag_index, ensure_ascii=False, indent=2), encoding="utf-8",
     )
 
-    _build_relations_safe(html_dir, documents)
+    if write_search_relations:
+        _build_relations_safe(html_dir, documents)
+        try:
+            (nm_dir / "search_relations_stale").unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+    else:
+        # Live saves only update SQLite; the static fallback is refreshed by
+        # `nmr rebuild` / export.  Leave a marker so tiered_build won't report
+        # UPTODATE while the fallback JSON is stale.
+        try:
+            nm_dir.mkdir(parents=True, exist_ok=True)
+            (nm_dir / "search_relations_stale").write_text("1", encoding="utf-8")
+        except OSError:
+            pass
     _build_activity_safe(project_root, html_dir, documents)
     _build_assets_safe(project_root, html_dir, documents)
 
@@ -2965,6 +3016,28 @@ window.nmRevealSidebarDir = function(id) {
         searchDataPrefix = null;
     };
 
+    /* 在线页面优先问 daemon 查 SQLite；只有 API 不可用（导出页、静态服务器、
+       daemon 停机）才退回下载 search_index.json。 */
+    function apiSearch(query) {
+        var profile = window.NM_PROFILE || {};
+        if (profile.project_num === null || profile.project_num === undefined) {
+            return Promise.resolve(null);
+        }
+        var url = '/api/index/search?project=' + encodeURIComponent(profile.project_num)
+            + '&q=' + encodeURIComponent(query) + '&limit=200';
+        return fetch(url, {cache: 'no-store'})
+            .then(function(r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
+            .then(function(d) {
+                if (!d || !d.ok || !Array.isArray(d.results)) return null;
+                return d.results;
+            })
+            .catch(function() { return null; });
+    }
+    var searchSeq = 0;
+
     function parseQuery(query) {
         var raw = String(query || '').trim();
         var match = raw.match(/^(chapter|label|index|dtag|fname|grep):\\s*(.*)$/i);
@@ -3054,9 +3127,7 @@ window.nmRevealSidebarDir = function(id) {
         return html;
     }
 
-    function showSearchResults(query, openFirst) {
-        var q = String(query || '').trim();
-        var results = regexSearch(q);
+    function renderSearchResults(q, results, openFirst) {
         if (openFirst && results.length === 1) {
             // Avoid auto-navigation to prevent "q=..." reload loops.
             // Keep showing the single result instead.
@@ -3067,6 +3138,26 @@ window.nmRevealSidebarDir = function(id) {
         if (sidebarResults) sidebarResults.innerHTML = html;
         setSidebarView('results', true);
         restoreSearchScrollAndSelection(q);
+    }
+
+    function showSearchResults(query, openFirst) {
+        var q = String(query || '').trim();
+        var seq = ++searchSeq;
+        return apiSearch(q).then(function(results) {
+            if (seq !== searchSeq) return false;
+            if (results !== null) {
+                renderSearchResults(q, results, openFirst);
+                return true;
+            }
+            return loadIndex().then(function() {
+                if (seq !== searchSeq) return false;
+                renderSearchResults(q, regexSearch(q), openFirst);
+                return true;
+            });
+        }).catch(function(err) {
+            showIndexLoadError(err);
+            return false;
+        });
     }
 
     function hideSearchResults() {
@@ -3168,9 +3259,7 @@ window.nmRevealSidebarDir = function(id) {
             return;
         }
         debounceTimer = setTimeout(function() {
-            loadIndex().then(function() {
-                showSearchResults(searchInput.value.trim(), false);
-            }).catch(showIndexLoadError);
+            showSearchResults(searchInput.value.trim(), false);
         }, 200);
     });
 
@@ -3181,9 +3270,7 @@ window.nmRevealSidebarDir = function(id) {
         var q = searchInput.value.trim();
         if (!q) return;
         clearTimeout(debounceTimer);
-        loadIndex().then(function() {
-            showSearchResults(q, false);
-        }).catch(showIndexLoadError);
+        showSearchResults(q, false);
     });
 
     (function() {
@@ -3192,9 +3279,7 @@ window.nmRevealSidebarDir = function(id) {
         if (q) {
             searchInput.value = q;
             if (savedSidebarView !== 'toc') {
-                loadIndex().then(function() {
-                    showSearchResults(q, false);
-                }).catch(showIndexLoadError);
+                showSearchResults(q, false);
             }
         }
     })();
@@ -3225,9 +3310,7 @@ window.nmRevealSidebarDir = function(id) {
         var q = String(query || '').trim();
         if (!q) return false;
         searchInput.value = q;
-        loadIndex().then(function() {
-            showSearchResults(q, false);
-        }).catch(showIndexLoadError);
+        showSearchResults(q, false);
         return true;
     };
     /* 笔记里的搜索链接：nmr:grep:<正则> / nmr:search:<查询>（docs/搜索策略说明.md）。
@@ -3255,9 +3338,7 @@ window.nmRevealSidebarDir = function(id) {
         var tag = badge.getAttribute('data-dtag');
         if (!tag) return;
         searchInput.value = 'dtag:' + tag;
-        loadIndex().then(function() {
-            showSearchResults('dtag:' + tag, false);
-        }).catch(showIndexLoadError);
+        showSearchResults('dtag:' + tag, false);
     });
     (function() {
         /* 经平台脚本的登记表挂监听：后台标签页回前台会换 EventSource 对象，直接绑在
@@ -3287,9 +3368,7 @@ window.nmRevealSidebarDir = function(id) {
             }
             searchInput.value = query;
             clearTimeout(debounceTimer);
-            loadIndex().then(function() {
-                showSearchResults(query, false);
-            }).catch(showIndexLoadError);
+            showSearchResults(query, false);
             window.focus();
         });
         listen('build_complete', function(e) {
