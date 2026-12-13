@@ -486,6 +486,25 @@ def _need_rebuild_on_startup(directory: str | Path) -> bool:
     return any(datetime.datetime.fromtimestamp(f.mtime) > last_build for f in _files)
 
 
+def _write_source_atomic(path: Path, content: str) -> None:
+    """Write a note source via temp + os.replace (no half-written source on crash)."""
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent),
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+
+
 class NoteManagerDaemon:
     """The main daemon that manages all project watchers."""
 
@@ -2895,11 +2914,13 @@ class NoteManagerDaemon:
 
         return project_lock(root)
 
-    def _schedule_globals_build(self, root: Path, delay: float = 0.35) -> None:
-        """页面写完后稍等一个短窗口，再后台重建全局产物。
+    def _schedule_globals_build(self, root: Path, delay: float = 3.0) -> None:
+        """页面写完后空闲几秒，再后台重建全局产物。
 
-        窗口用来合并连续保存：用户连按 :w 时页面阶段各走各的（很快），全局产物只建
-        最后一次。等待期间页面已经可见，浏览器不会再停在“保存中…”。
+        保存路径上的页面/SQLite 已经同步返回；概览/首页/活动/资源/状态这类 O(N)
+        产物等到连续输入停下来再做。窗口用来合并连续保存：用户连按 :w 时页面阶段各走
+        各的（很快），全局产物只建最后一次。等待期间页面已经可见，浏览器不会再停在
+        “保存中…”。
         """
         key = str(Path(root).resolve())
         with self._save_build_lock:
@@ -2971,7 +2992,7 @@ class NoteManagerDaemon:
                 except OSError:
                     pass
                 suppress_path(abs_src)
-                abs_src.write_text(content, encoding="utf-8", newline="\n")
+                _write_source_atomic(abs_src, content)
                 from notemanager.index_update import update_note
 
                 indexed = update_note(root, rel)
