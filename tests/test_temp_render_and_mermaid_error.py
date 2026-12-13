@@ -31,6 +31,7 @@ def test_temp_view_refreshes_when_source_file_changes(tmp_path: Path) -> None:
     source.write_text('# Demo\n\nhello\n', encoding='utf-8')
 
     daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / 'temp_views'
     daemon._render_temp_view(source)
     first_name = (daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + '.html')).read_text(encoding='utf-8')
 
@@ -52,6 +53,7 @@ def test_temp_view_html_includes_auto_refresh_probe(tmp_path: Path) -> None:
     source.write_text('# Demo\n\nhello\n', encoding='utf-8')
 
     daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / 'temp_views'
     html = (daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + '.html'))
     daemon._render_temp_view(source)
     content = html.read_text(encoding='utf-8')

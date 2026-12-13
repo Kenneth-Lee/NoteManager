@@ -1901,6 +1901,7 @@ def test_temp_view_source_has_readonly_vim_viewer(tmp_path):
     source = tmp_path / "outside.rst"
     source.write_text("Title\n=====\n\nbody\n", encoding="utf-8")
     daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
     daemon._render_temp_view(source)
     page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
     result = _run_browser(
@@ -1965,6 +1966,7 @@ def test_temp_view_line_jump_targets_readonly_editor(tmp_path):
     source = tmp_path / "jump.rst"
     source.write_text("Title\n=====\n\npara one\n\npara two\n\npara three\n", encoding="utf-8")
     daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
     daemon._render_temp_view(source)
     page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
     import urllib.parse
@@ -2049,6 +2051,7 @@ def test_temp_view_readonly_vim_ex_commands(tmp_path):
     source = tmp_path / "excmds.rst"
     source.write_text("Title\n=====\n\nbody\n", encoding="utf-8")
     daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
     daemon._render_temp_view(source)
     page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
     result = _run_browser(
@@ -2141,6 +2144,7 @@ def test_temp_view_split_focuses_readonly_editor(tmp_path):
     source = tmp_path / "split.rst"
     source.write_text("Title\n=====\n\nbody\n", encoding="utf-8")
     daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
     daemon._render_temp_view(source)
     page = daemon.get_temp_view_dir() / (daemon._temp_key_for_source(source) + ".html")
     result = _run_browser(

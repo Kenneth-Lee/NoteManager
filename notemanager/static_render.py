@@ -115,14 +115,18 @@ def _chromium_dump_dom(page: Path, timeout: float) -> str:
     chromium = _which_chromium()
     if not chromium:
         return ""
-    proc = _run(
-        [
-            chromium, "--headless=new", "--no-sandbox", "--disable-gpu",
-            "--disable-dev-shm-usage", "--virtual-time-budget=15000",
-            "--dump-dom", page.as_uri(),
-        ],
-        timeout,
-    )
+    # Chromium 在受限环境/只读 HOME 下无法创建默认 profile，会直接退出。
+    # 每次给一个可写的临时 user-data-dir，渲染器不再依赖用户目录。
+    with tempfile.TemporaryDirectory(prefix="nm-chrome-profile-") as profile:
+        proc = _run(
+            [
+                chromium, "--headless=new", "--no-sandbox", "--disable-gpu",
+                "--disable-dev-shm-usage", f"--user-data-dir={profile}",
+                "--disable-crash-reporter", "--no-first-run",
+                "--virtual-time-budget=15000", "--dump-dom", page.as_uri(),
+            ],
+            timeout,
+        )
     return proc.stdout or ""
 
 
@@ -393,17 +397,20 @@ def render_svg_to_png(svg: str, out_png: Path, *, scale: float = 2.0, timeout: f
         )
         out_png.parent.mkdir(parents=True, exist_ok=True)
         try:
-            _run(
-                [
-                    chromium, "--headless=new", "--no-sandbox", "--disable-gpu",
-                    "--disable-dev-shm-usage", "--hide-scrollbars",
-                    "--default-background-color=00000000",
-                    f"--window-size={width},{height}",
-                    "--virtual-time-budget=5000",
-                    f"--screenshot={out_png}", page.as_uri(),
-                ],
-                timeout,
-            )
+            with tempfile.TemporaryDirectory(prefix="nm-chrome-profile-") as profile:
+                _run(
+                    [
+                        chromium, "--headless=new", "--no-sandbox", "--disable-gpu",
+                        "--disable-dev-shm-usage", "--hide-scrollbars",
+                        f"--user-data-dir={profile}", "--disable-crash-reporter",
+                        "--no-first-run",
+                        "--default-background-color=00000000",
+                        f"--window-size={width},{height}",
+                        "--virtual-time-budget=5000",
+                        f"--screenshot={out_png}", page.as_uri(),
+                    ],
+                    timeout,
+                )
         except (OSError, subprocess.TimeoutExpired) as e:
             return f"光栅化失败：{e}"
     if not out_png.is_file() or out_png.stat().st_size == 0:
