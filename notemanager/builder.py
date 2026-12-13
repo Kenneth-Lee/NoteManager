@@ -2947,6 +2947,12 @@ window.nmRevealSidebarDir = function(id) {
             });
     }
 
+    /* build_complete 后索引文件变了；下一次搜索重新 fetch，不要求整页刷新。 */
+    window.nmInvalidateSearchIndex = function() {
+        searchData = null;
+        searchDataPrefix = null;
+    };
+
     function parseQuery(query) {
         var raw = String(query || '').trim();
         var match = raw.match(/^(chapter|label|index|dtag|fname|grep):\\s*(.*)$/i);
@@ -3284,6 +3290,9 @@ window.nmRevealSidebarDir = function(id) {
                 window.__nmSelfSaveGlobalsPending = false;
                 // 这次保存的后台阶段已经结束，恢复普通的“构建完成”处理（外部改动仍可整页刷新）。
                 window.__nmSelfSaveBuildUntil = 0;
+                if (typeof window.nmInvalidateSearchIndex === 'function') {
+                    window.nmInvalidateSearchIndex();
+                }
                 if (typeof window.__nmRefreshRenderPanel === 'function') {
                     window.__nmRefreshRenderPanel();
                 }
@@ -3295,6 +3304,9 @@ window.nmRevealSidebarDir = function(id) {
                 // 抑制窗口 = 用户选择留在编辑器的保存（:w 等）：rebuild 已完成，原地刷新
                 // 页面的全部派生产物（渲染面板、评审记录、标题映射），而不是看布局 class
                 // 决定刷不刷——诊断分屏/普通源码页签以前在这里被整个吞掉。
+                if (typeof window.nmInvalidateSearchIndex === 'function') {
+                    window.nmInvalidateSearchIndex();
+                }
                 if (typeof window.__nmRefreshRenderPanel === 'function') {
                     window.__nmRefreshRenderPanel();
                 }
@@ -3319,7 +3331,12 @@ window.nmRevealSidebarDir = function(id) {
             if (Array.isArray(data.affected_html)) {
                 var currentPath = document.body
                     ? (document.body.getAttribute('data-nm-page-path') || '') : '';
-                if (currentPath && data.affected_html.indexOf(currentPath) < 0) return;
+                if (currentPath && data.affected_html.indexOf(currentPath) < 0) {
+                    if (typeof window.nmInvalidateSearchIndex === 'function') {
+                        window.nmInvalidateSearchIndex();
+                    }
+                    return;
+                }
             }
             // Break potential reload loops: if build_complete is emitted on
             // reconnect or too frequently, we only reload once per time window.
