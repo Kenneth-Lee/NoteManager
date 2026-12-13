@@ -2889,15 +2889,11 @@ class NoteManagerDaemon:
             return {"ok": False, "error": f'E212: 无法打开并写入文件 "{path}"（{e}）'}
         return {"ok": True, "path": str(target), "bytes": len(content.encode("utf-8"))}
 
-    def _save_project_lock(self, root: Path) -> threading.Lock:
-        """同一工程的页面阶段/后台全局阶段共用一把锁，避免并发写产物。"""
-        key = str(Path(root).resolve())
-        with self._save_build_lock:
-            lock = self._save_project_locks.get(key)
-            if lock is None:
-                lock = threading.Lock()
-                self._save_project_locks[key] = lock
-            return lock
+    def _save_project_lock(self, root: Path):
+        """同一工程的保存、watcher 和后台阶段共用一把可重入锁。"""
+        from notemanager.index_update import project_lock
+
+        return project_lock(root)
 
     def _schedule_globals_build(self, root: Path, delay: float = 0.35) -> None:
         """页面写完后稍等一个短窗口，再后台重建全局产物。
@@ -2943,131 +2939,6 @@ class NoteManagerDaemon:
                 return
         self._notify_change("build_complete", {"directory": key})
 
-    def _open_usable_index(self, root: Path):
-        """Open the project index only when it is enabled and clean."""
-        try:
-            enabled = bool(getattr(self, "config", {}).get("index_db", True))
-        except Exception:
-            enabled = True
-        if not enabled:
-            return None
-        try:
-            from notemanager.index_db import open_index
-
-            index = open_index(root)
-        except Exception:
-            return None
-        try:
-            if (
-                (index.get_meta("dirty") or "") == "1"
-                or not index.get_meta("source")
-                or index.get_meta("refs_ready") != "1"
-            ):
-                index.close()
-                return None
-        except Exception:
-            index.close()
-            return None
-        return index
-
-    def _save_source_with_index(
-        self,
-        root: Path,
-        rel: Path,
-        abs_src: Path,
-        content: str,
-    ) -> dict | None:
-        """Fast save path: page facts + SQLite, fallback handled by the caller."""
-        try:
-            from notemanager.builder import (
-                _load_ui_plugin_bundle,
-                _make_grep_search,
-                render_pages,
-                render_source,
-            )
-            from notemanager.note_facts import extract_note_facts
-
-            index = self._open_usable_index(root)
-            if index is None:
-                return None
-            try:
-                fi, rendered = render_source(root, rel)
-                doc_paths = {
-                    f.rel_path.with_suffix(".html").as_posix() for f in index.files()
-                }
-                raw_facts = extract_note_facts(
-                    root, fi, rendered, doc_paths=doc_paths,
-                )
-                with index.transaction():
-                    seq = index.next_build_seq()
-                    sync = index.sync_note(raw_facts, build_seq=seq)
-                    affected = index.affected_pages(
-                        sync.changed_target_keys, exclude=rel.as_posix(),
-                    )
-                targets = index.targets()
-                labels, candidates, titles = index.labels()
-                files = index.files()
-                ui_plugin = _load_ui_plugin_bundle(root)
-                grep_search = _make_grep_search(files, root)
-                written = render_pages(
-                    root,
-                    [rel.as_posix()] + sorted(p.as_posix() for p in affected),
-                    ref_targets=targets,
-                    ref_labels=labels,
-                    ref_candidates=candidates,
-                    label_titles=titles,
-                    ui_plugin=ui_plugin,
-                    grep_search=grep_search,
-                    build_seq=seq,
-                    rendered_by_path={rel.as_posix(): rendered},
-                )
-                # Search/grep entries must reflect the resolved page, not the raw
-                # `:ref:` markup. Re-extract once now that the DB has the new
-                # targets and labels; the second sync has no target delta.
-                resolved_facts = extract_note_facts(
-                    root, fi, rendered, doc_paths=doc_paths,
-                    resolve_targets=targets,
-                    resolve_labels=labels,
-                    resolve_candidates=candidates,
-                    resolve_titles=titles,
-                    grep_search=grep_search,
-                )
-                with index.transaction():
-                    index.sync_note(resolved_facts, build_seq=seq)
-                    index.set_meta("dirty", "0")
-                # 受影响页的正文/搜索条目也会随目标变化（例如 :ref: 的显示标题），
-                # 一并同步，避免它们的搜索/关系数据停在旧内容。
-                affected_facts = []
-                for page in sorted(affected):
-                    afi, arendered = render_source(root, page)
-                    affected_facts.append(extract_note_facts(
-                        root, afi, arendered, doc_paths=doc_paths,
-                        resolve_targets=targets,
-                        resolve_labels=labels,
-                        resolve_candidates=candidates,
-                        resolve_titles=titles,
-                        grep_search=grep_search,
-                    ))
-                if affected_facts:
-                    with index.transaction():
-                        for afacts in affected_facts:
-                            index.sync_note(afacts, build_seq=seq)
-                return {
-                    "ok": True,
-                    "globals_pending": True,
-                    "build_seq": seq,
-                    "affected": len(affected),
-                    "written": len(written),
-                }
-            finally:
-                index.close()
-        except Exception:
-            # 数据库可能已经写入了一半（例如第一次 sync 成功、渲染失败）。
-            # 标记 dirty 后下一次保存走旧的页面阶段，直到 nmr rebuild 重建索引。
-            _mark_index_dirty_safe(root)
-            logger.exception("索引保存路径失败，回退到页面阶段")
-            return None
-
     def save_managed_source(self, project_idx: int, source_rel_posix: str, content: str) -> dict:
         """将源码写回磁盘并增量重建该文件。
 
@@ -3095,9 +2966,18 @@ class NoteManagerDaemon:
                     pass
                 suppress_path(abs_src)
                 abs_src.write_text(content, encoding="utf-8", newline="\n")
-                indexed = self._save_source_with_index(root, rel, abs_src, content)
+                from notemanager.index_update import update_note
+
+                indexed = update_note(root, rel)
                 if indexed is not None:
-                    page_result = {"ok": True, "indexed": True, **indexed}
+                    page_result = {
+                        "ok": True,
+                        "indexed": True,
+                        "globals_pending": True,
+                        "build_seq": indexed.build_seq,
+                        "affected": indexed.affected,
+                        "written": indexed.written,
+                    }
                 else:
                     from notemanager.builder import update_pages
 
@@ -3327,15 +3207,21 @@ class NoteManagerDaemon:
             new_abs.write_text(initial, encoding="utf-8", newline="\n")
         except OSError as e:
             return {"ok": False, "error": str(e)}
+        indexed = None
         try:
-            from notemanager.builder import update_file
+            from notemanager.index_update import update_note
 
-            update_file(
-                root,
-                new_abs,
-                refresh_static_assets=False,
-                refresh_project_assets=False,
-            )
+            indexed = update_note(root_r, new_rel)
+            if indexed is None:
+                from notemanager.builder import update_file
+
+                update_file(
+                    root,
+                    new_abs,
+                    refresh_static_assets=False,
+                    refresh_project_assets=False,
+                )
+                _mark_index_dirty_safe(root_r)
         except Exception as e:
             try:
                 if new_abs.is_file():
@@ -3344,12 +3230,13 @@ class NoteManagerDaemon:
                 pass
             logger.exception("新建笔记后重建失败")
             return {"ok": False, "error": f"重建失败: {e}"}
+        if indexed is not None:
+            self._schedule_globals_build(root_r)
         html_rel = Path(new_rel).with_suffix(".html").as_posix()
         open_url = "/p/%d/%s" % (
             project_idx,
             "/".join(quote(part, safe="") for part in Path(html_rel).parts),
         )
-        _mark_index_dirty_safe(root_r)
         self._notify_change("build_complete", {"directory": str(root_r)})
         return {
             "ok": True,
@@ -3546,19 +3433,27 @@ class NoteManagerDaemon:
         except OSError as e:
             return {"ok": False, "error": str(e)}
 
+        indexed = None
         try:
-            from notemanager.builder import update_file
-            update_file(
-                root,
-                new_abs,
-                refresh_static_assets=False,
-                refresh_project_assets=False,
-            )
+            from notemanager.index_update import rename_note
+
+            indexed = rename_note(root_r, rel, new_rel)
+            if indexed is None:
+                from notemanager.builder import update_file
+                update_file(
+                    root,
+                    new_abs,
+                    refresh_static_assets=False,
+                    refresh_project_assets=False,
+                )
+                _mark_index_dirty_safe(root_r)
         except Exception as e:
             logger.exception("重命名后重建失败")
             return {"ok": False, "error": f"重命名后重建失败: {e}"}
 
-        _mark_index_dirty_safe(root_r)
+        if indexed is not None:
+            self._schedule_globals_build(root_r)
+            self._notify_change("build_complete", {"directory": str(root_r)})
         return {
             "ok": True,
             "source_rel_path": new_rel.as_posix(),
@@ -3655,10 +3550,16 @@ class NoteManagerDaemon:
                     pass
             return {"ok": False, "error": f"移动到回收站失败: {e}"}
 
+        indexed = None
         try:
-            from notemanager.builder import remove_file
+            from notemanager.index_update import remove_note
 
-            remove_file(root, abs_src)
+            indexed = remove_note(root_r, rel)
+            if indexed is None:
+                from notemanager.builder import remove_file
+
+                remove_file(root, abs_src)
+                _mark_index_dirty_safe(root_r)
         except Exception as e:
             logger.exception("删除笔记后更新索引失败")
             if batch is not None:
@@ -3667,6 +3568,8 @@ class NoteManagerDaemon:
                 except OSError:
                     pass
             return {"ok": False, "error": f"更新索引失败: {e}"}
+        if indexed is not None:
+            self._schedule_globals_build(root_r)
         html_dir = root_r / ".NoteManager" / "html"
         for asset in list(meta.get("assets") or []) + list(meta.get("sidecars") or []):
             try:
@@ -3676,7 +3579,6 @@ class NoteManagerDaemon:
                     generated.unlink()
             except (OSError, ValueError):
                 pass
-        _mark_index_dirty_safe(root_r)
         self._notify_change("build_complete", {"directory": str(root_r)})
         return {
             "ok": True,

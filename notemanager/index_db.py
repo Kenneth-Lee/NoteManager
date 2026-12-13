@@ -619,6 +619,20 @@ class ProjectIndex:
             changed_target_keys=tuple(sorted(changed_keys)),
         )
 
+    def remove_note_rows(self, rel_path: str, *, build_seq: int | None = None) -> SyncResult:
+        """Delete one note's rows; returns the target keys it provided."""
+        old_rows = self._target_rows(rel_path)
+        self._delete_note_rows(rel_path)
+        seq = int(build_seq if build_seq is not None else (self.get_meta("build_seq") or 0))
+        if seq:
+            self.set_meta("build_seq", str(seq))
+        changed = {(kind, key_norm) for kind, key_norm, _p, _t in old_rows}
+        return SyncResult(
+            rel_path=Path(rel_path),
+            build_seq=seq,
+            changed_target_keys=tuple(sorted(changed)),
+        )
+
     def targets(self) -> dict:
         out: dict = {}
         for row in self.conn.execute(

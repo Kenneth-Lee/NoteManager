@@ -135,3 +135,76 @@ def test_label_title_change_rerenders_referring_page(tmp_path: Path):
             "SELECT text FROM search_entries WHERE rel_path='c.rst'"
         )]
     assert any("新标题" in t for t in texts), texts
+
+def test_create_note_uses_index_and_keeps_it_clean(tmp_path: Path):
+    root = _project(tmp_path)
+    done = threading.Event()
+    daemon = _bare_daemon(root, notify=lambda *a, **k: done.set())
+    daemon._schedule_globals_build = lambda *a, **k: None
+    result = daemon.create_note_same_dir(0, "a.md", "新笔记", ".md")
+    assert result["ok"] is True, result
+    new_rel = result["source_rel_path"]
+    assert (root / new_rel).is_file()
+    assert (root / ".NoteManager" / "html" / Path(new_rel).with_suffix(".html")).is_file()
+    with index_db.open_index(root) as idx:
+        assert idx.get_meta("dirty") == "0"
+        row = idx.conn.execute(
+            "SELECT 1 FROM files WHERE rel_path=?", (new_rel,)
+        ).fetchone()
+        assert row is not None, new_rel
+    assert done.wait(10)
+
+def test_rename_note_uses_index_and_rerenders_affected(tmp_path: Path):
+    root = tmp_path / "proj"
+    root.mkdir()
+    (root / "a.md").write_text("# A\n\n## 章节甲\n\n正文\n", encoding="utf-8")
+    (root / "c.md").write_text("# C\n\n[链接](chapter:章节甲)\n", encoding="utf-8")
+    full_build(root)
+    index_db.rebuild_index(root)
+    daemon = _bare_daemon(root)
+    daemon._schedule_globals_build = lambda *a, **k: None
+    result = daemon.rename_managed_source(0, "a.md", "b.md")
+    assert result["ok"] is True, result
+    with index_db.open_index(root) as idx:
+        assert idx.get_meta("dirty") == "0"
+        assert idx.conn.execute("SELECT 1 FROM files WHERE rel_path='a.md'").fetchone() is None
+        assert idx.conn.execute("SELECT 1 FROM files WHERE rel_path='b.md'").fetchone() is not None
+    chtml = (root / ".NoteManager" / "html" / "c.html").read_text(encoding="utf-8")
+    assert "b.html#章节甲" in chtml, chtml
+
+
+def test_delete_note_uses_index_and_rerenders_affected(tmp_path: Path):
+    root = _project(tmp_path)
+    daemon = _bare_daemon(root)
+    daemon._schedule_globals_build = lambda *a, **k: None
+    result = daemon.delete_managed_source(0, "a.md")
+    assert result["ok"] is True, result
+    with index_db.open_index(root) as idx:
+        assert idx.get_meta("dirty") == "0"
+        assert idx.conn.execute("SELECT 1 FROM files WHERE rel_path='a.md'").fetchone() is None
+    chtml = (root / ".NoteManager" / "html" / "c.html").read_text(encoding="utf-8")
+    assert "b.html#章节丙" not in chtml, chtml
+    assert not (root / ".NoteManager" / "html" / "a.html").exists()
+
+def test_watcher_external_edit_updates_index_without_dirty(tmp_path: Path):
+    root = _project(tmp_path)
+    from notemanager.watcher import NoteEventHandler
+
+    handler = NoteEventHandler(root, debounce_seconds=0.05)
+    (root / "a.md").write_text("# A\n\n## 章节甲\n\n外部编辑正文\n", encoding="utf-8")
+    handler._schedule_update(str(root / "a.md"), "modified")
+    import time
+
+    deadline = time.time() + 8
+    found = False
+    while time.time() < deadline:
+        with index_db.open_index(root) as idx:
+            if idx.get_meta("dirty") == "0":
+                texts = [r[0] for r in idx.conn.execute(
+                    "SELECT text FROM search_entries WHERE rel_path='a.md'"
+                )]
+                if any("外部编辑正文" in t for t in texts):
+                    found = True
+                    break
+        time.sleep(0.15)
+    assert found

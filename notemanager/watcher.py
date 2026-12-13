@@ -124,31 +124,55 @@ class NoteEventHandler(FileSystemEventHandler):
                     self._pending.clear()
                     self._timer = None
 
-                from notemanager.builder import update_file, remove_file, sync_project_asset
+                from notemanager.builder import (
+                    rebuild_globals_only, sync_project_asset, update_file, remove_file,
+                )
+                from notemanager.index_update import project_lock, update_note
 
                 source_changed = False
-                for fpath, etype in pending.items():
-                    try:
-                        if _is_asset_event(self.project_root, fpath):
-                            # 资源文件（图片、drawio……）变了：同步到 html 目录并通知页面刷新即可，
-                            # 不重建笔记——外部编辑器保存一张图/drawio 后页面自动更新。
-                            sync_project_asset(self.project_root, fpath, deleted=(etype == "deleted"))
-                            continue
-                        if etype == "deleted":
-                            remove_file(self.project_root, fpath)
+                index_updated = False
+                with project_lock(self.project_root):
+                    for fpath, etype in pending.items():
+                        try:
+                            if _is_asset_event(self.project_root, fpath):
+                                # 资源文件（图片、drawio……）变了：同步到 html 目录并通知页面刷新即可，
+                                # 不重建笔记——外部编辑器保存一张图/drawio 后页面自动更新。
+                                sync_project_asset(self.project_root, fpath, deleted=(etype == "deleted"))
+                                continue
+                            if etype == "deleted":
+                                from notemanager.index_update import remove_note
+
+                                if remove_note(self.project_root, fpath) is not None:
+                                    index_updated = True
+                                else:
+                                    remove_file(self.project_root, fpath)
+                                    source_changed = True
+                            else:
+                                if Path(fpath).exists():
+                                    if update_note(self.project_root, fpath) is not None:
+                                        index_updated = True
+                                    else:
+                                        update_file(
+                                            self.project_root,
+                                            fpath,
+                                            refresh_static_assets=False,
+                                            refresh_project_assets=False,
+                                        )
+                                        source_changed = True
+                        except Exception as e:
+                            logger.error("处理 %s 时出错: %s", fpath, e)
                             source_changed = True
-                        else:
-                            if Path(fpath).exists():
-                                update_file(
-                                    self.project_root,
-                                    fpath,
-                                    refresh_static_assets=False,
-                                    refresh_project_assets=False,
-                                )
-                                source_changed = True
-                    except Exception as e:
-                        logger.error("处理 %s 时出错: %s", fpath, e)
-                        source_changed = True
+
+                    if index_updated:
+                        try:
+                            rebuild_globals_only(
+                                self.project_root,
+                                refresh_static_assets=False,
+                                refresh_project_assets=False,
+                            )
+                        except Exception as e:
+                            logger.error("索引更新后重建全局产物失败: %s", e)
+                            source_changed = True
 
                 if source_changed:
                     try:
