@@ -126,6 +126,7 @@ class NoteEventHandler(FileSystemEventHandler):
 
                 from notemanager.builder import update_file, remove_file, sync_project_asset
 
+                source_changed = False
                 for fpath, etype in pending.items():
                     try:
                         if _is_asset_event(self.project_root, fpath):
@@ -135,6 +136,7 @@ class NoteEventHandler(FileSystemEventHandler):
                             continue
                         if etype == "deleted":
                             remove_file(self.project_root, fpath)
+                            source_changed = True
                         else:
                             if Path(fpath).exists():
                                 update_file(
@@ -143,8 +145,18 @@ class NoteEventHandler(FileSystemEventHandler):
                                     refresh_static_assets=False,
                                     refresh_project_assets=False,
                                 )
+                                source_changed = True
                     except Exception as e:
                         logger.error("处理 %s 时出错: %s", fpath, e)
+                        source_changed = True
+
+                if source_changed:
+                    try:
+                        from notemanager.index_db import mark_dirty
+
+                        mark_dirty(self.project_root)
+                    except Exception:
+                        pass
 
                 # Notify web clients about file changes
                 try:
@@ -180,6 +192,12 @@ class NoteEventHandler(FileSystemEventHandler):
                 full_build(self.project_root)
             except Exception:
                 logger.exception("整工程重建也失败: %s", self.project_root)
+            try:
+                from notemanager.index_db import mark_dirty
+
+                mark_dirty(self.project_root)
+            except Exception:
+                pass
 
     def on_created(self, event):
         if not event.is_directory and Path(event.src_path).name == ".nmrignore":

@@ -136,6 +136,24 @@ def plan_rebuild(project_root: str | Path, *, force_full: bool = False) -> Rebui
     return plan
 
 
+def _rebuild_index_safe(root: Path, progress, *, force: bool = True) -> None:
+    """Rebuild the SQLite index after a rebuild; failure keeps the JSON path."""
+    try:
+        from notemanager.index_db import needs_rebuild, rebuild_index
+
+        if not force and not needs_rebuild(root):
+            progress("  索引库已是最新，跳过重建")
+            return
+        progress("  重建索引库…")
+        status = rebuild_index(root)
+        progress(
+            f"  索引库就绪：{status.note_count} 篇、{status.entry_count} 条搜索条目"
+            + ("（FTS5）" if status.fts5 else "（表扫描）")
+        )
+    except Exception as exc:  # noqa: BLE001 - index DB is optional
+        logger.warning("索引库重建失败，继续使用 JSON 路径: %s", exc)
+
+
 def tiered_build(
     project_root: str | Path,
     *,
@@ -158,6 +176,7 @@ def tiered_build(
     p("  " + plan.summary())
 
     if plan.tier == UPTODATE:
+        _rebuild_index_safe(root, p, force=False)
         elapsed = time.perf_counter() - started
         return {"tier": UPTODATE, "reason": plan.reason, "plan": plan, "elapsed": elapsed,
                 "summary": plan.summary()}
@@ -176,6 +195,7 @@ def tiered_build(
             progress=progress,
         )
 
+    _rebuild_index_safe(root, p)
     elapsed = time.perf_counter() - started
     summary = f"{plan.summary()}，用时 {elapsed:.1f} 秒"
     p("  ✓ " + summary)

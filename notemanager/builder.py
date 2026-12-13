@@ -948,7 +948,8 @@ def _convert_drawio_images(body: str, source: str) -> str:
 
 def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
                 ref_candidates=None, label_titles=None, ref_targets=None,
-                keyword_fallback=True, page_flavor="project", grep_search=None):
+                keyword_fallback=True, page_flavor="project", grep_search=None,
+                *, build_seq: int | None = None):
     """Resolve references and write a single HTML file.
 
     ``page_flavor``：页型（见 docs/page-profile.md）。构建器产出的页面
@@ -996,7 +997,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
         body,
         rendered["title"],
         str(html_rel),
-        build_seq=_page_build_seq(),
+        build_seq=build_seq if build_seq is not None else _page_build_seq(),
         toc=rendered.get("toc", ""),
         source=rendered.get("source", ""),
         warnings=rendered.get("warnings", []),
@@ -1013,7 +1014,15 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
         project_id=_project_id(html_dir.parent.parent),
         project_name=Path(html_dir.parent.parent).name,
     )
-    html_path.write_text(full_html, encoding="utf-8")
+    tmp_path = html_path.with_name(html_path.name + ".tmp")
+    try:
+        tmp_path.write_text(full_html, encoding="utf-8")
+        os.replace(tmp_path, html_path)
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     return {
         "title": rendered["title"],
@@ -1021,6 +1030,65 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
         "source_path": str(fi.rel_path),
         "body": body,
     }
+
+
+def file_info_for(project_root: str | Path, rel_path: str | Path) -> FileInfo:
+    """Build a FileInfo for one note without scanning the project."""
+    root = Path(project_root).resolve()
+    path = (root / Path(rel_path)).resolve()
+    rel = path.relative_to(root)
+    if path.suffix.lower() not in (".md", ".rst", ".txt"):
+        raise ValueError(f"不是笔记文件: {rel}")
+    st = path.stat()
+    return FileInfo(
+        path=path,
+        rel_path=rel,
+        ext=path.suffix.lower(),
+        mtime=st.st_mtime,
+        size=st.st_size,
+    )
+
+
+def render_source(project_root: str | Path, rel_path: str | Path) -> tuple[FileInfo, dict]:
+    """Render one note source to the same dict used by the full build."""
+    fi = file_info_for(project_root, rel_path)
+    return fi, _render_file(fi)
+
+
+def render_pages(
+    project_root: str | Path,
+    rel_paths: Sequence[str | Path],
+    *,
+    ref_targets: dict,
+    ref_labels: dict,
+    ref_candidates: dict | None,
+    label_titles: dict | None,
+    ui_plugin: UiPluginBundle,
+    grep_search=None,
+    build_seq: int | None = None,
+    rendered_by_path: dict | None = None,
+) -> list[Path]:
+    """Resolve references and atomically write the given pages.
+
+    The save path uses this with a database-derived target map and only the
+    current note plus the pages that actually reference changed targets.
+    """
+    root = Path(project_root).resolve()
+    html_dir = root / ".NoteManager" / "html"
+    cached = rendered_by_path or {}
+    written: list[Path] = []
+    for raw in rel_paths:
+        rel = Path(raw)
+        fi = file_info_for(root, rel)
+        key = rel.as_posix()
+        rendered = cached.get(key) or cached.get(rel) or _render_file(fi)
+        _write_html(
+            html_dir, fi, rendered, ref_labels, ui_plugin,
+            ref_candidates=ref_candidates, label_titles=label_titles,
+            ref_targets=ref_targets, grep_search=grep_search, build_seq=build_seq,
+        )
+        written.append(fi.rel_path)
+    return written
 
 
 def _build_dtag_index(all_dtags: dict) -> dict:

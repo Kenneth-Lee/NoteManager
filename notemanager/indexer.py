@@ -172,26 +172,17 @@ def _extract_grep_nodes(entries: list, path: str, body_html: str, doc_title: str
         })
 
 
-def build_index(
+def build_entries(
     documents: list[dict],
-    output_dir: Path,
     ref_labels: dict[str, str] | None = None,
     rst_index_directives: dict[str, list[str]] | None = None,
     dtags_per_doc: dict[str, list[str]] | None = None,
     rst_title_index_roles: dict[str, list[str]] | None = None,
-) -> None:
-    """Build a categorized search index from rendered HTML documents.
+) -> list[dict]:
+    """Return categorized search entries for rendered documents.
 
-    Args:
-        documents: List of dicts with 'title', 'path', 'body' keys.
-        output_dir: Directory to write search_index.json to.
-        ref_labels: Mapping of label names to HTML file paths.
-        rst_index_directives: Mapping of path -> list of index terms
-            extracted from RST ``.. index::`` directives.
-        dtags_per_doc: Mapping of rel_path -> list of dtag strings
-            extracted from source before stripping.
-        rst_title_index_roles: Mapping of RST path -> inline index terms
-            appearing on section-title lines.
+    This is the in-memory half of :func:`build_index`; the editor save path uses
+    it for one note at a time so it does not have to rebuild the whole index.
     """
     entries = []
     main_anchor_by_path: dict[str, str] = {}
@@ -277,7 +268,34 @@ def build_index(
                         "text": tag,
                         "snippet": f"文档标签: {tag}",
                     })
+    return entries
 
+
+def build_index(
+    documents: list[dict],
+    output_dir: Path,
+    ref_labels: dict[str, str] | None = None,
+    rst_index_directives: dict[str, list[str]] | None = None,
+    dtags_per_doc: dict[str, list[str]] | None = None,
+    rst_title_index_roles: dict[str, list[str]] | None = None,
+) -> int:
+    """Build a categorized search index from rendered HTML documents.
+
+    Args:
+        documents: List of dicts with 'title', 'path', 'body' keys.
+        output_dir: Directory to write search_index.json to.
+        ref_labels: Mapping of label names to HTML file paths.
+        rst_index_directives: Mapping of path -> list of index terms
+            extracted from RST ``.. index::`` directives.
+        dtags_per_doc: Mapping of rel_path -> list of dtag strings
+            extracted from source before stripping.
+        rst_title_index_roles: Mapping of RST path -> inline index terms
+            appearing on section-title lines.
+    """
+    entries = build_entries(
+        documents, ref_labels, rst_index_directives, dtags_per_doc,
+        rst_title_index_roles,
+    )
     data = {"documents": entries}
     output_path = output_dir / "search_index.json"
     output_path.write_text(

@@ -54,6 +54,16 @@ from notemanager.scanner import INCLUDE_EXTENSIONS, SKIP_DIRS
 
 logger = logging.getLogger(__name__)
 
+
+def _mark_index_dirty_safe(root: Path) -> None:
+    """Best-effort dirty marker for callers that may be test fakes."""
+    try:
+        from notemanager.index_db import mark_dirty
+
+        mark_dirty(root)
+    except Exception:
+        logger.debug("标记索引库 dirty 失败", exc_info=True)
+
 DEFAULT_WEB_PORT = 19833
 
 _ANNOTATION_BAD_RE = re.compile(r"\bon[a-z]+\s*=", re.IGNORECASE)
@@ -2933,13 +2943,137 @@ class NoteManagerDaemon:
                 return
         self._notify_change("build_complete", {"directory": key})
 
+    def _open_usable_index(self, root: Path):
+        """Open the project index only when it is enabled and clean."""
+        try:
+            enabled = bool(getattr(self, "config", {}).get("index_db", True))
+        except Exception:
+            enabled = True
+        if not enabled:
+            return None
+        try:
+            from notemanager.index_db import open_index
+
+            index = open_index(root)
+        except Exception:
+            return None
+        try:
+            if (
+                (index.get_meta("dirty") or "") == "1"
+                or not index.get_meta("source")
+                or index.get_meta("refs_ready") != "1"
+            ):
+                index.close()
+                return None
+        except Exception:
+            index.close()
+            return None
+        return index
+
+    def _save_source_with_index(
+        self,
+        root: Path,
+        rel: Path,
+        abs_src: Path,
+        content: str,
+    ) -> dict | None:
+        """Fast save path: page facts + SQLite, fallback handled by the caller."""
+        try:
+            from notemanager.builder import (
+                _load_ui_plugin_bundle,
+                _make_grep_search,
+                render_pages,
+                render_source,
+            )
+            from notemanager.note_facts import extract_note_facts
+
+            index = self._open_usable_index(root)
+            if index is None:
+                return None
+            try:
+                fi, rendered = render_source(root, rel)
+                doc_paths = {
+                    f.rel_path.with_suffix(".html").as_posix() for f in index.files()
+                }
+                raw_facts = extract_note_facts(
+                    root, fi, rendered, doc_paths=doc_paths,
+                )
+                with index.transaction():
+                    seq = index.next_build_seq()
+                    sync = index.sync_note(raw_facts, build_seq=seq)
+                    affected = index.affected_pages(
+                        sync.changed_target_keys, exclude=rel.as_posix(),
+                    )
+                targets = index.targets()
+                labels, candidates, titles = index.labels()
+                files = index.files()
+                ui_plugin = _load_ui_plugin_bundle(root)
+                grep_search = _make_grep_search(files, root)
+                written = render_pages(
+                    root,
+                    [rel.as_posix()] + sorted(p.as_posix() for p in affected),
+                    ref_targets=targets,
+                    ref_labels=labels,
+                    ref_candidates=candidates,
+                    label_titles=titles,
+                    ui_plugin=ui_plugin,
+                    grep_search=grep_search,
+                    build_seq=seq,
+                    rendered_by_path={rel.as_posix(): rendered},
+                )
+                # Search/grep entries must reflect the resolved page, not the raw
+                # `:ref:` markup. Re-extract once now that the DB has the new
+                # targets and labels; the second sync has no target delta.
+                resolved_facts = extract_note_facts(
+                    root, fi, rendered, doc_paths=doc_paths,
+                    resolve_targets=targets,
+                    resolve_labels=labels,
+                    resolve_candidates=candidates,
+                    resolve_titles=titles,
+                    grep_search=grep_search,
+                )
+                with index.transaction():
+                    index.sync_note(resolved_facts, build_seq=seq)
+                    index.set_meta("dirty", "0")
+                # 受影响页的正文/搜索条目也会随目标变化（例如 :ref: 的显示标题），
+                # 一并同步，避免它们的搜索/关系数据停在旧内容。
+                affected_facts = []
+                for page in sorted(affected):
+                    afi, arendered = render_source(root, page)
+                    affected_facts.append(extract_note_facts(
+                        root, afi, arendered, doc_paths=doc_paths,
+                        resolve_targets=targets,
+                        resolve_labels=labels,
+                        resolve_candidates=candidates,
+                        resolve_titles=titles,
+                        grep_search=grep_search,
+                    ))
+                if affected_facts:
+                    with index.transaction():
+                        for afacts in affected_facts:
+                            index.sync_note(afacts, build_seq=seq)
+                return {
+                    "ok": True,
+                    "globals_pending": True,
+                    "build_seq": seq,
+                    "affected": len(affected),
+                    "written": len(written),
+                }
+            finally:
+                index.close()
+        except Exception:
+            # 数据库可能已经写入了一半（例如第一次 sync 成功、渲染失败）。
+            # 标记 dirty 后下一次保存走旧的页面阶段，直到 nmr rebuild 重建索引。
+            _mark_index_dirty_safe(root)
+            logger.exception("索引保存路径失败，回退到页面阶段")
+            return None
+
     def save_managed_source(self, project_idx: int, source_rel_posix: str, content: str) -> dict:
         """将源码写回磁盘并增量重建该文件。
 
-        编辑器保存拆成两段：页面阶段（渲染当前文件、写 HTML）同步完成再返回，让浏览器
-        马上切回渲染视图；全局产物（搜索索引/关系/概览/首页/状态）交给后台，完成后用
-        SSE ``build_complete`` 通知页面局部刷新。返回的 ``globals_pending`` 告诉前端是否
-        还要等一次后台完成。
+        页面阶段可以用 SQLite 索引库只处理当前页和反向索引找到的受影响页；索引库不可用
+        或标记为 dirty 时回退到现有 ``update_pages``。全局产物（搜索索引/关系/概览/首页/
+        状态）仍在后台补，完成后用 SSE ``build_complete`` 通知页面局部刷新。
         """
         with self._lock:
             dirs = list(self._observers.keys())
@@ -2950,6 +3084,7 @@ class NoteManagerDaemon:
             return {"ok": False, "error": "非法源文件路径"}
         abs_src = (root / rel).resolve()
         project_lock = self._save_project_lock(root)
+        page_result = None
         try:
             with project_lock:
                 try:
@@ -2960,14 +3095,19 @@ class NoteManagerDaemon:
                     pass
                 suppress_path(abs_src)
                 abs_src.write_text(content, encoding="utf-8", newline="\n")
-                from notemanager.builder import update_pages
+                indexed = self._save_source_with_index(root, rel, abs_src, content)
+                if indexed is not None:
+                    page_result = {"ok": True, "indexed": True, **indexed}
+                else:
+                    from notemanager.builder import update_pages
 
-                page_result = update_pages(
-                    root,
-                    abs_src,
-                    refresh_static_assets=False,
-                    refresh_project_assets=False,
-                )
+                    page_result = update_pages(
+                        root,
+                        abs_src,
+                        refresh_static_assets=False,
+                        refresh_project_assets=False,
+                    )
+                    page_result["indexed"] = False
         except OSError as e:
             return {"ok": False, "error": str(e)}
         except Exception as e:
@@ -2981,7 +3121,13 @@ class NoteManagerDaemon:
             pending = False
         elif pending:
             self._schedule_globals_build(root)
-        return {"ok": True, "globals_pending": pending}
+        return {
+            "ok": True,
+            "globals_pending": pending,
+            "indexed": bool(page_result.get("indexed")),
+            "build_seq": page_result.get("build_seq"),
+            "affected": page_result.get("affected"),
+        }
 
     def create_note_same_dir(
         self,
@@ -3203,6 +3349,7 @@ class NoteManagerDaemon:
             project_idx,
             "/".join(quote(part, safe="") for part in Path(html_rel).parts),
         )
+        _mark_index_dirty_safe(root_r)
         self._notify_change("build_complete", {"directory": str(root_r)})
         return {
             "ok": True,
@@ -3411,6 +3558,7 @@ class NoteManagerDaemon:
             logger.exception("重命名后重建失败")
             return {"ok": False, "error": f"重命名后重建失败: {e}"}
 
+        _mark_index_dirty_safe(root_r)
         return {
             "ok": True,
             "source_rel_path": new_rel.as_posix(),
@@ -3528,6 +3676,7 @@ class NoteManagerDaemon:
                     generated.unlink()
             except (OSError, ValueError):
                 pass
+        _mark_index_dirty_safe(root_r)
         self._notify_change("build_complete", {"directory": str(root_r)})
         return {
             "ok": True,
@@ -4587,6 +4736,7 @@ class NoteManagerDaemon:
                         reason = "启动时检测到源文件或渲染资源变化"
                         with self._stale_dirs_lock:
                             self._stale_dirs[directory] = reason
+                        _mark_index_dirty_safe(Path(directory))
                         logger.warning(
                             "检测到变更，未自动重建；请执行 nmr rebuild: %s",
                             directory,

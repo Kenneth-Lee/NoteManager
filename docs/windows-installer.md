@@ -23,7 +23,10 @@ installer/
 
 - **私有运行时**：官方 Windows embeddable package（固定 3.12.x，SHA-256 校验，`build_installer.py`
   顶部两行常量；升级随 NoteManager 发版一起改）。`python312._pth` 加 `Lib/site-packages` 与
-  `import site`。
+  `import site`。运行时的 `_sqlite3.pyd`、`sqlite3.dll` 和 stdlib 里的 `sqlite3` 包随
+  embeddable 包一起进入安装目录；`build_installer.py` 的 `check_sqlite_runtime()` 会在 staging
+  后检查文件布局，并在 Windows 构建机/CI 上用私有 `python.exe` 实跑 `import sqlite3` 与 FTS5，
+  漏文件直接让构建失败（参见 docs/保存路径与增量索引设计.md 2.2.1）。
 - **依赖**：docutils / Markdown / pygments / watchdog 全有通用或 cp312 win_amd64 wheel，
   构建时 `pip download --platform win_amd64 --python-version 3.12 --only-binary=:all:`，安装时
   直接解压进私有 Python 的 `Lib/site-packages`——安装过程**不需要网络**。

@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from notemanager.indexer import filter_search_documents
+from notemanager.note_facts import NoteFacts
 from notemanager.scanner import FileInfo, scan_directory
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ class IndexStatus:
 
 @dataclass(frozen=True)
 class SyncResult:
-    """Reserved for the per-note write path (Phase 2)."""
+    """Result of replacing one note's rows in the index."""
 
     rel_path: Path
     build_seq: int
@@ -429,7 +430,13 @@ class ProjectIndex:
             inserted += 1
         return inserted
 
-    def insert_labels(self, labels: dict, html_to_src: dict[str, str]) -> int:
+    def insert_labels(
+        self,
+        labels: dict,
+        html_to_src: dict[str, str],
+        label_titles: dict | None = None,
+    ) -> int:
+        titles = label_titles or {}
         inserted = 0
         for label, target in labels.items():
             html, _, anchor = str(target or "").partition("#")
@@ -438,7 +445,7 @@ class ProjectIndex:
                 continue
             self.conn.execute(
                 "INSERT OR IGNORE INTO labels(rel_path, label, anchor, title) VALUES(?, ?, ?, ?)",
-                (rel, str(label), anchor, str(label)),
+                (rel, str(label), anchor, str(titles.get(label) or label)),
             )
             inserted += 1
         return inserted
@@ -498,6 +505,183 @@ class ProjectIndex:
                 inserted += 1
         return inserted
 
+    def _target_rows(self, rel_path: str) -> set[tuple[str, str, str, str]]:
+        rows = self.conn.execute(
+            "SELECT kind, key_norm, html_path, title FROM ref_targets WHERE rel_path=?",
+            (rel_path,),
+        ).fetchall()
+        return {(str(r[0]), str(r[1]), str(r[2]), str(r[3])) for r in rows}
+
+    def _delete_note_rows(self, rel_path: str) -> None:
+        for table in ("search_entries", "ref_targets", "dtags", "labels", "headings"):
+            self.conn.execute(f"DELETE FROM {table} WHERE rel_path=?", (rel_path,))
+        for table in ("refs", "links"):
+            self.conn.execute(f"DELETE FROM {table} WHERE src_rel=?", (rel_path,))
+        self.conn.execute("DELETE FROM files WHERE rel_path=?", (rel_path,))
+
+    def _insert_note_targets(self, rel_path: str, html_rel: str, targets: dict) -> None:
+        for kind, bucket in targets.items():
+            for key_norm, items in bucket.items():
+                for item in items:
+                    html_path = str((item or {}).get("path") or "")
+                    if not html_path or html_path.split("#", 1)[0] != html_rel:
+                        continue
+                    self.conn.execute(
+                        "INSERT OR REPLACE INTO ref_targets"
+                        "(rel_path, kind, key_norm, html_path, title) VALUES(?, ?, ?, ?, ?)",
+                        (
+                            rel_path, str(kind), str(key_norm), html_path,
+                            str((item or {}).get("title") or ""),
+                        ),
+                    )
+
+    def next_build_seq(self) -> int:
+        """Allocate the next page/status sequence from status.json.
+
+        The background JSON rebuild also allocates from status.json, so pages
+        written by several saves before that rebuild all share one sequence and
+        the eventual status write matches them.
+        """
+        status = _load_json(self.root / ".NoteManager" / "status.json", {})
+        current = 0
+        if isinstance(status, dict):
+            try:
+                current = int(status.get("build_seq") or 0)
+            except (TypeError, ValueError):
+                current = 0
+        seq = current + 1
+        self.set_meta("build_seq", str(seq))
+        return seq
+
+    def sync_note(self, facts: NoteFacts, *, build_seq: int | None = None) -> SyncResult:
+        """Replace one note's rows. Must be called inside :meth:`transaction`."""
+        rel = facts.rel_path
+        old_rows = self._target_rows(rel)
+        self._delete_note_rows(rel)
+        self.conn.execute(
+            "INSERT INTO files(rel_path, ext, mtime_ns, size, html_rel, title, main_anchor) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?)",
+            (
+                rel, facts.ext, int(facts.mtime_ns), int(facts.size),
+                facts.html_rel, facts.title, facts.main_anchor,
+            ),
+        )
+        for heading in facts.headings:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO headings(rel_path, anchor, level, title, line) "
+                "VALUES(?, ?, ?, ?, ?)",
+                (rel, heading.anchor, int(heading.level), heading.title, heading.line),
+            )
+        for label in facts.labels:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO labels(rel_path, label, anchor, title) VALUES(?, ?, ?, ?)",
+                (rel, label.label, label.anchor, label.title),
+            )
+        for tag in facts.dtags:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO dtags(rel_path, tag) VALUES(?, ?)", (rel, tag)
+            )
+        for link in facts.links:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO links(src_rel, dst_html, anchor, kind) VALUES(?, ?, ?, ?)",
+                (rel, link.dst_html, link.anchor, link.kind),
+            )
+        for ref in facts.refs:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO refs(src_rel, kind, key_norm) VALUES(?, ?, ?)",
+                (rel, ref.kind, ref.key_norm),
+            )
+        for entry in facts.search_entries:
+            self.conn.execute(
+                "INSERT INTO search_entries(rel_path, type, title, path, text, snippet) "
+                "VALUES(?, ?, ?, ?, ?, ?)",
+                (
+                    rel,
+                    str(entry.get("type") or ""),
+                    str(entry.get("title") or ""),
+                    str(entry.get("path") or ""),
+                    str(entry.get("text") or ""),
+                    str(entry.get("snippet") or ""),
+                ),
+            )
+        self._insert_note_targets(rel, facts.html_rel, facts.ref_targets)
+        seq = int(build_seq if build_seq is not None else (self.get_meta("build_seq") or 0))
+        if seq:
+            self.set_meta("build_seq", str(seq))
+        new_rows = self._target_rows(rel)
+        changed_keys = {
+            (kind, key_norm)
+            for kind, key_norm, _html_path, _title in (old_rows ^ new_rows)
+        }
+        return SyncResult(
+            rel_path=Path(rel),
+            build_seq=seq,
+            changed_target_keys=tuple(sorted(changed_keys)),
+        )
+
+    def targets(self) -> dict:
+        out: dict = {}
+        for row in self.conn.execute(
+            "SELECT kind, key_norm, html_path, title FROM ref_targets"
+        ):
+            kind, key_norm, html_path, title = row
+            out.setdefault(str(kind), {}).setdefault(str(key_norm), []).append({
+                "title": str(title),
+                "path": str(html_path),
+            })
+        return out
+
+    def labels(self) -> tuple[dict[str, str], dict[str, list[str]], dict[str, str]]:
+        labels: dict[str, str] = {}
+        candidates: dict[str, list[str]] = {}
+        titles: dict[str, str] = {}
+        rows = self.conn.execute(
+            "SELECT l.label, l.anchor, l.title, f.html_rel "
+            "FROM labels l JOIN files f ON f.rel_path = l.rel_path "
+            "ORDER BY l.label, f.html_rel, l.anchor"
+        ).fetchall()
+        for label, anchor, title, html_rel in rows:
+            label = str(label)
+            target = f"{html_rel}#{anchor}"
+            labels[label] = target
+            candidates.setdefault(label, []).append(target)
+            titles[label] = str(title or label)
+        return labels, candidates, titles
+
+    def files(self) -> list[FileInfo]:
+        rows = self.conn.execute(
+            "SELECT rel_path, ext, mtime_ns, size FROM files ORDER BY rel_path"
+        ).fetchall()
+        out: list[FileInfo] = []
+        for rel, ext, mtime_ns, size in rows:
+            rel_path = Path(str(rel))
+            out.append(FileInfo(
+                path=self.root / rel_path,
+                rel_path=rel_path,
+                ext=str(ext),
+                mtime=int(mtime_ns) / 1_000_000_000,
+                size=int(size),
+            ))
+        return out
+
+    def affected_pages(
+        self,
+        changed_target_keys: tuple[tuple[str, str], ...] | list[tuple[str, str]],
+        *,
+        exclude: str | Path | None = None,
+    ) -> set[Path]:
+        affected: set[Path] = set()
+        for kind, key_norm in changed_target_keys:
+            rows = self.conn.execute(
+                "SELECT DISTINCT src_rel FROM refs WHERE kind=? AND key_norm=?",
+                (kind, key_norm),
+            ).fetchall()
+            for (src_rel,) in rows:
+                affected.add(Path(str(src_rel)))
+        if exclude is not None:
+            affected.discard(Path(str(exclude)))
+        return affected
+
     def search(self, query: str, *, limit: int = 500) -> list[dict]:
         """Mapping search over ``search_entries``; regex semantics are preserved."""
         rows = self.conn.execute(
@@ -519,10 +703,9 @@ class ProjectIndex:
 def rebuild_index(project_root: str | Path, *, full: bool = True) -> IndexStatus:
     """Build the index database from the project's current static artifacts.
 
-    Phase 1 imports the existing ``search_index.json``/``ref_labels.json`` and
-    rendered HTML; it does not change the save path and leaves ``refs`` empty
-    until the per-note sync path exists. If the artifacts do not exist yet, a
-    full build is performed first.
+    The full save path uses per-note ``sync_note``; this migration/rebuild
+    function imports the existing search index and rendered HTML, then fills the
+    reverse-reference table from source. It does not change the save path.
     """
     root = Path(project_root).resolve()
     html_dir = root / ".NoteManager" / "html"
@@ -538,19 +721,24 @@ def rebuild_index(project_root: str | Path, *, full: bool = True) -> IndexStatus
     entries = _load_json(search_index, {"documents": []}).get("documents") or []
     ref_labels = _load_json(index_dir / "ref_labels.json", {})
     status = _load_json(root / ".NoteManager" / "status.json", {})
-    build_seq = int(status.get("build_seq") or 0)
+    try:
+        build_seq = int(status.get("build_seq") or 0) if isinstance(status, dict) else 0
+    except (TypeError, ValueError):
+        build_seq = 0
 
     from notemanager.builder import _collect_ref_targets_from_search_index
+    from notemanager.encoding import read_source_text
+    from notemanager.note_facts import extract_ref_keys
+    from notemanager.ref_resolver import extract_label_titles
 
+    label_titles = extract_label_titles(root, files)
     targets = _collect_ref_targets_from_search_index(index_dir) or {}
-    # Labels are resolved through ref_labels.json; add them to the target table
-    # so the future ref resolver can query one uniform structure.
     for label, target in ref_labels.items():
         html_path = str(target or "").split("#", 1)[0]
         if not html_path:
             continue
         targets.setdefault("label", {}).setdefault(_norm_key(label), []).append({
-            "title": str(label),
+            "title": str(label_titles.get(label) or label),
             "path": str(target),
         })
 
@@ -564,15 +752,27 @@ def rebuild_index(project_root: str | Path, *, full: bool = True) -> IndexStatus
                     "索引导入跳过了 %d 条 search_index 条目（目标页不在文件集合内）",
                     len(entries) - entry_count,
                 )
-            heading_count = index.insert_headings(entries, html_to_src)
-            label_count = index.insert_labels(ref_labels, html_to_src)
-            dtag_count = index.insert_dtags(entries, html_to_src)
-            target_count = index.insert_ref_targets(targets, html_to_src)
-            link_count = index.insert_links(files, html_dir, html_to_src)
+            index.insert_headings(entries, html_to_src)
+            index.insert_labels(ref_labels, html_to_src, label_titles)
+            index.insert_dtags(entries, html_to_src)
+            index.insert_ref_targets(targets, html_to_src)
+            index.insert_links(files, html_dir, html_to_src)
+            for fi in files:
+                try:
+                    source = read_source_text(fi.path)[0]
+                except Exception:
+                    continue
+                for ref in extract_ref_keys(source):
+                    index.conn.execute(
+                        "INSERT OR IGNORE INTO refs(src_rel, kind, key_norm) VALUES(?, ?, ?)",
+                        (fi.rel_path.as_posix(), ref.kind, ref.key_norm),
+                    )
             index.set_meta("schema_version", str(SCHEMA_VERSION))
             index.set_meta("build_seq", str(build_seq))
             index.set_meta("source", "static-artifacts")
             index.set_meta("fts5", "1" if index.capabilities.fts5 else "0")
+            index.set_meta("refs_ready", "1")
+            index.set_meta("dirty", "0")
         counts = index.counts()
         return IndexStatus(
             note_count=counts["files"],
@@ -585,6 +785,40 @@ def rebuild_index(project_root: str | Path, *, full: bool = True) -> IndexStatus
             build_seq=build_seq,
             fts5=index.capabilities.fts5,
         )
+
+
+def needs_rebuild(project_root: str | Path) -> bool:
+    """True when the index is missing, dirty, or from an older/incomplete build."""
+    root = Path(project_root).resolve()
+    if not (root / ".NoteManager" / INDEX_DB_NAME).is_file():
+        return True
+    try:
+        with open_index(root) as index:
+            return (
+                (index.get_meta("dirty") or "") == "1"
+                or not index.get_meta("source")
+                or index.get_meta("refs_ready") != "1"
+            )
+    except Exception:
+        return True
+
+
+def mark_dirty(project_root: str | Path) -> None:
+    """Mark an existing index stale after an external edit.
+
+    The watcher/legacy path can update pages without maintaining the SQLite
+    database.  The save path sees ``dirty=1`` and falls back to the old page
+    phase until ``nmr rebuild`` rebuilds the index.
+    """
+    root = Path(project_root).resolve()
+    if not (root / ".NoteManager" / INDEX_DB_NAME).is_file():
+        return
+    try:
+        with open_index(root) as index:
+            with index.transaction():
+                index.set_meta("dirty", "1")
+    except Exception:
+        logger.debug("标记索引库 dirty 失败: %s", root, exc_info=True)
 
 
 def _load_json(path: Path, default):
