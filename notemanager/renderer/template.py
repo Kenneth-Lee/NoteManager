@@ -455,6 +455,11 @@ body.nm-sidebar-collapsed .nm-sidebar-show {{ display: block; }}
 .nm-help-btn {{ width: 26px; height: 26px; border-radius: 50%; border: 1px solid #90caf9; background: #e3f2fd; color: #1565c0;
   font-size: 14px; font-weight: 700; line-height: 1; cursor: pointer; padding: 0; }}
 .nm-help-btn:hover {{ background: #bbdefb; }}
+.nm-page-id {{ max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+              font-size: 11px; color: #607d8b; background: #f5f7f8; border: 1px solid #dde5e8;
+              border-radius: 10px; padding: 3px 9px; cursor: pointer; user-select: none; }}
+.nm-page-id:hover {{ background: #e8f1f5; border-color: #b0bec5; color: #37474f; }}
+.nm-page-id.copied {{ background: #e8f5e9; border-color: #a5d6a7; color: #2e7d32; }}
 .nm-source-file-badge {{ max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                         font-size: 11px; color: #607d8b; background: #f5f7f8; border: 1px solid #dde5e8;
                         border-radius: 10px; padding: 3px 9px; cursor: pointer; user-select: none;
@@ -919,6 +924,8 @@ window.NM_PROFILE = (function () {{
 </div>
 <div class="nm-tabs-right">
 <button type="button" class="nm-help-btn" id="nm-open-help" title="帮助：从哪开始、快捷键、命令（或按 :help）" onclick="nmOpenHelp('')">?</button>
+<span id="nm-page-id" class="nm-page-id" role="button" tabindex="0"
+      title="当前浏览器标签页 ID；点击复制，可用于 nmr view/search --id">页面: …</span>
 {source_badge_html}
 <span id="nm-reading-controls" class="nm-reading-controls"></span>
 {delete_current_button}

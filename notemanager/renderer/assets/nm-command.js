@@ -355,7 +355,7 @@
     /* 快捷键说明是一个主题查询：直达内置帮助的快捷键页，而不是帮助首页。 */
     function openShortcutsHelp() {
         if (window.nmHelp && typeof window.nmHelp.open === 'function') {
-            window.nmHelp.open('快捷键');
+            window.nmHelp.open('热键和命令');
         } else {
             openHelp();
         }

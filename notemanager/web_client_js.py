@@ -42,8 +42,52 @@ CLIENT_BOOTSTRAP_JS = r"""
     try { window.name = id; } catch (e) {}
     window.NM_CLIENT_ID = id;
 
-    /* 窗口 id 是浏览器标签页的属性，放在标题栏最显眼：nmr: nm-xxxxx — 页面标题。
-       页面正文不再重复显示；标题刷新（保存后改标题）也走同一个入口。 */
+    function updatePageIdBadge(value) {
+        var badge = document.getElementById('nm-page-id');
+        if (!badge) return;
+        badge.setAttribute('data-page-id', value);
+        badge.textContent = '页面: ' + value;
+        badge.title = '页面 ID: ' + value + '（点击复制，可用于 nmr view/search --id）';
+    }
+    updatePageIdBadge(id);
+
+    var pageIdBadge = document.getElementById('nm-page-id');
+    if (pageIdBadge) {
+        var copyPageId = function () {
+            var value = pageIdBadge.getAttribute('data-page-id') || window.NM_CLIENT_ID || '';
+            if (!value) return;
+            var done = function () {
+                pageIdBadge.textContent = '已复制: ' + value;
+                pageIdBadge.classList.add('copied');
+                setTimeout(function () {
+                    pageIdBadge.textContent = '页面: ' + value;
+                    pageIdBadge.classList.remove('copied');
+                }, 900);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(value).then(done).catch(function () {});
+            } else {
+                var ta = document.createElement('textarea');
+                ta.value = value;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); done(); } catch (e) {}
+                document.body.removeChild(ta);
+            }
+        };
+        pageIdBadge.addEventListener('click', copyPageId);
+        pageIdBadge.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                copyPageId();
+            }
+        });
+    }
+
+    /* 窗口 id 同时放在标题栏最显眼：nmr: nm-xxxxx — 页面标题。
+       页面头部的 badge 只负责复制；标题刷新（保存后改标题）走同一个入口。 */
     window.nmSetPageTitle = function (title) {
         if (typeof title === 'string') window.__nmBaseTitle = title;
         if (typeof window.__nmBaseTitle !== 'string') {
@@ -190,6 +234,7 @@ CLIENT_BOOTSTRAP_JS = r"""
             if (data && data.client_id && data.client_id !== window.NM_CLIENT_ID) {
                 window.NM_CLIENT_ID = data.client_id;
                 try { window.name = data.client_id; } catch (err) {}
+                updatePageIdBadge(data.client_id);
                 if (typeof window.nmSetPageTitle === 'function') window.nmSetPageTitle();
             }
         } catch (err) {}

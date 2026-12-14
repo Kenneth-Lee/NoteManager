@@ -2224,19 +2224,19 @@ window.addEventListener('load', function () {
 _HELP_INDEX_STUB = """{
   "documents": [
     {type: 'fname', title: 'editor', path: 'editor.html', text: 'editor.rst',
-     snippet: '文件: editor.rst | 标题: 编辑器与 Vim'},
-    {type: 'chapter', title: '编辑器与 Vim', path: 'editor.html#vim', text: '编辑器与 Vim',
-     snippet: 'H1: 编辑器与 Vim'},
+     snippet: '文件: editor.rst | 标题: 编辑器'},
+    {type: 'chapter', title: '编辑器', path: 'editor.html#editor', text: '编辑器',
+     snippet: 'H1: 编辑器'},
     {type: 'chapter', title: 'Vim 命令', path: 'editor.html#vim-1', text: 'Vim 命令',
      snippet: 'H2: Vim 命令'},
     {type: 'chapter', title: 'gq', path: 'editor.html#gq', text: 'gq', snippet: 'H3: gq'},
     {type: 'chapter', title: 'global 全局', path: 'editor.html#global', text: 'global',
      snippet: 'H3: global 全局'},
     {type: 'grep', title: '全文命中', path: 'home.html', text: 'gq 出现在正文', snippet: ''},
-    {type: 'fname', title: 'shortcuts', path: 'shortcuts.html', text: 'shortcuts.rst',
-     snippet: '文件: shortcuts.rst | 标题: 快捷键'},
-    {type: 'chapter', title: '快捷键', path: 'shortcuts.html#section-1', text: '快捷键',
-     snippet: 'H1: 快捷键'}
+    {type: 'fname', title: 'hotkey_cmd', path: 'hotkey_cmd.html', text: 'hotkey_cmd.rst',
+     snippet: '文件: hotkey_cmd.rst | 标题: 热键和命令'},
+    {type: 'chapter', title: '全局快捷键', path: 'hotkey_cmd.html#global', text: '全局快捷键',
+     snippet: 'H2: 全局快捷键'}
   ]
 }"""
 
@@ -2304,7 +2304,7 @@ window.addEventListener('load', function () {
           setTimeout(function () {
             out.shortcuts = opened[2] ? opened[2].url : null;
             out.shortcutsOK = opened[2] && opened[2].url ===
-                '/help/shortcuts.html?q=' + encodeURIComponent('快捷键') + '&from=' + FROM + '#section-1';
+                '/help/hotkey_cmd.html?q=' + encodeURIComponent('快捷键') + '&from=' + FROM + '#global';
             runEx('help 不存在的主题xyz');
             setTimeout(function () {
               out.miss = opened[3] ? opened[3].url : null;
@@ -2370,7 +2370,7 @@ window.addEventListener('load', function () {
 </script>""",
     )
     assert result.get("error") is None, result
-    assert result["topic"] == "快捷键", result
+    assert result["topic"] == "热键和命令", result
     assert result["fallback"].startswith("/help/index.html?from="), result
 
 

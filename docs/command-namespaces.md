@@ -101,7 +101,7 @@ Vim 键位，不在此列——它们只在诊断列表本身获得焦点时生�
 `SHARED_EX_HANDLERS` 被本设计取代：其中 `help` 进共享表，`split`/`sync`/`external`/`q`
 按视图各自登记。`nm-editor.js` 里的 `defineEx` 调用保留（它们是源码名称空间的实现），
 新增的只是把它们的名字收进源码表以便补全与帮助文档统一生成。内置帮助
-（`help/editor.rst`、`help/shortcuts.rst`）的命令列表改为按视图三段陈述。
+（`help/editor.rst`、`help/hotkey_cmd.rst`）的命令列表改为按视图三段陈述。
 
 ## 3. 核心数据结构
 
