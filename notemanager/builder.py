@@ -3864,7 +3864,13 @@ window.nmRevealSidebarDir = function(id) {
                     var fresh = doc.getElementById('nm-panel-render');
                     if (!fresh) throw new Error('产物缺少渲染面板');
                     renderPanel.innerHTML = fresh.innerHTML;
-                    if (doc.title) document.title = doc.title;
+                    if (doc.title) {
+                        if (typeof window.nmSetPageTitle === 'function') {
+                            window.nmSetPageTitle(doc.title);
+                        } else {
+                            document.title = doc.title;
+                        }
+                    }
                     renderPanel.scrollTop = scrollTop;
                     /* 页面的派生产物一并换新：评审记录（诊断列表 + gutter 标记）、
                        标题→行号映射（保存后标题可能增删）和内嵌源码（quickfix 记录按行内容

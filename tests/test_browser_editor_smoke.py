@@ -3463,6 +3463,32 @@ window.addEventListener('load', function () {
     )
     assert result.get("before") is True, result
     assert result.get("after") is True, result
+def test_window_title_starts_with_client_id(tmp_path):
+    ui = _make_project(tmp_path, "# 标题甲\n\n正文\n")
+    page = ui / "a.html"
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    out.title = document.title;
+    out.id = window.NM_CLIENT_ID || '';
+    window.nmSetPageTitle('标题乙');
+    out.changed = document.title;
+    document.title = JSON.stringify(out);
+  }, 900);
+});
+</script>""",
+        budget_ms=6000,
+    )
+    assert result["id"].startswith("nm-"), result
+    assert result["title"].startswith("nmr: " + result["id"]), result
+    assert "标题甲" in result["title"], result
+    assert result["changed"].startswith("nmr: " + result["id"]), result
+    assert result["changed"].endswith("标题乙"), result
+
+
 def test_split_save_refreshes_render_panel_locally(tmp_path):
     """分屏编辑中保存（:w，stay 模式）触发 rebuild 后，build_complete 不再
     被静默吞掉：__nmRefreshRenderPanel 局部刷新渲染面板——替换内容、
