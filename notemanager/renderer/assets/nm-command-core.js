@@ -176,9 +176,36 @@
     return '需要在源码视图中使用';
   }
 
+  var PAGE_COMMAND_REASONS = {
+    q: '当前页面没有可关闭的信息窗口',
+    quit: '当前页面没有可关闭的信息窗口',
+    split: '当前页面没有可分屏的源码视图',
+    diag: '当前页面没有诊断视图',
+    sync: '当前页面没有分屏',
+    external: '当前页面没有可外部编辑的源文件',
+    ext: '当前页面没有可外部编辑的源文件',
+    sidebar: '当前页面没有侧边栏',
+    sb: '当前页面没有侧边栏',
+    next: '当前上下文没有诊断/quickfix 记录',
+    cn: '当前上下文没有诊断/quickfix 记录',
+    prev: '当前上下文没有诊断/quickfix 记录',
+    cp: '当前上下文没有诊断/quickfix 记录',
+    first: '当前上下文没有诊断/quickfix 记录',
+    cfirst: '当前上下文没有诊断/quickfix 记录',
+    last: '当前上下文没有诊断/quickfix 记录',
+    clast: '当前上下文没有诊断/quickfix 记录',
+    goto: '当前上下文没有诊断/quickfix 记录',
+    cc: '当前上下文没有诊断/quickfix 记录',
+    filter: '当前上下文没有诊断/quickfix 记录',
+    abandon: '当前上下文没有诊断/quickfix 记录',
+    qa: '当前上下文没有诊断/quickfix 记录',
+  };
+
   function unavailableReason(name, ctx) {
     var found = candidates(name);
-    if (!found.length) return editorCommandUnavailable(name, ctx);
+    if (!found.length) {
+      return editorCommandUnavailable(name, ctx) || PAGE_COMMAND_REASONS[name] || '';
+    }
     var reasons = [];
     found.forEach(function (cmd) {
       var r = reasonFor(cmd, ctx);
