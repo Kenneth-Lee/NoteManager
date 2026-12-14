@@ -609,9 +609,12 @@ window.addEventListener('load', function () {
         var el = node.nodeType === 1 ? node : node.parentElement;
         return el ? Math.round(el.getBoundingClientRect().top) : null;
       }
-      function press(key) {
+      function press(key, mods) {
+        mods = mods || {};
+        var code = (/^[1-9]$/.test(key) ? 'Digit' + key : 'Key' + key.toUpperCase());
         document.dispatchEvent(new KeyboardEvent('keydown', {
-          key: key, bubbles: true, cancelable: true
+          key: key, code: code, bubbles: true, cancelable: true,
+          ctrlKey: !!mods.ctrlKey, altKey: !!mods.altKey
         }));
       }
       var first = window.nmRenderVim.runSearch('alpha', 1, false);
@@ -741,9 +744,12 @@ window.addEventListener('load', function () {
     document.getElementById('nm-source-vim').click();
     document.querySelector('.nm-tab[data-tab="render"]').click();
     setTimeout(function () {
-      function press(key) {
+      function press(key, mods) {
+        mods = mods || {};
+        var code = (/^[1-9]$/.test(key) ? 'Digit' + key : 'Key' + key.toUpperCase());
         document.dispatchEvent(new KeyboardEvent('keydown', {
-          key: key, bubbles: true, cancelable: true
+          key: key, code: code, bubbles: true, cancelable: true,
+          ctrlKey: !!mods.ctrlKey, altKey: !!mods.altKey
         }));
       }
       function activeTab() {
@@ -751,9 +757,11 @@ window.addEventListener('load', function () {
         return t ? t.getAttribute('data-tab') : null;
       }
       var out = {};
-      press('2'); out.two = activeTab();
-      document.querySelector('.nm-tab[data-tab="render"]').click();
-      press('3'); out.three = activeTab();
+      press('2'); out.bareTwo = activeTab();
+      press('3'); out.bareThree = activeTab();
+      press('2', {ctrlKey: true, altKey: true}); out.two = activeTab();
+      press('1', {ctrlKey: true, altKey: true}); out.one = activeTab();
+      press('3', {ctrlKey: true, altKey: true}); out.three = activeTab();
       document.querySelector('.nm-tab[data-tab="render"]').click();
       press('c'); out.c = activeTab();
       document.querySelector('.nm-tab[data-tab="render"]').click();
@@ -766,7 +774,10 @@ window.addEventListener('load', function () {
 });
 </script>""",
     )
+    assert result["bareTwo"] == "render", result
+    assert result["bareThree"] == "render", result
     assert result["two"] == "source", result
+    assert result["one"] == "render", result
     assert result["three"] == "warnings", result
     assert result["c"] == "source", result
     assert result["d"] is True
@@ -1162,12 +1173,12 @@ window.addEventListener('load', function () {
     var out = {};
     document.querySelector('.nm-tab[data-tab="warnings"]').click();
     document.dispatchEvent(new KeyboardEvent('keydown', {
-      key: '1', code: 'Digit1', bubbles: true, cancelable: true
+      key: '1', code: 'Digit1', ctrlKey: true, altKey: true, bubbles: true, cancelable: true
     }));
     out.one = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
     document.querySelector('.nm-tab[data-tab="warnings"]').click();
     document.dispatchEvent(new KeyboardEvent('keydown', {
-      key: '2', code: 'Digit2', bubbles: true, cancelable: true
+      key: '2', code: 'Digit2', ctrlKey: true, altKey: true, bubbles: true, cancelable: true
     }));
     out.two = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
     document.title = JSON.stringify(out);

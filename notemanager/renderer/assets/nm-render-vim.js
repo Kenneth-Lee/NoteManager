@@ -507,21 +507,11 @@
       return;
     }
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
-      if (key === '1') {
-        event.preventDefault();
-        clickTab('render');
-        pendingG = 0;
-        return;
-      }
-      if (key === '2' || key === 'c') {
+      // 视图切换不使用裸 1/2/3：进入源码后编辑器会接管按键，裸 1/3 就回不来。
+      // 页签切换由全局 Ctrl/⌘+Alt+1/2/3 负责（builder.py 的 document 快捷键）。
+      if (key === 'c') {
         event.preventDefault();
         clickTab('source');
-        pendingG = 0;
-        return;
-      }
-      if (key === '3') {
-        event.preventDefault();
-        clickTab('warnings');
         pendingG = 0;
         return;
       }
