@@ -805,19 +805,15 @@
     if (event.key === 'Escape') closeVimCompletion();
   }, true);
 
-  /* Auto mount: every page that is not runtime-editable gets the shared
-     read-only viewer. Runtime-editable pages leave the mount to
-     nm-editor.js (the editable superset), which calls NmSourceView.mount()
-     after registering its CodeMirror extensions. */
-  if (!profile().editable_runtime) {
-    var start = function () {
-      mount({readOnly: true});
-    };
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', start);
-    } else {
-      start();
-    }
+  /* Auto mount: 只有一个创建/挂载入口。只读页挂 readOnly 实例；运行时可编辑页
+     先挂同一个实例，nm-editor.js 随后只安装可写能力包，不再自己创建编辑器。 */
+  var start = function () {
+    mount({readOnly: !profile().editable_runtime});
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
   }
 
   window.NmSourceView = {

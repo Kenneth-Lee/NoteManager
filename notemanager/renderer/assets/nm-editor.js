@@ -82,9 +82,11 @@
        导致 :w / :wq 抛 ReferenceError: project is not defined。 */
     var project = cfg.project_num != null ? cfg.project_num : -1;
 
-    /* 隐藏末行伪空行；保存时由 NmSourceView 的挂载约定补回结尾换行。 */
+    /* 隐藏末行伪空行；保存时由 NmSourceView 的挂载约定补回结尾换行。
+       NmSourceView 已按 profile 自动挂载同一个实例；这里只接管可写能力，
+       不再创建第二个编辑器。 */
     var editorInitial = initial.replace(/\r?\n$/, '');
-    var cm = window.NmSourceView.mount({readOnly: false});
+    var cm = window.__nmCM || window.NmSourceView.mount({readOnly: false});
     if (!cm) return;
 
     window.__nmCM = cm;
