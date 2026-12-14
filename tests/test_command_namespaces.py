@@ -758,3 +758,37 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["qf0"] == "" and r["bodyQf0"] is False and r["btn"] and r["text"], r
     assert r["qf1"] == "file:LOC-b.txt" and r["bodyQf1"] and r["url"] and r["tab"] == "quickfix", r
     assert r["nav"] == [5, 7] and r["split"] and r["stored"] == "file:LOC-b.txt", r
+
+
+def test_command_core_exposes_context_and_available_reason(tmp_path: Path):
+    """统一命令表：命令只登记一次；当前上下文决定可用性，不匹配时仍能解释原因。"""
+    ui = _make_project(tmp_path, "# Context\n\nbody\n")
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var ctx = window.NmCommands.currentContext();
+    out.context = {page: ctx.page, view: ctx.view, focus: ctx.focus,
+                   editable: ctx.editable, quickfix: ctx.quickfix, note: ctx.note};
+    window.NmCommands.define({
+      name: 'ctxprobe', when: function (c) { return c.view === 'render'; },
+      run: function () { return {message: 'render-probe'}; }
+    });
+    out.render = window.NmEx.run('render', 'ctxprobe');
+    out.source = window.NmEx.run('source', 'ctxprobe');
+    out.renderNames = window.NmEx.names('render').indexOf('ctxprobe') >= 0;
+    out.sourceNames = window.NmEx.names('source').indexOf('ctxprobe') >= 0;
+    document.title = JSON.stringify(out);
+  } catch (e) {
+    document.title = JSON.stringify({error: String(e)});
+  }
+}, 900); });
+</script>"""
+    r = _run_browser(ui / "a.html", script)
+    assert "error" not in r, r
+    assert r["context"] == {"page": "project", "view": "render", "focus": "content",
+                            "editable": True, "quickfix": False, "note": True}, r
+    assert r["render"]["message"] == "render-probe", r
+    assert r["source"]["error"] is True, r
+    assert "ctxprobe" in r["source"]["message"] and "当前上下文不支持" in r["source"]["message"], r
+    assert r["renderNames"] is True and r["sourceNames"] is False, r

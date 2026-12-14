@@ -1,0 +1,243 @@
+/* NoteManager command core.
+ *
+ * One command registry, one context object.  The page/console/Vim/command-palette
+ * entry points are adapters: they parse input and call NmCommands.run(); they do
+ * not own a second command table.
+ *
+ * Legacy NmEx.define(view, names, run, opts) is accepted as a compatibility
+ * adapter.  New commands should use the context form:
+ *   NmCommands.define({name, aliases, usage, args, when, run})
+ * where when(ctx) decides whether the command is meaningful in the current
+ * context.  A command that exists but is not meaningful still resolves; run()
+ * returns the reason instead of "unknown command".
+ */
+(function () {
+  'use strict';
+
+  var commands = [];
+  var seq = 0;
+
+  function normalizeView(view) {
+    view = String(view || '').replace(/^split(-diag)?$/, function () { return 'split'; });
+    return view || 'render';
+  }
+
+  function currentView() {
+    var body = document.body;
+    return normalizeView(body && body.getAttribute ? body.getAttribute('data-nm-view') : 'render');
+  }
+
+  function currentFocus() {
+    var el = document.activeElement;
+    if (el && el.closest) {
+      if (el.closest('.CodeMirror')) return 'editor';
+      if (el.closest('.nm-sidebar')) return 'sidebar';
+    }
+    return 'content';
+  }
+
+  function profile() {
+    return window.NM_PROFILE || {};
+  }
+
+  function currentContext(viewOverride) {
+    var p = profile();
+    var hasProfile = !!(window.NM_PROFILE);
+    var page = hasProfile ? String(p.flavor || 'project') : 'console';
+    var view = normalizeView(viewOverride || currentView());
+    var editable = !!(p.editable_runtime || (p.editable && p.project_num != null));
+    return {
+      page: page,
+      view: view,
+      focus: currentFocus(),
+      editable: editable,
+      quickfix: !!(document.body && document.body.classList &&
+                  document.body.classList.contains('nm-qf')),
+      note: !!p.source_rel,
+      hasSource: !!document.getElementById('nm-editor-mount'),
+    };
+  }
+
+  function label(view) {
+    return {render: '渲染', source: '源码', warnings: '诊断', split: '分屏'}[normalizeView(view)] || view;
+  }
+
+  function viewMatches(view, ctx) {
+    if (view === '*') return true;
+    if (view === ctx.view) return true;
+    if (view === 'source' && ctx.view === 'split') return true;
+    if (view === 'warnings' && ctx.view === 'split') return true;   // 分屏 = 源码 ∪ 诊断
+    if (view === 'warnings' && ctx.quickfix &&
+        (ctx.view === 'render' || ctx.view === 'source')) return true;
+    return false;
+  }
+
+  function viewRank(view, ctx) {
+    if (view === ctx.view) return 0;
+    if (view === 'source' && ctx.view === 'split') return 0;
+    if (view === 'warnings' && ctx.view === 'split') return 10;
+    if (view === 'warnings' && ctx.quickfix &&
+        (ctx.view === 'render' || ctx.view === 'source')) return 10;
+    if (view === '*') return 100;
+    return 1000;
+  }
+
+  function matches(cmd, ctx) {
+    if (cmd.when) {
+      try { return !!cmd.when(ctx); } catch (e) { return false; }
+    }
+    return viewMatches(cmd.view, ctx);
+  }
+
+  function rank(cmd, ctx) {
+    if (cmd.priority != null) return cmd.priority;
+    return viewRank(cmd.view, ctx);
+  }
+
+  function define(viewOrSpec, names, run, opts) {
+    opts = opts || {};
+    var spec = viewOrSpec;
+    if (spec && typeof spec === 'object' && !Array.isArray(spec)) {
+      var aliases = spec.aliases || (spec.names ? spec.names.slice(1) : []);
+      var allNames = [spec.name].concat(aliases).filter(Boolean);
+      if (!allNames.length) throw new Error('命令缺少 name');
+      var cmd = {
+        names: allNames,
+        run: spec.run,
+        usage: spec.usage || '',
+        args: spec.args !== false,
+        when: spec.when || null,
+        priority: spec.priority,
+        source: spec.source || 'page',
+        seq: seq++,
+      };
+      commands.push(cmd);
+      return cmd;
+    }
+    if (!Array.isArray(names) || !names.length) throw new Error('命令缺少名字');
+    var legacy = {
+      names: names.slice(),
+      run: run,
+      usage: opts.usage || '',
+      args: !!(opts.args),
+      view: String(viewOrSpec || '*'),
+      when: opts.when || null,
+      priority: opts.priority,
+      source: opts.source || 'page',
+      seq: seq++,
+    };
+    commands.push(legacy);
+    return legacy;
+  }
+
+  function candidates(name) {
+    return commands.filter(function (c) { return c.names.indexOf(name) >= 0; });
+  }
+
+  function pick(name, ctx) {
+    var found = candidates(name);
+    var best = null, bestRank = Infinity, bestSeq = -1;
+    found.forEach(function (cmd) {
+      if (!matches(cmd, ctx)) return;
+      var r = rank(cmd, ctx);
+      if (r < bestRank || (r === bestRank && cmd.seq > bestSeq)) {
+        best = cmd; bestRank = r; bestSeq = cmd.seq;
+      }
+    });
+    return best;
+  }
+
+  function reasonFor(cmd, ctx) {
+    if (typeof cmd.unavailable === 'function') {
+      try {
+        var r = cmd.unavailable(ctx);
+        if (r) return String(r);
+      } catch (e) {}
+    }
+    if (cmd.view === 'source') return '需要可写/可读的源码编辑器';
+    if (cmd.view === 'warnings') return '需要在诊断/quickfix 上下文中使用';
+    if (cmd.view === 'render') return '需要在渲染视图中使用';
+    return '当前上下文不支持';
+  }
+
+  function unavailableReason(name, ctx) {
+    var found = candidates(name);
+    if (!found.length) return '';
+    var reasons = [];
+    found.forEach(function (cmd) {
+      var r = reasonFor(cmd, ctx);
+      if (r && reasons.indexOf(r) < 0) reasons.push(r);
+    });
+    return reasons.join('；');
+  }
+
+  function targetLabel(view) { return label(view || currentView()); }
+
+  function execute(text, viewOverride, contextOverride) {
+    text = String(text || '').replace(/^[\s:]+/, '').trim();
+    if (!text) return null;
+    var m = text.match(/^(\S+)\s*([\s\S]*)$/);
+    var name = m ? m[1] : text;
+    var args = m ? m[2] : '';
+    var ctx = contextOverride || currentContext(viewOverride);
+    var cmd = pick(name, ctx);
+    if (!cmd) {
+      var reason = unavailableReason(name, ctx);
+      var msg = targetLabel(ctx.view) + '视图没有命令 ' + name +
+        (reason ? '（' + reason + '）' : '（:help 查看各视图命令）');
+      return {message: msg, error: true, code: reason ? 'unavailable' : 'unknown'};
+    }
+    if (!cmd.args && args.trim()) {
+      return {message: 'E488: 多余的尾部字符：' + args.trim(), error: true, code: 'E488'};
+    }
+    try {
+      return cmd.run(args, name, ctx) || null;
+    } catch (e) {
+      return {message: String(e && e.message || e), error: true};
+    }
+  }
+
+  function run(text, viewOverride) {
+    return execute(text, viewOverride);
+  }
+
+  function resolve(name, viewOverride) {
+    var ctx = currentContext(viewOverride);
+    var cmd = pick(name, ctx);
+    if (cmd) return cmd;
+    return candidates(name)[0] || null;
+  }
+
+  function names(prefix, viewOverride) {
+    var ctx = currentContext(viewOverride);
+    var out = [];
+    commands.forEach(function (cmd) {
+      if (!matches(cmd, ctx)) return;
+      cmd.names.forEach(function (n) { if (out.indexOf(n) < 0) out.push(n); });
+    });
+    prefix = String(prefix || '');
+    if (prefix) out = out.filter(function (n) { return n.indexOf(prefix) === 0; });
+    return out.sort();
+  }
+
+  function namespace(view) {
+    view = normalizeView(view);
+    if (view === 'split') return ['source', 'warnings', '*'];
+    if (document.body && document.body.classList.contains('nm-qf') &&
+        (view === 'source' || view === 'render')) return [view, 'warnings', '*'];
+    return [view, '*'];
+  }
+
+  window.NmCommands = {
+    currentContext: currentContext,
+    currentView: currentView,
+    define: define,
+    run: run,
+    execute: execute,
+    resolve: resolve,
+    names: names,
+    namespace: namespace,
+    label: label,
+    commands: commands,
+  };
+})();

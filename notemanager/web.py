@@ -1034,7 +1034,7 @@ class WebHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    _CONSOLE_ASSETS = {"nm-console.js"}
+    _CONSOLE_ASSETS = {"nm-console.js", "nm-command-core.js"}
 
     def _serve_console_asset(self, name: str) -> None:
         """控制台页面的脚本（`/console/nm-console.js`）。
@@ -2054,6 +2054,7 @@ window.addEventListener('pageshow', function(e) {{
     if (e.persisted) window.location.reload();
 }});
 </script>
+<script src="/console/nm-command-core.js"></script>
 <script src="/console/nm-console.js"></script>
 </body>
 </html>

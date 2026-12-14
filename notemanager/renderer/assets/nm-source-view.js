@@ -517,80 +517,18 @@
      源码表 ∪ 诊断表，源码优先。同一视图里后登记的命令覆盖先登记的同名命令（与
      CodeMirror defineEx 的“同名后注册覆盖”同一约定）：只读页先登记源码表的子集，
      可编辑页随后登记编辑器全量命令并委托 CodeMirror ex。 */
-  var NmEx = (function () {
-    var tables = {render: [], source: [], warnings: [], '*': []};
-    function normalize(view) {
-      view = String(view || '').replace(/^split(-diag)?$/, function (m) { return m ? 'split' : m; });
-      return view;
-    }
-    function namespace(view) {
-      view = normalize(view);
-      if (view === 'split') return ['source', 'warnings', '*'];
-      /* quickfix 模式下，整份列表的 :cn/:cp 在源码页/渲染页也能用（跨文件会跳页） */
-      if ((view === 'source' || view === 'render') && document.body.classList.contains('nm-qf')) {
-        return [view, 'warnings', '*'];
-      }
-      if (!tables[view]) return ['*'];
-      return [view, '*'];
-    }
-    function define(view, names, run, opts) {
-      if (!tables[view]) view = '*';
-      /* args: 登记时声明这个命令接参数。没声明的命令后面还有字符就按 Vim 报 E488（多余的尾部
-         字符）——参数被静默忽略比“功能未实现”危险：用户以为写到了指定文件，实际只是普通保存。 */
-      var cmd = {names: names.slice(), run: run, usage: (opts && opts.usage) || '', view: view,
-                 args: !!(opts && opts.args)};
-      tables[view].unshift(cmd);   // 后登记优先
-      return cmd;
-    }
-    function resolve(view, name) {
-      var ns = namespace(view);
-      for (var i = 0; i < ns.length; i++) {
-        var list = tables[ns[i]];
-        for (var j = 0; j < list.length; j++) {
-          if (list[j].names.indexOf(name) >= 0) return list[j];
-        }
-      }
-      return null;
-    }
-    function currentView() {
-      var v = document.body.getAttribute('data-nm-view') || 'render';
-      return normalize(v);
-    }
-    function label(view) {
-      return {render: '渲染', source: '源码', warnings: '诊断', split: '分屏'}[view] || view;
-    }
-    function run(view, text) {
-      text = String(text || '').replace(/^[\s:]+/, '').trim();
-      if (!text) return null;
-      var m = text.match(/^(\S+)\s*([\s\S]*)$/);
-      var name = m ? m[1] : text;
-      var args = m ? m[2] : '';
-      var cmd = resolve(view, name);
-      var finish = function (r) { if (r && r.message) sharedStatus(r.message, !!r.error); return r; };
-      if (!cmd) {
-        return finish({message: label(view) + '视图没有命令 ' + name + '（:help 查看各视图命令）', error: true});
-      }
-      if (!cmd.args && args.trim()) {
-        return finish({message: 'E488: 多余的尾部字符：' + args.trim(), error: true});
-      }
-      try {
-        return finish(cmd.run(args, name) || null);
-      } catch (e) {
-        return finish({message: String(e && e.message || e), error: true});
-      }
-    }
-    function names(view, prefix) {
-      var out = [], ns = namespace(view);
-      prefix = String(prefix || '');
-      ns.forEach(function (v) {
-        tables[v].forEach(function (c) { c.names.forEach(function (n) { if (out.indexOf(n) < 0) out.push(n); }); });
-      });
-      if (prefix) out = out.filter(function (n) { return n.indexOf(prefix) === 0; });
-      return out.sort();
-    }
-    return {define: define, run: run, resolve: resolve, names: names, currentView: currentView, namespace: namespace,
-            label: label, tables: tables};
-  })();
+  var NmEx = {
+    define: function (view, names, run, opts) {
+      return window.NmCommands.define(view, names, run, opts);
+    },
+    run: function (view, text) { return window.NmCommands.execute(text, view); },
+    resolve: function (view, name) { return window.NmCommands.resolve(name, view); },
+    names: function (view, prefix) { return window.NmCommands.names(prefix, view); },
+    currentView: function () { return window.NmCommands.currentView(); },
+    currentContext: function () { return window.NmCommands.currentContext(); },
+    namespace: function (view) { return window.NmCommands.namespace(view); },
+    label: function (view) { return window.NmCommands.label(view); },
+  };
   window.NmEx = NmEx;
 
   var SHARED_EX_HANDLERS = [   // 只读页源码表的命令（也注册进 CodeMirror ex）

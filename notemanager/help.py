@@ -49,6 +49,7 @@ def _help_signature() -> str:
     # 帮助页由这些源烘烙：改动任意一个都应触发重建。
     for f in (
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-help.js",
+        _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-command-core.js",
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-source-view.js",
         _PACKAGE_HELP.parent / "renderer" / "template.py",
         _PACKAGE_HELP.parent / "builder.py",

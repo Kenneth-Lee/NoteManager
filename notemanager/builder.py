@@ -1549,6 +1549,7 @@ _ASSET_EXTENSIONS = {
 _RUNTIME_STATIC_TOP_LEVEL = {
     "notemanager.css",
     "notemanager.js",
+    "nm-command-core.js",
     "nm-source-view.js",
     "nm-editor.js",
     "nm-help.js",
