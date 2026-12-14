@@ -245,13 +245,30 @@
         appendLine('提示：`:help 语法` 打开帮助窗口并搜索。', false);
         helpWindow('');
         setStatus('已打开帮助');
+        return;
+      }
+      if (window.NmCommands) {
+        window.NmCommands.execute('help ' + rest.join(' '));
       } else {
-        if (window.NmCommands) {
-          window.NmCommands.execute('help ' + rest.join(' '));
+        helpWindow(rest.join(' '));
+      }
+      setStatus('已打开帮助：' + rest.join(' '));
+      return;
+    }
+    if (cmd === 'nmr' && !rest.length) {
+      appendLine(USAGE.join('\n'));
+      return;
+    }
+    if (window.NmCommands) {
+      var result = window.NmCommands.execute(trimmed);
+      if (result && result.error) {
+        if (result.code === 'unknown') {
+          appendLine('不认识的命令：' + cmd + '（按 :help 看可用命令）', true);
+          setStatus('未知命令', true);
         } else {
-          helpWindow(rest.join(' '));
+          appendLine(result.message, true);
+          setStatus('命令不可用', true);
         }
-        setStatus('已打开帮助：' + rest.join(' '));
       }
       return;
     }

@@ -264,6 +264,36 @@
     },
   });
 
+  /* 控制台专属的 CLI/导航入口。它们只在 page=console 生效；工程页用 :nmr <子命令>
+     访问同一个 CLI，不把控制台短写混进页面补全词表。 */
+  function consoleOnly() { return function (ctx) { return ctx.page === 'console'; }; }
+  function nmrAlias(subcommand) {
+    return function (args) {
+      if (typeof window.__nmNmrCommand !== 'function') {
+        return {message: 'nmr 子命令通道未就绪', error: true};
+      }
+      var text = String(args || '').trim();
+      return window.__nmNmrCommand(subcommand + (text ? ' ' + text : ''));
+    };
+  }
+  ['add', 'rebuild', 'export', 'default', 'status', 'view', 'search'].forEach(function (name) {
+    define({name: name, args: true, when: consoleOnly(), run: nmrAlias(name)});
+  });
+  define({name: 'rm', args: true, when: consoleOnly(), run: nmrAlias('remove')});
+  define({name: 'remove', args: true, when: consoleOnly(), run: nmrAlias('remove')});
+  define({
+    name: 'open', args: true, when: consoleOnly(),
+    run: function (args) {
+      var idx = String(args || '').trim();
+      window.location.href = (!idx) ? '/p/0/' : '/p/' + encodeURIComponent(idx) + '/';
+      return null;
+    }
+  });
+  define({
+    name: 'config', args: false, when: consoleOnly(),
+    run: function () { window.location.href = '/config'; return null; }
+  });
+
   window.NmCommands = {
     currentContext: currentContext,
     currentView: currentView,
