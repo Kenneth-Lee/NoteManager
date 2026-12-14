@@ -15,8 +15,8 @@ def test_builtin_help_project_builds_read_only_pages(tmp_path, monkeypatch):
     assert "NoteManager WebUI" in index   # 首页标题（index.rst）
     assert "<title>NoteManager WebUI</title>" in index
     # 扁平帮助工程没有子目录图，但根 index.rst 的正文必须出现在主页上。
-    assert "本手册的分类" in index and "快速开始" in index
-    assert index.index("本手册的分类") < index.index("nm-reading-home")
+    assert "快速开始" in index and "操作原理" in index
+    assert index.index("快速开始") < index.index("nm-reading-home")
     # 入口摘要不能重复成小号“1. 文档标题”；根目录名也不能是内部目录 source。
     assert "1. NoteManager WebUI" not in index
     assert '<h3 class="nm-dir-summary-title">NoteManager WebUI</h3>' in index

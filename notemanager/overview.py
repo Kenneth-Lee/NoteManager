@@ -119,9 +119,10 @@ def _dir_index_doc(meta: dict, dir_path: str) -> tuple[str, dict] | None:
     """目录的入口文档：按 ``index.rst``、``index.md``、``README.rst``、``README.md`` 的顺序
     找第一个存在的。``meta`` 的键是渲染后的 html 相对路径（``目录/README.html``）。"""
     prefix = f"{dir_path}/" if dir_path else ""
-    for name in DIR_INDEX_NAMES:
-        # 渲染后的路径把扩展名换成了 .html：index.rst / index.md 都是 index.html，
-        # 所以这里按名字（index、README）匹配，源格式由 meta 里的 source_path 决定。
+    # 根 index 笔记输出为 index-note.html，避免和项目 landing 的 index.html 撞路径；
+    # 子目录的 index 仍是普通 index.html。
+    names = ("index-note", "index", "README") if not dir_path else DIR_INDEX_NAMES
+    for name in names:
         path = f"{prefix}{name}.html"
         if path in meta:
             return path, meta[path]
@@ -1046,7 +1047,8 @@ def _render_dir_index_panel(node: dict) -> str:
         body = (
             '<div class="nm-dir-index-doc">'
             f'<div class="nm-dir-index-head">目录入口：<a href="{_escape(str(index_doc.get("path") or ""))}">'
-            f'{_escape(str(index_doc.get("title") or ""))}</a></div>'
+            f'{_escape(str(index_doc.get("title") or ""))}</a>'
+            f'<a class="nm-dir-index-read" href="{_escape(str(index_doc.get("path") or ""))}">作为笔记阅读 →</a></div>'
             + (f'<p class="nm-dir-index-snippet">{_escape(str(index_doc.get("snippet") or ""))}</p>'
                if str(index_doc.get("snippet") or "").strip() else "")
             + f'<div class="nm-dir-index-body">{index_doc.get("body") or ""}</div>'

@@ -206,3 +206,19 @@ def test_sidebar_tree_is_collapsed_by_default():
     assert "<details" in html
     assert "nm-dir-" in html
     assert "<details open" not in html
+
+
+def test_root_index_has_standalone_note(tmp_path):
+    root = tmp_path / "root-index"
+    root.mkdir()
+    (root / "index.md").write_text("# Root Entry\n\nroot body\n", encoding="utf-8")
+    (root / "other.md").write_text("# Other\n\nother body\n", encoding="utf-8")
+    builder.full_build(root)
+    html = root / ".NoteManager" / "html"
+    note = (html / "index-note.html").read_text(encoding="utf-8")
+    landing = (html / "index.html").read_text(encoding="utf-8")
+    assert "<title>Root Entry" in note
+    assert "root body" in note
+    assert 'class="nm-dir-index-read"' in landing
+    assert 'href="index-note.html"' in landing
+    assert "root body" in landing

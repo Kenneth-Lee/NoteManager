@@ -15,6 +15,7 @@ import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+from notemanager.page_paths import page_rel_path
 
 from notemanager.encoding import read_source_text, SourceDecodeError
 from notemanager.index_body import extract_render_panel_inner_html
@@ -216,7 +217,7 @@ def build_entries(
     # Add .. index:: directive entries
     if rst_index_directives:
         for path, terms in rst_index_directives.items():
-            html_path = str(Path(path).with_suffix(".html"))
+            html_path = str(page_rel_path(path))
             for term in terms:
                 entries.append({
                     "type": "index",
@@ -235,7 +236,7 @@ def build_entries(
             if e.get("type") == "index"
         }
         for path, terms in rst_title_index_roles.items():
-            html_path = str(Path(path).with_suffix(".html"))
+            html_path = str(page_rel_path(path))
             main_anchor = main_anchor_by_path.get(html_path, "")
             target = f"{html_path}#{main_anchor}" if main_anchor else html_path
             for term in terms:
@@ -254,7 +255,7 @@ def build_entries(
     if dtags_per_doc:
         seen = set()
         for rel_path, tags in dtags_per_doc.items():
-            html_path = str(Path(rel_path).with_suffix(".html"))
+            html_path = str(page_rel_path(rel_path))
             main_anchor = main_anchor_by_path.get(html_path, "")
             target = f"{html_path}#{main_anchor}" if main_anchor else html_path
             for tag in tags:

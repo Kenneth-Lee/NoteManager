@@ -18,6 +18,7 @@ from html import escape as html_escape
 from pathlib import Path
 
 from notemanager.scanner import scan_directory, FileInfo, load_ignore_rules
+from notemanager.page_paths import page_rel_path
 from notemanager.encoding import read_source_text, SourceDecodeError
 from notemanager.scan_manifest import build_manifest_payload, write_scan_manifest
 from notemanager.renderer.rst_renderer import render_rst, _rst_clean_title_text
@@ -133,7 +134,7 @@ def _add_output_conflict_warnings(files, rendered: dict) -> None:
     """Warn when two source formats would overwrite the same HTML path."""
     groups: dict[str, list] = {}
     for fi in files:
-        html_rel = str(fi.rel_path.with_suffix(".html"))
+        html_rel = str(page_rel_path(fi.rel_path))
         groups.setdefault(html_rel, []).append(fi.rel_path)
     for html_rel, sources in groups.items():
         if len(sources) < 2:
@@ -267,7 +268,7 @@ def full_build(
     dtags_extracted = extract_dtags_from_sources(files)
     ref_target_documents = [
         {
-            "path": str(fi.rel_path.with_suffix(".html")),
+            "path": str(page_rel_path(fi.rel_path)),
             "source_path": str(fi.rel_path),
             "body": rendered[fi.rel_path].get("body", ""),
         }
@@ -398,7 +399,7 @@ def _make_grep_search(files, project_root):
                 text = read_source_text(project_root / f.rel_path)[0]
             except Exception:
                 continue
-            sources.append((str(f.rel_path.with_suffix(".html")), str(f.rel_path), text))
+            sources.append((str(page_rel_path(f.rel_path)), str(f.rel_path), text))
         state["sources"] = sources
         return sources
 
@@ -564,7 +565,7 @@ def _update_pages(
 
     ref_target_documents = []
     for f in files:
-        target_path = html_dir / f.rel_path.with_suffix(".html")
+        target_path = html_dir / page_rel_path(f.rel_path)
         if f.rel_path in rendered:
             body = rendered[f.rel_path].get("body", "")
         elif target_path.exists():
@@ -575,7 +576,7 @@ def _update_pages(
         else:
             body = ""
         ref_target_documents.append({
-            "path": str(f.rel_path.with_suffix(".html")),
+            "path": str(page_rel_path(f.rel_path)),
             "source_path": str(f.rel_path),
             "body": body,
         })
@@ -757,7 +758,7 @@ def _current_index_entry_count(project_root: Path, nm_dir: Path) -> int:
 
 def _delete_page(html_dir: Path, rel: Path) -> int:
     """删除一篇笔记的产物（页面、诊断记录）；返回删掉的页面数。"""
-    html_rel = rel.with_suffix(".html")
+    html_rel = page_rel_path(rel)
     html_file = html_dir / html_rel
     n = 0
     try:
@@ -804,7 +805,7 @@ def _rebuild_globals(
     documents = []
     pending_root_index = []
     for f in files:
-        html_rel = f.rel_path.with_suffix(".html")
+        html_rel = page_rel_path(f.rel_path)
         html_path = html_dir / html_rel
         if not html_path.exists():
             continue
@@ -1039,7 +1040,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
     ``page_flavor``：页型（见 docs/page-profile.md）。构建器产出的页面
     全部是工程页；临时页/帮助页由 daemon 与 help 模块直接调 wrap_html。
     """
-    html_rel = fi.rel_path.with_suffix(".html")
+    html_rel = page_rel_path(fi.rel_path)
     html_path = html_dir / html_rel
     html_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1179,7 +1180,7 @@ def _build_dtag_index(all_dtags: dict) -> dict:
     """Build a mapping of tag -> list of HTML paths."""
     index = {}
     for rel_path, tags in all_dtags.items():
-        html_path = str(Path(rel_path).with_suffix(".html"))
+        html_path = str(page_rel_path(rel_path))
         for tag in tags:
             index.setdefault(tag, []).append(html_path)
     return index
@@ -1224,7 +1225,7 @@ def _collect_ref_targets_from_html(
     """Collect free-ref targets from already-written pages (incremental update)."""
     documents = []
     for fi in files:
-        html_path = html_dir / fi.rel_path.with_suffix(".html")
+        html_path = html_dir / page_rel_path(fi.rel_path)
         if not html_path.exists():
             continue
         try:
@@ -1232,7 +1233,7 @@ def _collect_ref_targets_from_html(
         except OSError:
             continue
         documents.append({
-            "path": str(fi.rel_path.with_suffix(".html")),
+            "path": str(page_rel_path(fi.rel_path)),
             "source_path": str(fi.rel_path),
             "body": body,
         })
@@ -2100,6 +2101,7 @@ pre code { background: none; padding: 0; }
 .nm-dir-child-count { color: #78909c; font-size: 11px; }
 .nm-dir-index-doc { margin-top: 12px; border-top: 1px dashed #e0e6ee; padding-top: 10px; }
 .nm-dir-index-head { color: #546e7a; font-size: 12px; margin-bottom: 4px; }
+.nm-dir-index-read { margin-left: 10px; color: #1565c0; font-weight: 600; }
 .nm-dir-index-head a { color: #1565c0; font-weight: 600; }
 .nm-dir-index-snippet { color: #607d8b; font-size: 13px; margin: 4px 0 8px; }
 .nm-dir-index-body { font-size: 14px; }

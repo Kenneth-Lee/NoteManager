@@ -242,6 +242,33 @@
     }
   }
 
+  function navSelectCurrentDirectory() {
+    var m = String(location.hash || '').match(/^#nm-dir=(.*)$/);
+    if (!m) return;
+    var wanted = '';
+    try { wanted = decodeURIComponent(m[1] || '').replace(/\\/g, '/'); }
+    catch (e) { return; }
+    if (!wanted) return;
+    var lis = document.querySelectorAll('#nm-sidebar-toc li.nm-dir');
+    var target = null;
+    for (var i = 0; i < lis.length; i++) {
+      if (String(lis[i].getAttribute('data-nm-dir') || '') === wanted) {
+        target = lis[i];
+        break;
+      }
+    }
+    if (!target) return;
+    var node = target.parentElement;
+    while (node && node !== document.body) {
+      if (node.tagName === 'DETAILS') node.open = true;
+      node = node.parentElement;
+    }
+    var rows = navRows();
+    for (var j = 0; j < rows.length; j++) {
+      if (rows[j].li === target) { navSetCursor(rows[j]); return; }
+    }
+  }
+
   function focusSidebarSearch() {
     var input = document.getElementById('nm-search');
     if (!input) return;
@@ -445,8 +472,16 @@
     // Reading navigation is always available on the render page.  The source
     // Vim preference only controls editor-specific Extras such as Ctrl-U/B.
     if (!renderVisible() || isTypingTarget(event.target)) return;
-    if (event.altKey || event.metaKey) return;
     var key = event.key;
+    if (key === 'o') {
+      var entry = document.querySelector('.nm-dir-index-read');
+      if (entry) {
+        event.preventDefault();
+        entry.click();
+        return;
+      }
+    }
+    if (event.altKey || event.metaKey) return;
 
     if (key === '/' && indexNav) {
       event.preventDefault();
@@ -654,6 +689,13 @@
   document.addEventListener('nm-vim-pref', function (event) {
     setEnabled(event && event.detail && event.detail.on);
   });
+  function initCurrentDirectoryCursor() {
+    setTimeout(navSelectCurrentDirectory, 0);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initCurrentDirectoryCursor);
+  else initCurrentDirectoryCursor();
+  window.addEventListener('hashchange', function () { setTimeout(navSelectCurrentDirectory, 0); });
+
   window.nmRenderVim = {
     setEnabled: setEnabled,
     enabled: function () { return enabled; },

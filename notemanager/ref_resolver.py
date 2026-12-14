@@ -11,6 +11,7 @@ from urllib.parse import quote
 from html import unescape as html_unescape
 import re
 from pathlib import Path
+from notemanager.page_paths import page_rel_path
 
 from notemanager.encoding import read_source_text, SourceDecodeError
 from notemanager.scanner import FileInfo
@@ -43,7 +44,7 @@ def extract_labels(
         except (OSError, SourceDecodeError):
             continue
 
-        html_rel = str(fi.rel_path.with_suffix(".html"))
+        html_rel = str(page_rel_path(fi.rel_path))
         for match in LABEL_PATTERN.finditer(content):
             label = match.group(1).strip()
             if label in labels:
@@ -188,15 +189,15 @@ def collect_ref_targets(
                 _add_ref_target(targets, "dtag", tag.strip(), target)
 
     for source_path, terms in (rst_index_dirs or {}).items():
-        html_path = str(Path(source_path).with_suffix(".html"))
+        html_path = str(page_rel_path(source_path))
         for term in terms:
             _add_ref_target(targets, "index", str(term), html_path)
     for source_path, terms in (rst_title_index_roles or {}).items():
-        html_path = str(Path(source_path).with_suffix(".html"))
+        html_path = str(page_rel_path(source_path))
         for term in terms:
             _add_ref_target(targets, "index", str(term), html_path)
     for source_path, tags in (dtags_per_doc or {}).items():
-        html_path = str(Path(source_path).with_suffix(".html"))
+        html_path = str(page_rel_path(source_path))
         for tag in tags:
             _add_ref_target(targets, "dtag", str(tag), html_path)
     for doc in documents:

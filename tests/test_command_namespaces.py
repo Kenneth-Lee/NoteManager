@@ -794,6 +794,55 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["renderNames"] is True and r["sourceNames"] is False, r
 
 
+def test_project_index_o_opens_entry_note(tmp_path: Path):
+    """首页 o 打开当前目录的入口笔记；入口笔记本身是独立页面，不是 landing。"""
+    root = tmp_path / "landing"
+    root.mkdir()
+    (root / "index.md").write_text("# Entry\n\nentry body\n", encoding="utf-8")
+    (root / "other.md").write_text("# Other\n\nbody\n", encoding="utf-8")
+    from notemanager.builder import full_build
+    full_build(root)
+    ui = root / ".NoteManager" / "html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var link = document.querySelector('.nm-dir-index-read');
+  var clicked = false;
+  if (link) link.click = function () { clicked = true; };
+  document.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'o', code: 'KeyO', bubbles: true, cancelable: true
+  }));
+  document.title = JSON.stringify({clicked: clicked, href: link && link.getAttribute('href')});
+}, 900); });
+</script>"""
+    r = _run_browser(ui / "index.html", script)
+    assert r["clicked"] is True, r
+    assert r["href"] == "index-note.html", r
+
+
+def test_hash_directory_sets_tree_start(tmp_path: Path):
+    """从子目录笔记回到项目首页后，侧边栏游标从该目录开始。"""
+    root = tmp_path / "tree-start"
+    (root / "sub" / "deep").mkdir(parents=True)
+    (root / "sub" / "a.md").write_text("# A\n\nbody\n", encoding="utf-8")
+    (root / "sub" / "deep" / "b.md").write_text("# B\n\nbody\n", encoding="utf-8")
+    from notemanager.builder import full_build
+    full_build(root)
+    ui = root / ".NoteManager" / "html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var cur = document.querySelector('.nm-tree-cursor');
+  document.title = JSON.stringify({
+    hasCursor: !!cur,
+    dir: cur && cur.closest && cur.closest('li.nm-dir') &&
+         cur.closest('li.nm-dir').getAttribute('data-nm-dir')
+  });
+}, 900); });
+</script>"""
+    r = _run_browser(ui / "index.html", script, suffix="#nm-dir=sub")
+    assert r["hasCursor"] is True, r
+    assert r["dir"] == "sub", r
+
+
 def test_sidebar_key_scope_is_independent_of_content(tmp_path: Path):
     """侧边栏有焦点时 j/k/h/l 只操作树；正文有焦点时 j/k 才滚动正文。"""
     ui = _make_project(

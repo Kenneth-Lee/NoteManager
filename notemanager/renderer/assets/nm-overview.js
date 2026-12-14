@@ -431,7 +431,8 @@
             var snippet = String(index.snippet || '');
             html += '<div class="nm-dir-index-doc">' +
                 '<div class="nm-dir-index-head">目录入口：<a href="' + esc(index.path) + '">' +
-                esc(index.title || '') + '</a></div>' +
+                esc(index.title || '') + '</a><a class="nm-dir-index-read" href="' +
+                esc(index.path) + '">作为笔记阅读 →</a></div>' +
                 (snippet ? '<p class="nm-dir-index-snippet">' + esc(snippet) + '</p>' : '') +
                 '<div class="nm-dir-index-body">' + (index.body || '') + '</div>' +
                 (index.truncated
