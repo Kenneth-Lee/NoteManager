@@ -2258,7 +2258,7 @@ window.addEventListener('load', function () {
         var cm = window.__nmCM;
         CodeMirror.Vim.handleKey(cm, ':', 'user');
         var input = document.querySelector('.CodeMirror-dialog input');
-        input.value = 'help chapter:诊断';
+        input.value = 'help label:诊断-热键';
         input.dispatchEvent(new Event('input', {bubbles: true}));
         input.dispatchEvent(new KeyboardEvent('keydown', {
           key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
@@ -2281,7 +2281,7 @@ window.addEventListener('load', function () {
     assert result.get("error") is None, result
     assert result["opened"], result
     assert result["opened"][0].startswith("/help/hotkey_cmd.html?"), result
-    assert "q=chapter%3A" in result["opened"][0], result
+    assert "q=label%3A" in result["opened"][0], result
 
 
 _HELP_INDEX_STUB = """{
