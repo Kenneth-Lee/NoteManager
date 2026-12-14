@@ -21,7 +21,7 @@
     btn.style.display = "";
 
     var NM_EXTERNAL_HOTKEY = 'Ctrl/\u2318+Alt+E';
-    document.addEventListener("keydown", function (event) {
+    function onExternalKey(event) {
       if (event.repeat) return;
       if (!(event.ctrlKey || event.metaKey) || !event.altKey) return;
       if (String(event.key || "").toLowerCase() !== "e") return;
@@ -29,7 +29,9 @@
       event.preventDefault();
       event.stopPropagation();
       btn.click();
-    }, true);
+    }
+    if (window.NmKeys) window.NmKeys.register('global', onExternalKey);
+    else document.addEventListener("keydown", onExternalKey, true);
 
     btn.addEventListener("click", function () {
       if (btn.disabled) return;

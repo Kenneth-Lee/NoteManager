@@ -439,14 +439,16 @@
         if (!helpOverlay || helpOverlay.hidden) document.body.classList.remove('nm-cmd-open');
     }
 
-    document.addEventListener('keydown', function (event) {
+    function onPaletteKey(event) {
         if ((event.ctrlKey || event.metaKey) && !event.altKey &&
                 String(event.key).toLowerCase() === 'k') {
             event.preventDefault();
             if (overlay && !overlay.hidden) closePalette();
             else openPalette();
         }
-    });
+    }
+    if (window.NmKeys) window.NmKeys.register('global', onPaletteKey);
+    else document.addEventListener('keydown', onPaletteKey);
 
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && helpOverlay && !helpOverlay.hidden) {

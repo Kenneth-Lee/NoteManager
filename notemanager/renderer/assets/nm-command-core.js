@@ -231,7 +231,7 @@
 
   /* 区域键分派。当前先把信息页的页面键收进一个监听；全局组合键和侧边栏
      作用域继续由各自入口登记，不能再用多个 document keydown 抢同一个键。 */
-  var keyHandlers = {sidebar: [], info: [], editor: []};
+  var keyHandlers = {global: [], sidebar: [], info: [], editor: []};
   function eventFocus(event) {
     var target = event && event.target;
     if (target && target.closest) {
@@ -242,7 +242,7 @@
   }
   function registerKey(scope, handler, opts) {
     opts = opts || {};
-    if (scope !== 'sidebar' && scope !== 'info' && scope !== 'editor') scope = 'info';
+    if (scope !== 'global' && scope !== 'sidebar' && scope !== 'info' && scope !== 'editor') scope = 'info';
     var item = {handler: handler, priority: opts.priority || 0};
     keyHandlers[scope].push(item);
     keyHandlers[scope].sort(function (a, b) { return b.priority - a.priority; });
@@ -250,6 +250,11 @@
   }
   function dispatchKey(event) {
     if (!event || event.defaultPrevented) return;
+    // 全局组合键先于当前区域；它们由各自的 handler 决定是否适用于输入框/编辑器。
+    for (var g = 0; g < keyHandlers.global.length; g++) {
+      keyHandlers.global[g].handler(event);
+      if (event.defaultPrevented) return;
+    }
     var focus = eventFocus(event);
     if (focus === 'editor') return;          // CodeMirror 原生键位拥有编辑器
     var target = event.target;

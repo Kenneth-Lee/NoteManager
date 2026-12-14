@@ -29,7 +29,7 @@
         window.location.href = directoryHref();
     }
 
-    document.addEventListener('keydown', function (event) {
+    function onDirectoryKey(event) {
         var altUp = event.altKey && !event.ctrlKey && !event.metaKey &&
             !event.shiftKey && event.key === 'ArrowUp';
         var ctrlAltU = (event.ctrlKey || event.metaKey) && event.altKey &&
@@ -40,7 +40,9 @@
                 /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ''))) return;
         event.preventDefault();
         goDirectory();
-    });
+    }
+    if (window.NmKeys) window.NmKeys.register('global', onDirectoryKey);
+    else document.addEventListener('keydown', onDirectoryKey);
 
     function makeLink(item) {
         var a = document.createElement('a');

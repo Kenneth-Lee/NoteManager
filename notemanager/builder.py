@@ -3339,7 +3339,7 @@ window.nmRevealSidebarDir = function(id) {
     if (sidebarViewResultsBtn) {
         sidebarViewResultsBtn.addEventListener('click', function() { setSidebarView('results', true); });
     }
-    document.addEventListener('keydown', function(event) {
+    function onSidebarViewKey(event) {
         if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) return;
         var target = event.target;
         if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || '') ||
@@ -3351,7 +3351,9 @@ window.nmRevealSidebarDir = function(id) {
             event.preventDefault();
             setSidebarView('results', true);
         }
-    });
+    }
+    if (window.NmKeys) window.NmKeys.register('global', onSidebarViewKey);
+    else document.addEventListener('keydown', onSidebarViewKey);
     setSidebarView(savedSidebarView === 'results' ? 'results' : 'toc');
     window.nmRunSearch = function(query) {
         if (!searchInput) return false;
@@ -3987,7 +3989,7 @@ window.nmRevealSidebarDir = function(id) {
         var NM_SPLIT_HOTKEY = 'Ctrl/⌘+Alt+S';
         var NM_FOCUS_EDITOR_ON_SPLIT = true;
         var NM_FOCUS_READONLY_ON_SPLIT = true;
-        document.addEventListener('keydown', function (event) {
+        function onSplitKey(event) {
             if (event.repeat) return;
             if (!(event.ctrlKey || event.metaKey) || !event.altKey) return;
             if (String(event.key || '').toLowerCase() !== 's') return;
@@ -3995,7 +3997,9 @@ window.nmRevealSidebarDir = function(id) {
             event.preventDefault();
             event.stopPropagation();
             setSplit(!body.classList.contains('nm-split'));
-        }, true);
+        }
+        if (window.NmKeys) window.NmKeys.register('global', onSplitKey);
+        else document.addEventListener('keydown', onSplitKey, true);
         if (splitBtn) {
             splitBtn.addEventListener('click', function () {
                 setSplit(!body.classList.contains('nm-split'));
@@ -5456,7 +5460,7 @@ window.nmRevealSidebarDir = function(id) {
         Digit1: 'render', Digit2: 'source', Digit3: 'warnings',
         KeyC: 'source'
     };
-    document.addEventListener('keydown', function (event) {
+    function onTabKey(event) {
         if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) return;
         var name = TAB_KEYS[String(event.code || '')];
         if (!name) return;
@@ -5467,7 +5471,9 @@ window.nmRevealSidebarDir = function(id) {
         if (name === 'source' && window.__nmCM) {
             setTimeout(function () { window.__nmCM.focus(); }, 0);
         }
-    });
+    }
+    if (window.NmKeys) window.NmKeys.register('global', onTabKey);
+    else document.addEventListener('keydown', onTabKey);
 })();
 
 /* Collapsible sidebar: width 0 and a floating button to bring it back (给源码/诊断让宽度)。 */
@@ -5488,13 +5494,15 @@ window.nmRevealSidebarDir = function(id) {
     show.addEventListener('click', function () { apply(false); hide.focus(); });
     window.nmToggleSidebar = function (on) { apply(typeof on === 'boolean' ? on : !document.body.classList.contains('nm-sidebar-collapsed')); };
     /* 热键 Ctrl/⌘+Alt+B（与 Ctrl/⌘+Alt+S 分屏、Ctrl/⌘+Alt+1/2/3 页签同一族） */
-    document.addEventListener('keydown', function (event) {
+    function onSidebarKey(event) {
         if (event.repeat || event.shiftKey) return;
         if (!(event.ctrlKey || event.metaKey) || !event.altKey) return;
         if (String(event.code || event.key || '').replace(/^Key/, '').toLowerCase() !== 'b') return;
         event.preventDefault(); event.stopPropagation();
         window.nmToggleSidebar();
-    }, true);
+    }
+    if (window.NmKeys) window.NmKeys.register('global', onSidebarKey);
+    else document.addEventListener('keydown', onSidebarKey, true);
     (document.querySelector('.nm-sidebar-crumbs') || sidebar).appendChild(hide);
     document.body.appendChild(show);
     var want = false;
