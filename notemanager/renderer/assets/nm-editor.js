@@ -41,17 +41,11 @@
     add('nm-source-delete', '删除磁盘上的当前源文件', '删除当前笔记', NM_DEL_STYLE);
   }
 
-  /* RST 装饰行判定（标题下划线等）；模式定义已迁入 nm-source-view.js，
-     但 gq/标题折叠等编辑功能仍需此判定。 */
+  /* RST 装饰行判定（标题下划线等）与模式、gq、标题折叠共用核心实现；
+     这里只做一次委托，避免可编辑/只读两个脚本各维护一份规则。 */
   function nmRstAdornment(text) {
-    var t = String(text || '').trim();
-    if (t.length < 2) return false;
-    var ch = t.charAt(0);
-    if (!/[=\-~^*"'`#<>+:]/.test(ch)) return false;
-    for (var i = 1; i < t.length; i++) {
-      if (t.charAt(i) !== ch) return false;
-    }
-    return true;
+    return !!(window.NmSourceView && window.NmSourceView.rstAdornment &&
+              window.NmSourceView.rstAdornment(text));
   }
 
   document.addEventListener('DOMContentLoaded', function () {

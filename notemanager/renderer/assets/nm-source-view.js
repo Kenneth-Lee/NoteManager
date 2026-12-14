@@ -76,21 +76,22 @@
 
   window.NmSourceStatus = {install: installStatus};
 
+  /* reST 标题装饰行判定：模式、gq、标题折叠共用同一实现。 */
+  function nmRstAdornment(text) {
+    var t = String(text || '').trim();
+    if (t.length < 2) return false;
+    var ch = t.charAt(0);
+    if (!/[=\-~^*"'`#<>+:]/.test(ch)) return false;
+    for (var i = 1; i < t.length; i++) {
+      if (t.charAt(i) !== ch) return false;
+    }
+    return true;
+  }
+
   /* ---------- nm-rst / nm-md syntax modes (moved from nm-editor.js) ---------- */
 
   function registerModes() {
     if (typeof CodeMirror === 'undefined' || !CodeMirror.defineMode) return;
-
-    function nmRstAdornment(text) {
-      var t = String(text || '').trim();
-      if (t.length < 2) return false;
-      var ch = t.charAt(0);
-      if (!/[=\-~^*"'`#<>+:]/.test(ch)) return false;
-      for (var i = 1; i < t.length; i++) {
-        if (t.charAt(i) !== ch) return false;
-      }
-      return true;
-    }
 
     function nmRstMode() {
       return {
@@ -820,6 +821,7 @@
     mount: mount,
     profile: profile,
     scheduleRefresh: scheduleRefresh,
+    rstAdornment: nmRstAdornment,
     readVimPref: readVimPref,
     writeVimPref: writeVimPref,
     openHelp: openHelpProject,
