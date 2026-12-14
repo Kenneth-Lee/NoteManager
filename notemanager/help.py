@@ -96,12 +96,16 @@ def ensure_help_html() -> Path:
             from notemanager.builder import full_build
             # 帮助页直接烘烙 "help" 页型：只读 Profile + nm-help.js 都在
             # 模板里生成，不再做事后字符串补丁。
-            full_build(source_dir, page_flavor="help")
-            # ``full_build`` emits a project landing page at index.html.  The
-            # help home is home.html, so make that the help index.
-            home = html_dir / "home.html"
-            if home.is_file():
-                shutil.copy2(home, html_dir / "index.html")
+            full_build(source_dir, page_flavor="help", project_name="NoteManager WebUI")
+            # 根目录的 index.rst 就是帮助首页，由 full_build 的 landing page
+            # 直接嵌入 index.html；不再需要把 home.html 复制成首页。旧版本留下的
+            # home.html 要清掉，否则它会作为一个过期的帮助页继续存在。
+            try:
+                (html_dir / "home.html").unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
             root.mkdir(parents=True, exist_ok=True)
             marker.write_text(
                 json.dumps(

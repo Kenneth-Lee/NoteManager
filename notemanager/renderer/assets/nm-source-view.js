@@ -467,10 +467,14 @@
     if (typeof CodeMirror === 'undefined' || !CodeMirror.Vim ||
         typeof CodeMirror.Vim.defineEx !== 'function') return;
     /* help 不在只读源码表里（它是跨视图共享），但只读编辑器的 ex 对话框仍要认识它 */
-    CodeMirror.Vim.defineEx('help', 'h', function () { openHelpProject(''); });
+    CodeMirror.Vim.defineEx('help', 'h', function (cm, params) {
+      openHelpProject(((params && params.args) || []).join(' '));
+    });
     // CodeMirror.Vim 的前缀必须是名字的前缀：Vim 对话框里敲 :side… 即可，:sb 只在页面命令栏
     CodeMirror.Vim.defineEx('sidebar', 'side', function (cm, params) { runSidebar(params.argString); });
-    CodeMirror.Vim.defineEx('vimhelp', 'vimhelp', function () { openHelpProject(''); });
+    CodeMirror.Vim.defineEx('vimhelp', 'vimhelp', function (cm, params) {
+      openHelpProject(((params && params.args) || []).join(' '));
+    });
 
     SHARED_EX_HANDLERS.forEach(function (h) {
       var full = h.names[0];

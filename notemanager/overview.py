@@ -178,10 +178,18 @@ def _dir_index_entry(meta: dict, dir_path: str) -> dict | None:
         if cut > 0:
             body = body[: cut + 1]
         truncated = True
+    title = str(m.get("title") or Path(path).stem)
+    snippet = str(m.get("snippet") or "").strip()
+    # 有些页面的首条摘要就是带章节编号的文档标题（例如 “1. NoteManager WebUI”）。
+    # 它嵌在“目录入口”下面会被误看成小号一级标题；与 title 重复时直接省略。
+    if snippet:
+        plain = re.sub(r"^\s*\d+(?:\.\d+)*\.?\s*", "", snippet).strip()
+        if plain.casefold() == title.casefold():
+            snippet = ""
     return {
         "path": path,
-        "title": str(m.get("title") or Path(path).stem),
-        "snippet": str(m.get("snippet") or ""),
+        "title": title,
+        "snippet": snippet,
         "body": _rebase_body_urls(body, path),
         "truncated": truncated,
     }
@@ -946,12 +954,18 @@ def render_directory_overview(overview: dict | None) -> str:
     if not tree:
         return ""
     dirs = tree.get("dirs") or {}
-    if not dirs:
-        # A flat project has no directory structure to draw; the sidebar still
-        # lists its root files.
-        return ""
     project = str(overview.get("project") or "")
     graph_data = _compact_dir_node(tree, project)
+    if not dirs:
+        # 扁平工程没有目录图可画，但根目录仍可能有 index/README 入口文档；
+        # 入口正文必须显示，否则项目主页会只剩统计/主题，恰好丢掉用户写的首页。
+        if not graph_data.get("index_doc"):
+            return ""
+        return (
+            '<section class="nm-dir-overview nm-dir-flat">'
+            + _render_dir_index_panel(graph_data)
+            + "</section>"
+        )
     graph_json = json.dumps(graph_data, ensure_ascii=False, separators=(",", ":")).replace(
         "<", "\\u003c"
     )
@@ -1082,12 +1096,20 @@ def render_landing_overview(overview: dict | None) -> str:
         's.querySelector(".nm-gs-close").addEventListener("click",seen);'
         'Array.prototype.forEach.call(s.querySelectorAll("a"),function(a){a.addEventListener("click",function(){setTimeout(seen,200);});});'
         '})();</script>',
+    ]
+    directory_html = render_directory_overview(overview)
+    tree = overview.get("directory_tree") or {}
+    flat_root_index = not (tree.get("dirs") or {}) and bool(tree.get("index_doc"))
+    # 扁平工程（例如帮助工程）没有目录图，根 index/README 就是主页正文；
+    # 把它放在“我的阅读”之前，避免入口内容被统计/阅读卡片埋到首屏下面。
+    if directory_html and flat_root_index:
+        parts.append(directory_html)
+    parts.extend([
         '<section id="nm-reading-home" class="nm-reading-home" '
         'data-nm-activity-src="_index/activity.json"></section>',
         '<section id="nm-saved-views" class="nm-saved-views"></section>',
-    ]
-    directory_html = render_directory_overview(overview)
-    if directory_html:
+    ])
+    if directory_html and not flat_root_index:
         parts.append(directory_html)
 
     themes = overview.get("themes") or []

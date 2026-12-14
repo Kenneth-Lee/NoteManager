@@ -2183,8 +2183,10 @@ def test_help_project_source_is_readonly_with_status(tmp_path, monkeypatch):
     monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
     monkeypatch.setattr(help_mod, "_BUILT", None)
     html_dir = help_mod.ensure_help_html()
+    # 帮助首页现在是工程主页（index.rst，没有源码页签）；只读源码测试要用一篇
+    # 真正的帮助笔记页。
     result = _run_browser(
-        html_dir / "index.html",
+        html_dir / "editor.html",
         """<script>
 window.addEventListener('load', function () {
   setTimeout(function () {
@@ -2221,6 +2223,56 @@ window.addEventListener('load', function () {
     assert re.fullmatch(r"\d+ 字", result["count"]), result
 
 
+def test_help_topic_type_prefix_from_readonly_source(tmp_path, monkeypatch):
+    """帮助页/临时页的只读源码里，:help 也必须把主题参数带过去。
+
+    这里回归的不是搜索前缀本身（help 索引里标题就是 ``chapter``），而是
+    CodeMirror Vim 的 :help 注册：曾经只读页把参数丢掉，``:help chapter:诊断``
+    总是打开帮助首页，看起来像 chapter 类别不生效。
+    """
+    monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
+    monkeypatch.setattr(help_mod, "_BUILT", None)
+    html_dir = help_mod.ensure_help_html()
+    result = _run_browser(
+        html_dir / "editor.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    try {
+      localStorage.setItem('nm-editor-vim', '1');
+      document.querySelector('.nm-tab[data-tab="source"]').click();
+      setTimeout(function () {
+        var out = {}, opened = [];
+        window.open = function (url, target) { opened.push(url); return null; };
+        var cm = window.__nmCM;
+        CodeMirror.Vim.handleKey(cm, ':', 'user');
+        var input = document.querySelector('.CodeMirror-dialog input');
+        input.value = 'help chapter:诊断';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+          bubbles: true, cancelable: true
+        }));
+        setTimeout(function () {
+          out.opened = opened;
+          document.title = JSON.stringify(out);
+        }, 900);
+      }, 500);
+    } catch (e) {
+      document.title = JSON.stringify({error: String(e)});
+    }
+  }, 900);
+});
+</script>""",
+        url_path="/help/",
+        budget_ms=8000,
+    )
+    assert result.get("error") is None, result
+    assert result["opened"], result
+    assert result["opened"][0].startswith("/help/hotkey_cmd.html?"), result
+    assert "q=chapter%3A" in result["opened"][0], result
+
+
 _HELP_INDEX_STUB = """{
   "documents": [
     {type: 'fname', title: 'editor', path: 'editor.html', text: 'editor.rst',
@@ -2236,7 +2288,9 @@ _HELP_INDEX_STUB = """{
     {type: 'fname', title: 'hotkey_cmd', path: 'hotkey_cmd.html', text: 'hotkey_cmd.rst',
      snippet: '文件: hotkey_cmd.rst | 标题: 热键和命令'},
     {type: 'chapter', title: '全局快捷键', path: 'hotkey_cmd.html#global', text: '全局快捷键',
-     snippet: 'H2: 全局快捷键'}
+     snippet: 'H2: 全局快捷键'},
+    {type: 'label', title: '诊断-热键', path: 'hotkey_cmd.html#诊断-热键', text: '诊断-热键',
+     snippet: '标签锚点: 诊断-热键'}
   ]
 }"""
 
@@ -2260,6 +2314,30 @@ def _install_help_fetch_stub():
         "};\n"
         "</script>\n"
     )
+
+
+def test_help_topic_type_prefix_and_label_alias(tmp_path):
+    ui = _make_project(tmp_path, "# Help\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        _install_help_fetch_stub()
+        + """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    Promise.all([
+      window.nmHelp.resolve('chapter:全局快捷键'),
+      window.nmHelp.resolve('label:诊断-热键')
+    ]).then(function (items) {
+      document.title = JSON.stringify({chapter: items[0], label: items[1]});
+    }).catch(function (e) { document.title = JSON.stringify({error: String(e)}); });
+  }, 900);
+});
+</script>""",
+        budget_ms=6000,
+    )
+    assert result.get("error") is None, result
+    assert result["chapter"]["path"] == "hotkey_cmd.html#global", result
+    assert result["label"]["path"] == "hotkey_cmd.html#诊断-热键", result
 
 
 def test_help_topic_resolves_and_jumps_directly(tmp_path):

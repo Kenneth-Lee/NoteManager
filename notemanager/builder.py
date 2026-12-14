@@ -196,6 +196,7 @@ def full_build(
     *,
     progress: Callable[[str], None] | None = None,
     page_flavor: str = "project",
+    project_name: str | None = None,
 ) -> Path:
     """Full build: scan, render all files, rebuild index.
 
@@ -347,7 +348,10 @@ def full_build(
         (nm_dir / "build_id").write_text(str(int(time.time())), encoding="utf-8")
     except OSError:
         pass
-    _generate_landing_page(html_dir, documents, ui_plugin, overview_data, page_flavor=page_flavor)
+    _generate_landing_page(
+        html_dir, documents, ui_plugin, overview_data,
+        page_flavor=page_flavor, project_name=project_name,
+    )
 
     # Write status
     _write_status(
@@ -798,10 +802,25 @@ def _rebuild_globals(
             progress(msg)
 
     documents = []
+    pending_root_index = []
     for f in files:
         html_rel = f.rel_path.with_suffix(".html")
         html_path = html_dir / html_rel
         if not html_path.exists():
+            continue
+        # 根 index.html 同时是“笔记页”和“主页 landing page”。全局刷新时磁盘上的
+        # index.html 已经是 landing page，不能再拿它当入口正文，否则 overview 会把
+        # landing 又嵌回 landing，越刷越空。这里从源文件重新渲染入口页。
+        if html_rel == Path("index.html"):
+            rendered = _render_file(f)
+            doc = {
+                "title": str(rendered.get("title") or f.rel_path.stem),
+                "path": str(html_rel),
+                "source_path": str(f.rel_path),
+                "body": str(rendered.get("body") or ""),
+            }
+            documents.append(doc)
+            pending_root_index.append(doc)
             continue
         try:
             body = html_path.read_text(encoding="utf-8")
@@ -813,6 +832,20 @@ def _rebuild_globals(
             "source_path": str(f.rel_path),
             "body": body,
         })
+
+    if pending_root_index:
+        label_titles = extract_label_titles(project_root, files)
+        ref_targets = collect_ref_targets(
+            documents,
+            rst_index_dirs=rst_index_dirs,
+            rst_title_index_roles=rst_title_index_roles,
+            dtags_per_doc=dtags_per_doc,
+        )
+        for doc in pending_root_index:
+            doc["body"] = resolve_references(
+                doc["body"], "index.html", ref_labels, None, label_titles,
+                ref_targets, True,
+            )
 
     index_dir.mkdir(parents=True, exist_ok=True)
     if write_search_relations:
@@ -1783,10 +1816,16 @@ def _build_overview_safe(project_root, html_dir, documents) -> dict | None:
 
 
 def _generate_landing_page(html_dir, documents, ui_plugin=None, overview_data=None,
-                            page_flavor="project"):
+                            page_flavor="project", project_name=None):
     """Generate the landing page: project overview + sidebar directory tree."""
     if ui_plugin is None:
         ui_plugin = UiPluginBundle(css_files=[], js_files=[])
+
+    # 帮助工程等调用方可以指定显示名（例如 “NoteManager WebUI”）；目录面板的
+    # 根节点名也来自 overview["project"]，不能只改 <h1>/<title>。
+    if project_name is not None and overview_data:
+        overview_data = dict(overview_data)
+        overview_data["project"] = project_name
 
     # Build a nested tree from flat document paths
     tree = {}
@@ -1804,11 +1843,12 @@ def _generate_landing_page(html_dir, documents, ui_plugin=None, overview_data=No
     except OSError:
         build_id = "0"
     body = body.replace('class="nm-getting-started"', f'class="nm-getting-started" data-nm-build="{build_id}"', 1)
-    project_name = ""
-    if overview_data:
-        project_name = str(overview_data.get("project") or "")
-    if not project_name:
-        project_name = html_dir.parent.parent.name or "NoteManager"
+    if project_name is None:
+        project_name = ""
+        if overview_data:
+            project_name = str(overview_data.get("project") or "")
+        if not project_name:
+            project_name = html_dir.parent.parent.name or "NoteManager"
     full_html = wrap_html(
         body,
         project_name,
@@ -5325,12 +5365,17 @@ window.nmRevealSidebarDir = function(id) {
   }
 
   function resolveHelpTopic(query) {
-    var q = String(query || '').trim().toLowerCase();
+    var raw = String(query || '').trim().toLowerCase();
+    var typeFilter = null;
+    var m = raw.match(/^(chapter|label|index|fname|grep):\\s*(.*)$/);
+    if (m) { typeFilter = m[1]; raw = (m[2] || '').trim(); }
+    var q = raw;
     return fetchHelpIndex().then(function (data) {
       if (!data || !data.documents || !q) return null;
       var best = null;
       var bestScore = -1;
       data.documents.forEach(function (doc) {
+        if (typeFilter && String(doc.type || '').toLowerCase() !== typeFilter) return;
         var s = helpTopicScore(doc, q);
         if (s > bestScore) { bestScore = s; best = doc; }
       });
