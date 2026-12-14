@@ -107,6 +107,7 @@
         usage: spec.usage || '',
         args: spec.args !== false,
         when: spec.when || null,
+        view: spec.view || '*',
         priority: spec.priority,
         source: spec.source || 'page',
         seq: seq++,
@@ -227,6 +228,41 @@
         (view === 'source' || view === 'render')) return [view, 'warnings', '*'];
     return [view, '*'];
   }
+
+  /* 平台级命令：页面、控制台、帮助页共用同一个名字和同一个入口。
+     真正的平台动作由适配器提供 hook；命令层只决定可用性和调用路径。 */
+  define({
+    name: 'help',
+    aliases: ['h', 'vimhelp'],
+    args: true,
+    usage: '打开内置帮助，可带主题',
+    run: function (args) {
+      var topic = String(args || '').trim();
+      if (window.nmHelp && typeof window.nmHelp.open === 'function') {
+        window.nmHelp.open(topic);
+        return null;
+      }
+      if (typeof window.nmOpenHelp === 'function') {
+        window.nmOpenHelp(topic);
+        return null;
+      }
+      var url = '/help/index.html' + (topic ? '?q=' + encodeURIComponent(topic) : '');
+      var w = window.open(url, 'nm-help');
+      if (w && w.focus) w.focus();
+      return null;
+    },
+  });
+  define({
+    name: 'nmr',
+    args: true,
+    usage: '运行 nmr 子命令',
+    run: function (args) {
+      if (typeof window.__nmNmrCommand === 'function') {
+        return window.__nmNmrCommand(String(args || '').trim());
+      }
+      return {message: 'nmr 子命令通道未就绪', error: true};
+    },
+  });
 
   window.NmCommands = {
     currentContext: currentContext,

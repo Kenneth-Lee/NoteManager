@@ -246,7 +246,11 @@
         helpWindow('');
         setStatus('已打开帮助');
       } else {
-        helpWindow(rest.join(' '));
+        if (window.NmCommands) {
+          window.NmCommands.execute('help ' + rest.join(' '));
+        } else {
+          helpWindow(rest.join(' '));
+        }
         setStatus('已打开帮助：' + rest.join(' '));
       }
       return;
@@ -262,7 +266,11 @@
     }
     if (cmd === 'nmr') {
       if (!rest.length) { appendLine(USAGE.join('\n')); return; }
-      runNmr(rest);
+      if (window.NmCommands) {
+        window.NmCommands.execute(trimmed);
+      } else {
+        runNmr(rest);
+      }
       return;
     }
     var aliases = {
@@ -306,6 +314,11 @@
       nmrUnavailable('无法运行 nmr：' + (e && e.message ? e.message : e));
     });
   }
+
+  window.__nmNmrCommand = function (args) {
+    runNmr(splitArgs(String(args || '')));
+    return null;
+  };
 
   function bindEvents() {
     var onSse = window.NM_ON_SSE;

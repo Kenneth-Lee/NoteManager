@@ -194,7 +194,7 @@
   }
   hookEvents();
   window.__nmCliRun = run;
-  NmEx.define('*', ['nmr'], function (args) {
+  window.__nmNmrCommand = function (args) {
     var text = String(args || '').trim();
     var toks = splitArgs('nmr ' + text).slice(1);
     if (toks.some(function (tk) { return tk === '|' || tk === ';' || tk === '>' || tk === '>>' || tk === '<' || tk === '&&'; })) {
@@ -205,5 +205,5 @@
     }
     run(text);
     return null;
-  }, { usage: '在本页运行 nmr 子命令，输出显示在对话框里（如 :nmr status、:nmr rebuild -p 0；:nmr convert % --to md 转换当前笔记，% 可省）', args: true });
+  };
 })();

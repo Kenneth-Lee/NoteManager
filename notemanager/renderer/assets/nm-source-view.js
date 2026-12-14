@@ -571,10 +571,6 @@
       return clickSharedButton('nm-open-external', '本页不支持外部编辑');
     }}
   ];
-  NmEx.define('*', ['help', 'vimhelp', 'h'], function (args) {
-    openHelpProject(String(args || '').trim());
-    return null;
-  }, {usage: '打开内置帮助，可带主题', args: true});
   /* :sidebar / :sb：切换左侧文件树侧边栏（可带 on|off|toggle），所有视图可用 */
   function runSidebar(args) {
     if (!window.nmToggleSidebar) return {message: '本页没有侧边栏', error: true};
