@@ -792,3 +792,40 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["source"]["error"] is True, r
     assert "ctxprobe" in r["source"]["message"] and "当前上下文不支持" in r["source"]["message"], r
     assert r["renderNames"] is True and r["sourceNames"] is False, r
+
+
+def test_sidebar_key_scope_is_independent_of_content(tmp_path: Path):
+    """侧边栏有焦点时 j/k/h/l 只操作树；正文有焦点时 j/k 才滚动正文。"""
+    ui = _make_project(
+        tmp_path,
+        "# Sidebar\n\n" + "\n\n".join("filler %d" % i for i in range(30)),
+    )
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var sidebar = document.querySelector('.nm-sidebar');
+    var panel = document.getElementById('nm-panel-render');
+    sidebar.focus();
+    var before = panel.scrollTop;
+    sidebar.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'j', code: 'KeyJ', bubbles: true, cancelable: true
+    }));
+    out.sidebarCursor = !!document.querySelector('.nm-tree-cursor');
+    out.scrolledFromSidebar = panel.scrollTop - before;
+    sidebar.blur();
+    document.body.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'j', code: 'KeyJ', bubbles: true, cancelable: true
+    }));
+    out.scrolledFromContent = panel.scrollTop - before;
+    document.title = JSON.stringify(out);
+  } catch (e) {
+    document.title = JSON.stringify({error: String(e)});
+  }
+}, 900); });
+</script>"""
+    r = _run_browser(ui / "index.html", script)
+    assert "error" not in r, r
+    assert r["sidebarCursor"] is True, r
+    assert r["scrolledFromSidebar"] == 0, r

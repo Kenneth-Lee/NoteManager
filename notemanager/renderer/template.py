@@ -851,7 +851,7 @@ window.NM_PROFILE = (function () {{
 #nm-error-toast.open .nm-error-body {{ display: block; }}
 .nm-mount-error {{ padding: 12px 14px; margin: 10px; border: 1px solid #ef9a9a; background: #fff4f4; color: #b71c1c; border-radius: 6px; font: 13px/1.6 -apple-system, "Segoe UI", sans-serif; line-height: 1.6; }}
 </style>
-<div class="nm-sidebar">
+<div class="nm-sidebar" tabindex="-1" aria-label="工程侧边栏">
 <div class="nm-sidebar-crumbs">
 <a href="/" title="返回控制台">控制台</a>
 <span class="nm-crumb-sep">›</span>

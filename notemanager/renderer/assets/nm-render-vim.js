@@ -152,6 +152,16 @@
         }
       }
     }
+    /* 笔记页的侧边栏是文档目录而不是文件树；侧边栏作用域仍按同一套
+       j/k/l/Enter 操作这些可见标题。 */
+    if (!rows.length && toc && toc.style.display !== 'none') {
+      var links = toc.querySelectorAll('a[href]');
+      for (var k = 0; k < links.length; k++) {
+        if (!navRowVisible(links[k], toc)) continue;
+        rows.push({li: links[k].closest ? (links[k].closest('li') || links[k]) : links[k],
+                   dir: false, anchor: links[k]});
+      }
+    }
     return rows;
   }
 
@@ -597,6 +607,37 @@
   }
   if (window.NmKeys) window.NmKeys.register('info', onInfoKey);
   else document.addEventListener('keydown', onInfoKey);
+
+  /* 侧边栏是独立焦点作用域：同一 j/k/h/l 只移动树，不滚动正文；
+     正文有焦点时反过来。 */
+  function onSidebarKey(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    var key = event.key;
+    if (key === 'j' || key === 'k') {
+      event.preventDefault();
+      navMove(key === 'j' ? 1 : -1);
+      return;
+    }
+    if (key === 'h' || key === 'l' || key === 'Enter') {
+      var rows = navRows();
+      if (!rows.length) return;
+      var idx = navCursorIndex(rows);
+      if (idx < 0) { navSetCursor(rows[0]); idx = 0; }
+      event.preventDefault();
+      navActivate(rows[idx], key === 'Enter' ? 'enter' : key);
+      return;
+    }
+    if (key === '/') {
+      event.preventDefault();
+      focusSidebarSearch();
+      return;
+    }
+    if (key === 'd' || key === 'f') {
+      var btn = document.getElementById(key === 'd' ? 'nm-sidebar-view-toc' : 'nm-sidebar-view-results');
+      if (btn) { event.preventDefault(); btn.click(); }
+    }
+  }
+  if (window.NmKeys) window.NmKeys.register('sidebar', onSidebarKey);
 
   /* 首页搜索：Enter 提交后自动失焦，让 j/k 立即导航结果列表。 */
   if (indexNav) {
