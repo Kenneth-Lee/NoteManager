@@ -229,6 +229,39 @@
     return [view, '*'];
   }
 
+  /* 区域键分派。当前先把信息页的页面键收进一个监听；全局组合键和侧边栏
+     作用域继续由各自入口登记，不能再用多个 document keydown 抢同一个键。 */
+  var keyHandlers = {sidebar: [], info: [], editor: []};
+  function eventFocus(event) {
+    var target = event && event.target;
+    if (target && target.closest) {
+      if (target.closest('.CodeMirror')) return 'editor';
+      if (target.closest('.nm-sidebar')) return 'sidebar';
+    }
+    return 'content';
+  }
+  function registerKey(scope, handler, opts) {
+    opts = opts || {};
+    if (scope !== 'sidebar' && scope !== 'info' && scope !== 'editor') scope = 'info';
+    var item = {handler: handler, priority: opts.priority || 0};
+    keyHandlers[scope].push(item);
+    keyHandlers[scope].sort(function (a, b) { return b.priority - a.priority; });
+    return item;
+  }
+  function dispatchKey(event) {
+    if (!event || event.defaultPrevented) return;
+    var focus = eventFocus(event);
+    if (focus === 'editor') return;          // CodeMirror 原生键位拥有编辑器
+    var target = event.target;
+    if (target && target.closest && target.closest('input, textarea, [contenteditable="true"]')) return;
+    var list = focus === 'sidebar' ? keyHandlers.sidebar : keyHandlers.info;
+    for (var i = 0; i < list.length; i++) {
+      list[i].handler(event);
+      if (event.defaultPrevented) return;
+    }
+  }
+  document.addEventListener('keydown', dispatchKey, false);
+
   /* 平台级命令：页面、控制台、帮助页共用同一个名字和同一个入口。
      真正的平台动作由适配器提供 hook；命令层只决定可用性和调用路径。 */
   define({
@@ -305,5 +338,10 @@
     namespace: namespace,
     label: label,
     commands: commands,
+  };
+  window.NmKeys = {
+    register: registerKey,
+    dispatch: dispatchKey,
+    handlers: keyHandlers,
   };
 })();

@@ -431,7 +431,7 @@
     if (!enabled) closeSearch();
   }
 
-  document.addEventListener('keydown', function (event) {
+  function onInfoKey(event) {
     // Reading navigation is always available on the render page.  The source
     // Vim preference only controls editor-specific Extras such as Ctrl-U/B.
     if (!renderVisible() || isTypingTarget(event.target)) return;
@@ -594,7 +594,9 @@
         }, 500);
       }
     }
-  });
+  }
+  if (window.NmKeys) window.NmKeys.register('info', onInfoKey);
+  else document.addEventListener('keydown', onInfoKey);
 
   /* 首页搜索：Enter 提交后自动失焦，让 j/k 立即导航结果列表。 */
   if (indexNav) {
