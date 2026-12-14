@@ -5282,7 +5282,7 @@ window.nmRevealSidebarDir = function(id) {
       host.addEventListener('focus', function () { host.classList.add('nm-review-list-focus'); });
       host.addEventListener('blur', function () { host.classList.remove('nm-review-list-focus'); });
     }
-    document.addEventListener('keydown', function (ev) {
+    function onDiagKey(ev) {
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       var view = window.NmEx ? window.NmEx.currentView() : document.body.getAttribute('data-nm-view');
       var inList = !!(host && (ev.target === host || (host.compareDocumentPosition && (host.compareDocumentPosition(ev.target) & 8) === 8)));
@@ -5303,7 +5303,9 @@ window.nmRevealSidebarDir = function(id) {
       ev.preventDefault(); ev.stopPropagation();
       if ('stopImmediatePropagation' in ev) ev.stopImmediatePropagation();
       if (handled === 0) activateCurrent(); else step(handled);
-    }, true);
+    }
+    if (window.NmKeys) window.NmKeys.register('info', onDiagKey, {priority: 10});
+    else document.addEventListener('keydown', onDiagKey, true);
   }
   window.addEventListener('hashchange', openFromHashOrLine);
   function ready(fn) {
