@@ -519,15 +519,34 @@
      可编辑页随后登记编辑器全量命令并委托 CodeMirror ex。 */
   var NmEx = {
     define: function (view, names, run, opts) {
+      // 老的 Python/静态测试只加载本文件；没有命令核心时不能让顶层登记直接抛错。
+      if (!window.NmCommands) return null;
       return window.NmCommands.define(view, names, run, opts);
     },
-    run: function (view, text) { return window.NmCommands.execute(text, view); },
-    resolve: function (view, name) { return window.NmCommands.resolve(name, view); },
-    names: function (view, prefix) { return window.NmCommands.names(prefix, view); },
-    currentView: function () { return window.NmCommands.currentView(); },
-    currentContext: function () { return window.NmCommands.currentContext(); },
-    namespace: function (view) { return window.NmCommands.namespace(view); },
-    label: function (view) { return window.NmCommands.label(view); },
+    run: function (view, text) {
+      if (!window.NmCommands) return {message: '命令核心未加载', error: true};
+      var result = window.NmCommands.execute(text, view);
+      if (result && result.message) sharedStatus(result.message, !!result.error);
+      return result;
+    },
+    resolve: function (view, name) {
+      return window.NmCommands ? window.NmCommands.resolve(name, view) : null;
+    },
+    names: function (view, prefix) {
+      return window.NmCommands ? window.NmCommands.names(prefix, view) : [];
+    },
+    currentView: function () {
+      return window.NmCommands ? window.NmCommands.currentView() : 'render';
+    },
+    currentContext: function () {
+      return window.NmCommands ? window.NmCommands.currentContext() : null;
+    },
+    namespace: function (view) {
+      return window.NmCommands ? window.NmCommands.namespace(view) : [view, '*'];
+    },
+    label: function (view) {
+      return window.NmCommands ? window.NmCommands.label(view) : view;
+    },
   };
   window.NmEx = NmEx;
 
