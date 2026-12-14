@@ -303,6 +303,17 @@
     if (window.__nmReportError) window.__nmReportError(new Error('编辑器初始化失败：' + msg), 'editor-mount');
     return null;
   }
+  function capabilities() {
+    var p = profile();
+    var editable = !!p.editable_runtime;
+    return {
+      editable: editable,
+      readOnly: !editable,
+      hasSource: !!p.has_source,
+      page: p.flavor || 'project',
+    };
+  }
+
   function mount(opts) {
     try {
       return mountImpl(opts);
@@ -312,6 +323,7 @@
   }
   function mountImpl(opts) {
     opts = opts || {};
+    if (opts.readOnly === undefined) opts.readOnly = capabilities().readOnly;
     var mountEl = document.getElementById('nm-editor-mount');
     var jsonEl = document.getElementById('nm-source-json');
     if (mountEl && !jsonEl) return mountError('页面缺少 nm-source-json（源码没有内嵌）');
@@ -815,6 +827,7 @@
 
   window.NmSourceView = {
     mount: mount,
+    capabilities: capabilities,
     profile: profile,
     scheduleRefresh: scheduleRefresh,
     rstAdornment: nmRstAdornment,

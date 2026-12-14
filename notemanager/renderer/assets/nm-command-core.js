@@ -161,9 +161,24 @@
     return '当前上下文不支持';
   }
 
+  var EDITOR_COMMAND_NAMES = {
+    w: 1, write: 1, wq: 1, x: 1, q: 1, quit: 1, set: 1,
+    ab: 1, abbreviate: 1, una: 1, unabbreviate: 1,
+    new: 1, paste: 1, img: 1, import: 1, ref: 1,
+    object: 1, editobject: 1, table: 1, mermaid: 1,
+    math: 1, formula: 1, delete: 1, rename: 1, mv: 1,
+    colorscheme: 1, colo: 1,
+  };
+  function editorCommandUnavailable(name, ctx) {
+    if (!EDITOR_COMMAND_NAMES[name]) return '';
+    if (!ctx.hasSource) return '当前页面没有源码面板';
+    if (!ctx.editable) return '当前页面是只读的，编辑器命令不可用';
+    return '需要在源码视图中使用';
+  }
+
   function unavailableReason(name, ctx) {
     var found = candidates(name);
-    if (!found.length) return '';
+    if (!found.length) return editorCommandUnavailable(name, ctx);
     var reasons = [];
     found.forEach(function (cmd) {
       var r = reasonFor(cmd, ctx);

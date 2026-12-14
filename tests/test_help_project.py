@@ -102,3 +102,34 @@ def test_getting_started_bar_shows_once_per_rebuild(tmp_path, monkeypatch):
     assert "nm-gs-seen:" in home and 'class="nm-gs-close"' in home
     update_file(root, root / "a.md")
     assert (root / ".NoteManager" / "build_id").read_text(encoding="utf-8").strip() == bid
+
+
+def test_help_source_editor_advertises_readonly_capability(tmp_path, monkeypatch):
+    """只读帮助页也认识编辑器命令，只是说明当前缺少可写能力，而不是“未知命令”。"""
+    from test_browser_editor_smoke import _run_browser
+
+    monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
+    monkeypatch.setattr(help_mod, "_BUILT", None)
+    html_dir = help_mod.ensure_help_html()
+    result = _run_browser(
+        html_dir / "editor.html",
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var caps = window.NmSourceView.capabilities();
+    out.readOnly = caps.readOnly;
+    out.editable = caps.editable;
+    var r = window.NmEx.run('source', 'w');
+    out.message = r && r.message;
+    out.cmdError = r && r.error;
+    document.title = JSON.stringify(out);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 800); });
+</script>""",
+        url_path="/help/",
+    )
+    assert result.get("error") is None, result
+    assert result["readOnly"] is True and result["editable"] is False, result
+    assert result["cmdError"] is True, result
+    assert "只读" in result["message"] and "未知" not in result["message"], result

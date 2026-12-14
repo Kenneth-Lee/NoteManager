@@ -53,8 +53,9 @@
     /* 门禁与创建都交给 Profile：只读页由 nm-source-view.js 自动挂载，
        这里只在运行时可编辑（工程页 + /p/N/ 通道）时挂可编辑超集。 */
     var p = window.NM_PROFILE || {};
-    if (!p.editable_runtime) return;
     if (typeof window.NmSourceView === 'undefined') return;
+    var caps = window.NmSourceView.capabilities ? window.NmSourceView.capabilities() : null;
+    if (!caps || !caps.editable) return;
 
     var cfg = p;
     var srcEl = document.getElementById('nm-source-json');
