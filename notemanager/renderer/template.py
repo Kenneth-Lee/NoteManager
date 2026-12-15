@@ -618,9 +618,9 @@ body.nm-split #nm-panel-warnings {{ display: none !important; }}
 .nm-source-vim-wrap {{ font-size: 13px; color: #abb2bf; cursor: pointer; user-select: none; display: inline-flex;
     align-items: center; gap: 6px; }}
 .nm-source-vim-wrap input {{ margin: 0; cursor: pointer; }}
-.nm-source-save {{ padding: 6px 14px; background: #98c379; color: #1e1e1e; border: none; border-radius: 4px;
-                   cursor: pointer; font-size: 13px; font-weight: 600; }}
-.nm-source-save:hover {{ filter: brightness(1.08); }}
+.nm-source-save {{ padding: 6px 14px; background: #3d4451; color: #e0e0e0; border: 1px solid #5c6370;
+                   border-radius: 4px; cursor: pointer; font-size: 13px; font-weight: 600; }}
+.nm-source-save:hover {{ background: #4a5260; }}
 .nm-source-secondary {{ padding: 6px 12px; background: #3d4451; color: #e0e0e0; border: 1px solid #5c6370;
     border-radius: 4px; cursor: pointer; font-size: 13px; }}
 .nm-source-secondary:hover {{ background: #4a5260; }}

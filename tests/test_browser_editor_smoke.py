@@ -4130,6 +4130,7 @@ window.addEventListener('load', function () {
           ? btn.querySelector('svg').getBoundingClientRect().width : 0;
         var save = document.getElementById('nm-source-save');
         out.saveIcon = !!(save && save.querySelector('svg'));
+        out.saveBackground = save ? getComputedStyle(save).backgroundColor : '';
         var convert = document.getElementById('nm-source-convert');
         out.convertIcon = !!(convert && convert.querySelector('svg'));
         var format = document.getElementById('nm-source-format');
@@ -4157,6 +4158,7 @@ window.addEventListener('load', function () {
     assert result["commandIcon"] is True, result
     assert result["commandIconWidth"] > 0, result
     assert result["saveIcon"] is True, result
+    assert result["saveBackground"] == "rgb(61, 68, 81)", result
     assert result["convertIcon"] is True, result
     assert result["formatIcon"] is True, result
     assert result["settingsIcon"] is True, result
