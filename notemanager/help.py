@@ -55,6 +55,7 @@ def _help_signature() -> str:
                 digest.update(f.read_bytes())
     for f in (
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-help.js",
+        _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-annotations.js",
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-command-core.js",
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-source-view.js",
         _PACKAGE_HELP.parent / "renderer" / "template.py",
