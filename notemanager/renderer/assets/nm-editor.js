@@ -1519,15 +1519,21 @@
 
       function gqFormatAs(text, kind, width) {
         if (kind === 'keep') return text;
-        if (kind === 'list') return gqFormatList(text, width);
-        if (kind === 'quote') return gqFormatPrefixed(text, width, /^(\s*>\s?)/);
-        if (kind === 'line-block') return gqFormatPrefixed(text, width, /^(\s*\|\s?)/);
-        if (kind === 'literal') return gqFormatLiteral(text, width);
-        if (kind === 'table') {
-          var table = ext === '.rst' ? gqFormatRstTable(text, width) : gqFormatTable(text, width);
-          return table === null ? text : table;
-        }
-        return gqFormatParagraph(text, width);
+        /* RST 的 ``\\ `` 是显式转义空格，用于把行内 markup 和普通汉字分开。
+           gq 的普通空白分词会把它当两个空白/标点处理并吞掉空格；在格式化前换成
+           两个不可见占位字符（保留 2 列宽度），排版完成后再还原。 */
+        var marker = '\uE000\uE001';
+        var protectedText = String(text || '').replace(/\\ /g, marker);
+        var result;
+        if (kind === 'list') result = gqFormatList(protectedText, width);
+        else if (kind === 'quote') result = gqFormatPrefixed(protectedText, width, /^(\s*>\s?)/);
+        else if (kind === 'line-block') result = gqFormatPrefixed(protectedText, width, /^(\s*\|\s?)/);
+        else if (kind === 'literal') result = gqFormatLiteral(protectedText, width);
+        else if (kind === 'table') {
+          var table = ext === '.rst' ? gqFormatRstTable(protectedText, width) : gqFormatTable(protectedText, width);
+          result = table === null ? protectedText : table;
+        } else result = gqFormatParagraph(protectedText, width);
+        return String(result).replace(/\uE000\uE001/g, '\\ ');
       }
 
       function gqShowDialog(from, to, text, candidates) {

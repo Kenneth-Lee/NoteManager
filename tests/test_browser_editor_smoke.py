@@ -4070,3 +4070,41 @@ window.addEventListener('load', function () { setTimeout(function () {
     r = _run_browser(page, script, url_path="/temp/")
     assert "error" not in r, r
     assert r["reg"].startswith("第一行 alpha") and r["copied"] and r["copied"][0].startswith("第一行 alpha"), r
+
+
+def test_gq_preserves_rst_escaped_spaces(tmp_path):
+    """RST 的反斜杠空格用于把行内 markup 与普通文字分开，gq 不能吞掉。"""
+    source = (
+        "标题\n=====\n\n"
+        "WebUI也尽量在大部分上下文中支持\\ :ref:`index:冒号命令行`\\ ，"
+        "这些命令的设计逻辑和热键类似。\n"
+    )
+    ui = _make_project(tmp_path, source, ext=".rst")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var cm = window.__nmCM;
+    document.getElementById('nm-source-vim').click();
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      try {
+        cm.setCursor({line: 4, ch: 0});
+        CodeMirror.Vim.handleKey(cm, 'V', 'user');
+        CodeMirror.Vim.handleKey(cm, 'g', 'user');
+        CodeMirror.Vim.handleKey(cm, 'q', 'user');
+        var text = cm.getValue();
+        document.title = JSON.stringify({
+          hasBeforeRole: text.indexOf('\\\\ :ref:') >= 0,
+          hasAfterRole: text.indexOf('\\\\ ，') >= 0
+        });
+      } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+    }, 300);
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["hasBeforeRole"] is True, result
+    assert result["hasAfterRole"] is True, result
