@@ -47,6 +47,12 @@ def _help_signature() -> str:
         digest.update(b"HISTORY.md")
         digest.update(hist.read_bytes())
     # 帮助页由这些源烘烙：改动任意一个都应触发重建。
+    assets = _PACKAGE_HELP / "_static"
+    if assets.is_dir():
+        for f in sorted(assets.rglob("*")):
+            if f.is_file():
+                digest.update(f.relative_to(_PACKAGE_HELP).as_posix().encode("utf-8"))
+                digest.update(f.read_bytes())
     for f in (
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-help.js",
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-command-core.js",
@@ -70,6 +76,14 @@ def _copy_sources(source_dir: Path) -> None:
     hist = history_md()
     if hist is not None:
         shutil.copy2(hist, source_dir / "版本历史.md")
+    # 帮助正文里用到的图片/标注等工程资源（例如 `_static/xxx.png`）；它们不在
+    # `.rst` glob 里，但渲染整篇帮助时必须跟源文件一起复制。
+    assets = _PACKAGE_HELP / "_static"
+    if assets.is_dir():
+        dst = source_dir / "_static"
+        if dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(assets, dst)
 
 
 def ensure_help_html() -> Path:

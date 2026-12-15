@@ -878,3 +878,62 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "error" not in r, r
     assert r["sidebarCursor"] is True, r
     assert r["scrolledFromSidebar"] == 0, r
+
+
+def test_nmr_placeholders_expand_current_note_and_window(tmp_path: Path):
+    """nmr 参数中的 % 是当前笔记， # 是当前窗口 id；不能把它们当普通 argv 传给 CLI。"""
+    ui = _make_project(tmp_path, "# Placeholders\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var ex = window.NmCommands.expandNmrPlaceholders(['check', '%', '--id', '#']);
+  document.title = JSON.stringify({
+    ok: ex.ok, argv: ex.argv, client: window.NM_CLIENT_ID,
+    profileSource: (window.NM_PROFILE || {}).source_rel
+  });
+}, 900); });
+</script>""",
+    )
+    assert result["ok"] is True, result
+    assert result["argv"][0] == "check", result
+    assert result["argv"][1] == result["profileSource"], result
+    assert result["argv"][3] == result["client"], result
+
+
+def test_page_nmr_command_expands_note_and_window_placeholders(tmp_path: Path):
+    ui = _make_project(tmp_path, "# Placeholder\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    window.NM_EVENT_SOURCE = { addEventListener: function () {} };
+    var realFetch = window.fetch;
+    window.fetch = function (url, opts) {
+      if (url === '/api/cli') {
+        out.argv = JSON.parse(opts.body).argv;
+        return Promise.resolve({ text: function () {
+          return Promise.resolve(JSON.stringify({ ok: true, job: 7 }));
+        }});
+      }
+      if (url === '/api/ping') {
+        return Promise.resolve({ ok: true, text: function () { return Promise.resolve('{"ok":true}'); } });
+      }
+      return realFetch.apply(this, arguments);
+    };
+    window.NmEx.run('render', 'nmr view % --id #');
+    setTimeout(function () {
+      out.source = (window.NM_PROFILE || {}).source_rel;
+      out.client = window.NM_CLIENT_ID;
+      document.title = JSON.stringify(out);
+    }, 250);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["argv"][0:2] == ["nmr", "view"], result
+    assert result["argv"][2] == result["source"], result
+    assert result["argv"][3:5] == ["--id", result["client"]], result

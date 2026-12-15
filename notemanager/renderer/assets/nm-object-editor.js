@@ -63,7 +63,7 @@
           '<button type="button" class="nm-object-create" data-object="mermaid">' +
             '<strong>新建 Mermaid 图</strong><span>流程图、时序图、类图等模板</span></button>' +
         '</div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">取消</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">×</button></div>' +
       '</div>';
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');
@@ -139,9 +139,10 @@
     var button = document.createElement('button');
     button.type = 'button';
     button.id = 'nm-source-object';
-    button.className = 'nm-source-secondary';
-    button.textContent = '编辑/插入对象';
-    button.title = '自动识别光标处的 Mermaid/表格/公式；都不是则选择新建';
+    button.className = 'nm-source-secondary nm-icon-btn';
+    button.textContent = '◈';
+    button.title = '编辑/插入对象：自动识别光标处的 Mermaid/表格/公式';
+    button.setAttribute('aria-label', '编辑或插入对象');
     anchor.insertAdjacentElement('afterend', button);
     button.addEventListener('click', openObjectEditor);
   }

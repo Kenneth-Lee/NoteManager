@@ -58,6 +58,48 @@
     };
   }
 
+  /* 命令行参数解析：与 nm-cli/nm-console 的引号规则一致。 */
+  function splitArgs(text) {
+    var out = [], cur = '', quote = null;
+    var s = String(text || '');
+    for (var i = 0; i < s.length; i++) {
+      var ch = s[i];
+      if (quote) {
+        if (ch === quote) quote = null; else cur += ch;
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (/\s/.test(ch)) { if (cur) { out.push(cur); cur = ''; } continue; }
+      cur += ch;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  /* nmr 参数占位符：% = 当前笔记路径， # = 当前窗口 id。
+     控制台没有当前笔记；两者都按“参数值”语义处理，不解释成 shell。 */
+  function expandNmrPlaceholders(argv, contextOverride) {
+    var ctx = contextOverride || currentContext();
+    var p = profile();
+    var out = [];
+    var needNote = false, needWindow = false;
+    for (var i = 0; i < argv.length; i++) {
+      var token = String(argv[i]);
+      if (token === '%') {
+        if (!p.source_rel) { needNote = true; continue; }
+        out.push(String(p.source_rel).replace(/\\/g, '/'));
+      } else if (token === '#') {
+        if (!window.NM_CLIENT_ID) { needWindow = true; continue; }
+        out.push(String(window.NM_CLIENT_ID));
+      } else {
+        out.push(token);
+      }
+    }
+    if (needNote) return {ok: false, error: '参数 % 需要当前笔记；控制台或只读页面没有当前笔记'};
+    if (needWindow) return {ok: false, error: '参数 # 需要当前窗口 id'};
+    return {ok: true, argv: out};
+  }
+
   function label(view) {
     return {render: '渲染', source: '源码', warnings: '诊断', split: '分屏'}[normalizeView(view)] || view;
   }
@@ -384,6 +426,8 @@
     names: names,
     namespace: namespace,
     label: label,
+    splitArgs: splitArgs,
+    expandNmrPlaceholders: expandNmrPlaceholders,
     commands: commands,
   };
   window.NmKeys = {

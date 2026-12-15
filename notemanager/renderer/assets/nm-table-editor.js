@@ -43,9 +43,10 @@
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.id = 'nm-source-table';
-    btn.className = 'nm-source-secondary';
-    btn.textContent = '编辑/插入表格';
-    btn.title = '编辑光标所在的 Markdown/reST 表格；光标不在表格内时插入新表格';
+    btn.className = 'nm-source-secondary nm-icon-btn';
+    btn.textContent = '▦';
+    btn.title = '编辑/插入表格：编辑光标所在的 Markdown/reST 表格';
+    btn.setAttribute('aria-label', '编辑或插入表格');
     var anchor = document.getElementById('nm-source-reference') || save;
     anchor.insertAdjacentElement('afterend', btn);
     btn.addEventListener('click', openEditor);
@@ -102,16 +103,16 @@
           '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
         '<div class="nm-table-toolbar">' +
           '<label><input type="checkbox" id="nm-table-header"> 第一行作为表头</label>' +
-          '<button type="button" data-table-act="add-row">＋ 行</button>' +
-          '<button type="button" data-table-act="add-col">＋ 列</button>' +
-          '<button type="button" data-table-act="del-row">－ 末行</button>' +
-          '<button type="button" data-table-act="del-col">－ 末列</button>' +
+          '<button type="button" data-table-act="add-row" title="添加行" aria-label="添加行">☰+</button>' +
+          '<button type="button" data-table-act="add-col" title="添加列" aria-label="添加列">▥+</button>' +
+          '<button type="button" data-table-act="del-row" title="删除末行" aria-label="删除末行">☰−</button>' +
+          '<button type="button" data-table-act="del-col" title="删除末列" aria-label="删除末列">▥−</button>' +
           '<span id="nm-table-status"></span>' +
         '</div>' +
         '<div class="nm-table-scroll"><table class="nm-table-edit-grid"></table></div>' +
         '<div class="nm-note-actions">' +
-          '<button type="button" class="nm-note-cancel">取消</button>' +
-          '<button type="button" class="nm-note-primary" id="nm-table-apply">应用到源文件</button>' +
+          '<button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">×</button>' +
+          '<button type="button" class="nm-note-primary" id="nm-table-apply" title="应用到源文件" aria-label="应用到源文件">✓</button>' +
         '</div>' +
       '</div>';
     document.body.appendChild(overlay);

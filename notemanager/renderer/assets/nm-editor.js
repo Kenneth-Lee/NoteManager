@@ -5,7 +5,7 @@
 (function () {
   /* 旧版缓存的整页 HTML 可能没有这两个按钮；注入后只需更新 _static/nm-editor.js 即可生效 */
   var NM_BTN_STYLE =
-    'padding:6px 12px;border-radius:4px;cursor:pointer;font-size:13px;font-family:inherit;';
+    'padding:6px 8px;border-radius:4px;cursor:pointer;font-size:15px;font-family:inherit;';
   var NM_NEW_STYLE =
     NM_BTN_STYLE + 'background:#3d4451;color:#e0e0e0;border:1px solid #5c6370;';
   var NM_DEL_STYLE =
@@ -23,12 +23,18 @@
         after = document.getElementById(id);
         return;
       }
+      var icons = {
+        'nm-source-new': '＋', 'nm-source-paste-image': '🖼',
+        'nm-source-import': '📥', 'nm-source-reference': '🔗',
+        'nm-source-rename': '✎', 'nm-source-delete': '🗑'
+      };
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.id = id;
-      btn.className = 'nm-source-secondary';
+      btn.className = 'nm-source-secondary nm-icon-btn';
       btn.title = title;
-      btn.textContent = text;
+      btn.setAttribute('aria-label', text);
+      btn.textContent = icons[id] || '•';
       btn.style.cssText = style || NM_NEW_STYLE;
       after.insertAdjacentElement('afterend', btn);
       after = btn;
@@ -2217,9 +2223,10 @@
         var button = document.createElement('button');
         button.type = 'button';
         button.id = id;
-        button.className = 'nm-source-secondary';
-        button.textContent = text;
+        button.className = 'nm-source-secondary nm-icon-btn';
+        button.textContent = id === 'nm-source-format' ? '¶' : '⚙';
         button.title = title;
+        button.setAttribute('aria-label', text);
         button.style.cssText = NM_NEW_STYLE;
         anchor.insertAdjacentElement('afterend', button);
         button.addEventListener('click', handler);

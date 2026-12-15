@@ -313,6 +313,14 @@
     if (window.__nmCliExpandConvert) {
       try { argv = window.__nmCliExpandConvert(argv); } catch (e) {}
     }
+    if (window.NmCommands && window.NmCommands.expandNmrPlaceholders) {
+      var ex = window.NmCommands.expandNmrPlaceholders(argv.slice(1));
+      if (!ex.ok) {
+        setStatus('命令不可用', true);
+        return {message: ex.error, error: true};
+      }
+      argv = ['nmr'].concat(ex.argv);
+    }
     setStatus('运行中… ' + argv.slice(1).join(' '));
     state.job = null;
     fetch('/api/cli', {
@@ -333,8 +341,7 @@
   }
 
   window.__nmNmrCommand = function (args) {
-    runNmr(splitArgs(String(args || '')));
-    return null;
+    return runNmr(splitArgs(String(args || '')));
   };
 
   function bindEvents() {

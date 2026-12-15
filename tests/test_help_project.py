@@ -133,3 +133,14 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["readOnly"] is True and result["editable"] is False, result
     assert result["cmdError"] is True, result
     assert "只读" in result["message"] and "未知" not in result["message"], result
+
+
+def test_help_project_copies_static_images(tmp_path, monkeypatch):
+    monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
+    monkeypatch.setattr(help_mod, "_BUILT", None)
+    html_dir = help_mod.ensure_help_html()
+    src_assets = help_mod._PACKAGE_HELP / "_static"
+    if not src_assets.is_dir():
+        return
+    copied = [p for p in src_assets.glob("*") if p.is_file() and (html_dir / "_static" / p.name).is_file()]
+    assert copied, "帮助工程应把 _static 里的图片一并复制"

@@ -193,7 +193,7 @@ window.addEventListener('load', function () {
             try {
               out.mermaid = !!document.querySelector('.nm-mermaid-dialog');
               var commit = Array.from(document.querySelectorAll('[data-mermaid-palette]'))
-                .filter(function (b) { return b.textContent.indexOf('提交') === 0; })[0];
+                .filter(function (b) { return b.getAttribute('data-mermaid-palette-label') === '提交'; })[0];
               commit.click();
               setTimeout(function () {
                 try {
@@ -4108,3 +4108,38 @@ window.addEventListener('load', function () {
     assert result.get("error") is None, result
     assert result["hasBeforeRole"] is True, result
     assert result["hasAfterRole"] is True, result
+
+
+def test_source_toolbar_command_line_button(tmp_path):
+    """源码工具栏提供命令行图标按钮；非 Vim 模式的源码编辑器也能进入统一命令行。"""
+    ui = _make_project(tmp_path, "# Cmd\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    try {
+      document.querySelector('.nm-tab[data-tab="source"]').click();
+      setTimeout(function () {
+        var btn = document.getElementById('nm-source-cmdline');
+        out.present = !!btn;
+        out.title = btn ? btn.title : null;
+        if (btn) btn.click();
+        setTimeout(function () {
+          var box = document.querySelector('.nm-cmd-line');
+          out.open = !!box && !box.hidden;
+          out.focused = !!(box && document.activeElement === box.querySelector('.nm-cmd-input'));
+          document.title = JSON.stringify(out);
+        }, 250);
+      }, 250);
+    } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+  }, 900);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["present"] is True, result
+    assert "命令行" in result["title"], result
+    assert result["open"] is True, result
+    assert result["focused"] is True, result

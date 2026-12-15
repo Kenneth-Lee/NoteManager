@@ -689,11 +689,20 @@
   document.addEventListener('nm-vim-pref', function (event) {
     setEnabled(event && event.detail && event.detail.on);
   });
+  function bindCmdlineButton() {
+    var btn = document.getElementById('nm-source-cmdline');
+    if (!btn) return;
+    btn.addEventListener('click', function () { openCmdline(); });
+  }
+
   function initCurrentDirectoryCursor() {
     setTimeout(navSelectCurrentDirectory, 0);
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initCurrentDirectoryCursor);
-  else initCurrentDirectoryCursor();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () {
+    initCurrentDirectoryCursor();
+    bindCmdlineButton();
+  });
+  else { initCurrentDirectoryCursor(); bindCmdlineButton(); }
   window.addEventListener('hashchange', function () { setTimeout(navSelectCurrentDirectory, 0); });
 
   window.nmRenderVim = {

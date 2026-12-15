@@ -100,6 +100,11 @@
   function run(argsText) {
     hookEvents();   /* 命令可能在引导脚本刚建好 EventSource 的瞬间就发出，先把监听挂上 */
     var argv = expandConvert(splitArgs('nmr ' + String(argsText || '').trim()));
+    if (window.NmCommands && window.NmCommands.expandNmrPlaceholders) {
+      var ex = window.NmCommands.expandNmrPlaceholders(argv.slice(1));
+      if (!ex.ok) return {message: ex.error, error: true};
+      argv = ['nmr'].concat(ex.argv);
+    }
     if (argv.length === 1) argv.push('--help');
     ensureDialog();
     state.dialog.classList.add('open');
@@ -203,7 +208,7 @@
     if (/^\s*(stop|remove|reload|desktop)\b/.test(text) && !window.confirm('这条命令会改变正在运行的 NoteManager 本身：\n\nnmr ' + text + '\n\n确定执行？')) {
       return { message: '已取消' };
     }
-    run(text);
-    return null;
+    var result = run(text);
+    return (result && result.error) ? result : null;
   };
 })();
