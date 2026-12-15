@@ -6,7 +6,7 @@
   "use strict";
 
   var NM_BTN_STYLE =
-    'padding:6px 12px;border-radius:4px;cursor:pointer;font-size:13px;font-family:inherit;' +
+    'padding:6px 8px;border-radius:4px;cursor:pointer;font-size:15px;font-family:inherit;' +
     'background:#3d4451;color:#e0e0e0;border:1px solid #5c6370;';
 
   function profile() {
@@ -36,9 +36,10 @@
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.id = 'nm-source-convert';
-    btn.className = 'nm-source-secondary';
+    btn.className = 'nm-source-secondary nm-icon-btn';
     btn.title = '把当前笔记转成 md 或 rst（图片随 zip 打包），拿到别人的系统里直接用';
-    btn.textContent = '转成其它格式';
+    btn.setAttribute('aria-label', '转成其它格式');
+    if (window.NmIcons) window.NmIcons.set(btn, 'convert', '转成其它格式', btn.title);
     btn.style.cssText = NM_BTN_STYLE;
     if (anchor && anchor.parentNode) anchor.insertAdjacentElement('afterend', btn);
     else tb.appendChild(btn);

@@ -2,6 +2,10 @@
 (function () {
   'use strict';
 
+  function iconHtml(name) {
+    return window.NmIcons ? window.NmIcons.html(name) : '';
+  }
+
   function readConfig() {
     var el = document.getElementById('nm-page-meta');
     if (!el) return null;
@@ -44,9 +48,9 @@
     btn.type = 'button';
     btn.id = 'nm-source-table';
     btn.className = 'nm-source-secondary nm-icon-btn';
-    btn.textContent = '▦';
     btn.title = '编辑/插入表格：编辑光标所在的 Markdown/reST 表格';
     btn.setAttribute('aria-label', '编辑或插入表格');
+    if (window.NmIcons) window.NmIcons.set(btn, 'table', '编辑或插入表格', btn.title);
     var anchor = document.getElementById('nm-source-reference') || save;
     anchor.insertAdjacentElement('afterend', btn);
     btn.addEventListener('click', openEditor);
@@ -100,19 +104,19 @@
     overlay.innerHTML =
       '<div class="nm-note-dialog nm-table-dialog" role="dialog" aria-label="编辑表格">' +
         '<div class="nm-note-head"><h2>编辑表格</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+          '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
         '<div class="nm-table-toolbar">' +
           '<label><input type="checkbox" id="nm-table-header"> 第一行作为表头</label>' +
-          '<button type="button" data-table-act="add-row" title="添加行" aria-label="添加行">☰+</button>' +
-          '<button type="button" data-table-act="add-col" title="添加列" aria-label="添加列">▥+</button>' +
-          '<button type="button" data-table-act="del-row" title="删除末行" aria-label="删除末行">☰−</button>' +
-          '<button type="button" data-table-act="del-col" title="删除末列" aria-label="删除末列">▥−</button>' +
+          '<button type="button" data-table-act="add-row" title="添加行" aria-label="添加行">' + iconHtml('row-add') + '</button>' +
+          '<button type="button" data-table-act="add-col" title="添加列" aria-label="添加列">' + iconHtml('col-add') + '</button>' +
+          '<button type="button" data-table-act="del-row" title="删除末行" aria-label="删除末行">' + iconHtml('row-del') + '</button>' +
+          '<button type="button" data-table-act="del-col" title="删除末列" aria-label="删除末列">' + iconHtml('col-del') + '</button>' +
           '<span id="nm-table-status"></span>' +
         '</div>' +
         '<div class="nm-table-scroll"><table class="nm-table-edit-grid"></table></div>' +
         '<div class="nm-note-actions">' +
-          '<button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">×</button>' +
-          '<button type="button" class="nm-note-primary" id="nm-table-apply" title="应用到源文件" aria-label="应用到源文件">✓</button>' +
+          '<button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button>' +
+          '<button type="button" class="nm-note-primary" id="nm-table-apply" title="应用到源文件" aria-label="应用到源文件">' + iconHtml('check') + '</button>' +
         '</div>' +
       '</div>';
     document.body.appendChild(overlay);
@@ -160,7 +164,7 @@
       var html = '<tr class="nm-table-col-actions"><td class="nm-table-gutter"></td>';
       for (var c = 0; c < cols; c++) {
         html += '<td><button type="button" class="nm-table-del" data-del-col="' + c +
-          '" title="删除这一列">×</button></td>';
+          '" title="删除这一列">' + iconHtml('close') + '</button></td>';
       }
       html += '</tr>';
       if (model.format === 'markdown') {
@@ -183,7 +187,7 @@
             '" value="' + escapeAttr(value) + '"></td>';
         });
         html += '<td class="nm-table-row-actions"><button type="button" class="nm-table-del" data-del-row="' +
-          r + '" title="删除这一行">×</button></td></tr>';
+          r + '" title="删除这一行">' + iconHtml('close') + '</button></td></tr>';
       });
       table.innerHTML = html;
       headerCb.checked = model.header;

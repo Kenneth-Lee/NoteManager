@@ -1553,6 +1553,7 @@ _RUNTIME_STATIC_TOP_LEVEL = {
     "nm-command-core.js",
     "nm-source-view.js",
     "nm-editor.js",
+    "nm-icons.js",
     "nm-help.js",
     "nm-external-editor.js",
     "nm-annotations.js",

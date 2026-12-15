@@ -2,6 +2,10 @@
 (function () {
   'use strict';
 
+  function iconHtml(name) {
+    return window.NmIcons ? window.NmIcons.html(name) : '';
+  }
+
   function readConfig() {
     var el = document.getElementById('nm-page-meta');
     if (!el) return null;
@@ -379,9 +383,9 @@
     btn.type = 'button';
     btn.id = 'nm-source-math';
     btn.className = 'nm-source-secondary nm-icon-btn';
-    btn.textContent = '∑';
     btn.title = '编辑/插入公式：编辑光标处的数学公式或插入新公式';
     btn.setAttribute('aria-label', '编辑或插入公式');
+    if (window.NmIcons) window.NmIcons.set(btn, 'math', '编辑或插入公式', btn.title);
     var anchor = document.getElementById('nm-source-table') ||
       document.getElementById('nm-source-reference') || save;
     anchor.insertAdjacentElement('afterend', btn);
@@ -410,7 +414,7 @@
     overlay.innerHTML =
       '<div class="nm-note-dialog nm-math-dialog" role="dialog" aria-label="编辑数学公式">' +
         '<div class="nm-note-head"><h2>编辑数学公式</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+          '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
         '<div class="nm-math-mode"><label>显示方式 ' +
           '<select id="nm-math-display">' +
             '<option value="inline">行内公式</option>' +
@@ -425,8 +429,8 @@
         '<textarea id="nm-math-input" rows="6" spellcheck="false" placeholder="例如：\\frac{a}{b} + \\sqrt{x}"></textarea>' +
         '<div class="nm-math-preview" id="nm-math-preview" aria-live="polite"></div>' +
         '<div class="nm-note-error" id="nm-math-error" hidden></div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">×</button>' +
-          '<button type="button" class="nm-note-primary" id="nm-math-apply" title="应用公式" aria-label="应用公式">✓</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button>' +
+          '<button type="button" class="nm-note-primary" id="nm-math-apply" title="应用公式" aria-label="应用公式">' + iconHtml('check') + '</button></div>' +
       '</div>';
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');

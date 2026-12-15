@@ -2,6 +2,10 @@
 (function () {
   'use strict';
 
+  function iconHtml(name) {
+    return window.NmIcons ? window.NmIcons.html(name) : '';
+  }
+
   function readConfig() {
     var el = document.getElementById('nm-page-meta');
     if (!el) return null;
@@ -53,7 +57,7 @@
     overlay.innerHTML =
       '<div class="nm-note-dialog" role="dialog" aria-label="新建对象">' +
         '<div class="nm-note-head"><h2>新建对象</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+          '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
         '<p class="nm-import-hint">光标处没有识别到可编辑的表格或公式，请选择新建类型。</p>' +
         '<div class="nm-object-create-choices">' +
           '<button type="button" class="nm-object-create" data-object="table">' +
@@ -63,7 +67,7 @@
           '<button type="button" class="nm-object-create" data-object="mermaid">' +
             '<strong>新建 Mermaid 图</strong><span>流程图、时序图、类图等模板</span></button>' +
         '</div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">×</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button></div>' +
       '</div>';
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');
@@ -140,9 +144,9 @@
     button.type = 'button';
     button.id = 'nm-source-object';
     button.className = 'nm-source-secondary nm-icon-btn';
-    button.textContent = '◈';
     button.title = '编辑/插入对象：自动识别光标处的 Mermaid/表格/公式';
     button.setAttribute('aria-label', '编辑或插入对象');
+    if (window.NmIcons) window.NmIcons.set(button, 'object', '编辑或插入对象', button.title);
     anchor.insertAdjacentElement('afterend', button);
     button.addEventListener('click', openObjectEditor);
   }

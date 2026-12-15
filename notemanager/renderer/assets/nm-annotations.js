@@ -9,6 +9,10 @@
     var project = (p.flavor === 'project' && p.project_num != null) ? p.project_num : null;
     var editor = null;
 
+    function iconHtml(name) {
+        return window.NmIcons ? window.NmIcons.html(name) : '';
+    }
+
     function makeSvg(tag, attrs) {
         var el = document.createElementNS(NS, tag);
         Object.keys(attrs || {}).forEach(function (key) {
@@ -355,18 +359,18 @@
         zoomDialog = document.createElement('div');
         zoomDialog.className = 'nm-zoom-overlay';
         zoomDialog.innerHTML = '<div class="nm-zoom-dialog nm-zoom-figure" role="dialog" aria-label="' + opts.title + '">' +
-            '<div class="nm-zoom-head"><h2>' + opts.title + '</h2><button type="button" class="nm-zoom-close" aria-label="关闭">×</button></div>' +
+            '<div class="nm-zoom-head"><h2>' + opts.title + '</h2><button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
             '<div class="nm-zoom-controls"><label>宽度</label><input type="range" min="40" max="' + maxW + '" step="10" value="' + current + '">' +
             '<span class="nm-zoom-value">' + current + 'px</span>' +
-            '<button type="button" class="nm-zoom-fit" title="适应窗口" aria-label="适应窗口">⤢</button>' +
-            (natural ? '<button type="button" class="nm-zoom-orig" title="原始大小" aria-label="原始大小">1:1</button>' : '') +
-            (opts.write ? '<button type="button" class="nm-zoom-apply" title="写入源文件" aria-label="写入源文件">✓</button>' : '') + '</div>' +
+            '<button type="button" class="nm-zoom-fit" title="适应窗口" aria-label="适应窗口">' + iconHtml('zoom-fit') + '</button>' +
+            (natural ? '<button type="button" class="nm-zoom-orig" title="原始大小" aria-label="原始大小">' + iconHtml('zoom-orig') + '</button>' : '') +
+            (opts.write ? '<button type="button" class="nm-zoom-apply" title="写入源文件" aria-label="写入源文件">' + iconHtml('check') + '</button>' : '') + '</div>' +
             '<div class="nm-zoom-apply-status"></div>' +
             '<div class="nm-zoom-stage"><div class="nm-zoom-stage-inner"></div></div>' +
             (opts.code ? '<div class="nm-zoom-code"><label>Markdown</label><pre class="nm-zoom-md"></pre>' +
-            '<button type="button" class="nm-zoom-copy" data-kind="md" title="复制 Markdown 引用" aria-label="复制 Markdown 引用">⧉</button></div>' +
+            '<button type="button" class="nm-zoom-copy" data-kind="md" title="复制 Markdown 引用" aria-label="复制 Markdown 引用">' + iconHtml('copy') + '</button></div>' +
             '<div class="nm-zoom-code"><label>reST</label><pre class="nm-zoom-rst"></pre>' +
-            '<button type="button" class="nm-zoom-copy" data-kind="rst" title="复制 reST 引用" aria-label="复制 reST 引用">⧉</button></div>' : '') +
+            '<button type="button" class="nm-zoom-copy" data-kind="rst" title="复制 reST 引用" aria-label="复制 reST 引用">' + iconHtml('copy') + '</button></div>' : '') +
             '<p class="nm-zoom-note">' + (opts.note || '滚轮缩放、拖拽平移；') + '</p>' +
             '</div>';
         document.body.appendChild(zoomDialog);
@@ -710,8 +714,8 @@
             polyline: 'P', bezier: 'C', callout: 'N', text: 'T'
         };
         var toolIcons = {
-            select: '↖', ellipse: '○', rect: '▭', arrow: '→',
-            polyline: '⌇', bezier: '∿', callout: '💬', text: 'T'
+            select: 'select', ellipse: 'ellipse', rect: 'rect', arrow: 'arrow',
+            polyline: 'polyline', bezier: 'bezier', callout: 'callout', text: 'text'
         };
         state.syncToolButtons = function (tool) {
             bar.querySelectorAll('.nm-annotate-tool').forEach(function (x) {
@@ -723,7 +727,7 @@
             b.type = 'button';
             b.className = 'nm-annotate-tool';
             b.dataset.tool = pair[0];
-            b.innerHTML = '<span class="nm-icon">' + (toolIcons[pair[0]] || '•') + '</span>';
+            b.innerHTML = iconHtml(toolIcons[pair[0]] || 'select');
             b.setAttribute('aria-label', pair[1]);
             var hotkey = toolHotkeys[pair[0]] || '';
             b.title = pair[2] + (hotkey ? '（' + hotkey + '）' : '');
@@ -960,7 +964,7 @@
         var editText = document.createElement('button');
         editText.type = 'button';
         editText.className = 'nm-annotate-action';
-        editText.innerHTML = '<span class="nm-icon">✎</span>';
+        editText.innerHTML = iconHtml('edit');
         editText.title = '修改文字（E）';
         editText.setAttribute('aria-label', '修改文字');
         editText.setAttribute('aria-keyshortcuts', 'E');
@@ -969,7 +973,7 @@
         var del = document.createElement('button');
         del.type = 'button';
         del.className = 'nm-annotate-action';
-        del.innerHTML = '<span class="nm-icon">🗑</span>';
+        del.innerHTML = iconHtml('delete');
         del.title = '删除选中图元（Delete / Backspace）';
         del.setAttribute('aria-label', '删除');
         del.setAttribute('aria-keyshortcuts', 'Delete Backspace');
@@ -978,7 +982,7 @@
         var clear = document.createElement('button');
         clear.type = 'button';
         clear.className = 'nm-annotate-action';
-        clear.innerHTML = '<span class="nm-icon">⌫</span>';
+        clear.innerHTML = iconHtml('clear');
         clear.title = '清空所有标注（X）';
         clear.setAttribute('aria-label', '清空');
         clear.setAttribute('aria-keyshortcuts', 'X');
@@ -1002,14 +1006,14 @@
         editor.innerHTML = '<div class="nm-annotate-dialog" role="dialog" aria-label="图片标注">' +
             '<div class="nm-annotate-head"><h2>图片标注</h2>' +
             '<span class="nm-annotate-status" id="nm-annotate-status"></span>' +
-            '<button type="button" class="nm-annotate-close" title="关闭（Esc）" aria-label="关闭" aria-keyshortcuts="Escape">×</button></div>' +
+            '<button type="button" class="nm-annotate-close" title="关闭（Esc）" aria-label="关闭" aria-keyshortcuts="Escape">' + iconHtml('close') + '</button></div>' +
             '<div class="nm-annotate-stage"><div class="nm-annotate-canvas">' +
             '<img class="nm-annotate-image" alt="">' +
             '<svg class="nm-annotate-svg" xmlns="http://www.w3.org/2000/svg"></svg></div></div>' +
             '<div class="nm-annotate-actions">' +
-            '<button type="button" class="nm-annotate-export-btn nm-annotate-action" title="导出 SVG（G）" aria-label="导出 SVG" aria-keyshortcuts="G">⇩</button>' +
-            '<button type="button" class="nm-annotate-save" title="保存标注（S）" aria-label="保存标注" aria-keyshortcuts="S">💾</button>' +
-            '<button type="button" class="nm-annotate-cancel" title="取消（Esc）" aria-label="取消" aria-keyshortcuts="Escape">×</button></div></div>';
+            '<button type="button" class="nm-annotate-export-btn nm-annotate-action" title="导出 SVG（G）" aria-label="导出 SVG" aria-keyshortcuts="G">' + iconHtml('export') + '</button>' +
+            '<button type="button" class="nm-annotate-save" title="保存标注（S）" aria-label="保存标注" aria-keyshortcuts="S">' + iconHtml('save') + '</button>' +
+            '<button type="button" class="nm-annotate-cancel" title="取消（Esc）" aria-label="取消" aria-keyshortcuts="Escape">' + iconHtml('close') + '</button></div></div>';
         document.body.appendChild(editor);
         document.body.classList.add('nm-note-open');
         var dialog = editor.querySelector('.nm-annotate-dialog');
@@ -2837,19 +2841,19 @@
             overlay.className = 'nm-zoom-overlay nm-annotate-export';
             overlay.innerHTML = '<div class="nm-zoom-dialog" role="dialog" aria-label="导出 SVG">' +
                 '<div class="nm-zoom-head"><h2>导出带标注 SVG</h2>' +
-                '<button type="button" class="nm-zoom-close" aria-label="关闭">×</button></div>' +
+                '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
                 '<p class="nm-export-desc"></p>' +
                 '<p class="nm-export-desc">如果需要引用该图片，参考：</p>' +
                 '<div class="nm-zoom-code"><label>Markdown</label><pre class="nm-export-md"></pre>' +
-                '<button type="button" class="nm-zoom-copy" data-kind="md" title="复制 Markdown 引用" aria-label="复制 Markdown 引用">⧉</button></div>' +
+                '<button type="button" class="nm-zoom-copy" data-kind="md" title="复制 Markdown 引用" aria-label="复制 Markdown 引用">' + iconHtml('copy') + '</button></div>' +
                 '<div class="nm-zoom-code"><label>reST</label><pre class="nm-export-rst"></pre>' +
-                '<button type="button" class="nm-zoom-copy" data-kind="rst" title="复制 reST 引用" aria-label="复制 reST 引用">⧉</button></div>' +
+                '<button type="button" class="nm-zoom-copy" data-kind="rst" title="复制 reST 引用" aria-label="复制 reST 引用">' + iconHtml('copy') + '</button></div>' +
                 '<p class="nm-export-warning">“删除原图和标注”会删除原图片和 .ann.svg；' +
                 '源文件中旧的图片引用需要你手动改成上面的 SVG。</p>' +
                 '<div class="nm-export-actions">' +
-                '<button type="button" class="nm-annotate-cancel nm-export-cancel" title="取消" aria-label="取消">×</button>' +
-                '<button type="button" class="nm-annotate-save nm-export-keep" title="确定（保留原图和标注）" aria-label="确定，保留原图和标注">✓</button>' +
-                '<button type="button" class="nm-export-delete" title="确定（删除原图和标注）" aria-label="确定，删除原图和标注">🗑</button>' +
+                '<button type="button" class="nm-annotate-cancel nm-export-cancel" title="取消" aria-label="取消">' + iconHtml('close') + '</button>' +
+                '<button type="button" class="nm-annotate-save nm-export-keep" title="确定（保留原图和标注）" aria-label="确定，保留原图和标注">' + iconHtml('check') + '</button>' +
+                '<button type="button" class="nm-export-delete" title="确定（删除原图和标注）" aria-label="确定，删除原图和标注">' + iconHtml('delete') + '</button>' +
                 '</div></div>';
             document.body.appendChild(overlay);
             var desc = overlay.querySelector('.nm-export-desc');

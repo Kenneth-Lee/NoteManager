@@ -116,7 +116,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<button type="button" class="nm-delete-current-btn" id="nm-delete-current" '
             f'data-nm-delete-source="{_escape(source_path)}" '
             f'data-nm-delete-title="{_escape(str(title))}" '
-            f'title="删除当前笔记（移到回收站）" aria-label="删除当前笔记">🗑</button>'
+            f'title="删除当前笔记（移到回收站）" aria-label="删除当前笔记"><span data-nm-icon="delete"></span></button>'
         )
     heading_map_json = (
         json.dumps(heading_lines or {}, ensure_ascii=False).replace("<", "\\u003c")
@@ -181,6 +181,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<script src="{prefix}_static/codemirror/addon/search/searchcursor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/dialog/dialog.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/keymap/vim.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/nm-icons.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-command-core.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-source-view.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-editor.js?v={asset_version}"></script>\n'
@@ -195,14 +196,14 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         if source_editable:
             source_toolbar_html = (
                 '<div class="nm-source-toolbar">'
-                '<button type="button" class="nm-source-save nm-icon-btn" id="nm-source-save" title="保存并退出源码视图" aria-label="保存并退出">💾</button>'
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-new" title="在与当前笔记相同的目录下新建文件" aria-label="新建笔记">＋</button>'
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-paste-image" title="把剪贴板中的图片粘贴到当前笔记目录的 _static" aria-label="粘贴图片">🖼</button>'
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-import" title="把本地文件或 URL 导入到当前笔记目录的 _static" aria-label="导入资源">📥</button>'
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-cmdline" title="打开命令行（:）；Vim 模式下也可在编辑器内按 :" aria-label="打开命令行">⌨</button>'
-                '<button type="button" class="nm-source-secondary nm-source-delete nm-icon-btn" id="nm-source-delete" title="删除磁盘上的当前源文件" aria-label="删除当前笔记">🗑</button>'
+                '<button type="button" class="nm-source-save nm-icon-btn" id="nm-source-save" title="保存并退出源码视图" aria-label="保存并退出"><span data-nm-icon="save"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-new" title="在与当前笔记相同的目录下新建文件" aria-label="新建笔记"><span data-nm-icon="new"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-paste-image" title="把剪贴板中的图片粘贴到当前笔记目录的 _static" aria-label="粘贴图片"><span data-nm-icon="image"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-import" title="把本地文件或 URL 导入到当前笔记目录的 _static" aria-label="导入资源"><span data-nm-icon="import"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-cmdline" title="打开命令行（:）；Vim 模式下也可在编辑器内按 :" aria-label="打开命令行"><span data-nm-icon="command"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-source-delete nm-icon-btn" id="nm-source-delete" title="删除磁盘上的当前源文件" aria-label="删除当前笔记"><span data-nm-icon="delete"></span></button>'
                 '<label class="nm-source-vim-wrap" title="启用 CodeMirror 内置 Vim 子集（默认关闭；:help 查看命令；偏好会保存在本机）">'
-                '<input type="checkbox" id="nm-source-vim" autocomplete="off" aria-label="Vim 键位"><span class="nm-icon">V</span></label>'
+                '<input type="checkbox" id="nm-source-vim" autocomplete="off" aria-label="Vim 模式"><span class="nm-source-vim-text">Vim 模式</span></label>'
                 '</div>'
             )
         ro_hidden = " hidden" if source_editable else ""
@@ -225,6 +226,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         # 无 CodeMirror 也加载共享核心：mount/registerModes 自行按缺失退出，
         # 但命令分发（runEx）、命令行补全与帮助路由在首页同样可用。
         cm_foot = (
+            f'<script src="{prefix}_static/nm-icons.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-command-core.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-source-view.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-render-vim.js?v={asset_version}"></script>'
@@ -260,11 +262,11 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         )
         split_buttons_html = (
             '<button class="nm-split-btn nm-icon-btn" id="nm-open-external" type="button" '
-            'title="外部编辑器打开当前源文件（Ctrl/⌘+Alt+E）" aria-label="外部编辑" style="display:none">↗</button>\n'
+            'title="外部编辑器打开当前源文件（Ctrl/⌘+Alt+E）" aria-label="外部编辑" style="display:none"><span data-nm-icon="external"></span></button>\n'
             '<button class="nm-split-btn nm-icon-btn" id="nm-split-btn" type="button" '
-            'title="左右分屏，同时查看渲染与源文件" aria-label="分屏">◫</button>\n'
+            'title="左右分屏，同时查看渲染与源文件" aria-label="分屏"><span data-nm-icon="split"></span></button>\n'
             '<button class="nm-split-btn nm-icon-btn" id="nm-sync-btn" type="button" '
-            'title="分屏时双向同步滚动" aria-label="同步滚动">⇅</button>'
+            'title="分屏时双向同步滚动" aria-label="同步滚动"><span data-nm-icon="sync"></span></button>'
         )
         source_panels_html = (
             f'<div id="nm-panel-source" class="nm-tab-panel nm-source-panel"{source_panel_attrs}>\n'
@@ -859,9 +861,9 @@ window.NM_PROFILE = (function () {{
 {project_crumb_html}{dir_crumb_html}<span class="nm-crumb-doc" id="nm-sidebar-current" title="{_escape(title)}">{_escape(doc_label)}</span>
 </div>
 <div class="nm-sidebar-tools">
-<button type="button" id="nm-new-root" class="nm-new-note-btn nm-icon-btn" title="在当前目录新建笔记" aria-label="新建笔记">＋</button>
-<button type="button" id="nm-trash-open" class="nm-trash-btn nm-icon-btn" title="回收站" aria-label="回收站">🗑</button>
-<button type="button" id="nm-assets-open" class="nm-trash-btn nm-icon-btn" title="清理未引用图片" aria-label="资源清理">🧹</button>
+<button type="button" id="nm-new-root" class="nm-new-note-btn nm-icon-btn" title="在当前目录新建笔记" aria-label="新建笔记"><span data-nm-icon="new"></span></button>
+<button type="button" id="nm-trash-open" class="nm-trash-btn nm-icon-btn" title="回收站" aria-label="回收站"><span data-nm-icon="delete"></span></button>
+<button type="button" id="nm-assets-open" class="nm-trash-btn nm-icon-btn" title="清理未引用图片" aria-label="资源清理"><span data-nm-icon="assets"></span></button>
 </div>
 <div class="nm-sidebar-search">
 <input type="text" id="nm-search" placeholder="搜索...">

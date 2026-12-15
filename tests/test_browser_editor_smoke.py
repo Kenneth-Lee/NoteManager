@@ -4125,6 +4125,17 @@ window.addEventListener('load', function () {
         var btn = document.getElementById('nm-source-cmdline');
         out.present = !!btn;
         out.title = btn ? btn.title : null;
+        out.commandIcon = !!(btn && btn.querySelector('svg'));
+        var save = document.getElementById('nm-source-save');
+        out.saveIcon = !!(save && save.querySelector('svg'));
+        var convert = document.getElementById('nm-source-convert');
+        out.convertIcon = !!(convert && convert.querySelector('svg'));
+        var format = document.getElementById('nm-source-format');
+        out.formatIcon = !!(format && format.querySelector('svg'));
+        var settings = document.getElementById('nm-source-settings');
+        out.settingsIcon = !!(settings && settings.querySelector('svg'));
+        var vimWrap = document.querySelector('.nm-source-vim-wrap');
+        out.vimText = vimWrap ? vimWrap.textContent : '';
         if (btn) btn.click();
         setTimeout(function () {
           var box = document.querySelector('.nm-cmd-line');
@@ -4141,5 +4152,11 @@ window.addEventListener('load', function () {
     assert result.get("error") is None, result
     assert result["present"] is True, result
     assert "命令行" in result["title"], result
+    assert result["commandIcon"] is True, result
+    assert result["saveIcon"] is True, result
+    assert result["convertIcon"] is True, result
+    assert result["formatIcon"] is True, result
+    assert result["settingsIcon"] is True, result
+    assert "Vim 模式" in result["vimText"], result
     assert result["open"] is True, result
     assert result["focused"] is True, result

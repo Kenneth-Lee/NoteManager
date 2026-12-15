@@ -24,9 +24,9 @@
         return;
       }
       var icons = {
-        'nm-source-new': '＋', 'nm-source-paste-image': '🖼',
-        'nm-source-import': '📥', 'nm-source-reference': '🔗',
-        'nm-source-rename': '✎', 'nm-source-delete': '🗑'
+        'nm-source-new': 'new', 'nm-source-paste-image': 'image',
+        'nm-source-import': 'import', 'nm-source-reference': 'reference',
+        'nm-source-rename': 'rename', 'nm-source-delete': 'delete'
       };
       var btn = document.createElement('button');
       btn.type = 'button';
@@ -34,7 +34,8 @@
       btn.className = 'nm-source-secondary nm-icon-btn';
       btn.title = title;
       btn.setAttribute('aria-label', text);
-      btn.textContent = icons[id] || '•';
+      if (window.NmIcons) window.NmIcons.set(btn, icons[id] || 'new', text, title);
+      else btn.textContent = text;
       btn.style.cssText = style || NM_NEW_STYLE;
       after.insertAdjacentElement('afterend', btn);
       after = btn;
@@ -2224,9 +2225,11 @@
         button.type = 'button';
         button.id = id;
         button.className = 'nm-source-secondary nm-icon-btn';
-        button.textContent = id === 'nm-source-format' ? '¶' : '⚙';
-        button.title = title;
-        button.setAttribute('aria-label', text);
+        if (window.NmIcons) {
+          window.NmIcons.set(button, id === 'nm-source-format' ? 'format' : 'settings', text, title);
+        } else {
+          button.textContent = text;
+        }
         button.style.cssText = NM_NEW_STYLE;
         anchor.insertAdjacentElement('afterend', button);
         button.addEventListener('click', handler);

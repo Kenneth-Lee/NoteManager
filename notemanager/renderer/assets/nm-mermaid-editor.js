@@ -210,24 +210,32 @@
     ]}
   };
 
+  function iconHtml(name) {
+    return window.NmIcons ? window.NmIcons.html(name) : '';
+  }
+
   function paletteIcon(label) {
     var icons = {
-      '矩形节点': '□', '圆角节点': '▢', '判断节点': '◇', '圆形节点': '○',
-      '数据库节点': '▤', '子流程': '▣', '箭头': '→', '子图': '▣', '注释': '💬',
-      '参与者': '👤', '消息': '✉', '备注': '📝', '循环': '↻', '条件': '?',
-      '激活': '▷', '取消激活': '◁',
-      '类': 'C', '属性': '＋', '方法': 'ƒ', '继承': '△', '组合': '◆',
-      '聚合': '◇', '关联': '—', '依赖': '⇢',
-      '开始': '▶', '结束': '■', '转移': '→', '复合状态': '▣',
-      '选择': '◇', '分叉': '⑂', '汇合': '⤵',
-      '实体': '▤', '实体字段': '≡', '一对多': '1→N', '一对一': '1:1',
-      '多对多': 'N:N', '主键': 'PK', '外键': 'FK',
-      '分区': '▥', '任务': '▭', '接续任务': '↪', '里程碑': '◆',
-      '完成状态': '✓', '进行中': '…', '数据项': '◔',
-      '提交': '●', '分支': '⑂', '切换分支': '↪', '合并': '⤵',
-      '标签': '🏷', '樱桃采摘': '🍒'
+      '矩形节点': 'shape-rect', '圆角节点': 'shape-round', '判断节点': 'shape-diamond',
+      '圆形节点': 'shape-circle', '数据库节点': 'shape-db', '子流程': 'shape-subprocess',
+      '箭头': 'shape-arrow', '子图': 'shape-subgraph', '注释': 'shape-note',
+      '参与者': 'shape-participant', '消息': 'shape-message', '备注': 'shape-note',
+      '循环': 'shape-loop', '条件': 'shape-condition', '激活': 'shape-activate',
+      '取消激活': 'shape-deactivate',
+      '类': 'shape-class', '属性': 'shape-attr', '方法': 'shape-method',
+      '继承': 'shape-inherit', '组合': 'shape-compose', '聚合': 'shape-aggregate',
+      '关联': 'shape-associate', '依赖': 'shape-depend',
+      '开始': 'shape-start', '结束': 'shape-end', '转移': 'shape-transition',
+      '复合状态': 'shape-state', '选择': 'shape-choice', '分叉': 'shape-fork', '汇合': 'shape-join',
+      '实体': 'shape-entity', '实体字段': 'shape-field', '一对多': 'shape-one-many',
+      '一对一': 'shape-one-one', '多对多': 'shape-many-many', '主键': 'shape-key',
+      '外键': 'shape-key', '分区': 'shape-partition', '任务': 'shape-task',
+      '接续任务': 'shape-task', '里程碑': 'shape-milestone', '完成状态': 'shape-status',
+      '进行中': 'shape-status', '数据项': 'shape-data',
+      '提交': 'shape-commit', '分支': 'shape-branch', '切换分支': 'shape-branch',
+      '合并': 'shape-merge', '标签': 'shape-tag', '樱桃采摘': 'shape-commit'
     };
-    return icons[label] || '◈';
+    return icons[label] || 'shape-diamond';
   }
 
   function readConfig() {
@@ -351,9 +359,9 @@
     button.type = 'button';
     button.id = 'nm-source-mermaid';
     button.className = 'nm-source-secondary nm-icon-btn';
-    button.textContent = '◇';
     button.title = '编辑/插入 Mermaid：编辑光标处的图或插入新图';
     button.setAttribute('aria-label', '编辑或插入 Mermaid');
+    if (window.NmIcons) window.NmIcons.set(button, 'mermaid', '编辑或插入 Mermaid', button.title);
     button.style.display = 'none';
     var anchor = document.getElementById('nm-source-object') ||
       document.getElementById('nm-source-reference') || save;
@@ -461,7 +469,7 @@
     overlay.innerHTML =
       '<div class="nm-note-dialog nm-mermaid-dialog" role="dialog" aria-label="编辑 Mermaid">' +
         '<div class="nm-note-head"><h2>编辑 Mermaid</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+          '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
         (exists ? '' : '<div class="nm-mermaid-template"><label>模板 <select id="nm-mermaid-template"></select></label></div>') +
         '<div class="nm-mermaid-palette">' +
           '<div class="nm-mermaid-palette-list" id="nm-mermaid-palette-list"></div>' +
@@ -472,8 +480,8 @@
           '<div class="nm-mermaid-preview" id="nm-mermaid-preview"></div>' +
         '</div>' +
         '<div class="nm-note-error" id="nm-mermaid-error" hidden></div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">×</button>' +
-          '<button type="button" class="nm-note-primary" id="nm-mermaid-apply" title="应用到源文件" aria-label="应用到源文件">✓</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button>' +
+          '<button type="button" class="nm-note-primary" id="nm-mermaid-apply" title="应用到源文件" aria-label="应用到源文件">' + iconHtml('check') + '</button></div>' +
       '</div>';
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');
@@ -529,15 +537,15 @@
       pOverlay.innerHTML =
         '<div class="nm-note-dialog nm-mermaid-param-dialog" role="dialog" aria-label="插入 Mermaid 元素">' +
           '<div class="nm-note-head"><h2>' + item.label + '</h2>' +
-            '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+            '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
           '<div class="nm-mermaid-param-fields">' + fields + '</div>' +
           '<div class="nm-note-error" id="nm-mermaid-param-error" hidden></div>' +
           '<div class="nm-mermaid-param-preview-label">生成的 Mermaid：</div>' +
           '<pre class="nm-mermaid-param-preview" id="nm-mermaid-param-preview"></pre>' +
           '<div class="nm-mermaid-param-preview-label">示意图：</div>' +
           '<div class="nm-mermaid-param-diagram" id="nm-mermaid-param-diagram"></div>' +
-          '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">×</button>' +
-            '<button type="button" class="nm-note-primary" id="nm-mermaid-param-insert" title="插入" aria-label="插入">＋</button></div>' +
+          '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button>' +
+            '<button type="button" class="nm-note-primary" id="nm-mermaid-param-insert" title="插入" aria-label="插入">' + iconHtml('plus') + '</button></div>' +
         '</div>';
       document.body.appendChild(pOverlay);
       var error = pOverlay.querySelector('#nm-mermaid-param-error');
@@ -658,7 +666,7 @@
             'data-mermaid-palette-label="' + item.label.replace(/"/g, '&quot;') + '" ' +
             'aria-label="' + item.label.replace(/"/g, '&quot;') + '" ' +
             'title="' + item.label.replace(/"/g, '&quot;') + '（' + hint + '）">' +
-            paletteIcon(item.label) + '</button>';
+            iconHtml(paletteIcon(item.label)) + '</button>';
         }).join('');
       list.querySelectorAll('[data-mermaid-palette]').forEach(function (button) {
         button.addEventListener('click', function () {
