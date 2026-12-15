@@ -4126,6 +4126,8 @@ window.addEventListener('load', function () {
         out.present = !!btn;
         out.title = btn ? btn.title : null;
         out.commandIcon = !!(btn && btn.querySelector('svg'));
+        out.commandIconWidth = btn && btn.querySelector('svg')
+          ? btn.querySelector('svg').getBoundingClientRect().width : 0;
         var save = document.getElementById('nm-source-save');
         out.saveIcon = !!(save && save.querySelector('svg'));
         var convert = document.getElementById('nm-source-convert');
@@ -4153,6 +4155,7 @@ window.addEventListener('load', function () {
     assert result["present"] is True, result
     assert "命令行" in result["title"], result
     assert result["commandIcon"] is True, result
+    assert result["commandIconWidth"] > 0, result
     assert result["saveIcon"] is True, result
     assert result["convertIcon"] is True, result
     assert result["formatIcon"] is True, result

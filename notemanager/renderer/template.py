@@ -608,7 +608,13 @@ body.nm-split #nm-panel-warnings {{ display: none !important; }}
                    margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #555; }}
 .nm-source-toolbar {{ position: sticky; top: 0; z-index: 20; background: #282c34;
     margin: -6px 0 10px; padding: 6px 0 10px; display: flex; align-items: center;
-    gap: 12px; flex-wrap: wrap; }}
+    gap: 6px; flex-wrap: wrap; }}
+.nm-icon {{ display: inline-flex; align-items: center; justify-content: center;
+    font-size: 16px; line-height: 1; }}
+.nm-icon-svg {{ display: block; width: 18px; height: 18px; flex: 0 0 auto; }}
+.nm-icon-btn {{ min-width: 32px; padding: 6px 8px; text-align: center; }}
+.nm-source-toolbar .nm-icon-btn {{ padding: 6px; }}
+.nm-source-toolbar .nm-icon-svg {{ width: 20px; height: 20px; }}
 .nm-source-vim-wrap {{ font-size: 13px; color: #abb2bf; cursor: pointer; user-select: none; display: inline-flex;
     align-items: center; gap: 6px; }}
 .nm-source-vim-wrap input {{ margin: 0; cursor: pointer; }}
