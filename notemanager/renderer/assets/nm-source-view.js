@@ -696,8 +696,18 @@
     });
     document.body.appendChild(vimCompletionPopup);
     var rect = input.getBoundingClientRect();
+    var gap = 8;
+    var needed = Math.min(vimCompletionPopup.scrollHeight || 240, 240);
+    var below = window.innerHeight - rect.bottom - gap;
+    var above = rect.top - gap;
+    var placeAbove = below < needed && above > below;
+    var available = placeAbove ? above : below;
+    var maxHeight = Math.max(40, Math.min(240, available));
+    vimCompletionPopup.style.maxHeight = maxHeight + 'px';
     vimCompletionPopup.style.left = Math.max(8, rect.left) + 'px';
-    vimCompletionPopup.style.top = (rect.bottom + 3) + 'px';
+    vimCompletionPopup.style.top = placeAbove
+      ? Math.max(8, rect.top - Math.min(needed, maxHeight) - 3) + 'px'
+      : (rect.bottom + 3) + 'px';
   }
 
   function applyVimCompletion(input, value) {

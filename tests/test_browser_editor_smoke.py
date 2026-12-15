@@ -2710,6 +2710,11 @@ window.addEventListener('load', function () {
         setTimeout(function () {
           var popup = document.querySelectorAll('.nm-vim-completion-item');
           out.topics = Array.prototype.map.call(popup, function (n) { return n.textContent; });
+          var box = document.querySelector('.nm-vim-completion');
+          var boxRect = box && box.getBoundingClientRect();
+          out.popupTop = boxRect ? boxRect.top : null;
+          out.popupBottom = boxRect ? boxRect.bottom : null;
+          out.viewport = window.innerHeight;
           input3.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
             bubbles: true, cancelable: true
@@ -2740,6 +2745,8 @@ window.addEventListener('load', function () {
     assert result["barOpenOnError"] is True, result
     # Tab 补全走共享补全块（与 CodeMirror 对话行同一实现）
     assert sorted(result["topics"]) == ["global 全局", "gq"], result
+    assert result["popupTop"] >= 0, result
+    assert result["popupBottom"] <= result["viewport"], result
     assert result["escaped"] is True, result
 
 
