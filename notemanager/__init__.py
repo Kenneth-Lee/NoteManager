@@ -1,3 +1,3 @@
 """NoteManager - 本地笔记管理工具"""
 
-__version__ = "0.10.1"
+__version__ = "0.11.0"
