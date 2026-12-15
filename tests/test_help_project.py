@@ -144,3 +144,33 @@ def test_help_project_copies_static_images(tmp_path, monkeypatch):
         return
     copied = [p for p in src_assets.glob("*") if p.is_file() and (html_dir / "_static" / p.name).is_file()]
     assert copied, "帮助工程应把 _static 里的图片一并复制"
+
+
+def test_help_page_shows_existing_annotation_overlay(tmp_path, monkeypatch):
+    """只读帮助页也必须显示 _static 图片旁的 .ann.svg 标注层，只是不能编辑。"""
+    from test_browser_editor_smoke import _run_browser
+
+    monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
+    monkeypatch.setattr(help_mod, "_BUILT", None)
+    html_dir = help_mod.ensure_help_html()
+    result = _run_browser(
+        html_dir / "index.html",
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var layer = document.querySelector('.nm-annotation-layer');
+  var img = document.querySelector('img[src*="nm-paste-index"]');
+  document.title = JSON.stringify({
+    layer: !!layer,
+    children: layer ? layer.childElementCount : 0,
+    image: !!img,
+    editDisabled: !document.querySelector('.nm-image-edit-btn') ||
+      getComputedStyle(document.querySelector('.nm-image-edit-btn')).display === 'none'
+  });
+}, 1800); });
+</script>""",
+        url_path="/help/",
+        budget_ms=9000,
+    )
+    assert result["layer"] is True, result
+    assert result["children"] > 0, result
+    assert result["image"] is True, result

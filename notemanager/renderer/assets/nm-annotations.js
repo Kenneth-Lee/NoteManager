@@ -4,8 +4,9 @@
 
     var NS = 'http://www.w3.org/2000/svg';
     var p = window.NM_PROFILE || {};
-    if (p.flavor !== 'project' || p.project_num == null) return;
-    var project = p.project_num;
+    // 只读的帮助页/临时页也要显示已有的 .ann.svg 叠层；只有 project 页面
+    // 才有 project_num，可写操作由 info.rel 和 canWrite 单独门禁。
+    var project = (p.flavor === 'project' && p.project_num != null) ? p.project_num : null;
     var editor = null;
 
     function makeSvg(tag, attrs) {
