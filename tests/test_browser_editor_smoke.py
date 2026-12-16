@@ -1930,7 +1930,9 @@ window.addEventListener('load', function () {
         out.readOnly = cm ? cm.getOption('readOnly') : null;
         out.keyMap = cm ? cm.getOption('keyMap') : '';
         out.source = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
-        out.ro = (document.getElementById('nm-source-ro') || {}).textContent || '';
+        var roEl = document.getElementById('nm-source-ro');
+        out.ro = roEl ? roEl.textContent : '';
+        out.roHidden = roEl ? roEl.hidden : null;
         out.count = (document.getElementById('nm-source-count') || {}).textContent || '';
         out.position = (document.getElementById('nm-source-position') || {}).textContent || '';
         var panel = document.getElementById('nm-panel-source');
@@ -1956,9 +1958,10 @@ window.addEventListener('load', function () {
     assert result.get("error") is None, result
     assert result["cm"] is True, result
     assert result["keyMap"] == "vim", result
-    assert result["readOnly"] is True, result
+    assert result["readOnly"] is False, result
     assert result["source"] == "source", result
     assert result["ro"] == "ro", result
+    assert result["roHidden"] is True, result
     assert re.fullmatch(r"\d+ 字", result["count"]), result
     assert "行" in result["position"] and "列" in result["position"], result
     assert result["panelDisplay"] == "flex", result
@@ -2007,7 +2010,7 @@ window.addEventListener('load', function () {
     )
     assert result.get("error") is None, result
     assert result["cm"] is True, result
-    assert result["readOnly"] is True, result
+    assert result["readOnly"] is False, result
     assert result["source"] == "source", result
     assert result["cursor"] == 5, result  # line=6 -> 0-based 5（para two）
     assert "src=" not in result["url"], result  # 跳转后清理 URL 参数
@@ -2107,8 +2110,8 @@ window.addEventListener('load', function () {
         out.unknown = (document.querySelector('.CodeMirror-dialog') || {}).textContent || '';
         runEx('q');
         out.afterQ = (document.querySelector('.nm-tab.active') || {}).getAttribute('data-tab');
-        runEx('sync');
-        out.syncMsg = (document.getElementById('nm-source-status') || {}).textContent || '';
+        var syncResult = window.NmEx.run('render', 'sync');
+        out.syncMsg = (syncResult && syncResult.message) || '';
         // 只读页 Tab 补全：命令词表 + 帮助主题（异步）
         var cmdInput = tabComplete('sp');
         out.cmdCompleted = cmdInput.value;
@@ -2186,7 +2189,7 @@ window.addEventListener('load', function () {
     assert result.get("error") is None, result
     assert result["split"] is True, result
     assert result["cm"] is True, result
-    assert result["readOnly"] is True, result
+    assert result["readOnly"] is False, result
     assert result["focusInEditor"] is True, result
 
 
@@ -4165,3 +4168,122 @@ window.addEventListener('load', function () {
     assert "Vim 模式" in result["vimText"], result
     assert result["open"] is True, result
     assert result["focused"] is True, result
+
+
+def test_temp_page_editor_saves_through_temp_api(tmp_path):
+    source = tmp_path / "outside.md"
+    source.write_text("# Outside\n\nbody\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
+    url = daemon._render_temp_view(source)
+    page = daemon.get_temp_view_dir() / url.rsplit("/", 1)[-1]
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      try {
+        var cm = window.__nmCM;
+        out.readOnly = cm ? cm.getOption('readOnly') : null;
+        out.saveButton = !!document.getElementById('nm-source-save');
+        out.projectOnly = ['nm-source-new', 'nm-source-import', 'nm-source-delete'].filter(function (id) {
+          return !!document.getElementById(id);
+        });
+        var realFetch = window.fetch;
+        window.fetch = function (url, opts) {
+          if (url === '/api/save_temp_source') {
+            out.url = url;
+            out.body = JSON.parse(opts.body);
+            return Promise.resolve({ ok: true, json: function () {
+              return Promise.resolve({ ok: true, globals_pending: false, temp: true });
+            }});
+          }
+          return realFetch.apply(this, arguments);
+        };
+        cm.setValue('# Outside\\n\\nchanged');
+        document.getElementById('nm-source-save').click();
+        setTimeout(function () {
+          out.dirty = window.__nmDirty;
+          out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
+          document.title = JSON.stringify(out);
+        }, 300);
+      } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+    }, 350);
+  } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+}, 700); });
+</script>""",
+        url_path="/temp/",
+    )
+    assert result.get("error") is None, result
+    assert result["readOnly"] is False, result
+    assert result["saveButton"] is True, result
+    assert result["projectOnly"] == [], result
+    assert result["url"] == "/api/save_temp_source", result
+    assert result["body"]["temp_key"] and result["body"]["content"].endswith("changed\n"), result
+    assert result["dirty"] is False, result
+
+
+def test_temp_page_ctrl_k_opens_command_palette(tmp_path):
+    source = tmp_path / "outside.md"
+    source.write_text("# Outside\n\nbody\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
+    url = daemon._render_temp_view(source)
+    page = daemon.get_temp_view_dir() / url.rsplit("/", 1)[-1]
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var ev = new KeyboardEvent('keydown', {
+      key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true, cancelable: true
+    });
+    document.dispatchEvent(ev);
+    var overlay = document.querySelector('.nm-cmd-overlay');
+    out.prevented = ev.defaultPrevented;
+    out.overlay = !!overlay && !overlay.hidden;
+    out.bodyOpen = document.body.classList.contains('nm-cmd-open');
+    out.text = overlay ? overlay.textContent : '';
+    document.title = JSON.stringify(out);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>""",
+        url_path="/temp/",
+    )
+    assert result.get("error") is None, result
+    assert result["prevented"] is True, result
+    assert result["overlay"] is True and result["bodyOpen"] is True, result
+    assert "所有临时页面" in result["text"], result
+
+
+def test_temp_page_q_closes_window(tmp_path):
+    source = tmp_path / "outside.md"
+    source.write_text("# Outside\n\nbody\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
+    url = daemon._render_temp_view(source)
+    page = daemon.get_temp_view_dir() / url.rsplit("/", 1)[-1]
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var called = false;
+    window.close = function () { called = true; };
+    Object.defineProperty(window, 'closed', { configurable: true, get: function () { return true; } });
+    window.NmEx.run('render', 'q');
+    out.called = called;
+    out.closed = window.closed;
+    document.title = JSON.stringify(out);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>""",
+        url_path="/temp/",
+    )
+    assert result.get("error") is None, result
+    assert result["called"] is True and result["closed"] is True, result

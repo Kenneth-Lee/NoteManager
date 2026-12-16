@@ -63,8 +63,18 @@
     if (!window.NmEx) return;
     var NmEx = window.NmEx;
     NmEx.define('render', ['q', 'quit'], function () {
-      /* 关闭本页面：帮助页关闭标签；其他页回项目首页（父目录） */
-      if (window.nmHelpClose && (window.NM_PROFILE || {}).flavor === 'help') { window.nmHelpClose(); return null; }
+      /* 帮助页关闭帮助窗口；临时页没有工程父目录，退出当前窗口；
+         普通工程页回到项目首页。 */
+      var flavor = (window.NM_PROFILE || {}).flavor;
+      if (window.nmHelpClose && flavor === 'help') { window.nmHelpClose(); return null; }
+      if (flavor === 'temp') {
+        window.close();
+        /* 浏览器可能拒绝关闭非脚本打开的标签页；退回临时页面列表，避免跳到不存在的页面。 */
+        setTimeout(function () {
+          if (!window.closed) window.location.href = '/temp/';
+        }, 150);
+        return null;
+      }
       goParentDirectory();
       return null;
     }, {usage: '关闭本页面，回到项目首页'});

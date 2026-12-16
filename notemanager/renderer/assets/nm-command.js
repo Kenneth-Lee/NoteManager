@@ -5,7 +5,8 @@
     var body = document.body;
     if (!body) return;
     var project = body.getAttribute('data-nm-project') || '';
-    if (!project) return;
+    var isTemp = (window.NM_PROFILE || {}).flavor === 'temp';
+    if (!project && !isTemp) return;
     var prefix = window.NM_PREFIX || '';
     /* 保存的视图跨工程共享：以前按工程路径派生的 project_id 分开存（nm-views:<id>），
        工程换了路径（合并目录、改目录名）就再也看不到旧视图了。视图只是查询串，跟工程走
@@ -90,6 +91,7 @@
     }
 
     function fetchIndex() {
+        if (isTemp) return Promise.resolve({documents: []});
         if (searchData) return Promise.resolve(searchData);
         if (searchPromise) return searchPromise;
         searchPromise = fetch(prefix + '_index/search_index.json')
@@ -225,7 +227,11 @@
                     detail: view.query, view: view
                 });
             });
-            out.push({kind: 'action', title: '回到项目首页', detail: 'Home', action: 'home'});
+            if (isTemp) {
+                out.push({kind: 'action', title: '所有临时页面', detail: '/temp/', action: 'temp-list'});
+            } else {
+                out.push({kind: 'action', title: '回到项目首页', detail: 'Home', action: 'home'});
+            }
             out.push({kind: 'action', title: '返回控制台', detail: '/', action: 'console'});
             out.push({kind: 'action', title: '复制当前页面链接', detail: location.href, action: 'copy'});
             out.push({kind: 'action', title: '打开应用帮助', detail: 'Vim、编辑器、对象和阅读说明', action: 'builtin-help'});
@@ -248,10 +254,12 @@
                 });
             }
         });
-        out.push({
-            kind: 'save', title: '保存查询为视图',
-            detail: '“' + q + '”', query: q
-        });
+        if (!isTemp) {
+            out.push({
+                kind: 'save', title: '保存查询为视图',
+                detail: '“' + q + '”', query: q
+            });
+        }
         return out;
     }
 
@@ -304,6 +312,7 @@
             openShortcutsHelp();
         } else if (item.kind === 'action') {
             if (item.action === 'home') window.location.href = prefix + 'index.html';
+            else if (item.action === 'temp-list') window.location.href = '/temp/';
             else if (item.action === 'console') window.location.href = '/';
             else if (item.action === 'copy') {
                 if (navigator.clipboard) navigator.clipboard.writeText(location.href);

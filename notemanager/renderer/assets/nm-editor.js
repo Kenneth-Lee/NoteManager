@@ -13,6 +13,7 @@
     'background:#3d4451;color:#e5a3a3;border:1px solid #8b4d4d;margin-left:0;';
 
   function ensureNoteToolbarButtons() {
+    if ((window.NM_PROFILE || {}).flavor === 'temp') return;  /* 临时页只有保存/命令行/Vim 和通用编辑 */
     var tb = document.querySelector('.nm-source-toolbar');
     if (!tb) return;
     var save = document.getElementById('nm-source-save');
@@ -83,6 +84,7 @@
        旧版从 URL 正则解析（projectFromPath），统一重构后曾遗漏声明，
        导致 :w / :wq 抛 ReferenceError: project is not defined。 */
     var project = cfg.project_num != null ? cfg.project_num : -1;
+    var isTemp = cfg.flavor === 'temp';
 
     /* 隐藏末行伪空行；保存时由 NmSourceView 的挂载约定补回结尾换行。
        NmSourceView 已按 profile 自动挂载同一个实例；这里只接管可写能力，
@@ -377,14 +379,15 @@
       window.__nmSelfSaveRenderDone = false;
       setStatus('保存中…');
       showRenderNotice('保存中…', false, 0);
-      fetch('/api/save_source', {
+      var saveUrl = isTemp ? '/api/save_temp_source' : '/api/save_source';
+      var saveBody = isTemp
+        ? {temp_key: cfg.temp_key, content: cm.getValue() + (initial.endsWith('\n') ? '\n' : '')}
+        : {project: project, source_rel_path: cfg.source_rel,
+           content: cm.getValue() + (initial.endsWith('\n') ? '\n' : '')};
+      fetch(saveUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body: JSON.stringify({
-          project: project,
-          source_rel_path: cfg.source_rel,
-          content: cm.getValue() + (initial.endsWith('\n') ? '\n' : ''),
-        }),
+        body: JSON.stringify(saveBody),
       })
         .then(function (r) {
           if (!r.ok) {
@@ -506,6 +509,10 @@
     }
 
     function uploadPasteFile(file) {
+      if (isTemp) {
+        setStatus('临时页面不支持粘贴图片；图片可直接用外部编辑器放进源文件旁边', true);
+        return;
+      }
       var fd = new FormData();
       fd.append('project', String(project));
       fd.append('source_rel_path', cfg.source_rel);

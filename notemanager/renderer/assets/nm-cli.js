@@ -87,7 +87,7 @@
   function expandConvert(argv) {
     if (argv[1] !== 'convert') return argv;
     var p = window.NM_PROFILE || {};
-    var rel = p.source_rel ? String(p.source_rel).replace(/\\/g, '/') : '';
+    var rel = p.source_rel ? String(p.source_rel).replace(/\\/g, '/') : (p.flavor === 'temp' && p.source_path ? String(p.source_path).replace(/\\/g, '/') : '');
     if (!rel) return argv;
     var rest = argv.slice(2), used = false;
     rest = rest.map(function (t) { if (t === '%') { used = true; return rel; } return t; });

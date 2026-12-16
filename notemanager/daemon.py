@@ -2608,6 +2608,70 @@ class NoteManagerDaemon:
         temp_dir.mkdir(parents=True, exist_ok=True)
         return temp_dir
 
+    def list_temp_views(self, limit: int = 200) -> list[dict]:
+        """Return existing temporary pages, newest first (for the /temp/ index)."""
+        root = self.get_temp_view_dir()
+        items: list[dict] = []
+        for meta_path in root.glob("*.meta.json"):
+            key = meta_path.name[:-len(".meta.json")]
+            if not re.fullmatch(r"[0-9a-f]{16}", key):
+                continue
+            html_path = root / f"{key}.html"
+            if not html_path.is_file():
+                continue
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            source = Path(str(meta.get("source_path", ""))).expanduser()
+            items.append({
+                "key": key,
+                "url": f"/temp/{key}.html",
+                "title": str(meta.get("title") or source.stem or key),
+                "source_path": str(source) if meta.get("source_path") else "",
+                "source_exists": source.is_file() if meta.get("source_path") else False,
+                "rendered_at": float(meta.get("rendered_at") or 0),
+            })
+        items.sort(key=lambda item: (item["rendered_at"], item["key"]), reverse=True)
+        return items[:limit]
+
+    def save_temp_source(self, temp_key: str, content: str) -> dict:
+        """Save a built-in editor buffer for a temporary page.
+
+        Only files that already have a temporary-page meta entry can be saved;
+        the client never supplies a path. The page is re-rendered immediately.
+        """
+        if not re.fullmatch(r"[0-9a-f]{16}", str(temp_key or "")):
+            return {"ok": False, "error": "无效的临时页面编号"}
+        root = self.get_temp_view_dir()
+        meta_path = root / f"{temp_key}.meta.json"
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return {"ok": False, "error": "临时页面已过期，请重新打开"}
+        source_path = str(meta.get("source_path") or "")
+        if not source_path:
+            return {"ok": False, "error": "临时页面缺少源文件"}
+        source = Path(source_path).expanduser().resolve()
+        if not source.is_file():
+            return {"ok": False, "error": "源文件不存在"}
+        if self._temp_key_for_source(source) != temp_key:
+            return {"ok": False, "error": "临时页面与源文件不匹配"}
+        try:
+            old = read_source_text(source)[0]
+        except (OSError, UnicodeDecodeError, SourceDecodeError) as e:
+            return {"ok": False, "error": f"读取源文件失败: {e}"}
+        if old == content:
+            return {"ok": True, "globals_pending": False, "temp": True,
+                    "source_path": str(source), "same": True}
+        try:
+            _write_source_atomic(source, content)
+            self._render_temp_view(source, force=True)
+        except OSError as e:
+            return {"ok": False, "error": f"保存失败: {e}"}
+        return {"ok": True, "globals_pending": False, "temp": True,
+                "source_path": str(source), "temp_url": f"/temp/{self._temp_key_for_source(source)}.html"}
+
     @staticmethod
     def _temp_key_for_source(source: Path) -> str:
         return hashlib.sha1(str(source.resolve()).encode("utf-8")).hexdigest()[:16]
@@ -2659,13 +2723,14 @@ class NoteManagerDaemon:
             else:
                 rendered = render_md(content, str(source))
         else:
-            # 代码/配置文件（引用定位打开 .py/.c/…）：渲染面板只有一行说明，页面自动切到只读源码视图
+            # 代码/配置文件（引用定位打开 .py/.c/…）：渲染面板只有一行说明，源码页可编辑
             content = read_source_text(source)[0]
             rendered = {"body": f'<p class="nm-quickfix-note">这是代码文件 <code>{source.name}</code>，'
-                                f'只在「源文件」页签里以只读方式显示（按后缀高亮）。</p>',
+                                f'可在「源文件」页签里查看和编辑（按后缀高亮）。</p>',
                         "toc": "", "warnings": [], "dtags": [], "title": source.stem}
 
         title = source.stem
+        key = self._temp_key_for_source(source)
         body = rendered.get("body", "")
         body = self._rewrite_temp_body_links(body, source)
         toc = rendered.get("toc", "")
@@ -2681,7 +2746,7 @@ class NoteManagerDaemon:
             source_abs_path=str(source),
             dtags=rendered.get("dtags", []),
             page_flavor="temp",
-            temp_key="",  # 解析器会从 URL /temp/<key>.html 补齐
+            temp_key=key,
             heading_lines=rendered.get("heading_lines"),
             # 临时单文件不属于任何工程，没有工程首页；Home 回控制台让用户选工程。
             home_href="/",
@@ -2693,7 +2758,6 @@ class NoteManagerDaemon:
         from notemanager.builder import _copy_static_assets  # local import
         _copy_static_assets(static_dir)
 
-        key = self._temp_key_for_source(source)
         out_name = f"{key}.html"
         meta_name = f"{key}.meta.json"
         meta = {

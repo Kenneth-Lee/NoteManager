@@ -110,8 +110,8 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         if source_abs_display else ""
     )
     delete_current_button = ""
-    source_editable = page_flavor == "project"
-    if source_editable and source_path:
+    source_editable = page_flavor in ("project", "temp")
+    if page_flavor == "project" and source_path:
         delete_current_button = (
             f'<button type="button" class="nm-delete-current-btn" id="nm-delete-current" '
             f'data-nm-delete-source="{_escape(source_path)}" '
@@ -194,14 +194,21 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         sjson = json.dumps(source, ensure_ascii=False)
         source_toolbar_html = ""
         if source_editable:
-            source_toolbar_html = (
-                '<div class="nm-source-toolbar">'
-                '<button type="button" class="nm-source-save nm-icon-btn" id="nm-source-save" title="保存并退出源码视图" aria-label="保存并退出"><span data-nm-icon="save"></span></button>'
+            temp_page = page_flavor == "temp"
+            project_before = "" if temp_page else (
                 '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-new" title="在与当前笔记相同的目录下新建文件" aria-label="新建笔记"><span data-nm-icon="new"></span></button>'
                 '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-paste-image" title="把剪贴板中的图片粘贴到当前笔记目录的 _static" aria-label="粘贴图片"><span data-nm-icon="image"></span></button>'
                 '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-import" title="把本地文件或 URL 导入到当前笔记目录的 _static" aria-label="导入资源"><span data-nm-icon="import"></span></button>'
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-cmdline" title="打开命令行（:）；Vim 模式下也可在编辑器内按 :" aria-label="打开命令行"><span data-nm-icon="command"></span></button>'
+            )
+            project_after = "" if temp_page else (
                 '<button type="button" class="nm-source-secondary nm-source-delete nm-icon-btn" id="nm-source-delete" title="删除磁盘上的当前源文件" aria-label="删除当前笔记"><span data-nm-icon="delete"></span></button>'
+            )
+            source_toolbar_html = (
+                '<div class="nm-source-toolbar">'
+                '<button type="button" class="nm-source-save nm-icon-btn" id="nm-source-save" title="保存并退出源码视图" aria-label="保存并退出"><span data-nm-icon="save"></span></button>'
+                + project_before +
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-cmdline" title="打开命令行（:）；Vim 模式下也可在编辑器内按 :" aria-label="打开命令行"><span data-nm-icon="command"></span></button>'
+                + project_after +
                 '<label class="nm-source-vim-wrap" title="启用 CodeMirror 内置 Vim 子集（默认关闭；:help 查看命令；偏好会保存在本机）">'
                 '<input type="checkbox" id="nm-source-vim" autocomplete="off" aria-label="Vim 模式"><span class="nm-source-vim-text">Vim 模式</span></label>'
                 '</div>'
@@ -280,6 +287,17 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<script type="application/json" id="nm-review">{review_json}</script>'
         )
 
+    temp_banner_html = ""
+    body_class = ""
+    if page_flavor == "temp":
+        body_class = "nm-temp-page"
+        temp_banner_html = (
+            '<div class="nm-temp-banner" role="note">'
+            '<span class="nm-temp-label">临时渲染</span>'
+            '<span class="nm-temp-text">此页不属于任何笔记工程，保存会直接写回源文件。</span>'
+            '<a href="/temp/">所有临时页面</a>'
+            '</div>'
+        )
     temp_monitor_script = ""
     if page_flavor == "temp":
         temp_monitor_script = f"""
@@ -453,6 +471,14 @@ body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
 body.nm-sidebar-collapsed .nm-sidebar, body.nm-sidebar-collapsed .nm-sidebar-resizer {{ display: none; }}
 body.nm-sidebar-collapsed .nm-main {{ margin-left: 0; }}
 body.nm-sidebar-collapsed .nm-sidebar-show {{ display: block; }}
+.nm-temp-banner {{ display: flex; align-items: center; gap: 10px; flex: 0 0 auto;
+                   padding: 8px 20px; background: #fff8e1; border-bottom: 2px solid #f0b429;
+                   color: #6d4c00; font-size: 12px; }}
+.nm-temp-banner .nm-temp-label {{ font-weight: 700; color: #8a5a00; }}
+.nm-temp-banner .nm-temp-text {{ flex: 1 1 auto; }}
+.nm-temp-banner a {{ color: #8a5a00; font-weight: 600; }}
+body.nm-temp-page .nm-sidebar-tools,
+body.nm-temp-page .nm-sidebar-search {{ display: none; }}
 .nm-tabs {{ display: flex; align-items: center; justify-content: space-between;
            border-bottom: 1px solid #e0e0e0; background: #fafafa; padding: 0 20px; flex: 0 0 auto; }}
 .nm-tabs-left {{ display: flex; align-items: center; gap: 0; }}
@@ -775,7 +801,7 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 }}
 </style>
 </head>
-<body data-nm-project="{_escape(project_id)}" data-nm-page-path="{_escape(str(html_rel_path))}" data-nm-source-path="{_escape(source_path)}">
+<body class="{body_class}" data-nm-project="{_escape(project_id)}" data-nm-page-path="{_escape(str(html_rel_path))}" data-nm-source-path="{_escape(source_path)}">
 <script type="application/json" id="nm-page-meta">{profile_json}</script>
 <script>
 /* 页面 Profile 解析器：页面事实由模板烘焙在 nm-page-meta 里；工程号与运行时
@@ -793,7 +819,7 @@ window.NM_PROFILE = (function () {{
     var t = (window.location.pathname || '').match(/^\\/temp\\/([0-9a-f]{{16}})\\.html$/);
     if (t) p.temp_key = t[1];
   }}
-  p.editable_runtime = !!(p.editable && p.project_num != null);
+  p.editable_runtime = !!(p.editable && (p.project_num != null || p.flavor === 'temp'));
   return p;
 }})();
 /* 页面级错误上报：任何脚本异常（error / unhandledrejection）都在页面底部弹一条可展开的提示，
@@ -928,6 +954,7 @@ window.NM_PROFILE = (function () {{
 <div id="nm-sidebar-resizer" class="nm-sidebar-resizer" role="separator"
      aria-orientation="vertical" aria-label="调整侧边栏宽度" tabindex="0"></div>
 <div class="nm-main">
+{temp_banner_html}
 <div class="nm-tabs">
 <div class="nm-tabs-left">
 <button class="nm-tab active" data-tab="render">渲染</button>

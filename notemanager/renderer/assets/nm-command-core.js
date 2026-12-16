@@ -53,7 +53,7 @@
       editable: editable,
       quickfix: !!(document.body && document.body.classList &&
                   document.body.classList.contains('nm-qf')),
-      note: !!p.source_rel,
+      note: !!(p.source_rel || (p.flavor === 'temp' && p.source_path)),
       hasSource: !!document.getElementById('nm-editor-mount'),
     };
   }
@@ -83,11 +83,12 @@
     var p = profile();
     var out = [];
     var needNote = false, needWindow = false;
+    var notePath = p.source_rel || (p.flavor === 'temp' ? p.source_path : '');
     for (var i = 0; i < argv.length; i++) {
       var token = String(argv[i]);
       if (token === '%') {
-        if (!p.source_rel) { needNote = true; continue; }
-        out.push(String(p.source_rel).replace(/\\/g, '/'));
+        if (!notePath) { needNote = true; continue; }
+        out.push(String(notePath).replace(/\\/g, '/'));
       } else if (token === '#') {
         if (!window.NM_CLIENT_ID) { needWindow = true; continue; }
         out.push(String(window.NM_CLIENT_ID));

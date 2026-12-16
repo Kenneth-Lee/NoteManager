@@ -21,7 +21,7 @@ Markdown `[设计说明](notes.rst#L11-13)`、reST `` `设计说明 <notes.rst#L
 |---|---|---|
 | 笔记，在监控工程里 | `/p/N/<页>.html?highlight=11-13&from=分析.md` | 工程页（可编辑、带索引），渲染视图高亮范围 |
 | 笔记，工程外 | `/temp/open?file=&base=&line=11-13&from=` → `/temp/<key>.html?highlight=11-13` | 临时页，渲染视图高亮范围 |
-| 代码/配置文件（`links.TEMP_CODE_EXTS`） | `/temp/open?...&line=11` → `/temp/<key>.html?line=11` | 临时页自动切到只读源码视图，光标定位行 |
+| 代码/配置文件（`links.TEMP_CODE_EXTS`） | `/temp/open?...&line=11` → `/temp/<key>.html?line=11` | 临时页自动切到源码视图（可编辑），光标定位行 |
 
 **同页切换，不开新标签页**（中键 / Ctrl 点击仍是浏览器原生的新标签页）：浏览器后退就回到原页，
 滚动位置由 bfcache 恢复，临时页按内容缓存不会丢；目标页页签栏上有来源芯片“← 返回 分析.md ·
@@ -49,7 +49,7 @@ md/rst 渲染器都不给“渲染块 ← 源码行”的映射，所以用文�
 
 ## 5. 代码文件的临时页
 
-`_render_temp_view` 对非笔记后缀：渲染面板只有一行说明，源码页签是只读 CodeMirror，按后缀选
+`_render_temp_view` 对非笔记后缀：渲染面板只有一行说明，源码页签是可编辑的 CodeMirror（保存会写回代码文件），按后缀选
 mode（`nm-source-view.js` 的 `CODE_MODES`：python / clike / javascript / css / htmlmixed / shell /
 yaml / go；这些 mode 文件随 codemirror 目录一起复制。rust mode 依赖的 simplemode addon 不在
 codemirror 的 npm 包里，拿不到，`.rs` 暂按纯文本）。读取走 `read_source_text`

@@ -256,6 +256,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return
         elif path == "/help" or path.startswith("/help/"):
             self._serve_help_file(path)
+        elif path == "/temp" or path == "/temp/":
+            self._serve_temp_index()
         elif path.startswith("/temp/"):
             if path == "/temp/open":
                 self._serve_temp_open(parsed.query)
@@ -617,6 +619,11 @@ class WebHandler(BaseHTTPRequestHandler):
             if resp.get("same_file"):
                 self._send_json(resp)
                 return
+        elif path == "/api/save_temp_source":
+            resp = self.daemon_ref.save_temp_source(
+                str(data.get("temp_key", "")),
+                str(data.get("content", "")),
+            )
         elif path == "/api/save_source":
             try:
                 pj = int(data.get("project", -1))
@@ -1082,6 +1089,64 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_error(404, "File not found")
             return
         self._send_file(target)
+
+    def _serve_temp_index(self):
+        """List temporary pages that still exist, newest first."""
+        items = self.daemon_ref.list_temp_views()
+        rows = []
+        for item in items:
+            source = item.get("source_path") or ""
+            source_note = "" if item.get("source_exists") else (
+                ' <span class="missing">源文件不存在</span>'
+            )
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.get("rendered_at") or 0))
+            rows.append(
+                "<tr>"
+                f'<td><a href="{html_escape(item["url"], quote=True)}">{html_escape(item["title"])}</a></td>'
+                f'<td class="path">{html_escape(source)}{source_note}</td>'
+                f'<td class="time">{html_escape(when)}</td>'
+                "</tr>"
+            )
+        body = (
+            "".join(rows) if rows
+            else '<tr><td colspan="3" class="empty">还没有临时渲染的页面。</td></tr>'
+        )
+        html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>临时页面 - NoteManager</title>
+<style>
+* {{ margin: 0; padding: 0; box-sizing: border-box; }}
+body {{ background: #f5f5f5; color: #212121; font-family: -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif; }}
+.container {{ width: min(980px, calc(100% - 40px)); margin: 0 auto; padding: 28px 0 40px; }}
+h1 {{ font-size: 24px; margin-bottom: 6px; }}
+.sub {{ color: #666; font-size: 13px; margin-bottom: 20px; }}
+.card {{ background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden; }}
+table {{ width: 100%; border-collapse: collapse; }}
+th, td {{ padding: 10px 14px; border-bottom: 1px solid #eee; text-align: left; font-size: 13px; }}
+th {{ background: #fafafa; color: #555; font-weight: 600; }}
+td a {{ color: #1565c0; text-decoration: none; font-weight: 600; }}
+td a:hover {{ text-decoration: underline; }}
+.path {{ color: #555; font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }}
+.time {{ color: #777; white-space: nowrap; font-size: 12px; }}
+.missing {{ color: #b71c1c; font-family: sans-serif; }}
+.empty {{ color: #888; text-align: center; padding: 28px; }}
+.back {{ display: inline-block; margin-top: 18px; color: #1565c0; text-decoration: none; font-size: 13px; }}
+.back:hover {{ text-decoration: underline; }}
+</style>
+</head>
+<body><div class="container">
+<h1>临时页面</h1>
+<div class="sub">这些页面来自临时渲染，不属于任何笔记工程；源文件可以继续编辑或重新渲染。</div>
+<div class="card"><table>
+<thead><tr><th>标题</th><th>源文件</th><th>最近渲染</th></tr></thead>
+<tbody>{body}</tbody>
+</table></div>
+<a class="back" href="/">← 返回控制台</a>
+</div></body></html>"""
+        self._send_html(html)
 
     def _serve_temp_file(self, path):
         """Serve temporary rendered single-file pages."""
@@ -1666,7 +1731,7 @@ td a:hover {{ text-decoration: underline; }}
 </head>
 <body>
 <div class="container">
-<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/help/版本历史.html" target="nm-help">版本历史</a><a class="config-link" href="/config">配置文件</a>
+<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/help/版本历史.html" target="nm-help">版本历史</a><a class="config-link" href="/temp/">临时页面</a><a class="config-link" href="/config">配置文件</a>
 <button type="button" class="header-log-btn" onclick="openLogs()">日志</button></h1>
 {release_html}
 <script>

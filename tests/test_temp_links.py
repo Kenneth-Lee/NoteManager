@@ -52,6 +52,14 @@ def _get(port, path):
     return r, body
 
 
+def _post_json(port, path, payload):
+    data = json.dumps(payload).encode("utf-8")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("POST", path, data, {"Content-Type": "application/json", "Content-Length": str(len(data))})
+    r = conn.getresponse(); body = r.read(); conn.close()
+    return r, body
+
+
 def test_temp_links_rewritten_same_tab_with_back_url(env):
     d, server, tmp = env
     url = d._render_temp_view(tmp / "report" / "analysis.md")
@@ -72,7 +80,7 @@ def test_temp_links_rewritten_same_tab_with_back_url(env):
     r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'code.py'}&base={tmp / 'report'}&line=7&from=analysis.md")
     assert r.status == 302 and "line=7" in r.headers["Location"], r.headers
     code_page = _get(server.server_address[1], r.headers["Location"])[1].decode("utf-8")
-    assert "只在「源文件」页签" in code_page and "def f7(): pass" in code_page
+    assert "在「源文件」页签" in code_page and "def f7(): pass" in code_page
     # 不支持的类型 / 越界路径拒绝
     r, _ = _get(server.server_address[1], f"/temp/open?file={tmp / 'report' / 'x.exe'}&base={tmp / 'report'}")
     assert r.status in (400, 404)
@@ -156,9 +164,9 @@ window.addEventListener('load', function () { setTimeout(function () {
 </script>"""
     r = _run_browser(page, script, url_path="/temp/", suffix="?line=7&from=analysis.md")
     assert "error" not in r, r
-    assert r["src"] and not r["render"] and r["readonly"] is True, r
+    assert r["src"] and not r["render"] and r["readonly"] is False, r
     assert r["mode"] == "python" and r["cursor"] == 7, r
-    assert "只在「源文件」页签" in r["note"], r
+    assert "在「源文件」页签" in r["note"], r
 
 
 def test_code_modes_load_without_errors(env):
@@ -248,3 +256,30 @@ def test_static_revalidation_uses_exact_etag(env, tmp_path):
     assert status == 200 and b"new-content" in body and h2["ETag"] != etag, (status, h2)
     status, _, _ = get({"If-None-Match": h2["ETag"]})
     assert status == 304
+
+
+def test_temp_index_lists_existing_pages(env):
+    d, server, tmp = env
+    d._render_temp_view(tmp / "report" / "notes.rst")
+    r, body = _get(server.server_address[1], "/temp/")
+    text = body.decode("utf-8")
+    assert r.status == 200
+    assert "临时页面" in text and "notes.rst" in text
+    assert "/temp/" in text and "返回控制台" in text
+
+
+def test_temp_source_save_endpoint_updates_source(env):
+    d, server, tmp = env
+    source = tmp / "report" / "notes.rst"
+    url = d._render_temp_view(source)
+    key = url.rsplit("/", 1)[-1][:-len(".html")]
+    r, body = _post_json(server.server_address[1], "/api/save_temp_source", {
+        "temp_key": key,
+        "content": "标题\n====\n\n接口保存\n",
+    })
+    assert r.status == 200, body
+    result = json.loads(body)
+    assert result["ok"] is True and result["temp"] is True, result
+    assert "接口保存" in source.read_text(encoding="utf-8")
+    page = _get(server.server_address[1], url)[1].decode("utf-8")
+    assert "接口保存" in page

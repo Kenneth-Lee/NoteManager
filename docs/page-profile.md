@@ -1,5 +1,7 @@
 # 页面 Profile 与统一源码视图 设计文档
 
+> 更新（临时页面改进）：临时页现在也可由内置编辑器编辑并写回源文件；本文中描述“临时页只读”的内容是统一化完成时的历史状态。当前行为见 `docs/web-source-editor.md` 与 `docs/temp-links.md`。
+
 ## 1. 设计目的
 
 nmrd Web 服务三类页面：工程内笔记页（`/p/<工程号>/…`，可编辑）、工程外临时渲染页（`/temp/<key>.html`，只读）、内置帮助页（`/help/…`，只读）。三者的渲染页签本就共享同一实现，但源码页签长期是三份独立实现：`nm-editor.js`（约 2900 行，可编辑超集）挂载 `#nm-editor-mount`，`nm-readonly-source.js`（临时页）挂载 `#nm-readonly-editor-mount`，`nm-help.js`（帮助页）又在页内内联创建第三份。页面身份的判定同样分裂：功能脚本各自用 URL 正则 `/p/(\d+)/`、body 属性或 DOM 元素存在性嗅探自己"在什么页面上"。

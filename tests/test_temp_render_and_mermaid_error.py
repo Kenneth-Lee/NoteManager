@@ -69,7 +69,8 @@ def test_temp_view_html_includes_auto_refresh_probe(tmp_path: Path) -> None:
     assert 'nm-source-ro' in content
     assert 'nm-source-count' in content
     assert '"flavor": "temp"' in content
-    assert '"editable": false' in content
+    assert 'nm-temp-banner' in content
+    assert '"editable": true' in content
 
 
 def test_check_reports_unclosed_markdown_math(tmp_path: Path) -> None:
@@ -190,3 +191,39 @@ def test_inline_scripts_parse_in_strict_engine(tmp_path):
         f.write_text(b, encoding="utf-8")
         r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
         assert r.returncode == 0, f"内联脚本 {i} 语法错误:\n{r.stderr[:800]}"
+
+
+def test_temp_page_is_editable_and_save_updates_source(tmp_path):
+    source = tmp_path / "editable.md"
+    source.write_text("# Demo\n\nhello\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
+
+    url = daemon._render_temp_view(source)
+    key = url.rsplit("/", 1)[-1][:-len(".html")]
+    page = daemon.get_temp_view_dir() / f"{key}.html"
+    content = page.read_text(encoding="utf-8")
+    assert 'body class="nm-temp-page"' in content
+    assert 'nm-temp-banner' in content
+    assert '"editable": true' in content
+
+    saved = daemon.save_temp_source(key, "# Demo\n\nupdated\n")
+    assert saved["ok"] is True and saved["temp"] is True, saved
+    assert source.read_text(encoding="utf-8") == "# Demo\n\nupdated\n"
+    assert "updated" in page.read_text(encoding="utf-8")
+
+    items = daemon.list_temp_views()
+    assert items and items[0]["key"] == key
+    assert items[0]["source_path"] == str(source)
+
+
+def test_temp_source_save_rejects_unknown_key(tmp_path):
+    source = tmp_path / "note.md"
+    source.write_text("# Demo\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
+    daemon._render_temp_view(source)
+
+    result = daemon.save_temp_source("not-a-key", "# Demo\n\nnope\n")
+    assert result["ok"] is False
+    assert "临时页面" in result["error"]
