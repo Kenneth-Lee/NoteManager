@@ -219,6 +219,9 @@ WebUI内置的编辑器可以选择 Vim 或非 Vim 模式。使用 Vim 模式时
    * - ``help`` / ``h`` / ``vimhelp``
      - 打开帮助，可带主题
      - 所有页面
+   * - ``object [类型]`` / ``editobject [类型]``
+     - 无参数时编辑光标处对象，否则弹出新建选择；带类型直接创建（tab/math/mermaid/png/jpg/svg/drawio），详见 :doc:`对象编辑 <objects>`
+     - 有源码的可写页面
    * - ``sidebar`` / ``sb``
      - 收起/展开侧边栏（``on|off``）
      - 有侧边栏的页面

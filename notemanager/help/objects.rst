@@ -1,6 +1,31 @@
 对象编辑
 ========
 
+.. _对象-命令:
+
+对象命令
+--------
+
+编辑器的“编辑/插入对象”按钮和冒号命令行都按当前光标位置处理对象。``:object`` 不带参数
+时，会先识别光标处的 Mermaid 图、表格或公式并编辑它；没有识别到对象时弹出新建选择框。
+``:object <类型>`` 则直接创建指定类型：
+
+.. code-block:: text
+
+   :object tab       表格（也可写 table）
+   :object math      公式（也可写 formula）
+   :object mermaid   Mermaid 图
+   :object png       PNG 图片对象
+   :object jpg       JPG 图片对象
+   :object svg       SVG 图片对象
+   :object drawio    draw.io 图片对象
+   :object           按光标处对象编辑；否则弹出选择
+
+``:object png`` / ``:object jpg`` / ``:object svg`` / ``:object drawio`` 会直接在当前笔记
+目录的 ``_static/`` 创建空白模板图片并插入引用；``:object image`` 则弹出图片类型选择框。
+``:editobject`` 与 ``:object`` 相同。新插入的图片对象保存源码后即可在渲染页点击图片上的
+“编辑”用外部编辑器继续绘制。
+
 .. _对象-表格:
 
 表格
@@ -38,8 +63,8 @@ Mermaid
 粘贴剪贴板图片会保存到源文件目录的 ``_static/`` 并插入引用；也可以导入本地文件或
 URL 资源。
 
-工具栏的“插入模板图片”（Vim 命令行 ``:template``）会在当前笔记目录的 ``_static/`` 创建
-一张空白模板图并插入引用，支持 ``.png``、``.jpg``、``.svg`` 和 ``.drawio``。保存源码后
+工具栏的“插入模板图片”或 ``:object png|jpg|svg|drawio`` 会在当前笔记目录的 ``_static/``
+创建一张空白模板图并插入引用，支持 ``.png``、``.jpg``、``.svg`` 和 ``.drawio``。保存源码后
 图片会渲染出来，点击图片上的“编辑”即可用外部编辑器继续绘制；绘制完成存盘后页面自动
 更新。
 

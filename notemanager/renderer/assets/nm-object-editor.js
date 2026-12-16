@@ -58,7 +58,7 @@
       '<div class="nm-note-dialog" role="dialog" aria-label="新建对象">' +
         '<div class="nm-note-head"><h2>新建对象</h2>' +
           '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
-        '<p class="nm-import-hint">光标处没有识别到可编辑的表格或公式，请选择新建类型。</p>' +
+        '<p class="nm-import-hint">光标处没有识别到可编辑的表格、公式或 Mermaid 图，请选择新建类型。</p>' +
         '<div class="nm-object-create-choices">' +
           '<button type="button" class="nm-object-create" data-object="table">' +
             '<strong>新建表格</strong><span>两行两列，可增删行列</span></button>' +
@@ -66,6 +66,8 @@
             '<strong>新建公式</strong><span>行内或行间，KaTeX 实时预览</span></button>' +
           '<button type="button" class="nm-object-create" data-object="mermaid">' +
             '<strong>新建 Mermaid 图</strong><span>流程图、时序图、类图等模板</span></button>' +
+          '<button type="button" class="nm-object-create" data-object="image">' +
+            '<strong>新建图片对象</strong><span>PNG / JPG / SVG / draw.io 空白模板</span></button>' +
         '</div>' +
         '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button></div>' +
       '</div>';
@@ -87,6 +89,10 @@
       button.addEventListener('click', function () {
         var kind = button.getAttribute('data-object');
         close();
+        if (kind === 'image') {
+          clickButton('nm-source-template-image');
+          return;
+        }
         var target = kind === 'table' ? 'nm-source-table'
           : (kind === 'mermaid' ? 'nm-source-mermaid' : 'nm-source-math');
         clickButton(target);
@@ -127,6 +133,60 @@
       }
     });
   }
+
+  var OBJECT_KIND_ALIASES = {
+    tab: 'table',
+    table: 'table',
+    math: 'math',
+    formula: 'math',
+    mermaid: 'mermaid',
+    image: 'image',
+    png: 'png',
+    jpg: 'jpg',
+    jpeg: 'jpg',
+    svg: 'svg',
+    drawio: 'drawio',
+  };
+
+  function runObjectCommand(arg) {
+    var raw = String(arg == null ? '' : arg).trim().toLowerCase();
+    if (!raw) {
+      openObjectEditor();
+      return null;
+    }
+    var parts = raw.split(/\s+/);
+    if (parts.length > 1) {
+      var msg = 'object 只能指定一个类型，例如 :object png';
+      setStatus(msg, true);
+      return {message: msg, error: true};
+    }
+    var requested = parts[0].replace(/^\./, '');
+    var kind = OBJECT_KIND_ALIASES[requested];
+    if (!kind) {
+      var err = '不认识的 object 类型: ' + requested +
+        '（可选 tab / math / mermaid / png / jpg / svg / drawio）';
+      setStatus(err, true);
+      return {message: err, error: true};
+    }
+    if (kind === 'image') {
+      clickButton('nm-source-template-image');
+      return null;
+    }
+    if (kind === 'png' || kind === 'jpg' || kind === 'svg' || kind === 'drawio') {
+      if (typeof window.nmCreateTemplateImage !== 'function') {
+        var missing = '当前编辑器没有可用的图片对象创建入口';
+        setStatus(missing, true);
+        return {message: missing, error: true};
+      }
+      window.nmCreateTemplateImage(kind);
+      return null;
+    }
+    var target = kind === 'table' ? 'nm-source-table'
+      : (kind === 'mermaid' ? 'nm-source-mermaid' : 'nm-source-math');
+    clickButton(target);
+    return null;
+  }
+  window.nmObjectCommand = runObjectCommand;
 
   function ensureButton() {
     var tableBtn = document.getElementById('nm-source-table');

@@ -684,12 +684,14 @@
       setTimeout(function () { if (kind) kind.focus(); }, 0);
     }
 
-    function createTemplateImage() {
-      if (!templateOverlay) return;
-      var kind = templateOverlay.querySelector('#nm-template-kind').value;
-      var btn = templateOverlay.querySelector('#nm-template-create');
+    function createTemplateImage(kindOverride) {
+      var kind = typeof kindOverride === 'string' && kindOverride
+        ? kindOverride
+        : (templateOverlay ? templateOverlay.querySelector('#nm-template-kind').value : 'png');
+      kind = String(kind || 'png').toLowerCase();
+      var btn = templateOverlay ? templateOverlay.querySelector('#nm-template-create') : null;
       if (btn) btn.disabled = true;
-      setTemplateError('');
+      if (templateOverlay) setTemplateError('');
       setStatus('创建模板图片…');
       suppressBuildReloadWhile(function () {
         return fetch('/api/template_image', {
@@ -704,16 +706,18 @@
         });
       }).then(function (d) {
         if (insertAssetResult(d)) {
-          closeTemplateDialog();
+          if (templateOverlay && !templateOverlay.hidden) closeTemplateDialog();
           setStatus('模板图片已插入，请保存源码；保存后可点击图片上的“编辑”绘制');
         }
       }).catch(function (err) {
-        setTemplateError(err && err.message ? err.message : '创建模板图片失败');
-        setStatus(err && err.message ? err.message : '创建模板图片失败', true);
+        var msg = err && err.message ? err.message : '创建模板图片失败';
+        if (templateOverlay) setTemplateError(msg);
+        setStatus(msg, true);
       }).finally(function () {
         if (btn) btn.disabled = false;
       });
     }
+    window.nmCreateTemplateImage = createTemplateImage;
 
     var referenceOverlay = null;
     var referenceItems = [];
@@ -1102,6 +1106,7 @@
         var NM_EX_TAKES_ARGS = {
           abbreviate: 1, ab: 1, unabbreviate: 1, una: 1, colorscheme: 1, colo: 1, set: 1,
           help: 1, vimhelp: 1, write: 1, w: 1, wq: 1, x: 1,
+          object: 1, editobject: 1,
           /* 诊断命令经 __nmRegisterDiagEx 登记进 ex，参数转交名称空间 */
           diag: 1, goto: 1, cc: 1, filter: 1
         };
@@ -2310,6 +2315,9 @@
          不再落到这里——它的表里没有这些名字。 */
       if (window.NmEx) {
         NmEx.define('source', window.__nmVimExCommands, function (args, name) {
+          if ((name === 'object' || name === 'editobject') && window.nmObjectCommand) {
+            return window.nmObjectCommand(args || '');
+          }
           if (!cm.state || !cm.state.vim) {
             var fb = NmEx.fallbackEx && NmEx.fallbackEx(name, args);
             if (fb !== null && fb !== undefined) return fb;
@@ -2557,17 +2565,22 @@
       CodeMirror.Vim.defineEx('import', 'import', function () {
         clickSourceButton('nm-source-import');
       });
-      CodeMirror.Vim.defineEx('template', 'template', function () {
-        clickSourceButton('nm-source-template-image');
-      });
       CodeMirror.Vim.defineEx('ref', 'ref', function () {
         clickSourceButton('nm-source-reference');
       });
-      CodeMirror.Vim.defineEx('object', 'object', function () {
-        clickSourceButton('nm-source-object');
+      CodeMirror.Vim.defineEx('object', 'object', function (cm, params) {
+        if (window.nmObjectCommand) {
+          window.nmObjectCommand((params && params.args || []).join(' '));
+        } else {
+          clickSourceButton('nm-source-object');
+        }
       });
-      CodeMirror.Vim.defineEx('editobject', 'editobject', function () {
-        clickSourceButton('nm-source-object');
+      CodeMirror.Vim.defineEx('editobject', 'editobject', function (cm, params) {
+        if (window.nmObjectCommand) {
+          window.nmObjectCommand((params && params.args || []).join(' '));
+        } else {
+          clickSourceButton('nm-source-object');
+        }
       });
       CodeMirror.Vim.defineEx('table', 'table', function () {
         clickSourceButton('nm-source-table');

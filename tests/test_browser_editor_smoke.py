@@ -2343,10 +2343,11 @@ window.addEventListener('load', function () {
       window.nmHelp.resolve('label:诊断-热键'),
       window.nmHelp.resolve(':add'),
       window.nmHelp.resolve(':nmr add'),
-      window.nmHelp.resolve(':to')
+      window.nmHelp.resolve(':to'),
+      window.nmHelp.resolve(':object')
     ]).then(function (items) {
       document.title = JSON.stringify({chapter: items[0], label: items[1],
-        add: items[2], nmrAdd: items[3], to: items[4]});
+        add: items[2], nmrAdd: items[3], to: items[4], object: items[5]});
     }).catch(function (e) { document.title = JSON.stringify({error: String(e)}); });
   }, 900);
 });
@@ -2359,6 +2360,7 @@ window.addEventListener('load', function () {
     assert result["add"]["path"] == "hotkey_cmd.html#nmr-命令", result
     assert result["nmrAdd"]["path"] == "hotkey_cmd.html#nmr-命令", result
     assert result["to"]["path"] == "navigation.html", result
+    assert result["object"]["path"] == "objects.html#对象-命令", result
 
 
 def test_help_topic_resolves_and_jumps_directly(tmp_path):

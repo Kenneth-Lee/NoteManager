@@ -85,12 +85,10 @@ Vim 模式
      - 粘贴图片
    * - ``:import``
      - 导入本地文件/URL 资源
-   * - ``:template``
-     - 插入空白模板图片（png/jpg/svg/drawio）
    * - ``:ref``
      - 插入资源引用
-   * - ``:object`` / ``:editobject``
-     - 自动识别光标下的表格/公式/Mermaid；识别不了时选择新建
+   * - ``:object [类型]`` / ``:editobject [类型]``
+     - 无参数：编辑光标处对象，否则弹出选择；带类型直接创建（tab/math/mermaid/png/jpg/svg/drawio）
    * - ``:table`` / ``:math`` / ``:formula`` / ``:mermaid``
      - 编辑或插入对应对象
    * - ``:delete``
