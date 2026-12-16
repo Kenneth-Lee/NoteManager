@@ -35,7 +35,7 @@ def test_control_panel_has_popup_logs_and_manual_path_add(monkeypatch):
     page = web._render_panel(_fake_daemon())
     assert "id=\"log-modal\"" in page
     assert "id=\"log-view\"" in page
-    assert '<link rel="icon" type="image/x-icon" href="/favicon.ico">' in page
+    assert '<link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">' in page
     assert "id=\"dir-input\"" in page
     assert "id=\"add-status\"" in page
     assert "id=\"pick-dir-btn\"" not in page

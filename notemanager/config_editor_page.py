@@ -14,7 +14,7 @@ def render() -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
 <title>配置文件编辑器 - NoteManager</title>
 <style>
 .ap-layout { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }

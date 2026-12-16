@@ -1151,7 +1151,7 @@ class WebHandler(BaseHTTPRequestHandler):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
 <title>临时页面 - NoteManager</title>
 <style>
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
@@ -1725,7 +1725,7 @@ def _render_panel(daemon_ref) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
 <title>NoteManager</title>
 <style>
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
