@@ -1837,7 +1837,8 @@ td a:hover {{ text-decoration: underline; }}
 .nm-vim-completion-item {{ display: block; width: 100%; border: 0; background: transparent;
     text-align: left; padding: 4px 7px; cursor: pointer; color: inherit; font: inherit;
     border-radius: 3px; }}
-.nm-vim-completion-item:hover, .nm-vim-completion-item:focus {{ background: #e8f0fe; }}
+.nm-vim-completion-item:hover, .nm-vim-completion-item:focus,
+.nm-vim-completion-item.selected {{ background: #e8f0fe; }}
 #toast {{
     position: fixed; bottom: 20px; right: 20px;
     padding: 12px 20px; border-radius: 4px;
@@ -1853,7 +1854,14 @@ td a:hover {{ text-decoration: underline; }}
 {release_html}
 <script>
 function nmOpenHelp(topic) {{
-  var w = window.open('/help/index.html?' + (topic ? 'q=' + encodeURIComponent(topic) + '&' : '') + 'from=' + encodeURIComponent(location.href), 'nm-help');
+  var target = '/help/index.html?' + (topic ? 'q=' + encodeURIComponent(topic) + '&' : '') + 'from=' + encodeURIComponent(location.href);
+  var hit = topic && window.nmCommandHelp && window.nmCommandHelp.path ? window.nmCommandHelp.path(topic) : null;
+  if (hit && hit.path) {{
+    var path = hit.path, hash = '', pos = path.indexOf('#');
+    if (pos >= 0) {{ hash = path.slice(pos); path = path.slice(0, pos); }}
+    target = '/help/' + path + '?q=' + encodeURIComponent(topic) + '&from=' + encodeURIComponent(location.href) + hash;
+  }}
+  var w = window.open(target, 'nm-help');
   if (w && w.focus) w.focus();
   return false;
 }}
@@ -1882,7 +1890,7 @@ function nmOpenHelp(topic) {{
   <li>在下面<b>添加目录</b>：放着你 rst / md / txt 笔记的文件夹，NoteManager 只监控它，不改你的文件。</li>
   <li>在“监控目录”里点工程名进入：<b>Ctrl/⌘ K</b> 搜索、在侧边栏的目录树里点笔记即打开渲染页。</li>
   <li>笔记页按 <code>:</code> 输入 <code>help</code>（或点右上角 <b>?</b>）随时查快捷键与命令；<a href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">先看帮助首页</a>。</li>
-  <li>控制台也能按 <code>:</code> 打开命令行：<code>:nmr add ~/notes</code>、<code>:nmr rm ~/notes</code>、<code>:rebuild</code>、<code>:help</code>（当前目录是用户主目录）。</li>
+  <li>控制台也能按 <code>:</code> 打开命令行：<code>:nmr add ~/notes</code>、<code>:nmr remove ~/notes</code>、<code>:nmr rebuild</code>、<code>:help</code>（当前目录是用户主目录）。</li>
 </ol>
 </div>
 

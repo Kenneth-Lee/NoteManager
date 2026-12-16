@@ -42,16 +42,18 @@ daemon 进程内调 `cli.main()`：
 
 ## 4. 控制台（`/`）的命令行
 
-控制台页不属于任何工程，没有工程页那套 NmEx/CodeMirror，所以有一套自足的小实现
+控制台页不属于任何工程，没有工程页那套 CodeMirror，但命令仍由公共的 `NmCommands` 调度，
+并复用页面的 Tab 补全实现；控制台只保留一个底部输出面板
 （`renderer/assets/nm-console.js`，经 `/console/nm-console.js` 提供——控制台没有 `_static`，
 这条路由只放行白名单里的文件，不是通用文件服务器）：
 
 - 页面上按 `:` 打开底部命令行（在输入框、可编辑区域里按 `:` 不弹出，免得打字时打扰）；
-  `Esc` 关闭，`Enter` 执行，`↑`/`↓` 翻历史（存在 localStorage）；
+  `Esc` 关闭，`Enter` 执行，`↑`/`↓` 翻历史（存在 localStorage）；`Tab` 补全命令，空输入
+  `Tab` 列出当前上下文命令；
 - 命令：`help [主题]`（打开帮助窗口）、`nmr <子命令> [参数…]`（真正的 nmr 子进程，输出经
-  SSE 流回命令行面板）；
-- 常用短写：`add` / `rm` / `rebuild` / `export` / `default` / `status` / `open` / `view` /
-  `search` / `config`，都等价于对应的 `nmr` 子命令（`config`、`open` 是页面跳转）；
+  SSE 流回命令行面板）；`to`/`config` 等公共命令与其它页面相同；
+- 控制台**没有** `add` / `rm` / `remove` / `rebuild` 等独立短写；项目维护统一写成
+  `:nmr add …`、`:nmr remove …`、`:nmr rebuild …`；
 - **cwd 是用户主目录**：控制台没有工程目录，daemon 在“页面不属于任何工程”时用 `Path.home()`
   作为子进程的 cwd，所以 `:nmr add ~/notes`、`:nmr add notes` 这类相对路径都以 home 为准；
 - `stop`/`remove` 这类会改变运行环境的命令和工程页一样需要确认（`nmr` 子进程自己会问的除外，

@@ -2340,9 +2340,13 @@ window.addEventListener('load', function () {
   setTimeout(function () {
     Promise.all([
       window.nmHelp.resolve('chapter:全局快捷键'),
-      window.nmHelp.resolve('label:诊断-热键')
+      window.nmHelp.resolve('label:诊断-热键'),
+      window.nmHelp.resolve(':add'),
+      window.nmHelp.resolve(':nmr add'),
+      window.nmHelp.resolve(':to')
     ]).then(function (items) {
-      document.title = JSON.stringify({chapter: items[0], label: items[1]});
+      document.title = JSON.stringify({chapter: items[0], label: items[1],
+        add: items[2], nmrAdd: items[3], to: items[4]});
     }).catch(function (e) { document.title = JSON.stringify({error: String(e)}); });
   }, 900);
 });
@@ -2352,6 +2356,9 @@ window.addEventListener('load', function () {
     assert result.get("error") is None, result
     assert result["chapter"]["path"] == "hotkey_cmd.html#global", result
     assert result["label"]["path"] == "hotkey_cmd.html#诊断-热键", result
+    assert result["add"]["path"] == "hotkey_cmd.html#nmr-命令", result
+    assert result["nmrAdd"]["path"] == "hotkey_cmd.html#nmr-命令", result
+    assert result["to"]["path"] == "navigation.html", result
 
 
 def test_help_topic_resolves_and_jumps_directly(tmp_path):

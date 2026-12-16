@@ -369,7 +369,9 @@
         window.nmOpenHelp(topic);
         return null;
       }
-      var url = '/help/index.html' + (topic ? '?q=' + encodeURIComponent(topic) : '');
+      var mapped = commandHelpTopic(topic);
+      var url = mapped && mapped.path ? '/help/' + mapped.path
+        : '/help/index.html' + (topic ? '?q=' + encodeURIComponent(topic) : '');
       var w = window.open(url, 'nm-help');
       if (w && w.focus) w.focus();
       return null;
@@ -427,35 +429,93 @@
     },
   });
 
-  /* 控制台专属的 CLI/导航入口。它们只在 page=console 生效；工程页用 :nmr <子命令>
-     访问同一个 CLI，不把控制台短写混进页面补全词表。 */
+  /* 控制台没有独立的 CLI 短写：项目维护统一走 :nmr add/remove/rebuild/...。
+     只有一个例外是 q 在该上下文表示关闭窗口（其它页面有各自的 q 语义）。 */
   function consoleOnly() { return function (ctx) { return ctx.page === 'console'; }; }
-  function nmrAlias(subcommand) {
-    return function (args) {
-      if (typeof window.__nmNmrCommand !== 'function') {
-        return {message: 'nmr 子命令通道未就绪', error: true};
-      }
-      var text = String(args || '').trim();
-      return window.__nmNmrCommand(subcommand + (text ? ' ' + text : ''));
-    };
-  }
-  ['add', 'rebuild', 'export', 'default', 'status', 'view', 'search'].forEach(function (name) {
-    define({name: name, args: true, when: consoleOnly(), run: nmrAlias(name)});
-  });
-  define({name: 'rm', args: true, when: consoleOnly(), run: nmrAlias('remove')});
-  define({name: 'remove', args: true, when: consoleOnly(), run: nmrAlias('remove')});
   define({
-    name: 'open', args: true, when: consoleOnly(),
-    run: function (args) {
-      var idx = String(args || '').trim();
-      window.location.href = (!idx) ? '/p/0/' : '/p/' + encodeURIComponent(idx) + '/';
-      return null;
-    }
-  });
-  define({
-    name: 'config', args: false, when: consoleOnly(),
+    name: 'config', args: false,
+    usage: '打开配置文件页',
     run: function () { window.location.href = '/config'; return null; }
   });
+
+  var COMMAND_HELP_PATHS = {
+    'help': 'hotkey_cmd.html#命令名称空间',
+    'h': 'hotkey_cmd.html#命令名称空间',
+    'vimhelp': 'hotkey_cmd.html#命令名称空间',
+    'q': 'hotkey_cmd.html#命令名称空间',
+    'quit': 'hotkey_cmd.html#命令名称空间',
+    'to': 'navigation.html',
+    'nmr': 'hotkey_cmd.html#nmr-命令',
+    'config': 'setting.html',
+    'split': 'hotkey_cmd.html#命令名称空间',
+    'diag': 'hotkey_cmd.html#命令名称空间',
+    'sync': 'hotkey_cmd.html#命令名称空间',
+    'external': 'hotkey_cmd.html#命令名称空间',
+    'ext': 'hotkey_cmd.html#命令名称空间',
+    'sidebar': 'hotkey_cmd.html#命令名称空间',
+    'sb': 'hotkey_cmd.html#命令名称空间',
+    'w': 'hotkey_cmd.html#命令名称空间',
+    'write': 'hotkey_cmd.html#命令名称空间',
+    'wq': 'hotkey_cmd.html#命令名称空间',
+    'x': 'hotkey_cmd.html#命令名称空间',
+    'next': 'hotkey_cmd.html#命令名称空间',
+    'cn': 'hotkey_cmd.html#命令名称空间',
+    'n': 'hotkey_cmd.html#命令名称空间',
+    'prev': 'hotkey_cmd.html#命令名称空间',
+    'cp': 'hotkey_cmd.html#命令名称空间',
+    'p': 'hotkey_cmd.html#命令名称空间',
+    'first': 'hotkey_cmd.html#命令名称空间',
+    'cfirst': 'hotkey_cmd.html#命令名称空间',
+    'last': 'hotkey_cmd.html#命令名称空间',
+    'clast': 'hotkey_cmd.html#命令名称空间',
+    'goto': 'hotkey_cmd.html#命令名称空间',
+    'cc': 'hotkey_cmd.html#命令名称空间',
+    'filter': 'hotkey_cmd.html#命令名称空间',
+    'set': 'hotkey_cmd.html#命令名称空间',
+    'abandon': 'hotkey_cmd.html#命令名称空间',
+    'qa': 'hotkey_cmd.html#命令名称空间',
+    'convert': 'hotkey_cmd.html#命令名称空间',
+    'exportmd': 'hotkey_cmd.html#命令名称空间',
+    'exportrst': 'hotkey_cmd.html#命令名称空间',
+    'add': 'hotkey_cmd.html#nmr-命令',
+    'remove': 'hotkey_cmd.html#nmr-命令',
+    'rm': 'hotkey_cmd.html#nmr-命令',
+    'rebuild': 'hotkey_cmd.html#nmr-命令',
+    'export': 'hotkey_cmd.html#nmr-命令',
+    'default': 'hotkey_cmd.html#nmr-命令',
+    'status': 'hotkey_cmd.html#nmr-命令',
+    'view': 'hotkey_cmd.html#nmr-命令',
+    'search': 'hotkey_cmd.html#nmr-命令',
+    'temp': 'hotkey_cmd.html#nmr-命令',
+    'check': 'hotkey_cmd.html#nmr-命令',
+    'nmr-add': 'hotkey_cmd.html#nmr-命令',
+    'nmr-remove': 'hotkey_cmd.html#nmr-命令',
+    'nmr-rm': 'hotkey_cmd.html#nmr-命令',
+    'nmr-rebuild': 'hotkey_cmd.html#nmr-命令',
+    'nmr-export': 'hotkey_cmd.html#nmr-命令',
+    'nmr-default': 'hotkey_cmd.html#nmr-命令',
+    'nmr-status': 'hotkey_cmd.html#nmr-命令',
+    'nmr-view': 'hotkey_cmd.html#nmr-命令',
+    'nmr-search': 'hotkey_cmd.html#nmr-命令',
+    'nmr-temp': 'hotkey_cmd.html#nmr-命令',
+    'nmr-check': 'hotkey_cmd.html#nmr-命令',
+  };
+
+  function commandHelpTopic(query) {
+    var s = String(query || '').trim().toLowerCase();
+    if (!s) return null;
+    if (s.charAt(0) === ':') s = s.slice(1).trim();
+    else if (!/^nmr(?:\s|$)/.test(s)) return null;
+    if (!s) return null;
+    var parts = s.split(/\s+/);
+    var key = parts[0];
+    if (key === 'nmr' && parts.length > 1) key = 'nmr-' + parts[1];
+    var path = COMMAND_HELP_PATHS[key];
+    if (!path) return null;
+    return {path: path, title: '命令 ' + s};
+  }
+
+  window.nmCommandHelp = {path: commandHelpTopic};
 
   window.NmCommands = {
     currentContext: currentContext,

@@ -2379,7 +2379,8 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
 .nm-vim-completion-item { display: block; width: 100%; border: 0; background: transparent;
                           text-align: left; padding: 4px 7px; cursor: pointer; color: inherit;
                           font: inherit; border-radius: 3px; }
-.nm-vim-completion-item:hover, .nm-vim-completion-item:focus { background: #e8f0fe; }
+.nm-vim-completion-item:hover, .nm-vim-completion-item:focus,
+.nm-vim-completion-item.selected { background: #e8f0fe; }
 .nm-vim-settings-dialog { width: min(620px, calc(100vw - 32px)); }
 .nm-vim-settings-fields { display: grid; gap: 8px; margin: 12px 0; }
 .nm-vim-settings-fields label { display: flex; align-items: center; gap: 8px; }
@@ -5374,12 +5375,23 @@ window.nmRevealSidebarDir = function(id) {
     return (type === 'grep' ? 0 : 100) + score;
   }
 
+  function commandHelpTopic(query) {
+    if (window.nmCommandHelp && typeof window.nmCommandHelp.path === 'function') {
+      return window.nmCommandHelp.path(query);
+    }
+    return null;
+  }
+
   function resolveHelpTopic(query) {
     var raw = String(query || '').trim().toLowerCase();
     var typeFilter = null;
     var m = raw.match(/^(chapter|label|index|fname|grep):\\s*(.*)$/);
     if (m) { typeFilter = m[1]; raw = (m[2] || '').trim(); }
     var q = raw;
+    if (!typeFilter) {
+      var fromCommand = commandHelpTopic(q);
+      if (fromCommand) return Promise.resolve(fromCommand);
+    }
     return fetchHelpIndex().then(function (data) {
       if (!data || !data.documents || !q) return null;
       var best = null;

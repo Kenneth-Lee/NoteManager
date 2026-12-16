@@ -656,12 +656,14 @@
     'unmap', 'vglobal', 'v', 'vimhelp', 'vmap', 'vm', 'w', 'write', 'yank', 'y'
   ];
   var vimCompletionPopup = null;
+  var vimCompletionState = null;
 
   function closeVimCompletion() {
     if (vimCompletionPopup && vimCompletionPopup.parentNode) {
       vimCompletionPopup.parentNode.removeChild(vimCompletionPopup);
     }
     vimCompletionPopup = null;
+    vimCompletionState = null;
   }
 
   function commonCompletionPrefix(values) {
@@ -675,9 +677,39 @@
     return prefix;
   }
 
+  function selectVimCompletion(index) {
+    if (!vimCompletionPopup || !vimCompletionState) return;
+    var items = vimCompletionPopup.querySelectorAll('.nm-vim-completion-item');
+    if (!items.length) return;
+    var n = items.length;
+    vimCompletionState.index = (index + n) % n;
+    for (var i = 0; i < items.length; i++) {
+      items[i].classList.toggle('selected', i === vimCompletionState.index);
+    }
+    var active = items[vimCompletionState.index];
+    if (active && active.scrollIntoView) active.scrollIntoView({block: 'nearest'});
+  }
+
+  function applyVimCompletionChoice() {
+    if (!vimCompletionState) return;
+    var state = vimCompletionState;
+    var value = state.matches[state.index];
+    if (value == null) return;
+    applyVimCompletion(state.input, state.base + value + (state.appendSpace ? ' ' : ''));
+    closeVimCompletion();
+  }
+
   function showVimCompletion(input, matches, base, appendSpace) {
     closeVimCompletion();
     if (!matches.length) return;
+    vimCompletionState = {
+      input: input,
+      value: input.value,
+      matches: matches.slice(),
+      base: base,
+      appendSpace: appendSpace,
+      index: 0
+    };
     vimCompletionPopup = document.createElement('div');
     vimCompletionPopup.className = 'nm-vim-completion';
     matches.forEach(function (value) {
@@ -695,6 +727,7 @@
       vimCompletionPopup.appendChild(item);
     });
     document.body.appendChild(vimCompletionPopup);
+    selectVimCompletion(0);
     var rect = input.getBoundingClientRect();
     var gap = 8;
     var needed = Math.min(vimCompletionPopup.scrollHeight || 240, 240);
@@ -829,6 +862,27 @@
     if (target && target.closest && target.closest('.CodeMirror-dialog')) return;
     closeVimCompletion();
   }, true);
+  document.addEventListener('keydown', function (event) {
+    if (!vimCompletionPopup || !vimCompletionState) return;
+    if (event.target !== vimCompletionState.input) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    var key = event.key;
+    if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Enter' && key !== 'Escape') return;
+    if (key === 'Escape') {
+      /* 先关闭补全；Esc 继续传给命令行/对话框，维持原来“一次 Esc 关闭对话框”的行为。 */
+      closeVimCompletion();
+      return;
+    }
+    if (event.target.value !== vimCompletionState.value) {
+      closeVimCompletion();
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (key === 'Enter') { applyVimCompletionChoice(); return; }
+    selectVimCompletion(vimCompletionState.index + (key === 'ArrowDown' ? 1 : -1));
+  }, true);
+
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') closeVimCompletion();
   }, true);

@@ -1,4 +1,4 @@
-"""控制台的命令行（按 `:`）：help、nmr 子命令和几个常用短写（docs/web-cli.md §控制台）。
+"""控制台的命令行（按 `:`）：help、nmr 子命令和公共命令（docs/web-cli.md §控制台）。
 
 控制台没有当前工程，命令行的 cwd 是用户主目录。这里既验证服务端（脚本路由、cwd 兜底），
 也用真浏览器跑一遍“按 : → 输入命令 → 看输出”。
@@ -110,9 +110,12 @@ BROWSER_SCRIPT = """
     out.nmrSent = sent[0];
     out.nmrStatus = document.querySelector('#nm-console-cmd .nm-cc-status').textContent;
 
-    window.__nmConsoleCmd.run('rm "~/some dir"');
+    window.__nmConsoleCmd.run('nmr remove "~/some dir"');
     await tick();
     out.rmSent = sent[1];
+    out.addResolvable = !!window.NmCommands.resolve('add');
+    out.openResolvable = !!window.NmCommands.resolve('open');
+    out.configResolvable = !!window.NmCommands.resolve('config');
 
     window.__nmConsoleCmd.run('bogus');
     out.unknown = document.querySelector('#nm-console-cmd .nm-cc-out').textContent;
@@ -146,6 +149,25 @@ BROWSER_SCRIPT = """
       document.querySelectorAll('.nm-vim-completion-item'),
       function (n) { return n.textContent; }
     );
+    var firstSelected = document.querySelector('.nm-vim-completion-item.selected');
+    var firstText = firstSelected ? firstSelected.textContent : null;
+    ci.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40,
+      bubbles: true, cancelable: true}));
+    var secondSelected = document.querySelector('.nm-vim-completion-item.selected');
+    out.arrowSelected = secondSelected ? secondSelected.textContent : null;
+    out.arrowMoved = out.arrowSelected && out.arrowSelected !== firstText;
+    ci.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+      bubbles: true, cancelable: true}));
+    out.arrowCompleted = ci.value;
+    out.arrowPopupClosed = !document.querySelector('.nm-vim-completion');
+    // :help :命令 在控制台直接定位命令说明（不用帮助索引全文搜索）。
+    var openedHelp = [];
+    var realOpen = window.open;
+    window.open = function (url, target) { openedHelp.push({url: url, target: target}); return null; };
+    window.__nmConsoleCmd.run('help :add');
+    await tick();
+    out.helpCommand = openedHelp[0] || null;
+    window.open = realOpen;
     // 控制台 q：尝试关闭窗口；这里只验证命令存在且调用 window.close。
     var closeCalls = 0;
     window.close = function () { closeCalls += 1; };
@@ -187,12 +209,22 @@ def test_console_command_line_in_browser(tmp_path, monkeypatch):
         assert out["nmrSent"]["argv"] == ["nmr", "add", "~/notes"]
         assert out["nmrSent"]["client_id"] is not None
         assert out["rmSent"]["argv"] == ["nmr", "remove", "~/some dir"]
+        assert out["addResolvable"] is False and out["openResolvable"] is False, out
+        assert out["configResolvable"] is True, out
         assert "不认识的命令" in out["unknown"]
         assert out["closed"] is True
         assert out["typingColonOpened"] is False        # 输入框里按冒号不弹
         assert out["colonOpened"] is True                # 页面上按冒号弹出
         assert out["tabCompleted"] == "help ", out
         assert out["tabPopup"] and "q" in out["tabItems"] and "nmr" in out["tabItems"], out
+        assert out["arrowMoved"] is True, out
+        assert out["arrowCompleted"] == out["arrowSelected"] + " ", out
+        assert out["arrowPopupClosed"] is True, out
+        assert out["helpCommand"] and out["helpCommand"]["url"].startswith(
+            "/help/hotkey_cmd.html?q=%3Aadd&from="
+        ), out
+        assert out["helpCommand"]["url"].endswith("#nmr-命令"), out
+        assert out["helpCommand"]["target"] == "nm-help", out
         assert out["qResolvable"] is True and out["qCloseCalls"] == 1, out
     finally:
         if ws is not None:

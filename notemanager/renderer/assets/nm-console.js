@@ -1,9 +1,10 @@
 /* NoteManager 控制台（/）的命令行：按 `:` 打开，和笔记页的 : 命令行同一个入口感觉。
 
-   控制台没有工程页那套 NmEx/CodeMirror，这里保持自足：
+   控制台没有工程页的 CodeMirror；命令和 Tab 补全使用公共实现，这里只保留
+   控制台自己的底部输出面板：
      - `help [主题]` 打开帮助（和页头“帮助”同一个窗口）
      - `nmr <子命令…>` 起一个真正的 nmr 子进程，输出经 SSE（cli_output/cli_done）流回来
-     - 常用命令的短写：add / rm / rebuild / export / default / status / open / view / search / config
+     - 与其它页面共用 NmCommands、补全和 :to；控制台没有独立的 add/rm 等 CLI 短写
    控制台没有“当前工程”，命令行的 cwd 是用户主目录（daemon 侧在页面没有工程时按 home 兜底），
    所以 `:nmr add 笔记` 这类相对路径按 home 解释，绝对路径当然也可以。 */
 (function () {
@@ -216,17 +217,8 @@
 
   var USAGE = [
     '控制台可用的命令（和笔记页的 `:` 命令行同一种输入方式）：',
-    '  help [主题]            打开帮助（主题省略就是帮助首页）',
+    '  help [主题]            打开帮助（主题省略时列出控制台命令）',
     '  nmr <子命令> [参数…]   运行 nmr 子命令，例如：nmr status / nmr add ~/notes / nmr rebuild -p 0',
-    '  add <目录>             添加到监控（= nmr add）',
-    '  rm <目录>              取消监控（= nmr remove，不会删除文件）',
-    '  rebuild [-p 工程]      重建（= nmr rebuild；默认只补变化）',
-    '  export [-p 工程]       导出手机阅读用 .html.zip（= nmr export）',
-    '  default [工程]         设为默认工程（= nmr default）',
-    '  status                 看 daemon 状态（= nmr status）',
-    '  open [编号]            打开工程页（/p/编号/）',
-    '  view <文件>            在 Web UI 打开笔记（= nmr view）',
-    '  search <关键词>        搜索（= nmr search）',
     '  nmr temp list|clean|delete P|clear  查看/清理临时页面记录',
     '  q                      关闭当前浏览器窗口（浏览器允许时）',
     '  to [目标]              切换操作对象，例如 to $notes/dir 或 to dir/note',
@@ -278,15 +270,6 @@
       }
       return;
     }
-    if (cmd === 'config') {
-      window.location.href = '/config';
-      return;
-    }
-    if (cmd === 'open') {
-      var idx = rest[0];
-      window.location.href = (idx === undefined || idx === '') ? '/p/0/' : '/p/' + encodeURIComponent(idx) + '/';
-      return;
-    }
     if (cmd === 'nmr') {
       if (!rest.length) { appendLine(USAGE.join('\n')); return; }
       if (window.NmCommands) {
@@ -294,14 +277,6 @@
       } else {
         runNmr(rest);
       }
-      return;
-    }
-    var aliases = {
-      add: 'add', rm: 'remove', remove: 'remove', rebuild: 'rebuild', export: 'export',
-      default: 'default', status: 'status', view: 'view', search: 'search',
-    };
-    if (aliases[cmd]) {
-      runNmr([aliases[cmd]].concat(rest));
       return;
     }
     appendLine('不认识的命令：' + cmd + '（按 :help 看可用命令）', true);

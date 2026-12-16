@@ -959,6 +959,16 @@ window.addEventListener('load', function () { setTimeout(function () {
         document.querySelectorAll('.nm-vim-completion-item'),
         function (n) { return n.textContent; }
       );
+      var first = document.querySelector('.nm-vim-completion-item.selected');
+      var firstText = first ? first.textContent : null;
+      input.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40,
+        bubbles: true, cancelable: true}));
+      var second = document.querySelector('.nm-vim-completion-item.selected');
+      out.arrowSelected = second ? second.textContent : null;
+      out.arrowMoved = out.arrowSelected && out.arrowSelected !== firstText;
+      input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+        bubbles: true, cancelable: true}));
+      out.arrowCompleted = input.value;
       document.title = JSON.stringify(out);
     }, 200);
   } catch (e) { document.title = JSON.stringify({error: String(e)}); }
@@ -968,3 +978,5 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result.get("error") is None, result
     assert result["popup"] is True, result
     assert "help" in result["items"] and "to" in result["items"] and "q" in result["items"], result
+    assert result["arrowMoved"] is True, result
+    assert result["arrowCompleted"] == result["arrowSelected"] + " ", result
