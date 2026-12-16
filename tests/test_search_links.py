@@ -75,3 +75,38 @@ def test_ref_with_search_syntax_gets_hint(tmp_path):
     diag = (root / ".NoteManager" / "html" / "_diag" / "a.txt").read_text(encoding="utf-8")
     assert "nmr:search:数学" in diag and "`:ref:` 不能用来写搜索链接" in diag, diag
     assert "nmr:nmr:" not in diag, diag
+
+
+def test_dgrep_search_type_scopes_to_current_directory(tmp_path):
+    from notemanager.builder import full_build
+    from test_browser_editor_smoke import _make_project, _run_browser
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "root.md").write_text("# Root\n\n正文 root\n", encoding="utf-8")
+    (root / "sub").mkdir()
+    (root / "sub" / "note.md").write_text("# Sub\n\n正文 sub\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "index.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var input = document.getElementById('nm-search');
+    input.value = 'dgrep:正文';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    setTimeout(function () {
+      var sr = document.getElementById('nm-sidebar-search-results');
+      out.shown = !!(sr && sr.style.display !== 'none');
+      out.html = sr ? sr.innerHTML : '';
+      out.text = sr ? sr.textContent : '';
+      document.title = JSON.stringify(out);
+    }, 1500);
+  } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+}, 800); });
+</script>"""
+    r = _run_browser(page, script, suffix="#nm-dir=sub", budget_ms=8000)
+    assert r.get("error") is None, r
+    assert r["shown"] is True, r
+    assert "sub/note.html" in r["html"], r
+    assert "root.html" not in r["html"], r

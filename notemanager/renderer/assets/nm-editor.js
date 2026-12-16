@@ -26,7 +26,8 @@
       }
       var icons = {
         'nm-source-new': 'new', 'nm-source-paste-image': 'image',
-        'nm-source-import': 'import', 'nm-source-reference': 'reference',
+        'nm-source-import': 'import', 'nm-source-template-image': 'template-image',
+        'nm-source-reference': 'reference',
         'nm-source-rename': 'rename', 'nm-source-delete': 'delete'
       };
       var btn = document.createElement('button');
@@ -44,6 +45,7 @@
     add('nm-source-new', '在与当前笔记相同的目录下新建文件', '新建笔记', NM_NEW_STYLE);
     add('nm-source-paste-image', '把剪贴板中的图片粘贴到当前笔记目录的 _static', '粘贴图片', NM_NEW_STYLE);
     add('nm-source-import', '把本地文件或 URL 导入当前笔记目录的 _static', '导入资源', NM_NEW_STYLE);
+    add('nm-source-template-image', '在当前笔记目录创建空白模板图片并插入引用', '插入模板图片', NM_NEW_STYLE);
     add('nm-source-reference', '从工程已有资源中选择并插入当前笔记', '引用资源', NM_NEW_STYLE);
     add('nm-source-rename', '重命名当前笔记文件', '重命名', NM_NEW_STYLE);
     add('nm-source-delete', '删除磁盘上的当前源文件', '删除当前笔记', NM_DEL_STYLE);
@@ -618,6 +620,101 @@
       setTimeout(function () { if (url) url.focus(); }, 0);
     }
 
+    var templateOverlay = null;
+
+    function ensureTemplateDialog() {
+      if (templateOverlay) return;
+      templateOverlay = document.createElement('div');
+      templateOverlay.className = 'nm-note-overlay';
+      templateOverlay.hidden = true;
+      templateOverlay.innerHTML = '<div class="nm-note-dialog" role="dialog" aria-label="插入模板图片">' +
+        '<div class="nm-note-head"><h2>插入模板图片</h2>' +
+        '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+        '<p class="nm-import-hint">在当前笔记目录的 <code>_static/</code> 创建一张空白模板图并插入引用。保存源码后，在渲染页点击图片上的“编辑”按钮，用外部编辑器继续绘制。</p>' +
+        '<div class="nm-note-field"><label for="nm-template-kind">图片类型</label>' +
+        '<select id="nm-template-kind">' +
+        '<option value="png">PNG 图片（.png）</option>' +
+        '<option value="jpg">JPG 图片（.jpg）</option>' +
+        '<option value="svg">SVG 矢量图（.svg）</option>' +
+        '<option value="drawio">draw.io 图纸（.drawio）</option>' +
+        '</select></div>' +
+        '<div class="nm-note-error" id="nm-template-error" hidden></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">取消</button>' +
+        '<button type="button" class="nm-note-primary" id="nm-template-create">创建并插入</button></div>' +
+        '</div>';
+      document.body.appendChild(templateOverlay);
+      templateOverlay.addEventListener('mousedown', function (event) {
+        if (event.target === templateOverlay) closeTemplateDialog();
+      });
+      templateOverlay.querySelector('.nm-note-close').addEventListener('click', closeTemplateDialog);
+      templateOverlay.querySelector('.nm-note-cancel').addEventListener('click', closeTemplateDialog);
+      templateOverlay.querySelector('#nm-template-create').addEventListener('click', createTemplateImage);
+      templateOverlay.querySelector('#nm-template-kind').addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          createTemplateImage();
+        }
+      });
+    }
+
+    function setTemplateError(text) {
+      var err = templateOverlay && templateOverlay.querySelector('#nm-template-error');
+      if (!err) return;
+      err.textContent = text || '';
+      err.hidden = !text;
+    }
+
+    function closeTemplateDialog() {
+      if (!templateOverlay) return;
+      templateOverlay.hidden = true;
+      document.body.classList.remove('nm-note-open');
+    }
+
+    function openTemplateDialog() {
+      if (isTemp || project < 0) {
+        setStatus('只有工程内的可编辑笔记才能创建模板图片', true);
+        return;
+      }
+      ensureTemplateDialog();
+      templateOverlay.hidden = false;
+      document.body.classList.add('nm-note-open');
+      setTemplateError('');
+      var kind = templateOverlay.querySelector('#nm-template-kind');
+      if (kind) kind.value = 'png';
+      setTimeout(function () { if (kind) kind.focus(); }, 0);
+    }
+
+    function createTemplateImage() {
+      if (!templateOverlay) return;
+      var kind = templateOverlay.querySelector('#nm-template-kind').value;
+      var btn = templateOverlay.querySelector('#nm-template-create');
+      if (btn) btn.disabled = true;
+      setTemplateError('');
+      setStatus('创建模板图片…');
+      suppressBuildReloadWhile(function () {
+        return fetch('/api/template_image', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({project: project, source_rel_path: cfg.source_rel, kind: kind}),
+        });
+      }).then(function (r) {
+        return r.json().then(function (d) {
+          if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+          return d;
+        });
+      }).then(function (d) {
+        if (insertAssetResult(d)) {
+          closeTemplateDialog();
+          setStatus('模板图片已插入，请保存源码；保存后可点击图片上的“编辑”绘制');
+        }
+      }).catch(function (err) {
+        setTemplateError(err && err.message ? err.message : '创建模板图片失败');
+        setStatus(err && err.message ? err.message : '创建模板图片失败', true);
+      }).finally(function () {
+        if (btn) btn.disabled = false;
+      });
+    }
+
     var referenceOverlay = null;
     var referenceItems = [];
 
@@ -920,6 +1017,10 @@
     var importBtn = document.getElementById('nm-source-import');
     if (importBtn) {
       importBtn.addEventListener('click', openImportDialog);
+    }
+    var templateImageBtn = document.getElementById('nm-source-template-image');
+    if (templateImageBtn) {
+      templateImageBtn.addEventListener('click', openTemplateDialog);
     }
     var referenceBtn = document.getElementById('nm-source-reference');
     if (referenceBtn) {
@@ -2455,6 +2556,9 @@
       });
       CodeMirror.Vim.defineEx('import', 'import', function () {
         clickSourceButton('nm-source-import');
+      });
+      CodeMirror.Vim.defineEx('template', 'template', function () {
+        clickSourceButton('nm-source-template-image');
       });
       CodeMirror.Vim.defineEx('ref', 'ref', function () {
         clickSourceButton('nm-source-reference');

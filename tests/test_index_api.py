@@ -46,8 +46,8 @@ def test_web_index_routes_parse_params(tmp_path):
     calls = {}
 
     class FakeDaemon:
-        def index_search(self, project, query, limit=200):
-            calls["search"] = (project, query, limit)
+        def index_search(self, project, query, limit=200, scope=""):
+            calls["search"] = (project, query, limit, scope)
             return {"ok": True, "results": [{"type": "fname", "title": query}]}
 
         def index_relations(self, project, path):
@@ -61,11 +61,11 @@ def test_web_index_routes_parse_params(tmp_path):
     try:
         base = f"http://127.0.0.1:{server.server_address[1]}"
         with urllib.request.urlopen(
-            base + "/api/index/search?project=2&q=%E7%AB%A0%E8%8A%82&limit=17"
+            base + "/api/index/search?project=2&q=%E7%AB%A0%E8%8A%82&limit=17&scope=sub"
         ) as r:
             data = json.loads(r.read().decode("utf-8"))
         assert data["ok"] is True
-        assert calls["search"] == ("2", "章节", 17)
+        assert calls["search"] == ("2", "章节", 17, "sub")
         with urllib.request.urlopen(
             base + "/api/index/relations?project=2&path=a.html"
         ) as r:

@@ -28,7 +28,7 @@ from notemanager.relations import (
     _terms,
 )
 
-_TYPE_RE = re.compile(r"^(chapter|label|index|dtag|fname|grep):\s*(.*)$", re.IGNORECASE)
+_TYPE_RE = re.compile(r"^(chapter|label|index|dtag|fname|grep|dgrep):\s*(.*)$", re.IGNORECASE)
 _MAX_RESULTS = 200
 
 
@@ -39,7 +39,7 @@ def _open(project_root: str | Path):
     return index
 
 
-def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS):
+def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS, scope: str = ""):
     """Return search entries matching the page's existing query syntax.
 
     ``None`` means the index is unavailable/dirty and the caller should fall back
@@ -55,6 +55,16 @@ def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS):
     else:
         entry_type = None
         pattern_text = raw
+    # dgrep is grep's search over rendered blocks, restricted to the current
+    # directory.  The stored entry type remains "grep" so rendering and badges
+    # stay the same.
+    if entry_type == "dgrep":
+        entry_type = "grep"
+    scope_prefix = str(scope or "").replace("\\", "/").strip("/")
+    if ".." in Path(scope_prefix).parts:
+        scope_prefix = ""
+    if scope_prefix:
+        scope_prefix += "/"
     if not pattern_text:
         return []
     try:
@@ -80,6 +90,9 @@ def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS):
         rows = index.conn.execute(sql, () if entry_type is None else (entry_type,))
         results = []
         for entry_type_value, title, path, text, snippet in rows:
+            path_value = str(path or "").replace("\\", "/")
+            if scope_prefix and not path_value.startswith(scope_prefix):
+                continue
             if (
                 pattern.search(title or "")
                 or pattern.search(text or "")

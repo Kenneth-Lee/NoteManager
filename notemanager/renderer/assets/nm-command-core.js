@@ -447,6 +447,8 @@
     'to': 'navigation.html',
     'nmr': 'hotkey_cmd.html#nmr-命令',
     'config': 'setting.html',
+    'template': 'objects.html#对象-图片',
+    'dgrep': 'workspace.html#搜索-语法',
     'split': 'hotkey_cmd.html#命令名称空间',
     'diag': 'hotkey_cmd.html#命令名称空间',
     'sync': 'hotkey_cmd.html#命令名称空间',

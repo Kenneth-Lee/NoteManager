@@ -86,3 +86,24 @@ def test_query_returns_none_when_index_dirty(tmp_path: Path):
             idx.set_meta("dirty", "1")
     assert index_query.search(root, "Alpha") is None
     assert index_query.relations_for(root, "a.html") is None
+
+
+def test_dgrep_limits_grep_results_to_scope(tmp_path: Path):
+    root = _project(tmp_path)
+    everything = index_query.search(root, "grep:正文")
+    assert {r["path"] for r in everything} == {"a.html", "sub/c.html"}
+    scoped = index_query.search(root, "dgrep:正文", scope="sub")
+    assert {r["path"] for r in scoped} == {"sub/c.html"}
+
+
+def test_daemon_index_search_passes_dgrep_scope(tmp_path: Path):
+    root = _project(tmp_path)
+    from notemanager.daemon import NoteManagerDaemon
+
+    d = NoteManagerDaemon()
+    d._observers = {str(root): None}
+    d.config["directories"] = [str(root)]
+    d.config["default_project"] = str(root)
+    r = d.index_search(0, "dgrep:正文", scope="sub")
+    assert r["ok"] is True, r
+    assert {x["path"] for x in r["results"]} == {"sub/c.html"}

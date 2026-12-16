@@ -972,7 +972,7 @@ class NoteManagerDaemon:
     def _parse_search_terms(query: str) -> list[dict]:
         out: list[dict] = []
         for tok in NoteManagerDaemon._tokenize_search_query(query):
-            m = re.match(r"^(chapter|label|index|dtag|fname|grep):(.*)$", tok, re.IGNORECASE)
+            m = re.match(r"^(chapter|label|index|dtag|fname|grep|dgrep):(.*)$", tok, re.IGNORECASE)
             if m:
                 typ = m.group(1).lower()
                 q = (m.group(2) or "").strip()
@@ -4774,6 +4774,81 @@ class NoteManagerDaemon:
             "insert_rst": insert_rst,
         }
 
+    def create_template_image(
+        self,
+        project_idx: int,
+        source_rel_posix: str,
+        kind: str,
+    ) -> dict:
+        """Create a blank template image beside the note and return its insert snippet.
+
+        This is intentionally separate from ``save_imported_asset``: SVG is
+        blocked as a user-uploaded import, while a blank SVG/drawio template
+        is a trusted, server-generated drawing canvas for the external editor.
+        """
+        ext = str(kind or "").strip().lower()
+        if ext and not ext.startswith("."):
+            ext = "." + ext
+        if ext not in {".jpg", ".png", ".svg", ".drawio"}:
+            return {"ok": False, "error": "模板图片类型只支持 jpg / png / svg / drawio"}
+        with self._lock:
+            dirs = list(self._observers.keys())
+        if not (0 <= project_idx < len(dirs)):
+            return {"ok": False, "error": "无效工程编号"}
+        root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
+        if rel is None:
+            return {"ok": False, "error": "非法源文件路径"}
+        root_r = root.resolve()
+        dest_dir = (root / rel.parent / "_static").resolve()
+        try:
+            dest_dir.relative_to(root_r)
+        except ValueError:
+            return {"ok": False, "error": "非法保存目录"}
+        if dest_dir.exists() and not dest_dir.is_dir():
+            return {"ok": False, "error": "_static 不是目录"}
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        template_dir = Path(__file__).resolve().parent / "assets" / "templates"
+        template = template_dir / ("blank" + ext)
+        try:
+            data = template.read_bytes()
+        except OSError as e:
+            return {"ok": False, "error": f"模板图片资源不可用: {e}"}
+        safe_stem = re.sub(
+            r"[^0-9A-Za-z_.\-\u4e00-\u9fff]+", "-", rel.stem
+        ).strip("-_. ") or "note"
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        filename = f"diagram-{safe_stem[:50]}-{stamp}-{secrets.token_hex(4)}{ext}"
+        out = (dest_dir / filename).resolve()
+        try:
+            out.relative_to(root_r)
+        except ValueError:
+            return {"ok": False, "error": "拒绝路径"}
+        suppress_path(out)
+        try:
+            out.write_bytes(data)
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        src_dir = (root / rel.parent).resolve()
+        try:
+            rel_insert = Path(os.path.relpath(out, src_dir)).as_posix()
+        except ValueError:
+            rel_insert = filename
+        html_dir = root / ".NoteManager" / "html"
+        if html_dir.is_dir():
+            try:
+                from notemanager.builder import _copy_project_assets
+
+                _copy_project_assets(root, html_dir)
+            except Exception as ex:
+                logger.warning("创建模板图片后同步 html 资源目录失败: %s", ex)
+        return {
+            "ok": True,
+            "saved_rel_path": rel_insert,
+            "filename": filename,
+            "insert_markdown": f"![]({rel_insert})",
+            "insert_rst": f".. image:: {rel_insert}",
+        }
+
     def import_asset_from_url(
         self,
         project_idx: int,
@@ -4887,13 +4962,13 @@ class NoteManagerDaemon:
             return None
         return Path(dirs[idx]).resolve()
 
-    def index_search(self, project, query: str, limit: int = 200) -> dict:
+    def index_search(self, project, query: str, limit: int = 200, scope: str = "") -> dict:
         root = self._api_project_root(project)
         if root is None:
             return {"ok": False, "error": "无效工程编号"}
         from notemanager.index_query import search
 
-        results = search(root, query, limit=limit)
+        results = search(root, query, limit=limit, scope=scope)
         if results is None:
             return {"ok": False, "fallback": True, "error": "索引库不可用"}
         return {"ok": True, "results": results}

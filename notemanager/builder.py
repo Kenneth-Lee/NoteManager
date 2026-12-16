@@ -2982,6 +2982,7 @@ window.nmRevealSidebarDir = function(id) {
         index: '索引',
         dtag: '标记',
         grep: '渲染块',
+        dgrep: '目录全文',
         fname: '文件名'
     };
 
@@ -3068,6 +3069,22 @@ window.nmRevealSidebarDir = function(id) {
         if (q) showSearchResults(q, false);
     };
 
+    /* dgrep 的搜索范围是当前操作对象的目录：笔记取其父目录，目录页取 #nm-dir，
+       工程首页/根目录为空（仍为整个工程）。 */
+    function currentSearchDir() {
+        var p = window.NM_PROFILE || {};
+        var source = String(p.source_rel || '').replace(/\\\\/g, '/');
+        if (source) {
+            var slash = source.lastIndexOf('/');
+            return slash >= 0 ? source.slice(0, slash) : '';
+        }
+        var m = String(window.location.hash || '').match(/^#nm-dir=(.*)$/);
+        if (m) {
+            try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+        }
+        return '';
+    }
+
     /* 在线页面优先问 daemon 查 SQLite；只有 API 不可用（导出页、静态服务器、
        daemon 停机）才退回下载 search_index.json。 */
     function apiSearch(query) {
@@ -3075,8 +3092,11 @@ window.nmRevealSidebarDir = function(id) {
         if (profile.project_num === null || profile.project_num === undefined) {
             return Promise.resolve(null);
         }
+        var parsed = parseQuery(query);
+        var scope = parsed.type === 'dgrep' ? currentSearchDir() : '';
         var url = '/api/index/search?project=' + encodeURIComponent(profile.project_num)
-            + '&q=' + encodeURIComponent(query) + '&limit=200';
+            + '&q=' + encodeURIComponent(query) + '&limit=200'
+            + '&scope=' + encodeURIComponent(scope);
         return fetch(url, {cache: 'no-store'})
             .then(function(r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -3092,7 +3112,7 @@ window.nmRevealSidebarDir = function(id) {
 
     function parseQuery(query) {
         var raw = String(query || '').trim();
-        var match = raw.match(/^(chapter|label|index|dtag|fname|grep):\\s*(.*)$/i);
+        var match = raw.match(/^(chapter|label|index|dtag|fname|grep|dgrep):\\s*(.*)$/i);
         if (match) {
             var core = (match[2] || '').trim();
             return { type: match[1].toLowerCase(), query: core };
@@ -3111,12 +3131,18 @@ window.nmRevealSidebarDir = function(id) {
         }
         var results = [];
         var docs = searchData.documents;
+        var wantedType = parsed.type === 'dgrep' ? 'grep' : parsed.type;
+        var scope = parsed.type === 'dgrep' ? currentSearchDir() : '';
+        var scopePrefix = String(scope || '').replace(/\\\\/g, '/').replace(/^\\/+|\\/+$/g, '');
+        if (scopePrefix) scopePrefix += '/';
         for (var i = 0; i < docs.length; i++) {
             var doc = docs[i];
+            var docPath = String(doc.path || '').replace(/\\\\/g, '/');
+            if (scopePrefix && docPath.indexOf(scopePrefix) !== 0) continue;
             // Default (mapped) search: do NOT include grep/render blocks unless user
             // explicitly uses `grep:`. This matches docs/搜索策略说明.md.
             if (!parsed.type && doc.type === 'grep') continue;
-            if (parsed.type && doc.type !== parsed.type) continue;
+            if (wantedType && doc.type !== wantedType) continue;
             var sn = doc.snippet || '';
             re.lastIndex = 0;
             if (re.test(doc.title || '') || re.test(doc.text || '') || re.test(sn)) {

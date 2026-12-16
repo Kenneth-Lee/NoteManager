@@ -15,7 +15,7 @@
     var LEGACY_VIEW_PREFIX = 'nm-views:';
     var TYPE_LABELS = {
         chapter: '章节', label: '标签', index: '索引', dtag: '标记',
-        grep: '正文', fname: '文件名'
+        grep: '正文', dgrep: '目录正文', fname: '文件名'
     };
 
     var views = loadViews();
@@ -84,7 +84,7 @@
 
     function parseQuery(query) {
         var match = String(query || '').trim().match(
-            /^(chapter|label|index|dtag|fname|grep):\s*(.*)$/i
+            /^(chapter|label|index|dtag|fname|grep|dgrep):\s*(.*)$/i
         );
         if (match) return {type: match[1].toLowerCase(), query: (match[2] || '').trim()};
         return {type: null, query: String(query || '').trim()};
@@ -110,10 +110,28 @@
         return searchPromise;
     }
 
+    function currentSearchDir() {
+        var p = window.NM_PROFILE || {};
+        var source = String(p.source_rel || '').replace(/\\/g, '/');
+        if (source) {
+            var slash = source.lastIndexOf('/');
+            return slash >= 0 ? source.slice(0, slash) : '';
+        }
+        var m = String(window.location.hash || '').match(/^#nm-dir=(.*)$/);
+        if (m) {
+            try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+        }
+        return '';
+    }
+
     function searchDocs(query) {
         if (!searchData || !searchData.documents) return [];
         var parsed = parseQuery(query);
         if (!parsed.query) return [];
+        var wantedType = parsed.type === 'dgrep' ? 'grep' : parsed.type;
+        var scope = parsed.type === 'dgrep' ? currentSearchDir() : '';
+        var scopePrefix = String(scope || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        if (scopePrefix) scopePrefix += '/';
         var re;
         try {
             re = new RegExp(parsed.query, 'i');

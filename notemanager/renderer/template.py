@@ -199,6 +199,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
                 '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-new" title="在与当前笔记相同的目录下新建文件" aria-label="新建笔记"><span data-nm-icon="new"></span></button>'
                 '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-paste-image" title="把剪贴板中的图片粘贴到当前笔记目录的 _static" aria-label="粘贴图片"><span data-nm-icon="image"></span></button>'
                 '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-import" title="把本地文件或 URL 导入到当前笔记目录的 _static" aria-label="导入资源"><span data-nm-icon="import"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-template-image" title="在当前笔记目录创建空白模板图片并插入引用" aria-label="插入模板图片"><span data-nm-icon="template-image"></span></button>'
             )
             project_after = "" if temp_page else (
                 '<button type="button" class="nm-source-secondary nm-source-delete nm-icon-btn" id="nm-source-delete" title="删除磁盘上的当前源文件" aria-label="删除当前笔记"><span data-nm-icon="delete"></span></button>'
@@ -932,6 +933,7 @@ window.NM_PROFILE = (function () {{
 <li><code>index:关键词</code> — 仅搜索索引条目</li>
 <li><code>dtag:关键词</code> — 仅搜索文档标签（reST 用 <code>:dtag:`标签`</code>；Markdown 用行内 <code>#标签</code>，须跟在空格或 <code>，。：</code> 等标点之后）</li>
 <li><code>grep:正则</code> — 在当前工程内全局扫描源码（按 Enter 触发，结果逐步更新）</li>
+<li><code>dgrep:正则</code> — 与 grep 相同，但只搜索当前目录（当前笔记所在目录或目录页）</li>
 <li>笔记里可以写搜索链接 <code>[相关](nmr:grep:正则)</code> / <code>[数学](nmr:search:dtag:数学)</code>，点了就在这里搜索</li>
 </ul>
 <div style="margin-top:6px;color:#888;">支持正则；可写多条件（空格分隔，AND），如 <code>dtag:数学 grep:\"pi.*=\"</code>；值含空格请用引号。带映射条件键入即查；含 <code>grep:</code> 时按 Enter 执行并渐进返回结果。</div>

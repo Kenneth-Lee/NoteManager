@@ -421,11 +421,12 @@ class WebHandler(BaseHTTPRequestHandler):
             params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
             project = (params.get("project") or [""])[0]
             query = (params.get("q") or [""])[0]
+            scope = (params.get("scope") or [""])[0]
             try:
                 limit = int((params.get("limit") or ["200"])[0])
             except ValueError:
                 limit = 200
-            resp = self.daemon_ref.index_search(project, query, limit=limit)
+            resp = self.daemon_ref.index_search(project, query, limit=limit, scope=scope)
         elif path == "/api/index/relations":
             parsed = urllib.parse.urlparse(self.path)
             params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
@@ -574,6 +575,17 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = self.daemon_ref.handle_default(data)
         elif path == "/api/client_active":
             resp = self.daemon_ref.touch_web_client(str(data.get("client_id", "")))
+        elif path == "/api/template_image":
+            try:
+                pj = int(data.get("project", -1))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "无效工程编号"})
+                return
+            resp = self.daemon_ref.create_template_image(
+                pj,
+                str(data.get("source_rel_path", "")),
+                str(data.get("kind", "png")),
+            )
         elif path == "/api/open_editor":
             resp = self.daemon_ref.open_editor(data)
         elif path == "/api/open_asset":
