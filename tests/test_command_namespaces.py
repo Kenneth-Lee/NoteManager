@@ -938,35 +938,3 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["argv"][2] == result["source"], result
     assert result["argv"][3:5] == ["--id", result["client"]], result
 
-
-def test_temp_delete_colon_command_uses_temp_cleanup_api(tmp_path: Path):
-    ui = _make_project(tmp_path, "# Cmd\n\nbody\n")
-    result = _run_browser(
-        ui / "a.html",
-        """<script>
-window.addEventListener('load', function () { setTimeout(function () {
-  var out = {};
-  try {
-    window.confirm = function () { return true; };
-    window.alert = function (msg) { out.alert = msg; };
-    var realFetch = window.fetch;
-    window.fetch = function (url, opts) {
-      if (url === '/api/temp_cleanup') {
-        out.body = JSON.parse(opts.body);
-        return Promise.resolve({ json: function () {
-          return Promise.resolve({ ok: true, deleted: ['deadbeefdeadbeef'], skipped_open: [] });
-        }});
-      }
-      return realFetch.apply(this, arguments);
-    };
-    var res = window.NmCommands.execute('temp-delete notes*');
-    out.message = res && res.message;
-    setTimeout(function () { document.title = JSON.stringify(out); }, 250);
-  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
-}, 900); });
-</script>""",
-    )
-    assert result.get("error") is None, result
-    assert result["message"] == "正在清理临时记录…", result
-    assert result["body"] == {"mode": "pattern", "pattern": "notes*"}, result
-    assert "已删除 1 条" in result["alert"] and "不会删除源文件" not in result["alert"], result

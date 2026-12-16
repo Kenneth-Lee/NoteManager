@@ -1181,8 +1181,6 @@ td a:hover {{ text-decoration: underline; }}
 <div class="tools">
   <button type="button" class="danger" onclick="nmTempClean('missing')">清理源文件不存在的记录</button>
   <button type="button" class="danger" onclick="nmTempClean('all')">清空全部临时记录</button>
-  <input id="temp-pattern" type="text" placeholder="按 pattern 删除；匹配源路径 / 标题 / 唯一键，支持 *">
-  <button type="button" onclick="nmTempClean('pattern')">按 pattern 删除</button>
 </div>
 <div class="card"><table>
 <thead><tr><th>标题</th><th>源文件</th><th>最近渲染</th><th>操作</th></tr></thead>
@@ -1192,16 +1190,10 @@ td a:hover {{ text-decoration: underline; }}
 </div>
 <script>
 function nmTempClean(mode, key) {{
-  var pattern = '';
-  if (mode === 'pattern') {{
-    pattern = ((document.getElementById('temp-pattern') || {{}}).value || '').trim();
-    if (!pattern) {{ alert('请输入 pattern，* 表示全部。'); return; }}
-  }}
   var action = mode === 'missing' ? '清理源文件不存在的临时记录' :
-               mode === 'all' ? '清空全部临时记录' :
-               mode === 'pattern' ? ('删除匹配 pattern 的临时记录：' + pattern) : '删除这条临时记录';
+               mode === 'all' ? '清空全部临时记录' : '删除这条临时记录';
   if (!window.confirm(action + '？\\n\\n只删除临时页面记录，不删除源文件；正在打开的临时页面会跳过。')) return;
-  var body = JSON.stringify({{mode: mode, key: key || '', pattern: pattern}});
+  var body = JSON.stringify({{mode: mode, key: key || ''}});
   fetch('/api/temp_cleanup', {{method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: body}})
     .then(function (r) {{ return r.json(); }})
     .then(function (d) {{
@@ -1219,7 +1211,27 @@ function nmTempClean(mode, key) {{
     .catch(function (e) {{ alert('清理失败：' + (e && e.message ? e.message : e)); }});
 }}
 </script>
+<script>__NM_CLIENT_BOOTSTRAP__</script>
+<script src="/console/nm-command-core.js"></script>
+<script src="/console/nm-console.js"></script>
+<script>
+(function () {{
+  var orig = window.__nmNmrCommand;
+  if (typeof orig !== 'function') return;
+  var reload = false;
+  window.__nmNmrCommand = function (args) {{
+    reload = /^\\s*temp\\b/i.test(String(args || ''));
+    return orig.apply(this, arguments);
+  }};
+  if (window.NM_ON_SSE) {{
+    window.NM_ON_SSE('cli_done', function () {{
+      if (reload) setTimeout(function () {{ window.location.reload(); }}, 200);
+    }});
+  }}
+}})();
+</script>
 </body></html>"""
+        html = html.replace("__NM_CLIENT_BOOTSTRAP__", CLIENT_BOOTSTRAP_JS)
         self._send_html(html)
 
     def _serve_temp_file(self, path):

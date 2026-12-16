@@ -168,12 +168,6 @@ WebUI内置的编辑器可以选择 Vim 或非 Vim 模式。使用 Vim 模式时
    * - ``q`` / ``quit``
      - 关闭本页/回退：帮助页和临时页关闭，工程页回项目首页；源码页回渲染
      - 所有页面
-   * - ``temp-clean`` / ``tmp-clean``
-     - 清理源文件不存在的临时记录；打开的临时页不处理
-     - 所有页面
-   * - ``temp-delete <pattern>`` / ``tmp-delete``
-     - 按 pattern 删除临时记录（``*`` 全部；匹配源路径、标题、唯一键）
-     - 所有页面
    * - ``w`` / ``write``
      - 保存当前源码；带文件名时写到指定文件
      - 源码编辑器；只读/无源码时说明原因
@@ -265,6 +259,8 @@ nmr命令
 - ``nmr check <文件>``：命令行检查 rst/md 语法，和诊断页同源。
 - ``nmr search`` / ``nmr rebuild`` / ``nmr add`` / ``nmr remove``：与界面同名功能对应。
 - ``nmr convert <文件> --to md|rst``：转换单篇笔记；页面里 ``%`` 可代替当前笔记路径。
+- ``nmr temp list|clean|clear|delete <pattern>``：查看/清理临时页面记录；只删临时 HTML
+  和元数据，不删源文件；正在打开的临时页会跳过。``delete '*'`` 清空全部记录。
 
 页面命令行的 ``nmr`` 参数支持两个占位符：
 

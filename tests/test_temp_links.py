@@ -268,7 +268,8 @@ def test_temp_index_lists_existing_pages(env):
     assert "临时页面" in text and "notes.rst" in text
     assert "/temp/" in text and "返回控制台" in text
     assert "清理源文件不存在的记录" in text and "清空全部临时记录" in text
-    assert "按 pattern 删除" in text and "只删除临时页面记录" in text
+    assert "只删除临时页面记录" in text
+    assert "/console/nm-console.js" in text and "/console/nm-command-core.js" in text
 
 
 def test_temp_source_save_endpoint_updates_source(env):
@@ -340,3 +341,50 @@ def test_temp_index_marks_open_records(env):
     assert r.status == 200
     assert "正在打开" in text
     assert f'data-key="{key}"' not in text  # 打开的记录不给删除按钮
+
+
+def test_temp_index_has_common_colon_command_line(env):
+    """临时页面列表也必须用公共命令面板/冒号命令行，:help、:nmr 等命令共用一套实现。"""
+    import random
+    import time
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _launch_cdp_chromium, _cdp_page_ws
+
+    d, server, tmp = env
+    port = random.randint(21000, 39000)
+    proc = _launch_cdp_chromium(port)
+    ws = None
+    try:
+        ws = _cdp_page_ws(port)
+        ws.call(1, "Page.enable")
+        ws.call(2, "Page.navigate", {"url": f"http://127.0.0.1:{server.server_port}/temp/"})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        time.sleep(1.0)
+        probe = """(function () {
+          var ev = new KeyboardEvent('keydown', {key: ':', code: 'Colon', bubbles: true, cancelable: true});
+          document.dispatchEvent(ev);
+          var cmd = document.getElementById('nm-console-cmd');
+          var input = cmd && cmd.querySelector('input');
+          return JSON.stringify({
+            prevented: ev.defaultPrevented,
+            open: !!cmd && cmd.classList.contains('open'),
+            focus: !!input && document.activeElement === input,
+            commands: !!window.NmCommands,
+            nmrHook: typeof window.__nmNmrCommand === 'function',
+            console: !!window.__nmConsoleCmd,
+            help: !!window.NmCommands && !!window.NmCommands.resolve('help'),
+            nmr: !!window.NmCommands && !!window.NmCommands.resolve('nmr')
+          });
+        })()"""
+        r = ws.call(3, "Runtime.evaluate", {"expression": probe, "returnByValue": True})
+        out = json.loads(r["result"]["value"])
+        assert out["prevented"] and out["open"] and out["focus"], out
+        assert out["commands"] and out["console"] and out["nmrHook"], out
+        assert out["help"] and out["nmr"], out
+    finally:
+        if ws:
+            ws.close()
+        proc.terminate()
+        proc.wait(timeout=5)

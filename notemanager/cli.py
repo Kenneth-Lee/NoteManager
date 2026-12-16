@@ -1163,6 +1163,56 @@ def cmd_view(args):
         print(resp.get("message", "没有可用的 Web 页面"))
 
 
+def cmd_temp(args):
+    """List or clean temporary-page records through the daemon."""
+    if not _ensure_daemon():
+        print("错误: 无法启动 Daemon")
+        sys.exit(1)
+    op = getattr(args, "temp_op", None) or "list"
+    payload = {"cmd": "temp", "op": op}
+    if op == "delete":
+        pattern = str(getattr(args, "pattern", "") or "")
+        if not pattern:
+            print("错误: delete 需要 pattern（* 表示全部，建议加引号）")
+            sys.exit(1)
+        payload["pattern"] = pattern
+    try:
+        resp = send_command(
+            payload,
+            port=_get_daemon_port(),
+            timeout=8,
+            socket_path=_get_daemon_socket_path(),
+        )
+    except ConnectionError:
+        print("错误: 无法连接 Daemon")
+        sys.exit(1)
+    if not resp.get("ok"):
+        print(f"错误: {resp.get('error')}")
+        sys.exit(1)
+    if op == "list":
+        items = resp.get("items") or []
+        if not items:
+            print("没有临时页面记录")
+            return
+        print(f"临时页面 ({len(items)}):")
+        for item in items:
+            flags = []
+            if item.get("open"):
+                flags.append("正在打开")
+            if not item.get("source_exists"):
+                flags.append("源文件不存在")
+            suffix = " [" + " / ".join(flags) + "]" if flags else ""
+            print(f"  {item.get('key')}  {item.get('title')}{suffix}")
+            print(f"      源: {item.get('source_path')}")
+        return
+    deleted = resp.get("deleted") or []
+    skipped = resp.get("skipped_open") or []
+    message = f"已删除 {len(deleted)} 条临时记录"
+    if skipped:
+        message += f"；跳过 {len(skipped)} 条正在打开的记录"
+    print(message)
+
+
 def cmd_main(args):
     """Show or change the main page used by view/search by default."""
     if not is_daemon_running():
@@ -1577,6 +1627,13 @@ def build_parser() -> argparse.ArgumentParser:
     diag_p.add_argument("--level", default="all", choices=["all", "error", "warn", "info"],
                         help="只显示某一级别")
     diag_p.add_argument("--no-open", action="store_true", help="注册后不在 Web UI 中打开页面")
+    temp_p = subparsers.add_parser("temp", help="查看或清理临时页面记录（只删记录，不删源文件）")
+    temp_sub = temp_p.add_subparsers(dest="temp_op")
+    temp_sub.add_parser("list", help="列出临时页面记录")
+    temp_sub.add_parser("clean", help="清理源文件已不存在的记录")
+    temp_sub.add_parser("clear", help="清空临时记录（正在打开的会跳过）")
+    temp_del = temp_sub.add_parser("delete", help="按 pattern 删除记录（* 表示全部，建议加引号）")
+    temp_del.add_argument("pattern", help="匹配源路径、标题或唯一键；* 为全部")
     default_p = subparsers.add_parser("default", help="设置或查看默认工程")
     default_p.add_argument("project", nargs="?", default="",
                            help="工程编号或目录名 (省略则查看当前默认)")
@@ -1625,6 +1682,7 @@ def main(argv: list[str] | None = None):
         "diag": cmd_diag,
         "default": cmd_default,
         "main": cmd_main,
+        "temp": cmd_temp,
     }
     handler = commands.get(args.command)
     if handler:

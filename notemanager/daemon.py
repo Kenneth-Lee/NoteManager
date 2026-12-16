@@ -2733,6 +2733,21 @@ class NoteManagerDaemon:
         return {"ok": True, "deleted": deleted, "skipped_open": skipped_open,
                 "matched": matched, "mode": mode, "pattern": pattern}
 
+    def handle_temp(self, cmd: dict) -> dict:
+        op = str(cmd.get("op") or "list").strip().lower()
+        if op == "list":
+            return {"ok": True, "items": self.list_temp_views(limit=None)}
+        if op == "clean":
+            return self.clean_temp_views("missing")
+        if op == "clear":
+            return self.clean_temp_views("all")
+        if op == "delete":
+            pattern = str(cmd.get("pattern") or "").strip()
+            if not pattern:
+                return {"ok": False, "error": "delete 需要 pattern（* 表示全部）"}
+            return self.clean_temp_views("pattern", pattern=pattern)
+        return {"ok": False, "error": f"未知临时页面操作: {op}"}
+
     def list_temp_views(self, limit: int | None = 200) -> list[dict]:
         """Return existing temporary pages, newest first (for the /temp/ index)."""
         root = self.get_temp_view_dir()
@@ -4899,6 +4914,8 @@ class NoteManagerDaemon:
             return self.handle_view(cmd)
         elif action == "quickfix":
             return self.handle_quickfix(cmd)
+        elif action == "temp":
+            return self.handle_temp(cmd)
         elif action == "rebuild":
             return self.handle_rebuild(cmd)
         elif action == "rebuild_progress":

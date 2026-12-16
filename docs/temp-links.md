@@ -70,4 +70,4 @@ URL 读不了任意文件。后缀不在笔记/代码表里的 400。本机服�
 源文件、图片或 `_static`。
 
 清理时正在浏览器中打开的临时页会被跳过：页面通过 `/temp/check?...&open_id=...` 维持
-内存租约，`pagehide` 时调用 `/api/temp_close` 释放；异常退出由 TTL 兜底。页面上的 `:temp-delete <pattern>` 和 `:temp-clean` 命令走同一个清理接口。
+内存租约，`pagehide` 时调用 `/api/temp_close` 释放；异常退出由 TTL 兜底。命令行通过 `nmr temp list|clean|clear|delete <pattern>` 管理（WebUI 里写 `:nmr temp ...`）。
