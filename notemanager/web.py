@@ -629,6 +629,8 @@ class WebHandler(BaseHTTPRequestHandler):
             if resp.get("same_file"):
                 self._send_json(resp)
                 return
+        elif path == "/api/to":
+            resp = self.daemon_ref.resolve_to(str(data.get("target", "")))
         elif path == "/api/temp_cleanup":
             mode = str(data.get("mode", ""))
             if mode == "key":
@@ -1064,7 +1066,7 @@ class WebHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    _CONSOLE_ASSETS = {"nm-console.js", "nm-command-core.js"}
+    _CONSOLE_ASSETS = {"nm-console.js", "nm-command-core.js", "nm-source-view.js"}
 
     def _serve_console_asset(self, name: str) -> None:
         """控制台页面的脚本（`/console/nm-console.js`）。
@@ -1224,6 +1226,7 @@ function nmTempClean(mode, key) {{
 </script>
 <script>__NM_CLIENT_BOOTSTRAP__</script>
 <script src="/console/nm-command-core.js"></script>
+<script src="/console/nm-source-view.js"></script>
 <script src="/console/nm-console.js"></script>
 <script>
 (function () {{
@@ -1828,6 +1831,13 @@ td a:hover {{ text-decoration: underline; }}
 }}
 .default-badge {{ display: inline-block; font-size: 11px; padding: 1px 6px; background: #e3f2fd; color: #1565c0;
     border-radius: 3px; margin-left: 4px; font-weight: 600; }}
+.nm-vim-completion {{ position: fixed; z-index: 300; min-width: 180px; max-height: 240px;
+    overflow: auto; padding: 4px; border: 1px solid #c9c9c9; border-radius: 5px;
+    background: #fff; color: #333; box-shadow: 0 4px 16px rgba(0,0,0,.2); font: 12px monospace; }}
+.nm-vim-completion-item {{ display: block; width: 100%; border: 0; background: transparent;
+    text-align: left; padding: 4px 7px; cursor: pointer; color: inherit; font: inherit;
+    border-radius: 3px; }}
+.nm-vim-completion-item:hover, .nm-vim-completion-item:focus {{ background: #e8f0fe; }}
 #toast {{
     position: fixed; bottom: 20px; right: 20px;
     padding: 12px 20px; border-radius: 4px;
@@ -2227,6 +2237,7 @@ window.addEventListener('pageshow', function(e) {{
 }});
 </script>
 <script src="/console/nm-command-core.js"></script>
+<script src="/console/nm-source-view.js"></script>
 <script src="/console/nm-console.js"></script>
 </body>
 </html>

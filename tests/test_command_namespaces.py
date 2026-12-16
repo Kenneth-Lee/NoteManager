@@ -938,3 +938,33 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["argv"][2] == result["source"], result
     assert result["argv"][3:5] == ["--id", result["client"]], result
 
+
+
+def test_page_command_line_empty_tab_lists_context_commands(tmp_path: Path):
+    ui = _make_project(tmp_path, "# Cmd\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    window.nmRenderVim.openCmdline();
+    var input = document.querySelector('.nm-cmd-line .nm-cmd-input');
+    input.value = '';
+    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+      bubbles: true, cancelable: true}));
+    setTimeout(function () {
+      out.popup = !!document.querySelector('.nm-vim-completion');
+      out.items = Array.prototype.map.call(
+        document.querySelectorAll('.nm-vim-completion-item'),
+        function (n) { return n.textContent; }
+      );
+      document.title = JSON.stringify(out);
+    }, 200);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["popup"] is True, result
+    assert "help" in result["items"] and "to" in result["items"] and "q" in result["items"], result

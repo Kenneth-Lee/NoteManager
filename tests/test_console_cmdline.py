@@ -128,6 +128,31 @@ BROWSER_SCRIPT = """
     // 在页面上按 ':' 弹出
     document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ':', bubbles: true, cancelable: true}));
     out.colonOpened = document.getElementById('nm-console-cmd').classList.contains('open');
+
+    // Tab 补全走与笔记页相同的共享补全实现；空输入列出当前上下文全部命令。
+    window.__nmConsoleCmd.open();
+    var ci = document.querySelector('#nm-console-cmd input');
+    ci.value = 'he';
+    ci.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+      bubbles: true, cancelable: true}));
+    await tick(80);
+    out.tabCompleted = ci.value;
+    ci.value = '';
+    ci.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
+      bubbles: true, cancelable: true}));
+    await tick(50);
+    out.tabPopup = !!document.querySelector('.nm-vim-completion');
+    out.tabItems = Array.prototype.map.call(
+      document.querySelectorAll('.nm-vim-completion-item'),
+      function (n) { return n.textContent; }
+    );
+    // 控制台 q：尝试关闭窗口；这里只验证命令存在且调用 window.close。
+    var closeCalls = 0;
+    window.close = function () { closeCalls += 1; };
+    out.qResolvable = !!window.NmCommands.resolve('q');
+    window.__nmConsoleCmd.run('q');
+    out.qCloseCalls = closeCalls;
+    window.__nmConsoleCmd.close();
   } catch (e) { out.error = String(e); }
   return JSON.stringify(out);
 })()
@@ -166,6 +191,9 @@ def test_console_command_line_in_browser(tmp_path, monkeypatch):
         assert out["closed"] is True
         assert out["typingColonOpened"] is False        # 输入框里按冒号不弹
         assert out["colonOpened"] is True                # 页面上按冒号弹出
+        assert out["tabCompleted"] == "help ", out
+        assert out["tabPopup"] and "q" in out["tabItems"] and "nmr" in out["tabItems"], out
+        assert out["qResolvable"] is True and out["qCloseCalls"] == 1, out
     finally:
         if ws is not None:
             ws.close()

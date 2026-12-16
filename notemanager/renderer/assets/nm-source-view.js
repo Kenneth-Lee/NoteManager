@@ -748,10 +748,19 @@
     var data = window.__nmVimCompletionData || {};
     /* 页面级命令行按当前视图的名称空间补全（docs/command-namespaces.md）；
        CodeMirror 自己的 ex 对话框仍用编辑器全量词表。 */
-    var inNmCmdline = !!(input && input.closest && input.closest('.nm-cmd-line'));
+    var inNmCmdline = !!(input && input.closest && (input.closest('.nm-cmd-line') ||
+                                                    input.closest('#nm-console-cmd')));
     var commands = (inNmCmdline && window.NmEx) ? window.NmEx.names(window.NmEx.currentView())
                                                  : (window.__nmVimExCommands || SHARED_EX_COMMANDS);
     var appendSpace = true;
+    if (!value) {
+      if (inNmCmdline) {
+        if (commands.length) finishVimCompletion(input, commands, '', true);
+        return;
+      }
+      closeVimCompletion();
+      return;
+    }
     var setMatch = value.match(/^(\s*set(?:local|global)?\s+)(\S*)$/);
     var colorMatch = value.match(/^(\s*(?:colo(?:rscheme)?)\s+)(\S*)$/);
     var helpMatch = value.match(/^(\s*(?:vimhelp|help)\s+)(.*)$/);
@@ -800,7 +809,7 @@
     var input = event.target;
     if (!input || input.tagName !== 'INPUT' || !input.closest) return;
     var inDialog = input.closest('.CodeMirror-dialog');
-    var inCmdline = input.closest('.nm-cmd-line');
+    var inCmdline = !!(input.closest('.nm-cmd-line') || input.closest('#nm-console-cmd'));
     if (!inDialog && !inCmdline) return;
     if (inDialog) {
       var dialogText = input.parentNode ? String(input.parentNode.textContent || '').trim() : '';

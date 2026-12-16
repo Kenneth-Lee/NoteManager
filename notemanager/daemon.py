@@ -2733,6 +2733,80 @@ class NoteManagerDaemon:
         return {"ok": True, "deleted": deleted, "skipped_open": skipped_open,
                 "matched": matched, "mode": mode, "pattern": pattern}
 
+    def resolve_to(self, target: str) -> dict:
+        """Resolve the colon command ``:to`` target to a WebUI URL.
+
+        All targets navigate in the current tab.  ``$name`` is a project name,
+        ``$#N`` a project index, and no prefix uses the default project.
+        """ 
+        target = str(target or "").strip()
+        if target == "$$":
+            return {"ok": True, "url": "/"}
+        with self._lock:
+            dirs = list(self._observers.keys())
+        if not dirs:
+            return {"ok": False, "error": "没有监控中的工程"}
+        idx: int | None = None
+        rel = target
+        if target.startswith("$"):
+            rest = target[1:]
+            if rest.startswith("#"):
+                num, sep, path = rest[1:].partition("/")
+                try:
+                    idx = int(num)
+                except ValueError:
+                    return {"ok": False, "error": f"无效的工程编号: {num}"}
+                if idx < 0 or idx >= len(dirs):
+                    return {"ok": False, "error": f"工程编号不存在: {idx}"}
+                rel = path if sep else ""
+            else:
+                name, sep, path = rest.partition("/")
+                if not name:
+                    return {"ok": False, "error": "缺少工程名"}
+                matches = [i for i, d in enumerate(dirs) if Path(d).name == name]
+                if not matches:
+                    return {"ok": False, "error": f"未找到工程: {name}"}
+                idx = matches[0]
+                rel = path if sep else ""
+        else:
+            try:
+                idx = self._resolve_project_index(None, dirs)
+            except Exception:
+                idx = 0
+            if idx is None or idx < 0 or idx >= len(dirs):
+                return {"ok": False, "error": "没有可用的默认工程"}
+        if target and not target.startswith("$") and not target.startswith("$$"):
+            rel = target
+        root = Path(dirs[idx]).resolve()
+        rel = str(rel or "").replace("\\", "/").strip("/")
+        if not rel or rel == ".":
+            return {"ok": True, "url": f"/p/{idx}/"}
+        raw_rel = Path(rel)
+        if raw_rel.is_absolute() or any(part == ".." for part in raw_rel.parts):
+            return {"ok": False, "error": "路径不能超出工程目录"}
+        candidate = (root / raw_rel).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            return {"ok": False, "error": "路径不能超出工程目录"}
+        candidates = [candidate]
+        if candidate.suffix.lower() not in (".md", ".rst", ".txt"):
+            candidates = [candidate.with_name(candidate.name + ext) for ext in (".md", ".rst", ".txt")]
+        existing = [c for c in candidates if c.is_file()]
+        if candidate.is_dir():
+            url = f"/p/{idx}/#nm-dir={quote(rel, safe='')}"
+            return {"ok": True, "url": url}
+        if len(existing) > 1:
+            return {"ok": False, "error": "文件名省略扩展名时存在多个候选: " +
+                    "、".join(c.name for c in existing)}
+        if not existing:
+            return {"ok": False, "error": f"未找到目标: {target or rel}"}
+        source = existing[0]
+        source_rel = source.relative_to(root)
+        from notemanager.page_paths import page_rel_path
+        html_rel = page_rel_path(source_rel)
+        return {"ok": True, "url": f"/p/{idx}/" + quote(html_rel.as_posix(), safe="/")}
+
     def handle_temp(self, cmd: dict) -> dict:
         op = str(cmd.get("op") or "list").strip().lower()
         if op == "list":

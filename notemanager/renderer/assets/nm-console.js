@@ -228,6 +228,8 @@
     '  view <文件>            在 Web UI 打开笔记（= nmr view）',
     '  search <关键词>        搜索（= nmr search）',
     '  nmr temp list|clean|delete P|clear  查看/清理临时页面记录',
+    '  q                      关闭当前浏览器窗口（浏览器允许时）',
+    '  to [目标]              切换操作对象，例如 to $notes/dir 或 to dir/note',
     '  config                 打开配置文件页',
     '命令行的当前目录是用户主目录（控制台没有工程目录）。Esc 关闭，↑/↓ 翻历史。',
   ];

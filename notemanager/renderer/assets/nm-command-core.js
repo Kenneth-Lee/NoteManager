@@ -387,6 +387,46 @@
     },
   });
 
+  define({
+    name: 'to',
+    aliases: [],
+    args: true,
+    usage: '切换操作对象：:to、:to $$、:to $工程名/路径、:to $#编号/路径、:to 路径',
+    run: function (args) {
+      var target = String(args || '').trim();
+      if (target === '$$') {
+        window.location.href = '/';
+        return null;
+      }
+      fetch('/api/to', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({target: target}),
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (!d || !d.ok) {
+          window.alert('无法切换: ' + ((d && d.error) || '未知错误'));
+          return;
+        }
+        window.location.href = d.url;
+      }).catch(function (e) {
+        window.alert('无法切换: ' + (e && e.message ? e.message : e));
+      });
+      return {message: '正在切换操作对象…'};
+    },
+  });
+
+  define({
+    name: 'q',
+    aliases: ['quit'],
+    args: false,
+    when: consoleOnly(),
+    usage: '关闭当前浏览器窗口（浏览器不允许时保持原样）',
+    run: function () {
+      try { window.close(); } catch (e) {}
+      return null;
+    },
+  });
+
   /* 控制台专属的 CLI/导航入口。它们只在 page=console 生效；工程页用 :nmr <子命令>
      访问同一个 CLI，不把控制台短写混进页面补全词表。 */
   function consoleOnly() { return function (ctx) { return ctx.page === 'console'; }; }
