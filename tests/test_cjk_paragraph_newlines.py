@@ -75,3 +75,41 @@ def test_render_md_cjk_wrap():
     # Fenced code blocks must keep newlines verbatim.
     out = render_md("```\na $1\nb $2\n```\n", "/tmp/x.md")
     assert "a $1\nb $2" in out["body"]
+
+
+def test_cjk_newline_in_tight_list_item_no_space():
+    # Markdown tight lists have direct text in <li>, without <p>; the source
+    # indentation after a continuation newline is layout, not a space.
+    html = "<ul><li>中文\n  换行</li></ul>"
+    assert clean_paragraph_newlines(html) == "<ul><li>中文换行</li></ul>"
+
+
+def test_cjk_newline_in_loose_list_item():
+    html = "<ul><li><p>中文\n  换行</p></li></ul>"
+    assert clean_paragraph_newlines(html) == "<ul><li><p>中文换行</p></li></ul>"
+
+
+def test_deep_list_item_pre_untouched():
+    html = "<li>中文\n  换行<pre>a\nb</pre></li>"
+    out = clean_paragraph_newlines(html)
+    assert "a\nb" in out
+    assert "<pre>a\nb</pre>" in out
+
+
+def test_render_md_tight_list_cjk_wrap():
+    """Regression: a soft-wrapped Markdown bullet must not insert a space between CJK chars."""
+    text = (
+        "* 冒烟测试：主要回答「这一条命令、这一次持久化，在单台服务器上是否还按约定工\n"
+        "  作」。一台进程，固定的共享内存名，几秒到十几秒。失败时看这一条断言的期望和实\n"
+        "  际回复。\n"
+    )
+    body = render_md(text, "/tmp/smoke.md")["body"]
+    assert "按约定工作" in body
+    assert "期望和实际回复" in body
+    assert "按约定工 作" not in body
+    assert "<li>" in body
+
+
+def test_render_md_tight_list_western_wrap_keeps_space():
+    body = render_md("* text\n  wraps\n", "/tmp/smoke.md")["body"]
+    assert "text wraps" in body

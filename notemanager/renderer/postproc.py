@@ -346,93 +346,90 @@ def _merge_soft_newlines(content: str) -> str:
     if "\n" not in content:
         return content
     out = []
-    for i, ch in enumerate(content):
+    i = 0
+    n = len(content)
+    while i < n:
+        ch = content[i]
         if ch != "\n":
             out.append(ch)
+            i += 1
             continue
         prev = _prev_text_char(content, i)
         nxt = _next_text_char(content, i)
         if prev and nxt and (_is_cjk_char(prev) or _is_cjk_char(nxt)):
+            i += 1
+            # Markdown list continuation lines carry source indentation after
+            # the newline.  Keeping those spaces would still leave "工 作"
+            # even after dropping the newline; they are layout, not content.
+            while i < n and content[i] in " \t":
+                i += 1
             continue  # CJK on either side: no space in Chinese typography
         out.append(" ")  # Western|Western: newline renders as a space
+        i += 1
+        while i < n and content[i] in " \t":
+            i += 1
     return "".join(out)
 
 
 def clean_paragraph_newlines(html: str) -> str:
-    """Merge soft-wrapped newlines inside <p> tags only.
+    """Merge soft-wrapped newlines inside paragraph-like blocks.
 
-    - ``中文\\nEnglish`` -> ``中文English``（任一侧是 CJK 就不留空格）
-    - ``text\\nwraps`` -> ``text wraps``（仅西文-西文保留空格）
-    Newlines elsewhere (``<pre>``, code blocks, table cells) are untouched.
+    Markdown tight list items render as ``<li>text</li>`` without a ``<p>``;
+    table cells likewise may contain direct text.  All of these are paragraph-
+    like text containers, so the CJK newline rule must apply to them too, not
+    only to ``<p>``.  ``<pre>``/scripts/styles are left untouched.
+
+    - ``中文\nEnglish`` -> ``中文English``（任一侧是 CJK 就不留空格）
+    - ``text\nwraps`` -> ``text wraps``（仅西文-西文保留空格）
     """
+    targets = {"p", "li", "td", "th", "dd", "dt", "figcaption"}
+
     class _PCleaner(HTMLParser):
         def __init__(self):
             # convert_charrefs=False: keep entities verbatim so that e.g.
             # "&lt;" is not decoded and re-emitted as a raw "<".
             super().__init__(convert_charrefs=False)
             self.parts = []
-            self._in_p = False
-            self._p_content = []
+            self._stack = []  # target-tag containers, innermost last
+
+        def _append(self, text):
+            if self._stack:
+                self._stack[-1]["parts"].append(text)
+            else:
+                self.parts.append(text)
 
         def handle_starttag(self, tag, attrs):
             s = self._fmt(tag, attrs)
-            if tag == "p" and not self._in_p:
-                self._in_p = True
-                self._p_content = []
-                self.parts.append(s)
-            elif self._in_p:
-                self._p_content.append(s)
+            if tag in targets:
+                self._stack.append({"tag": tag, "open": s, "parts": []})
             else:
-                self.parts.append(s)
+                self._append(s)
 
         def handle_endtag(self, tag):
-            s = f"</{tag}>"
-            if tag == "p" and self._in_p:
-                content = "".join(self._p_content)
-                content = _merge_soft_newlines(content)
-                content = re.sub(r"  +", " ", content)
-                self.parts.append(content)
-                self.parts.append(s)
-                self._in_p = False
-                self._p_content = []
-            elif self._in_p:
-                self._p_content.append(s)
+            if tag in targets and self._stack and self._stack[-1]["tag"] == tag:
+                item = self._stack.pop()
+                content = "".join(item["parts"])
+                if not re.search(r"<(?:pre|script|style|textarea)(?:\s|>)", content, re.I):
+                    content = _merge_soft_newlines(content)
+                    content = re.sub(r"  +", " ", content)
+                self._append(item["open"] + content + f"</{tag}>")
             else:
-                self.parts.append(s)
+                self._append(f"</{tag}>")
 
         def handle_startendtag(self, tag, attrs):
-            s = self._fmt(tag, attrs, self_closing=True)
-            if self._in_p:
-                self._p_content.append(s)
-            else:
-                self.parts.append(s)
+            self._append(self._fmt(tag, attrs, self_closing=True))
 
         def handle_data(self, data):
-            if self._in_p:
-                self._p_content.append(data)
-            else:
-                self.parts.append(data)
+            self._append(data)
 
         def handle_entityref(self, name):
-            s = f"&{name};"
-            if self._in_p:
-                self._p_content.append(s)
-            else:
-                self.parts.append(s)
+            self._append(f"&{name};")
 
         def handle_charref(self, name):
-            s = f"&#{name};"
-            if self._in_p:
-                self._p_content.append(s)
-            else:
-                self.parts.append(s)
+            self._append(f"&#{name};")
 
         def handle_comment(self, data):
-            s = f"<!--{data}-->"
-            if self._in_p:
-                self._p_content.append(s)
-            else:
-                self.parts.append(s)
+            self._append(f"<!--{data}-->")
 
         @staticmethod
         def _fmt(tag, attrs, self_closing=False):
