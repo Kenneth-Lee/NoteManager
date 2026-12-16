@@ -16,6 +16,8 @@
   $project1/dir1/dir2, :to dir1/dir2 （省略项目名用默认项目），:to （直接到项
   目主页），to dir1/dir2/note（到制定项目），这可行吗？
 
+* 我希望增加一个grep查找能力，叫dgrep，功能和grep一样，但只从当前目录开始找。
+
 Bug：
 
 * 暂无
