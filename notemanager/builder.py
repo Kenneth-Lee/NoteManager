@@ -3069,6 +3069,21 @@ window.nmRevealSidebarDir = function(id) {
         if (q) showSearchResults(q, false);
     };
 
+    /* Command palette and sidebar share this search, so dgrep scope/filtering
+       and API/offline fallback cannot drift apart again. */
+    window.nmSearchDocs = function(query, limit) {
+        var q = String(query || '').trim();
+        if (!q) return Promise.resolve([]);
+        var max = parseInt(limit, 10);
+        if (!(max > 0)) max = 8;
+        return apiSearch(q, max).then(function(results) {
+            if (results !== null) return (results || []).slice(0, max);
+            return loadIndex().then(function() {
+                return regexSearch(q).slice(0, max);
+            });
+        });
+    };
+
     /* dgrep 的搜索范围是当前操作对象的目录：笔记取其父目录，目录页取 #nm-dir，
        工程首页/根目录为空（仍为整个工程）。 */
     function currentSearchDir() {
@@ -3087,15 +3102,17 @@ window.nmRevealSidebarDir = function(id) {
 
     /* 在线页面优先问 daemon 查 SQLite；只有 API 不可用（导出页、静态服务器、
        daemon 停机）才退回下载 search_index.json。 */
-    function apiSearch(query) {
+    function apiSearch(query, limit) {
         var profile = window.NM_PROFILE || {};
         if (profile.project_num === null || profile.project_num === undefined) {
             return Promise.resolve(null);
         }
         var parsed = parseQuery(query);
         var scope = parsed.type === 'dgrep' ? currentSearchDir() : '';
+        var max = parseInt(limit, 10);
+        if (!(max > 0)) max = 200;
         var url = '/api/index/search?project=' + encodeURIComponent(profile.project_num)
-            + '&q=' + encodeURIComponent(query) + '&limit=200'
+            + '&q=' + encodeURIComponent(query) + '&limit=' + encodeURIComponent(max)
             + '&scope=' + encodeURIComponent(scope);
         return fetch(url, {cache: 'no-store'})
             .then(function(r) {

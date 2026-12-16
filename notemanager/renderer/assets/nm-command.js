@@ -25,10 +25,9 @@
     var list = null;
     var selected = 0;
     var items = [];
-    var searchData = null;
-    var searchPromise = null;
     var searchTimer = null;
     var queryId = 0;
+    var currentDocs = [];
 
     function cleanViews(data) {
         if (!Array.isArray(data)) return [];
@@ -80,78 +79,6 @@
     function esc(value) {
         return String(value == null ? '' : value)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
-
-    function parseQuery(query) {
-        var match = String(query || '').trim().match(
-            /^(chapter|label|index|dtag|fname|grep|dgrep):\s*(.*)$/i
-        );
-        if (match) return {type: match[1].toLowerCase(), query: (match[2] || '').trim()};
-        return {type: null, query: String(query || '').trim()};
-    }
-
-    function fetchIndex() {
-        if (isTemp) return Promise.resolve({documents: []});
-        if (searchData) return Promise.resolve(searchData);
-        if (searchPromise) return searchPromise;
-        searchPromise = fetch(prefix + '_index/search_index.json')
-            .then(function (r) {
-                if (!r.ok) throw new Error('HTTP ' + r.status);
-                return r.json();
-            })
-            .then(function (d) {
-                searchData = d;
-                return d;
-            })
-            .catch(function (e) {
-                searchPromise = null;
-                throw e;
-            });
-        return searchPromise;
-    }
-
-    function currentSearchDir() {
-        var p = window.NM_PROFILE || {};
-        var source = String(p.source_rel || '').replace(/\\/g, '/');
-        if (source) {
-            var slash = source.lastIndexOf('/');
-            return slash >= 0 ? source.slice(0, slash) : '';
-        }
-        var m = String(window.location.hash || '').match(/^#nm-dir=(.*)$/);
-        if (m) {
-            try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
-        }
-        return '';
-    }
-
-    function searchDocs(query) {
-        if (!searchData || !searchData.documents) return [];
-        var parsed = parseQuery(query);
-        if (!parsed.query) return [];
-        var wantedType = parsed.type === 'dgrep' ? 'grep' : parsed.type;
-        var scope = parsed.type === 'dgrep' ? currentSearchDir() : '';
-        var scopePrefix = String(scope || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-        if (scopePrefix) scopePrefix += '/';
-        var re;
-        try {
-            re = new RegExp(parsed.query, 'i');
-        } catch (e) {
-            re = new RegExp(parsed.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-        }
-        var results = [];
-        var docs = searchData.documents;
-        for (var i = 0; i < docs.length; i++) {
-            var doc = docs[i];
-            if (!parsed.type && doc.type === 'grep') continue;
-            if (parsed.type && doc.type !== parsed.type) continue;
-            re.lastIndex = 0;
-            if (re.test(doc.title || '') || re.test(doc.text || '') ||
-                    re.test(doc.snippet || '')) {
-                results.push(doc);
-                if (results.length >= 8) break;
-            }
-        }
-        return results;
     }
 
     function openSearch(query) {
@@ -235,7 +162,7 @@
         host.appendChild(listEl);
     }
 
-    function makeItems(query) {
+    function makeItems(query, docs) {
         var q = String(query || '').trim();
         var out = [];
         if (!q) {
@@ -256,7 +183,7 @@
             out.push({kind: 'help', title: '快捷键帮助', detail: 'Ctrl/⌘ K · ↑/↓ · Enter · Esc'});
             return out;
         }
-        searchDocs(q).forEach(function (doc) {
+        (docs || []).forEach(function (doc) {
             out.push({
                 kind: 'doc', title: doc.title || doc.path,
                 detail: (TYPE_LABELS[doc.type] || doc.type) + ' · ' + (doc.path || ''),
@@ -281,9 +208,11 @@
         return out;
     }
 
-    function renderPalette(query, resetSelection) {
+    function renderPalette(query, resetSelection, docs) {
         if (!list) return;
-        items = makeItems(query);
+        if (docs !== undefined) currentDocs = docs || [];
+        else if (!String(query || '').trim()) currentDocs = [];
+        items = makeItems(query, currentDocs);
         if (resetSelection) selected = 0;
         if (selected >= items.length) selected = Math.max(0, items.length - 1);
         list.innerHTML = '';
@@ -415,13 +344,14 @@
             var q = input.value;
             clearTimeout(searchTimer);
             var id = ++queryId;
-            renderPalette(q, true);
-            if (!q.trim()) return;
+            renderPalette(q, true, []);
+            if (!q.trim() || isTemp) return;
             searchTimer = setTimeout(function () {
-                fetchIndex().then(function () {
-                    if (id === queryId) renderPalette(input.value, true);
+                if (typeof window.nmSearchDocs !== 'function') return;
+                window.nmSearchDocs(q, 8).then(function (docs) {
+                    if (id === queryId) renderPalette(input.value, true, docs || []);
                 }).catch(function () {
-                    if (id === queryId) renderPalette(input.value, true);
+                    if (id === queryId) renderPalette(input.value, true, []);
                 });
             }, 80);
         });
