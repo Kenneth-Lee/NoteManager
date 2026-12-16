@@ -70,6 +70,7 @@ def test_temp_view_html_includes_auto_refresh_probe(tmp_path: Path) -> None:
     assert 'nm-source-count' in content
     assert '"flavor": "temp"' in content
     assert 'nm-temp-banner' in content
+    assert '<link rel="icon" type="image/x-icon" href="/favicon.ico">' in content
     assert 'open_id' in content and '/api/temp_close' in content
     assert '"editable": true' in content
 

@@ -270,6 +270,7 @@ def test_temp_index_lists_existing_pages(env):
     assert "清理源文件不存在的记录" in text and "清空全部临时记录" in text
     assert "只删除临时页面记录" in text
     assert "/console/nm-console.js" in text and "/console/nm-command-core.js" in text
+    assert '<link rel="icon" type="image/x-icon" href="/favicon.ico">' in text
 
 
 def test_temp_source_save_endpoint_updates_source(env):

@@ -247,6 +247,8 @@ class WebHandler(BaseHTTPRequestHandler):
             self._serve_panel()
         elif path == "/config":
             self._serve_config_editor()
+        elif path == "/favicon.ico":
+            self._serve_favicon()
         elif path == "/api/events":
             self._handle_sse()
         elif path.startswith("/api/"):
@@ -392,6 +394,14 @@ class WebHandler(BaseHTTPRequestHandler):
         msg = f"event: {event_type}\ndata: {payload}\n\n"
         self.wfile.write(msg.encode("utf-8"))
         self.wfile.flush()
+
+    def _serve_favicon(self):
+        """Serve the packaged NoteManager icon for browser bookmarks/tabs."""
+        asset = Path(__file__).resolve().parent / "assets" / "notemanager.ico"
+        if not asset.is_file():
+            self._send_error(404, "Not Found")
+            return
+        self._send_file(asset)
 
     def _serve_panel(self):
         """Serve the control panel HTML."""
@@ -1141,6 +1151,7 @@ class WebHandler(BaseHTTPRequestHandler):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
 <title>临时页面 - NoteManager</title>
 <style>
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
@@ -1714,6 +1725,7 @@ def _render_panel(daemon_ref) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
 <title>NoteManager</title>
 <style>
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}

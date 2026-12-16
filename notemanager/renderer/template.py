@@ -364,6 +364,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
 <title>{_escape(title)}</title>
 <script>
 try {{

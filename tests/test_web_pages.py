@@ -300,3 +300,20 @@ def test_appearance_bg_upload_route_answers_without_hang(daemon, tmp_path, monke
         assert json.loads(conn.getresponse().read())["exists"] is False
     finally:
         conn.close()
+
+
+def test_favicon_route_serves_packaged_icon(daemon):
+    server = start_web_server(daemon, 0)
+    port = server.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", "/favicon.ico")
+        r = conn.getresponse()
+        body = r.read()
+        assert r.status == 200
+        assert r.getheader("Content-Type") == "image/x-icon"
+        assert body[:4] == b"\x00\x00\x01\x00"
+    finally:
+        conn.close()
+        server.shutdown()
+        server.server_close()
