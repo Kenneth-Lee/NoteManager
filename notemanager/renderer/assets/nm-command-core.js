@@ -387,6 +387,53 @@
     },
   });
 
+  function runTempCleanup(mode, pattern) {
+    if (!window.confirm('只删除临时页面记录，不删除源文件；正在打开的临时页面会跳过。\n\n确定继续？')) {
+      return {message: '已取消'};
+    }
+    fetch('/api/temp_cleanup', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode: mode, pattern: String(pattern || '')}),
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok) {
+        window.alert('清理失败：' + ((d && d.error) || '未知错误'));
+        return;
+      }
+      var message = '已删除 ' + ((d.deleted || []).length) + ' 条临时记录';
+      if (d.skipped_open && d.skipped_open.length) {
+        message += '；跳过 ' + d.skipped_open.length + ' 条正在打开的记录';
+      }
+      var path = window.location.pathname || '';
+      if (path === '/' || path === '/temp/' || path.indexOf('/temp/') === 0) {
+        window.location.href = '/temp/';
+      } else {
+        window.alert(message);
+      }
+    }).catch(function (e) {
+      window.alert('清理失败：' + (e && e.message ? e.message : e));
+    });
+    return {message: '正在清理临时记录…'};
+  }
+  define({
+    name: 'temp-clean',
+    aliases: ['tmp-clean'],
+    args: false,
+    usage: '清理源文件已经不存在的临时记录（不会删除源文件）',
+    run: function () { return runTempCleanup('missing', ''); },
+  });
+  define({
+    name: 'temp-delete',
+    aliases: ['tmp-delete'],
+    args: true,
+    usage: '按 pattern 删除临时记录（* 为全部；匹配源路径、标题、唯一键）',
+    run: function (args) {
+      var pattern = String(args || '').trim();
+      if (!pattern) return {message: '用法：:temp-delete <pattern>（* 表示全部）', error: true};
+      return runTempCleanup('pattern', pattern);
+    },
+  });
+
   /* 控制台专属的 CLI/导航入口。它们只在 page=console 生效；工程页用 :nmr <子命令>
      访问同一个 CLI，不把控制台短写混进页面补全词表。 */
   function consoleOnly() { return function (ctx) { return ctx.page === 'console'; }; }

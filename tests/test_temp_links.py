@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -266,6 +267,8 @@ def test_temp_index_lists_existing_pages(env):
     assert r.status == 200
     assert "临时页面" in text and "notes.rst" in text
     assert "/temp/" in text and "返回控制台" in text
+    assert "清理源文件不存在的记录" in text and "清空全部临时记录" in text
+    assert "按 pattern 删除" in text and "只删除临时页面记录" in text
 
 
 def test_temp_source_save_endpoint_updates_source(env):
@@ -283,3 +286,57 @@ def test_temp_source_save_endpoint_updates_source(env):
     assert "接口保存" in source.read_text(encoding="utf-8")
     page = _get(server.server_address[1], url)[1].decode("utf-8")
     assert "接口保存" in page
+
+
+def test_temp_cleanup_api_skips_open_and_never_touches_source(env):
+    d, server, tmp = env
+    source = tmp / "report" / "notes.rst"
+    url = d._render_temp_view(source)
+    key = url.rsplit("/", 1)[-1][:-len(".html")]
+    d.mark_temp_open(key, "open-tab")
+
+    r, body = _post_json(server.server_address[1], "/api/temp_cleanup", {"mode": "all"})
+    assert r.status == 200, body
+    result = json.loads(body)
+    assert result["ok"] is True and key in result["skipped_open"], result
+    assert (d.get_temp_view_dir() / f"{key}.html").is_file()
+
+    d.mark_temp_closed(key, "open-tab")
+    r, body = _post_json(server.server_address[1], "/api/temp_cleanup", {"mode": "all"})
+    result = json.loads(body)
+    assert result["ok"] is True and key in result["deleted"], result
+    assert (d.get_temp_view_dir() / f"{key}.html").is_file() is False
+    assert source.is_file() and "测试高亮" in source.read_text(encoding="utf-8")
+
+
+def test_temp_check_keeps_record_open_until_page_releases(env):
+    d, server, tmp = env
+    source = tmp / "report" / "notes.rst"
+    url = d._render_temp_view(source)
+    key = url.rsplit("/", 1)[-1][:-len(".html")]
+    port = server.server_address[1]
+    q = urllib.parse.urlencode({"file": str(source), "key": key, "open_id": "tab-1"})
+    r, _ = _get(port, "/temp/check?" + q)
+    assert r.status == 200
+
+    r, body = _post_json(port, "/api/temp_cleanup", {"mode": "all"})
+    result = json.loads(body)
+    assert key in result["skipped_open"], result
+    assert (d.get_temp_view_dir() / f"{key}.html").is_file()
+
+    r, body = _post_json(port, "/api/temp_close", {"key": key, "open_id": "tab-1"})
+    assert r.status == 200 and json.loads(body)["ok"] is True
+    r, body = _post_json(port, "/api/temp_cleanup", {"mode": "all"})
+    assert key in json.loads(body)["deleted"]
+
+
+def test_temp_index_marks_open_records(env):
+    d, server, tmp = env
+    url = d._render_temp_view(tmp / "report" / "notes.rst")
+    key = url.rsplit("/", 1)[-1][:-len(".html")]
+    d.mark_temp_open(key, "tab-1")
+    r, body = _get(server.server_address[1], "/temp/")
+    text = body.decode("utf-8")
+    assert r.status == 200
+    assert "正在打开" in text
+    assert f'data-key="{key}"' not in text  # 打开的记录不给删除按钮

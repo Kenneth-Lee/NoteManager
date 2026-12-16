@@ -61,3 +61,13 @@ codemirror 的 npm 包里，拿不到，`.rs` 暂按纯文本）。读取走 `re
 路径**（分析对象源码常常不在任何监控目录里）。`/temp/open` 用 `_within_base` 校验 base 内的；
 base 之外的绝对路径只认改写链接时用 daemon 随机密钥签过名的（`sig=`，`links.sign_path`），随手编一个
 URL 读不了任意文件。后缀不在笔记/代码表里的 400。本机服务，信任模型与 `nmr view` 一致。
+
+## 7. 临时页面列表与清理
+
+`/temp/` 列出仍存在的临时页；每条记录对应 `temp_views/` 里的 `<key>.html` 和
+`<key>.meta.json`。列表支持清理源文件已不存在的记录、清空临时缓存、按行删除，以及
+按 pattern 删除（匹配源路径、标题、唯一键；`*` 为全部）。清理只删除临时记录，不删除
+源文件、图片或 `_static`。
+
+清理时正在浏览器中打开的临时页会被跳过：页面通过 `/temp/check?...&open_id=...` 维持
+内存租约，`pagehide` 时调用 `/api/temp_close` 释放；异常退出由 TTL 兜底。页面上的 `:temp-delete <pattern>` 和 `:temp-clean` 命令走同一个清理接口。

@@ -70,6 +70,7 @@ def test_temp_view_html_includes_auto_refresh_probe(tmp_path: Path) -> None:
     assert 'nm-source-count' in content
     assert '"flavor": "temp"' in content
     assert 'nm-temp-banner' in content
+    assert 'open_id' in content and '/api/temp_close' in content
     assert '"editable": true' in content
 
 
@@ -205,6 +206,7 @@ def test_temp_page_is_editable_and_save_updates_source(tmp_path):
     content = page.read_text(encoding="utf-8")
     assert 'body class="nm-temp-page"' in content
     assert 'nm-temp-banner' in content
+    assert 'open_id' in content and '/api/temp_close' in content
     assert '"editable": true' in content
 
     saved = daemon.save_temp_source(key, "# Demo\n\nupdated\n")
@@ -227,3 +229,39 @@ def test_temp_source_save_rejects_unknown_key(tmp_path):
     result = daemon.save_temp_source("not-a-key", "# Demo\n\nnope\n")
     assert result["ok"] is False
     assert "临时页面" in result["error"]
+
+
+def test_clean_temp_views_modes_and_open_guard(tmp_path):
+    a = tmp_path / "keep.md"
+    b = tmp_path / "drop.md"
+    c = tmp_path / "gone.md"
+    for path in (a, b, c):
+        path.write_text(f"# {path.stem}\n\nbody\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
+    ka = daemon._render_temp_view(a).rsplit("/", 1)[-1][:-len(".html")]
+    kb = daemon._render_temp_view(b).rsplit("/", 1)[-1][:-len(".html")]
+    kc = daemon._render_temp_view(c).rsplit("/", 1)[-1][:-len(".html")]
+    c.unlink()
+    daemon.mark_temp_open(ka, "open-tab")
+
+    # 失效记录清理；全部模式跳过打开页。
+    result = daemon.clean_temp_views("missing")
+    assert result["ok"] is True and kc in result["deleted"], result
+    assert result["skipped_open"] == [], result
+    assert next(x for x in daemon.list_temp_views(limit=None) if x["key"] == ka)["open"] is True
+
+    result = daemon.clean_temp_views("pattern", pattern="*drop*")
+    assert result["ok"] is True and kb in result["deleted"], result
+    assert a.is_file() and b.is_file()  # 清理记录绝不删除源文件
+
+    result = daemon.clean_temp_views("all")
+    assert result["ok"] is True and not result["deleted"], result
+    assert result["skipped_open"] == [ka], result
+    assert ka in {item["key"] for item in daemon.list_temp_views(limit=None)}
+
+    result = daemon.clean_temp_views("key", key=ka)
+    assert result["ok"] is False and result.get("skipped_open") is True, result
+    daemon.mark_temp_closed(ka, "open-tab")
+    result = daemon.clean_temp_views("key", key=ka)
+    assert result["ok"] is True and result["deleted"] == [ka], result

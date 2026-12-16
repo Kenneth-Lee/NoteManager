@@ -310,18 +310,37 @@ def wrap_html(body: str, title: str, html_rel_path: str,
     try {{ meta = JSON.parse(metaEl.textContent || '{{}}'); }} catch (e) {{ return; }}
     var file = meta.source_path || '';
     if (!file) return;
-    var url = '/temp/check?file=' + encodeURIComponent(file);
-    var timer = setInterval(function() {{
-        fetch(url, {{cache: 'no-store'}})
+    var key = (window.NM_PROFILE || {{}}).temp_key || '';
+    var openId = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    function checkUrl() {{
+        return '/temp/check?file=' + encodeURIComponent(file) +
+          (key ? '&key=' + encodeURIComponent(key) : '') +
+          (openId ? '&open_id=' + encodeURIComponent(openId) : '');
+    }}
+    function checkNow() {{
+        fetch(checkUrl(), {{cache: 'no-store'}})
           .then(function(r) {{ return r.ok ? r.json() : null; }})
           .then(function(d) {{
-            if (d && d.reload) {{
-              window.location.reload();
-            }}
+            if (d && d.reload) window.location.reload();
           }})
           .catch(function() {{}});
-    }}, 2000);
+    }}
+    checkNow();
+    var timer = setInterval(checkNow, 2000);
+    function release() {{
+        clearInterval(timer);
+        if (!key) return;
+        try {{
+            fetch('/api/temp_close', {{
+                method: 'POST',
+                headers: {{'Content-Type': 'application/json'}},
+                body: JSON.stringify({{key: key, open_id: openId}}),
+                keepalive: true,
+            }});
+        }} catch (e) {{}}
+    }}
     if (typeof window !== 'undefined') {{
+        window.addEventListener('pagehide', release);
         window.addEventListener('beforeunload', function() {{ clearInterval(timer); }});
     }}
 }})();

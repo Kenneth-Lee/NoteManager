@@ -227,6 +227,8 @@
     '  open [编号]            打开工程页（/p/编号/）',
     '  view <文件>            在 Web UI 打开笔记（= nmr view）',
     '  search <关键词>        搜索（= nmr search）',
+    '  temp-clean             清理源文件不存在的临时记录（不动打开的页面）',
+    '  temp-delete <pattern>  按 pattern 删除临时记录（* 表示全部）',
     '  config                 打开配置文件页',
     '命令行的当前目录是用户主目录（控制台没有工程目录）。Esc 关闭，↑/↓ 翻历史。',
   ];
@@ -269,6 +271,9 @@
           appendLine(result.message, true);
           setStatus('命令不可用', true);
         }
+      } else if (result && result.message) {
+        appendLine(result.message, false);
+        setStatus('完成');
       }
       return;
     }

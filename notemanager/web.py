@@ -619,6 +619,19 @@ class WebHandler(BaseHTTPRequestHandler):
             if resp.get("same_file"):
                 self._send_json(resp)
                 return
+        elif path == "/api/temp_cleanup":
+            mode = str(data.get("mode", ""))
+            if mode == "key":
+                resp = self.daemon_ref.clean_temp_views("key", key=str(data.get("key", "")))
+            else:
+                resp = self.daemon_ref.clean_temp_views(
+                    mode, pattern=str(data.get("pattern", ""))
+                )
+        elif path == "/api/temp_close":
+            self.daemon_ref.mark_temp_closed(
+                str(data.get("key", "")), str(data.get("open_id", ""))
+            )
+            resp = {"ok": True}
         elif path == "/api/save_temp_source":
             resp = self.daemon_ref.save_temp_source(
                 str(data.get("temp_key", "")),
@@ -1092,24 +1105,36 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _serve_temp_index(self):
         """List temporary pages that still exist, newest first."""
-        items = self.daemon_ref.list_temp_views()
+        items = self.daemon_ref.list_temp_views(limit=None)
         rows = []
+        missing_count = 0
+        open_count = 0
         for item in items:
             source = item.get("source_path") or ""
-            source_note = "" if item.get("source_exists") else (
-                ' <span class="missing">源文件不存在</span>'
-            )
+            source_missing = not item.get("source_exists")
+            is_open = bool(item.get("open"))
+            if source_missing:
+                missing_count += 1
+            if is_open:
+                open_count += 1
+            source_note = ("" if not source_missing else
+                           ' <span class="missing">源文件不存在</span>')
+            state = ('<span class="open">正在打开</span>' if is_open else
+                     f'<button type="button" class="del" data-key="{html_escape(item["key"], quote=True)}" '
+                     f'onclick="nmTempClean(\'key\', this.getAttribute(\'data-key\'))" '
+                     f'title="只删除临时页面记录，不删除源文件">删除记录</button>')
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.get("rendered_at") or 0))
             rows.append(
-                "<tr>"
+                "<tr" + (' class="is-open"' if is_open else '') + ">"
                 f'<td><a href="{html_escape(item["url"], quote=True)}">{html_escape(item["title"])}</a></td>'
                 f'<td class="path">{html_escape(source)}{source_note}</td>'
                 f'<td class="time">{html_escape(when)}</td>'
+                f'<td class="state">{state}</td>'
                 "</tr>"
             )
         body = (
             "".join(rows) if rows
-            else '<tr><td colspan="3" class="empty">还没有临时渲染的页面。</td></tr>'
+            else '<tr><td colspan="4" class="empty">还没有临时渲染的页面。</td></tr>'
         )
         html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -1120,9 +1145,16 @@ class WebHandler(BaseHTTPRequestHandler):
 <style>
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 body {{ background: #f5f5f5; color: #212121; font-family: -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif; }}
-.container {{ width: min(980px, calc(100% - 40px)); margin: 0 auto; padding: 28px 0 40px; }}
+.container {{ width: min(1100px, calc(100% - 40px)); margin: 0 auto; padding: 28px 0 40px; }}
 h1 {{ font-size: 24px; margin-bottom: 6px; }}
-.sub {{ color: #666; font-size: 13px; margin-bottom: 20px; }}
+.sub {{ color: #666; font-size: 13px; margin-bottom: 14px; }}
+.tools {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 14px 0; }}
+.tools button {{ padding: 6px 11px; border: 1px solid #d0d7de; border-radius: 5px; background: #fff; color: #37474f;
+  cursor: pointer; font-size: 12px; }}
+.tools button:hover {{ background: #f0f4f6; }}
+.tools .danger {{ color: #b71c1c; border-color: #ef9a9a; }}
+.tools input {{ min-width: 260px; flex: 1 1 260px; padding: 6px 9px; border: 1px solid #cfd8dc; border-radius: 5px; font-size: 12px; }}
+.stats {{ color: #607d8b; font-size: 12px; }}
 .card {{ background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden; }}
 table {{ width: 100%; border-collapse: collapse; }}
 th, td {{ padding: 10px 14px; border-bottom: 1px solid #eee; text-align: left; font-size: 13px; }}
@@ -1132,6 +1164,11 @@ td a:hover {{ text-decoration: underline; }}
 .path {{ color: #555; font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }}
 .time {{ color: #777; white-space: nowrap; font-size: 12px; }}
 .missing {{ color: #b71c1c; font-family: sans-serif; }}
+.open {{ color: #8a5a00; font-size: 12px; }}
+.del {{ padding: 3px 8px; border: 1px solid #ef9a9a; border-radius: 4px; background: #fff; color: #b71c1c;
+  cursor: pointer; font-size: 12px; }}
+.del:hover {{ background: #ffebee; }}
+.state {{ white-space: nowrap; }}
 .empty {{ color: #888; text-align: center; padding: 28px; }}
 .back {{ display: inline-block; margin-top: 18px; color: #1565c0; text-decoration: none; font-size: 13px; }}
 .back:hover {{ text-decoration: underline; }}
@@ -1139,13 +1176,50 @@ td a:hover {{ text-decoration: underline; }}
 </head>
 <body><div class="container">
 <h1>临时页面</h1>
-<div class="sub">这些页面来自临时渲染，不属于任何笔记工程；源文件可以继续编辑或重新渲染。</div>
+<div class="sub">这些页面来自临时渲染，不属于任何笔记工程。清理只删除临时页面记录，绝不删除源文件；正在打开的页面会跳过。</div>
+<div class="stats">共 {len(items)} 条 · 源文件不存在 {missing_count} 条 · 正在打开 {open_count} 条</div>
+<div class="tools">
+  <button type="button" class="danger" onclick="nmTempClean('missing')">清理源文件不存在的记录</button>
+  <button type="button" class="danger" onclick="nmTempClean('all')">清空全部临时记录</button>
+  <input id="temp-pattern" type="text" placeholder="按 pattern 删除；匹配源路径 / 标题 / 唯一键，支持 *">
+  <button type="button" onclick="nmTempClean('pattern')">按 pattern 删除</button>
+</div>
 <div class="card"><table>
-<thead><tr><th>标题</th><th>源文件</th><th>最近渲染</th></tr></thead>
+<thead><tr><th>标题</th><th>源文件</th><th>最近渲染</th><th>操作</th></tr></thead>
 <tbody>{body}</tbody>
 </table></div>
 <a class="back" href="/">← 返回控制台</a>
-</div></body></html>"""
+</div>
+<script>
+function nmTempClean(mode, key) {{
+  var pattern = '';
+  if (mode === 'pattern') {{
+    pattern = ((document.getElementById('temp-pattern') || {{}}).value || '').trim();
+    if (!pattern) {{ alert('请输入 pattern，* 表示全部。'); return; }}
+  }}
+  var action = mode === 'missing' ? '清理源文件不存在的临时记录' :
+               mode === 'all' ? '清空全部临时记录' :
+               mode === 'pattern' ? ('删除匹配 pattern 的临时记录：' + pattern) : '删除这条临时记录';
+  if (!window.confirm(action + '？\\n\\n只删除临时页面记录，不删除源文件；正在打开的临时页面会跳过。')) return;
+  var body = JSON.stringify({{mode: mode, key: key || '', pattern: pattern}});
+  fetch('/api/temp_cleanup', {{method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: body}})
+    .then(function (r) {{ return r.json(); }})
+    .then(function (d) {{
+      if (!d.ok) {{
+        alert('清理失败：' + (d.error || '未知错误'));
+        return;
+      }}
+      var msg = '已删除 ' + (d.deleted ? d.deleted.length : 0) + ' 条临时记录';
+      if (d.skipped_open && d.skipped_open.length) {{
+        msg += '；跳过 ' + d.skipped_open.length + ' 条正在打开的记录';
+      }}
+      alert(msg + '。');
+      window.location.reload();
+    }})
+    .catch(function (e) {{ alert('清理失败：' + (e && e.message ? e.message : e)); }});
+}}
+</script>
+</body></html>"""
         self._send_html(html)
 
     def _serve_temp_file(self, path):
@@ -1162,6 +1236,9 @@ td a:hover {{ text-decoration: underline; }}
             self._send_error(404, "File not found")
             return
         if target.suffix.lower() == ".html":
+            key = target.name[:-len(".html")]
+            if key:
+                self.daemon_ref.mark_temp_open(key, load=True)
             self.daemon_ref._refresh_temp_view_if_stale(target)
         self._send_file(target)
 
@@ -1243,6 +1320,12 @@ td a:hover {{ text-decoration: underline; }}
             self._send_json({"ok": False, "reload": False, "error": "Missing file"})
             return
         source = Path(raw).expanduser().resolve()
+        check_key = (params.get("key") or [""])[0]
+        open_id = (params.get("open_id") or [""])[0]
+        if not check_key:
+            check_key = self.daemon_ref._temp_key_for_source(source)
+        if check_key:
+            self.daemon_ref.mark_temp_open(check_key, open_id)
         if not source.is_file():
             self._send_json({"ok": True, "reload": False})
             return

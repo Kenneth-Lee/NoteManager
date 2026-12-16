@@ -4,6 +4,7 @@ Runs as a background process, listens on TCP for CLI commands
 and on HTTP for web UI, manages watchers for all registered directories.
 """
 
+import fnmatch
 import json
 import logging
 import os
@@ -573,6 +574,10 @@ class NoteManagerDaemon:
         self._load_web_state()
         self._stale_dirs: dict[str, str] = {}
         self._stale_dirs_lock = threading.Lock()
+        # 临时页正在浏览器中打开的时间租约：token -> monotonic 时间。
+        # 清理临时记录时跳过租约内的记录；页面 pagehide 时主动撤租，异常退出由 TTL 兜底。
+        self._temp_open: dict[str, dict[str, float]] = {}
+        self._temp_open_lock = threading.Lock()
         self._init_save_build_state()
 
     def _init_save_build_state(self) -> None:
@@ -2608,7 +2613,127 @@ class NoteManagerDaemon:
         temp_dir.mkdir(parents=True, exist_ok=True)
         return temp_dir
 
-    def list_temp_views(self, limit: int = 200) -> list[dict]:
+    TEMP_OPEN_TTL = 300.0
+
+    def _temp_open_prune(self, key: str, now: float | None = None) -> dict[str, float]:
+        now = time.monotonic() if now is None else now
+        with self._temp_open_lock:
+            leases = self._temp_open.get(key) or {}
+            live = {token: ts for token, ts in leases.items() if now - ts <= self.TEMP_OPEN_TTL}
+            if live:
+                self._temp_open[key] = live
+            else:
+                self._temp_open.pop(key, None)
+            return live
+
+    def mark_temp_open(self, key: str, token: str = "", *, load: bool = False) -> None:
+        if not re.fullmatch(r"[0-9a-f]{16}", str(key or "")):
+            return
+        token = str(token or "__legacy__")
+        now = time.monotonic()
+        with self._temp_open_lock:
+            leases = self._temp_open.setdefault(key, {})
+            if load:
+                leases["__load__"] = now
+            else:
+                leases.pop("__load__", None)
+                leases[token] = now
+            self._temp_open[key] = {
+                t: ts for t, ts in leases.items() if now - ts <= self.TEMP_OPEN_TTL
+            }
+
+    def mark_temp_closed(self, key: str, token: str = "") -> None:
+        if not re.fullmatch(r"[0-9a-f]{16}", str(key or "")):
+            return
+        token = str(token or "__legacy__")
+        with self._temp_open_lock:
+            leases = self._temp_open.get(key)
+            if not leases:
+                return
+            leases.pop(token, None)
+            now = time.monotonic()
+            live = {t: ts for t, ts in leases.items() if now - ts <= self.TEMP_OPEN_TTL}
+            if live:
+                self._temp_open[key] = live
+            else:
+                self._temp_open.pop(key, None)
+
+    def is_temp_open(self, key: str) -> bool:
+        if not re.fullmatch(r"[0-9a-f]{16}", str(key or "")):
+            return False
+        return bool(self._temp_open_prune(key))
+
+    def _remove_temp_record(self, key: str) -> None:
+        root = self.get_temp_view_dir().resolve()
+        for name in (f"{key}.html", f"{key}.meta.json"):
+            path = (root / name).resolve()
+            if path.parent != root:
+                raise OSError("临时页面路径越界")
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+
+    def clean_temp_views(self, mode: str = "all", pattern: str = "", key: str = "") -> dict:
+        """Delete temporary-page records, never source files or open pages.
+
+        mode=all|missing|pattern|key. A record is the temp HTML + meta pair only.
+        """
+        mode = str(mode or "").strip().lower()
+        if mode not in ("all", "missing", "pattern", "key"):
+            return {"ok": False, "error": "无效的清理方式"}
+        if mode == "key":
+            key = str(key or "").strip()
+            if not re.fullmatch(r"[0-9a-f]{16}", key):
+                return {"ok": False, "error": "无效的临时页面编号"}
+            if self.is_temp_open(key):
+                return {"ok": False, "skipped_open": True, "error": "临时页正在打开，不能删除"}
+            root = self.get_temp_view_dir()
+            if not (root / f"{key}.html").is_file() and not (root / f"{key}.meta.json").is_file():
+                return {"ok": False, "error": "临时页面不存在"}
+            try:
+                self._remove_temp_record(key)
+            except OSError as e:
+                return {"ok": False, "error": f"删除失败: {e}"}
+            return {"ok": True, "deleted": [key], "skipped_open": [], "mode": mode}
+
+        if mode == "pattern":
+            pattern = str(pattern or "").strip()
+            if not pattern:
+                return {"ok": False, "error": "pattern 不能为空"}
+        needle = pattern.lower() if mode == "pattern" else ""
+        items = self.list_temp_views(limit=None)
+        deleted: list[str] = []
+        skipped_open: list[str] = []
+        matched = 0
+        for item in items:
+            key = item["key"]
+            if not item.get("source_path") and mode == "missing":
+                select = True
+            elif mode == "missing":
+                select = not item.get("source_exists")
+            elif mode == "all":
+                select = True
+            else:
+                fields = [item.get("source_path", ""), item.get("title", ""),
+                          item.get("key", ""), item.get("url", "")]
+                select = any(fnmatch.fnmatchcase(str(f).lower(), needle) for f in fields)
+            if not select:
+                continue
+            matched += 1
+            if self.is_temp_open(key):
+                skipped_open.append(key)
+                continue
+            try:
+                self._remove_temp_record(key)
+                deleted.append(key)
+            except OSError as e:
+                return {"ok": False, "error": f"删除失败: {e}", "deleted": deleted,
+                        "skipped_open": skipped_open, "mode": mode}
+        return {"ok": True, "deleted": deleted, "skipped_open": skipped_open,
+                "matched": matched, "mode": mode, "pattern": pattern}
+
+    def list_temp_views(self, limit: int | None = 200) -> list[dict]:
         """Return existing temporary pages, newest first (for the /temp/ index)."""
         root = self.get_temp_view_dir()
         items: list[dict] = []
@@ -2630,10 +2755,11 @@ class NoteManagerDaemon:
                 "title": str(meta.get("title") or source.stem or key),
                 "source_path": str(source) if meta.get("source_path") else "",
                 "source_exists": source.is_file() if meta.get("source_path") else False,
+                "open": self.is_temp_open(key),
                 "rendered_at": float(meta.get("rendered_at") or 0),
             })
         items.sort(key=lambda item: (item["rendered_at"], item["key"]), reverse=True)
-        return items[:limit]
+        return items if limit is None else items[:limit]
 
     def save_temp_source(self, temp_key: str, content: str) -> dict:
         """Save a built-in editor buffer for a temporary page.
