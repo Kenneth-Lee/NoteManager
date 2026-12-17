@@ -4677,6 +4677,143 @@ class NoteManagerDaemon:
             return {"ok": False, "error": f"已修改源码，但重建失败: {e}"}
         return {"ok": True, "width": width, "source_rel_path": rel.as_posix()}
 
+    def remove_image_reference(
+        self, project_idx: int, source_rel_posix: str, image_rel_posix: str,
+        occurrence: int = 0, delete_asset: bool = False,
+    ) -> dict:
+        """Remove one image reference from a note, optionally deleting its asset.
+
+        The source file is updated atomically and rebuilt.  The image file is
+        moved to the recycle bin only when the asset is orphaned afterwards;
+        shared images are always preserved.
+        """
+        import os as _os
+        from urllib.parse import unquote as _unquote
+
+        with self._lock:
+            dirs = list(self._observers.keys())
+        if not (0 <= project_idx < len(dirs)):
+            return {"ok": False, "error": "无效工程编号"}
+        root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
+        if rel is None:
+            return {"ok": False, "error": "非法源文件路径"}
+        suffix = rel.suffix.lower()
+        if suffix not in (".md", ".rst"):
+            return {"ok": False, "error": "只有 Markdown/reST 支持删除图片引用"}
+        source_path = (root / rel).resolve()
+        image_rel = Path(str(image_rel_posix or "").replace("\\", "/"))
+        if image_rel.is_absolute() or any(p == ".." for p in image_rel.parts):
+            return {"ok": False, "error": "非法图片路径"}
+        image_abs = (root / image_rel).resolve()
+        try:
+            image_abs.relative_to(root)
+        except ValueError:
+            return {"ok": False, "error": "拒绝路径"}
+        if not image_abs.is_file():
+            return {"ok": False, "error": "图片不存在"}
+        try:
+            with source_path.open("r", encoding="utf-8", newline="") as f:
+                text = f.read()
+        except OSError as e:
+            return {"ok": False, "error": f"读取源码失败: {e}"}
+        target_rel = image_rel.as_posix()
+
+        def resolve_ref(raw: str) -> str | None:
+            raw = _unquote(str(raw or "")).strip().strip("<>\"'")
+            if not raw or raw.startswith(("http://", "https://", "data:", "#")):
+                return None
+            p = Path(raw)
+            if p.is_absolute():
+                return None
+            try:
+                resolved = (source_path.parent / p).resolve()
+                return resolved.relative_to(root).as_posix()
+            except (ValueError, OSError):
+                return None
+
+        def remove_line_if_only(start: int, end: int, matched: str) -> str:
+            line_start = text.rfind("\n", 0, start) + 1
+            line_end = text.find("\n", end)
+            if line_end < 0:
+                line_end = len(text)
+            else:
+                line_end += 1
+            line = text[line_start:line_end]
+            if line.strip() == matched.strip():
+                return text[:line_start] + text[line_end:]
+            return text[:start] + text[end:]
+
+        if suffix == ".md":
+            pattern = re.compile(
+                r'!\[[^\]]*\]\(\s*<?([^)\s>]+)(?:\s+["\'][^"\']*["\'])?\s*\)(\{[^}\n]*\})?'
+            )
+            matches = list(pattern.finditer(text))
+            target_matches = [
+                m for m in matches if resolve_ref(m.group(1)) == target_rel
+            ]
+            idx = max(0, int(occurrence or 0))
+            if idx >= len(target_matches):
+                return {"ok": False, "error": "没有找到对应的图片引用"}
+            match = target_matches[idx]
+            text = remove_line_if_only(match.start(), match.end(), match.group(0))
+        else:
+            lines = text.splitlines(keepends=True)
+            directive = re.compile(
+                r'^([ \t]*)\.\.\s+(?:image|figure)::\s*(\S+)\s*$'
+            )
+            target_indices = []
+            for i, line in enumerate(lines):
+                m = directive.match(line.rstrip("\r\n"))
+                if m and resolve_ref(m.group(2)) == target_rel:
+                    target_indices.append((i, m.group(1)))
+            idx = max(0, int(occurrence or 0))
+            if idx >= len(target_indices):
+                return {"ok": False, "error": "没有找到对应的图片引用"}
+            i, indent = target_indices[idx]
+            j = i + 1
+            while j < len(lines):
+                raw = lines[j]
+                if not raw.strip():
+                    break
+                leading = len(raw) - len(raw.lstrip(" \t"))
+                if leading <= len(indent):
+                    break
+                j += 1
+            del lines[i:j]
+            text = "".join(lines)
+
+        tmp = source_path.with_name(source_path.name + ".nmr-delete-image.tmp")
+        try:
+            suppress_path(tmp)
+            with tmp.open("w", encoding="utf-8", newline="") as f:
+                f.write(text)
+            _os.replace(tmp, source_path)
+        except OSError as e:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {"ok": False, "error": f"写入源码失败: {e}"}
+        try:
+            from notemanager.builder import update_file
+
+            update_file(
+                root, source_path,
+                refresh_static_assets=False,
+                refresh_project_assets=False,
+            )
+        except Exception as e:
+            logger.exception("删除图片引用后重建失败")
+            return {"ok": False, "error": f"已修改源码，但重建失败: {e}"}
+        result = {"ok": True, "source_rel_path": rel.as_posix(), "image_deleted": False}
+        if delete_asset:
+            trashed = self.trash_orphan_assets(project_idx, [target_rel])
+            if trashed.get("ok"):
+                result["image_deleted"] = True
+            else:
+                result["warning"] = "图片仍被其他位置引用，已只删除引用并保留图片。"
+        return result
+
     def export_annotated_svg(
         self, project_idx: int, image_rel_posix: str, svg_text: str,
         delete_originals: bool = False,

@@ -399,6 +399,7 @@
     }
 
     var zoomDialog = null;
+    var imageContextMenu = null;
 
     function pageSourceInfo() {
         var el = document.getElementById('nm-page-meta');
@@ -709,6 +710,114 @@
         if (!editor) document.body.classList.remove('nm-note-open');
     }
 
+    function closeImageContextMenu() {
+        if (!imageContextMenu) return;
+        if (imageContextMenu.parentNode) imageContextMenu.parentNode.removeChild(imageContextMenu);
+        imageContextMenu = null;
+    }
+
+    function openImageContextMenu(event, img, info) {
+        closeImageContextMenu();
+        var menu = document.createElement('div');
+        menu.className = 'nm-image-context-menu';
+        menu.setAttribute('role', 'menu');
+        var item = document.createElement('button');
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.textContent = '删除图片引用…';
+        item.title = '从源文件中删除这一处图片引用，可选择同时删除图片文件';
+        menu.appendChild(item);
+        document.body.appendChild(menu);
+        var x = event.clientX || 0;
+        var y = event.clientY || 0;
+        menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+        menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+        imageContextMenu = menu;
+        function dismiss(e) {
+            if (e.type === 'keydown') {
+                if (e.key !== 'Escape') return;
+            } else if (e.type === 'mousedown' && menu.contains(e.target)) {
+                return;
+            }
+            closeImageContextMenu();
+            document.removeEventListener('mousedown', dismiss, true);
+            document.removeEventListener('keydown', dismiss, true);
+        }
+        document.addEventListener('mousedown', dismiss, true);
+        document.addEventListener('keydown', dismiss, true);
+        item.addEventListener('click', function () {
+            closeImageContextMenu();
+            document.removeEventListener('mousedown', dismiss, true);
+            document.removeEventListener('keydown', dismiss, true);
+            openDeleteImageDialog(img, info);
+        });
+    }
+
+    function openDeleteImageDialog(img, info) {
+        var source = pageSourceInfo();
+        if (!source || !info || !info.rel) return;
+        if (window.__nmDirty) {
+            window.alert('源码有未保存修改，请先保存后再删除图片引用。');
+            return;
+        }
+        var overlay = document.createElement('div');
+        overlay.className = 'nm-zoom-overlay nm-image-delete-overlay';
+        overlay.innerHTML = '<div class="nm-zoom-dialog nm-image-delete-dialog" role="dialog" aria-label="删除图片引用">' +
+            '<div class="nm-zoom-head"><h2>删除图片引用</h2>' +
+            '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
+            '<p class="nm-export-desc">将从 <code>' + source.rel + '</code> 中删除这一处图片引用：<code>' +
+            info.rel + '</code>。</p>' +
+            '<label class="nm-annotate-check"><input type="checkbox" checked class="nm-image-delete-asset"> 同时删除图片文件</label>' +
+            '<p class="nm-export-desc">如果图片仍被其他笔记或本文其他位置引用，只会删除当前引用，图片文件会保留。</p>' +
+            '<div class="nm-image-delete-status"></div>' +
+            '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-image-delete-cancel">取消</button>' +
+            '<button type="button" class="nm-note-danger nm-image-delete-confirm">删除</button></div></div>';
+        document.body.appendChild(overlay);
+        var status = overlay.querySelector('.nm-image-delete-status');
+        var checkbox = overlay.querySelector('.nm-image-delete-asset');
+        function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
+        overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
+        overlay.querySelector('.nm-image-delete-cancel').addEventListener('click', close);
+        overlay.addEventListener('mousedown', function (event) {
+            if (event.target === overlay) close();
+        });
+        overlay.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+            }
+        });
+        overlay.querySelector('.nm-image-delete-confirm').addEventListener('click', function () {
+            var buttons = overlay.querySelectorAll('button');
+            buttons.forEach(function (b) { b.disabled = true; });
+            status.textContent = '正在删除…';
+            fetch('/api/delete_image_reference', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json; charset=utf-8'},
+                body: JSON.stringify({
+                    project: project,
+                    source_rel_path: source.rel,
+                    image_rel_path: info.rel,
+                    occurrence: info.occurrence || 0,
+                    delete_asset: checkbox.checked
+                })
+            }).then(function (response) {
+                return response.json().then(function (data) {
+                    if (!response.ok || !data.ok) throw new Error(data.error || ('HTTP ' + response.status));
+                    return data;
+                });
+            }).then(function (data) {
+                if (data.warning) window.alert(data.warning);
+                window.location.reload();
+            }).catch(function (error) {
+                buttons.forEach(function (b) { b.disabled = false; });
+                status.textContent = error && error.message ? error.message : '删除失败';
+            });
+        });
+        checkbox.focus();
+    }
+
     function attach(img) {
         if (!img || img.getAttribute('data-nm-annotation-skip')) return;
         if (img.closest('.nm-annotated-media')) return;
@@ -781,6 +890,11 @@
 
         addSvgFileButton(actions, img, info);
         addEditButton(actions, info);
+        img.addEventListener('contextmenu', function (event) {
+            if (!info.rel || !pageSourceInfo()) return;
+            event.preventDefault();
+            openImageContextMenu(event, img, info);
+        });
         btn.style.display = info.rel ? '' : 'none';
         zoomBtn.addEventListener('click', function (event) {
             event.preventDefault();
@@ -912,34 +1026,6 @@
         });
         propsBar.appendChild(rotation);
 
-        var canvasWidth = document.createElement('input');
-        canvasWidth.type = 'number';
-        canvasWidth.min = '50';
-        canvasWidth.max = '5000';
-        canvasWidth.step = '1';
-        canvasWidth.className = 'nm-annotate-width nm-diagram-canvas-width';
-        canvasWidth.placeholder = '画板宽';
-        canvasWidth.title = '画板宽度（仅 SVG 文件）';
-        var canvasHeight = document.createElement('input');
-        canvasHeight.type = 'number';
-        canvasHeight.min = '50';
-        canvasHeight.max = '5000';
-        canvasHeight.step = '1';
-        canvasHeight.className = 'nm-annotate-width nm-diagram-canvas-height';
-        canvasHeight.placeholder = '画板高';
-        canvasHeight.title = '画板高度（仅 SVG 文件）';
-        var canvasApply = document.createElement('button');
-        canvasApply.type = 'button';
-        canvasApply.className = 'nm-annotate-action nm-diagram-canvas-apply';
-        canvasApply.textContent = '应用画板';
-        canvasApply.title = '按新宽高等比缩放全部内容并居中';
-        canvasApply.addEventListener('click', function () {
-            state.setCanvasSize(Number(canvasWidth.value), Number(canvasHeight.value));
-        });
-        propsBar.appendChild(canvasWidth);
-        propsBar.appendChild(canvasHeight);
-        propsBar.appendChild(canvasApply);
-
         var fillColor = document.createElement('input');
         fillColor.type = 'color';
         fillColor.value = '#ffeb3b';
@@ -995,7 +1081,6 @@
 
         state.controls = {
             color: color, width: width, dash: dash, fontSize: fontSize, rotation: rotation,
-            canvasWidth: canvasWidth, canvasHeight: canvasHeight,
             fillColor: fillColor, fillToggle: fillToggle, fillOpacity: fillOpacity,
             fillOpacityValue: fillOpacityValue, info: info
         };
@@ -1045,12 +1130,6 @@
         state.updateInfo = updateInfo;
         state.syncControls = function () {
             var node = state.selected;
-            var canvasSize = state.getViewSize ? state.getViewSize() : {w: 0, h: 0};
-            canvasWidth.value = String(Math.round(canvasSize.w || 0));
-            canvasHeight.value = String(Math.round(canvasSize.h || 0));
-            canvasWidth.disabled = !state.standalone;
-            canvasHeight.disabled = !state.standalone;
-            canvasApply.disabled = !state.standalone;
             if (!node) {
                 width.disabled = false;
                 dash.disabled = false;
@@ -1140,7 +1219,7 @@
         var editText = document.createElement('button');
         editText.type = 'button';
         editText.className = 'nm-annotate-action';
-        editText.innerHTML = iconHtml('edit');
+        editText.innerHTML = iconHtml('edit') + '<span class="nm-annotate-action-label">改文字</span>';
         editText.title = '修改文字（E）';
         editText.setAttribute('aria-label', '修改文字');
         editText.setAttribute('aria-keyshortcuts', 'E');
@@ -1149,7 +1228,7 @@
         var del = document.createElement('button');
         del.type = 'button';
         del.className = 'nm-annotate-action';
-        del.innerHTML = iconHtml('delete');
+        del.innerHTML = iconHtml('delete') + '<span class="nm-annotate-action-label">删除</span>';
         del.title = '删除选中图元（Delete / Backspace）';
         del.setAttribute('aria-label', '删除');
         del.setAttribute('aria-keyshortcuts', 'Delete Backspace');
@@ -1158,10 +1237,10 @@
         var clear = document.createElement('button');
         clear.type = 'button';
         clear.className = 'nm-annotate-action';
-        clear.innerHTML = iconHtml('clear');
+        clear.innerHTML = iconHtml('clear') + '<span class="nm-annotate-action-label">清空标注层</span>';
         clear.title = state.standalone ? '清空画布对象（锁定对象保留，X）' :
             '清空所有标注（锁定对象保留，X）';
-        clear.setAttribute('aria-label', '清空');
+        clear.setAttribute('aria-label', state.standalone ? '清空画布对象' : '清空标注层');
         clear.setAttribute('aria-keyshortcuts', 'X');
         clear.addEventListener('click', function () {
             if (!state.shapes.length || window.confirm(state.standalone ?
@@ -1198,6 +1277,11 @@
         });
         state.lockButton = lockButton;
         state.unlockButton = unlockButton;
+        if (state.standalone) {
+            editAction('画板缩放…', '缩放画板和全部内容', function () {
+                state.openCanvasDialog();
+            });
+        }
         state.updateLockButtons = function () {
             if (state.lockButton) state.lockButton.disabled = !state.selection.length;
             if (state.unlockButton) {
@@ -1211,7 +1295,7 @@
         actionGroup.className = 'nm-annotate-action-group';
         actionGroup.appendChild(editText);
         actionGroup.appendChild(del);
-        actionGroup.appendChild(clear);
+        if (!state.standalone) actionGroup.appendChild(clear);
         editBar.appendChild(actionGroup);
         dialog.querySelector('.nm-diagram-object-tools').appendChild(toolsBar);
         dialog.querySelector('.nm-diagram-edit-tools').appendChild(editBar);
@@ -1478,7 +1562,7 @@
         }
 
         function applySelectionFilters() {
-            state.shapes.forEach(function (node) {
+            Array.prototype.forEach.call(svg.querySelectorAll('[data-nm-shape]'), function (node) {
                 if (!node.style) return;
                 node.style.filter = state.selection.indexOf(node) >= 0
                     ? 'drop-shadow(0 0 5px #1e88e5)' : '';
@@ -2516,8 +2600,9 @@
             edImg.addEventListener('load', onLoad);
         }
 
-        function scaleSvgStyle(node, factor) {
+        function scaleSvgStyle(node, sx, sy) {
             if (!node || node.nodeType !== 1) return;
+            var factor = Math.sqrt(sx * sy);
             ['stroke-width', 'stroke-dashoffset'].forEach(function (name) {
                 var value = node.getAttribute(name);
                 if (value !== null && String(value).trim() !== '') {
@@ -2539,78 +2624,78 @@
             }
         }
 
-        function scaleNodeGeometry(node, factor, offsetX, offsetY) {
+        function scaleNodeGeometry(node, sx, sy, offsetX, offsetY) {
             if (!node || node.nodeType !== 1) return;
             var kind = shapeKind(node);
-            var childOffsetX = 0;
-            var childOffsetY = 0;
             if (kind === 'group') {
                 Array.prototype.slice.call(node.children || []).forEach(function (child) {
-                    scaleNodeGeometry(child, factor, 0, 0);
+                    scaleNodeGeometry(child, sx, sy, 0, 0);
                 });
                 var group = geometry(node);
                 node.setAttribute('transform', 'translate(' +
-                    round2((group.tx || 0) * factor + offsetX) + ' ' +
-                    round2((group.ty || 0) * factor + offsetY) + ')');
-                scaleSvgStyle(node, factor);
+                    round2((group.tx || 0) * sx + offsetX) + ' ' +
+                    round2((group.ty || 0) * sy + offsetY) + ')');
+                scaleSvgStyle(node, sx, sy);
                 applyShapeRotation(node);
                 return;
             }
             if (kind === 'callout') {
                 var info = calloutInfo(node);
-                info.x = (info.x || 0) * factor + offsetX;
-                info.y = (info.y || 0) * factor + offsetY;
-                info.w = (info.w || 0) * factor;
-                info.h = (info.h || 0) * factor;
-                info.tx = (info.tx || 0) * factor + offsetX;
-                info.ty = (info.ty || 0) * factor + offsetY;
+                info.x = (info.x || 0) * sx + offsetX;
+                info.y = (info.y || 0) * sy + offsetY;
+                info.w = (info.w || 0) * sx;
+                info.h = (info.h || 0) * sy;
+                info.tx = (info.tx || 0) * sx + offsetX;
+                info.ty = (info.ty || 0) * sy + offsetY;
                 var parts = node.querySelectorAll('[data-nm-part]');
                 Array.prototype.forEach.call(parts, function (part) {
-                    scaleSvgStyle(part, factor);
+                    scaleSvgStyle(part, sx, sy);
                 });
                 setCalloutInfo(node, info);
                 redrawCallout(node, {fit: false});
                 applyShapeRotation(node);
                 return;
             }
-            scaleSvgStyle(node, factor);
+            scaleSvgStyle(node, sx, sy);
             if (kind === 'rect') {
-                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * factor + offsetX));
-                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * factor + offsetY));
-                node.setAttribute('width', round2((Number(node.getAttribute('width')) || 0) * factor));
-                node.setAttribute('height', round2((Number(node.getAttribute('height')) || 0) * factor));
+                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * sx + offsetX));
+                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * sy + offsetY));
+                node.setAttribute('width', round2((Number(node.getAttribute('width')) || 0) * sx));
+                node.setAttribute('height', round2((Number(node.getAttribute('height')) || 0) * sy));
+                if (node.hasAttribute('rx')) node.setAttribute('rx', round2((Number(node.getAttribute('rx')) || 0) * sx));
+                if (node.hasAttribute('ry')) node.setAttribute('ry', round2((Number(node.getAttribute('ry')) || 0) * sy));
                 applyShapeRotation(node);
                 return;
             }
             if (kind === 'ellipse') {
-                node.setAttribute('cx', round2((Number(node.getAttribute('cx')) || 0) * factor + offsetX));
-                node.setAttribute('cy', round2((Number(node.getAttribute('cy')) || 0) * factor + offsetY));
-                node.setAttribute('rx', round2((Number(node.getAttribute('rx')) || 0) * factor));
-                node.setAttribute('ry', round2((Number(node.getAttribute('ry')) || 0) * factor));
+                node.setAttribute('cx', round2((Number(node.getAttribute('cx')) || 0) * sx + offsetX));
+                node.setAttribute('cy', round2((Number(node.getAttribute('cy')) || 0) * sy + offsetY));
+                node.setAttribute('rx', round2((Number(node.getAttribute('rx')) || 0) * sx));
+                node.setAttribute('ry', round2((Number(node.getAttribute('ry')) || 0) * sy));
                 applyShapeRotation(node);
                 return;
             }
             if (kind === 'line') {
                 ['x1', 'x2'].forEach(function (name) {
-                    node.setAttribute(name, round2((Number(node.getAttribute(name)) || 0) * factor +
+                    node.setAttribute(name, round2((Number(node.getAttribute(name)) || 0) * sx +
                         offsetX));
                 });
                 ['y1', 'y2'].forEach(function (name) {
-                    node.setAttribute(name, round2((Number(node.getAttribute(name)) || 0) * factor +
+                    node.setAttribute(name, round2((Number(node.getAttribute(name)) || 0) * sy +
                         offsetY));
                 });
                 applyShapeRotation(node);
                 return;
             }
             if (kind === 'text') {
-                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * factor + offsetX));
-                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * factor + offsetY));
+                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * sx + offsetX));
+                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * sy + offsetY));
                 applyShapeRotation(node);
                 return;
             }
             if (kind === 'polyline') {
                 var points = polylinePoints(node).map(function (point) {
-                    return {x: point.x * factor + offsetX, y: point.y * factor + offsetY};
+                    return {x: point.x * sx + offsetX, y: point.y * sy + offsetY};
                 });
                 setPolylinePoints(node, points);
                 applyShapeRotation(node);
@@ -2619,9 +2704,9 @@
             if (kind === 'bezier') {
                 var nodes = bezierNodes(node).map(function (point) {
                     return {
-                        x: point.x * factor + offsetX, y: point.y * factor + offsetY,
-                        ix: point.ix * factor + offsetX, iy: point.iy * factor + offsetY,
-                        ox: point.ox * factor + offsetX, oy: point.oy * factor + offsetY
+                        x: point.x * sx + offsetX, y: point.y * sy + offsetY,
+                        ix: point.ix * sx + offsetX, iy: point.iy * sy + offsetY,
+                        ox: point.ox * sx + offsetX, oy: point.oy * sy + offsetY
                     };
                 });
                 setBezierNodes(node, nodes);
@@ -2629,15 +2714,15 @@
                 return;
             }
             if (kind === 'image') {
-                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * factor + offsetX));
-                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * factor + offsetY));
-                node.setAttribute('width', round2((Number(node.getAttribute('width')) || 0) * factor));
-                node.setAttribute('height', round2((Number(node.getAttribute('height')) || 0) * factor));
+                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * sx + offsetX));
+                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * sy + offsetY));
+                node.setAttribute('width', round2((Number(node.getAttribute('width')) || 0) * sx));
+                node.setAttribute('height', round2((Number(node.getAttribute('height')) || 0) * sy));
                 return;
             }
             var oldTransform = node.getAttribute('transform') || '';
             node.setAttribute('transform', 'translate(' + round2(offsetX) + ' ' + round2(offsetY) +
-                ') scale(' + factor + ') ' + oldTransform);
+                ') scale(' + sx + ' ' + sy + ') ' + oldTransform);
         }
 
         state.setCanvasSize = function (width, height) {
@@ -2666,19 +2751,20 @@
             } catch (e) {}
             var unionW = Math.max(1, unionRight - unionX);
             var unionH = Math.max(1, unionBottom - unionY);
-            var factor = Math.min(w / unionW, h / unionH);
-            var offsetX = (w - unionW * factor) / 2 - unionX * factor;
-            var offsetY = (h - unionH * factor) / 2 - unionY * factor;
+            var sx = w / unionW;
+            var sy = h / unionH;
+            var offsetX = -unionX * sx;
+            var offsetY = -unionY * sy;
             Array.prototype.slice.call(svg.children).forEach(function (node) {
                 var tag = node.nodeName.toLowerCase();
                 if (tag === 'defs' || node.getAttribute('data-nm-editor-only')) return;
-                scaleNodeGeometry(node, factor, offsetX, offsetY);
+                scaleNodeGeometry(node, sx, sy, offsetX, offsetY);
             });
             if (state.defs) {
                 Array.prototype.forEach.call(state.defs.querySelectorAll('pattern'), function (pattern) {
                     var old = pattern.getAttribute('patternTransform') || '';
                     pattern.setAttribute('patternTransform', (old ? old + ' ' : '') +
-                        'scale(' + factor + ')');
+                        'scale(' + sx + ' ' + sy + ')');
                 });
             }
             svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
@@ -2687,7 +2773,103 @@
             syncStandaloneBackground();
             renderSelection();
             if (state.syncControls) state.syncControls();
-            setStatus('画板已按比例缩放并居中');
+            setStatus('画板已缩放');
+        };
+
+        state.openCanvasDialog = function () {
+            if (!standalone) return;
+            var old = viewSize();
+            var oldW = Math.max(1, old.w);
+            var oldH = Math.max(1, old.h);
+            var ratio = oldW / oldH;
+            var existing = editor.querySelector('.nm-canvas-size-overlay');
+            if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+            var overlay = document.createElement('div');
+            overlay.className = 'nm-zoom-overlay nm-canvas-size-overlay';
+            overlay.innerHTML = '<div class="nm-zoom-dialog nm-canvas-size-dialog" role="dialog" aria-label="缩放画板">' +
+                '<div class="nm-zoom-head"><h2>缩放画板</h2>' +
+                '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
+                '<p class="nm-export-desc">当前画板 ' + Math.round(oldW) + ' × ' + Math.round(oldH) +
+                ' 像素。缩放会同时缩放画板上的全部内容；锁定比例时，修改宽、高或比例会联动。</p>' +
+                '<div class="nm-canvas-size-fields">' +
+                '<label>宽度（px）<input class="nm-canvas-dialog-width" type="number" min="50" max="5000" step="1" value="' + Math.round(oldW) + '"></label>' +
+                '<label>高度（px）<input class="nm-canvas-dialog-height" type="number" min="50" max="5000" step="1" value="' + Math.round(oldH) + '"></label>' +
+                '<label>比例（%）<input class="nm-canvas-dialog-scale" type="number" min="1" max="1000" step="1" value="100"></label>' +
+                '</div>' +
+                '<label class="nm-annotate-check nm-canvas-size-lock"><input type="checkbox" checked> 锁定比例</label>' +
+                '<div class="nm-canvas-size-status"></div>' +
+                '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-canvas-size-cancel">取消</button>' +
+                '<button type="button" class="nm-note-primary nm-canvas-size-apply">应用</button></div></div>';
+            editor.appendChild(overlay);
+            var widthInput = overlay.querySelector('.nm-canvas-dialog-width');
+            var heightInput = overlay.querySelector('.nm-canvas-dialog-height');
+            var scaleInput = overlay.querySelector('.nm-canvas-dialog-scale');
+            var lock = overlay.querySelector('.nm-canvas-size-lock input');
+            var status = overlay.querySelector('.nm-canvas-size-status');
+            function close() {
+                if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+            }
+            function updateScale() {
+                var w = Number(widthInput.value);
+                var h = Number(heightInput.value);
+                if (!(w > 0) || !(h > 0)) {
+                    scaleInput.value = '';
+                    return;
+                }
+                var sx = w / oldW;
+                var sy = h / oldH;
+                scaleInput.value = Math.abs(sx - sy) < 0.0001 ? String(round2(sx * 100)) : '';
+            }
+            widthInput.addEventListener('input', function () {
+                var w = Number(widthInput.value);
+                if (w > 0 && lock.checked) heightInput.value = String(Math.round(w / ratio));
+                updateScale();
+            });
+            heightInput.addEventListener('input', function () {
+                var h = Number(heightInput.value);
+                if (h > 0 && lock.checked) widthInput.value = String(Math.round(h * ratio));
+                updateScale();
+            });
+            scaleInput.addEventListener('input', function () {
+                var percent = Number(scaleInput.value);
+                if (!(percent > 0)) return;
+                widthInput.value = String(Math.round(oldW * percent / 100));
+                heightInput.value = String(Math.round(oldH * percent / 100));
+            });
+            lock.addEventListener('change', function () {
+                if (lock.checked) {
+                    var w = Number(widthInput.value);
+                    if (w > 0) heightInput.value = String(Math.round(w / ratio));
+                }
+                updateScale();
+            });
+            overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
+            overlay.querySelector('.nm-canvas-size-cancel').addEventListener('click', close);
+            overlay.querySelector('.nm-canvas-size-apply').addEventListener('click', function () {
+                var w = Math.round(Number(widthInput.value) || 0);
+                var h = Math.round(Number(heightInput.value) || 0);
+                if (w < 50 || h < 50 || w > 5000 || h > 5000) {
+                    status.textContent = '宽高需要在 50 到 5000 之间';
+                    return;
+                }
+                close();
+                state.setCanvasSize(w, h);
+            });
+            overlay.addEventListener('mousedown', function (event) {
+                if (event.target === overlay) close();
+            });
+            overlay.addEventListener('keydown', function (event) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    close();
+                } else if (event.key === 'Enter') {
+                    event.preventDefault();
+                    overlay.querySelector('.nm-canvas-size-apply').click();
+                }
+            });
+            widthInput.focus();
+            widthInput.select();
         };
 
         state.lockSelection = function () {
@@ -4053,10 +4235,11 @@
                 return;
             }
             if (singleKey === 'x') {
+                if (state.standalone) return;
                 event.preventDefault();
-                if (!state.shapes.length || window.confirm(state.standalone ?
-                    '清空画布对象？锁定的对象会保留。' :
-                    '清空所有标注？锁定的对象会保留。')) state.clear();
+                if (!state.shapes.length || window.confirm('清空所有标注？锁定的对象会保留。')) {
+                    state.clear();
+                }
                 return;
             }
             if (singleKey === 's') {

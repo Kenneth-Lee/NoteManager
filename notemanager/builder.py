@@ -2696,6 +2696,24 @@ body.nm-note-open { overflow: hidden; }
 .nm-annotate-opacity-wrap { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .nm-annotate-action-group { display: inline-flex; align-items: center; gap: 6px;
                             margin-left: auto; flex: 0 0 auto; }
+.nm-annotate-action-label { margin-left: 4px; }
+.nm-canvas-size-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+                           margin: 12px 0 8px; font-size: 12px; color: #607d8b; }
+.nm-canvas-size-fields label { display: flex; flex-direction: column; gap: 4px; }
+.nm-canvas-size-fields input { width: 100%; box-sizing: border-box; padding: 6px 8px;
+                               border: 1px solid #cfd8dc; border-radius: 4px; font-size: 13px; }
+.nm-canvas-size-lock { margin: 6px 0; }
+.nm-canvas-size-status { min-height: 17px; color: #c62828; font-size: 11px; }
+.nm-canvas-size-apply { border-color: #1565c0; background: #1565c0; color: #fff; }
+.nm-image-context-menu { position: fixed; z-index: 1600; min-width: 150px; padding: 4px;
+                          background: #fff; border: 1px solid #cfd8dc; border-radius: 6px;
+                          box-shadow: 0 8px 26px rgba(0, 0, 0, .22); }
+.nm-image-context-menu button { display: block; width: 100%; border: 0; background: transparent;
+                                padding: 6px 9px; text-align: left; font-size: 12px; color: #37474f;
+                                cursor: pointer; border-radius: 4px; }
+.nm-image-context-menu button:hover { background: #f5f7f8; }
+.nm-image-delete-dialog { width: min(520px, 96vw); }
+.nm-image-delete-status { min-height: 17px; color: #c62828; font-size: 11px; margin-top: 6px; }
 .nm-annotate-key { display: inline-block; margin-left: 3px; padding: 0 3px;
                    border: 1px solid #cfd8dc; border-radius: 3px; background: #f5f7f8;
                    color: #78909c; font-family: monospace; font-size: 10px; line-height: 14px; }

@@ -31,7 +31,9 @@ def test_create_template_image_supports_all_types(tmp_path):
         if kind == "drawio":
             assert "<mxfile" in saved.read_text(encoding="utf-8")
         if kind == "svg":
-            assert "<svg" in saved.read_text(encoding="utf-8")
+            svg_text = saved.read_text(encoding="utf-8")
+            assert "<svg" in svg_text
+            assert 'data-nm-locked="1"' in svg_text
 
 
 def test_create_template_image_rejects_bad_kind(tmp_path):

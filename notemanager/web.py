@@ -772,6 +772,20 @@ class WebHandler(BaseHTTPRequestHandler):
                 width,
                 occurrence,
             )
+        elif path == "/api/delete_image_reference":
+            try:
+                pj = int(data.get("project", -1))
+                occurrence = int(data.get("occurrence", 0))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "参数无效"})
+                return
+            resp = self.daemon_ref.remove_image_reference(
+                pj,
+                str(data.get("source_rel_path", "")),
+                str(data.get("image_rel_path", "")),
+                occurrence,
+                bool(data.get("delete_asset")),
+            )
         elif path == "/api/export_annotated_svg":
             try:
                 pj = int(data.get("project", -1))
