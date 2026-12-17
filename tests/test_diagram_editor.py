@@ -109,7 +109,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     result = _run_browser(page, script, budget_ms=7000)
     assert result.get("error") is None, result
     assert result["toolbox"] is True, result
-    assert result["objectTools"] == 10, result
+    assert result["objectTools"] == 8, result
     assert result["editButtons"][:5] == ["撤销", "重做", "复制", "剪切", "粘贴"], result
     assert result["propertyControls"] >= 7, result
     assert result["shapes"] == 1, result
@@ -935,8 +935,8 @@ window.addEventListener('load', function () { setTimeout(function () {
       var overlay = document.querySelector('.nm-annotate-overlay');
       var state = overlay._nmState;
       var svg = overlay.querySelector('.nm-annotate-svg');
-      var arrowTool = document.querySelector('.nm-annotate-tool[data-tool="arrow"]');
-      arrowTool.click();
+      var lineTool = document.querySelector('.nm-annotate-tool[data-tool="line"]');
+      lineTool.click();
       var r = svg.getBoundingClientRect();
       function ev(type, x, y) {
         svg.dispatchEvent(new PointerEvent(type, {
@@ -945,8 +945,8 @@ window.addEventListener('load', function () { setTimeout(function () {
         }));
       }
       ev('pointerdown', 40, 40);
-      ev('pointermove', 180, 120);
-      ev('pointerup', 180, 120);
+      ev('pointerdown', 180, 120);
+      state.finishPen();
       setTimeout(function () {
         var line = state.selected;
         out.kind = line ? line.nodeName.toLowerCase() : '';
@@ -975,11 +975,135 @@ window.addEventListener('load', function () { setTimeout(function () {
 </script>"""
     result = _run_browser(page, script, budget_ms=7000)
     assert result.get("error") is None, result
-    assert result["kind"] == "line", result
-    assert result["initialEnd"], result
+    assert result["kind"] in ("polyline", "bezier"), result
+    assert result["initialEnd"] in (None, ""), result
     assert "triangle" in result["markerOptions"], result
     assert "diamond" in result["markerOptions"], result
     assert result["startMarker"].startswith("url(#nm-marker-start-"), result
     assert result["endMarker"].startswith("url(#nm-marker-end-"), result
     assert "diamond" in result["markers"], result
     assert "triangle" in result["markers"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_line_tool_curve_option(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var curve = overlay.querySelector('input[title="新绘制的线条使用曲线"]');
+      out.curve = !!curve;
+      if (curve) curve.click();
+      var lineTool = document.querySelector('.nm-annotate-tool[data-tool="line"]');
+      lineTool.click();
+      var r = svg.getBoundingClientRect();
+      function ev(x, y) {
+        svg.dispatchEvent(new PointerEvent('pointerdown', {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: 1, bubbles: true, button: 0, buttons: 1
+        }));
+      }
+      ev(40, 60);
+      ev(160, 30);
+      ev(280, 100);
+      state.finishPen();
+      setTimeout(function () {
+        var node = state.selected;
+        out.kind = node ? node.nodeName.toLowerCase() : '';
+        out.curveState = state.lineCurve;
+        document.title = JSON.stringify(out);
+      }, 200);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert result["curve"] is True, result
+    assert result["curveState"] is True, result
+    assert result["kind"] == "path", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_line_endpoint_binding_follows_target(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" '
+        'viewBox="0 0 400 200">'
+        '<rect x="40" y="40" width="100" height="80"/>'
+        '<rect x="300" y="40" width="100" height="80"/></svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var r = svg.getBoundingClientRect();
+      function pointer(type, x, y, pointerId) {
+        return new PointerEvent(type, {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: pointerId || 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      document.querySelector('.nm-annotate-tool[data-tool="line"]').click();
+      svg.dispatchEvent(pointer('pointerdown', 90, 80, 2));
+      svg.dispatchEvent(pointer('pointerdown', 350, 80, 2));
+      state.finishPen();
+      setTimeout(function () {
+        var line = state.shapes.filter(function (n) {
+          return n.nodeName.toLowerCase() === 'polyline';
+        })[0];
+        out.hasLine = !!line;
+        out.startRef = line ? line.getAttribute('data-nm-start-ref') : '';
+        out.endRef = line ? line.getAttribute('data-nm-end-ref') : '';
+        var first = line ? line.getAttribute('points').trim().split(/\\s+/)[0] : '';
+        out.startBefore = first.split(',');
+        var target = state.shapes.filter(function (n) {
+          return n.nodeName.toLowerCase() === 'rect';
+        })[0];
+        var box = target.getBoundingClientRect();
+        var cx = (box.left + box.right) / 2;
+        var cy = (box.top + box.bottom) / 2;
+        target.dispatchEvent(new PointerEvent('pointerdown', {
+          clientX: cx, clientY: cy, pointerId: 3, bubbles: true, button: 0, buttons: 1
+        }));
+        svg.dispatchEvent(new PointerEvent('pointermove', {
+          clientX: cx, clientY: cy - 40, pointerId: 3, bubbles: true, buttons: 1
+        }));
+        svg.dispatchEvent(new PointerEvent('pointerup', {
+          clientX: cx, clientY: cy - 40, pointerId: 3, bubbles: true
+        }));
+        setTimeout(function () {
+          var after = line ? line.getAttribute('points').trim().split(/\\s+/)[0] : '';
+          out.startAfter = after.split(',');
+          out.startRefAfter = line ? line.getAttribute('data-nm-start-ref') : '';
+          document.title = JSON.stringify(out);
+        }, 300);
+      }, 300);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["hasLine"] is True, result
+    assert result["startRef"], result
+    assert result["endRef"], result
+    assert result["startBefore"] != result["startAfter"], result
+    assert result["startRefAfter"] == result["startRef"], result

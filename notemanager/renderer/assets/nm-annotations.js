@@ -240,6 +240,13 @@
         return Number(node && node.getAttribute('data-nm-rotation')) || 0;
     }
 
+    function markerKind(node, position) {
+        var explicit = node.getAttribute && node.getAttribute('data-nm-' + position + '-marker');
+        if (explicit) return explicit;
+        if (position === 'end' && node.getAttribute && node.getAttribute('marker-end')) return 'arrow';
+        return '';
+    }
+
     function parsePointList(text) {
         var nums = String(text || '').trim().split(/[\s,]+/).map(Number);
         var points = [];
@@ -880,9 +887,7 @@
             ['select', '选择', '选择图元；拖动手柄调整关键节点'],
             ['ellipse', '圈', '拖动绘制椭圆'],
             ['rect', '框', '拖动绘制矩形'],
-            ['arrow', '箭头', '拖动绘制箭头'],
-            ['polyline', '折线', '点击添加顶点，双击或 Enter 完成；两个顶点就是直线'],
-            ['bezier', '曲线', '点击添加节点，拖动拉出控制柄；双击或 Enter 完成'],
+            ['line', '线条', '点击添加节点，双击或 Enter 完成；可设置两端 marker 和曲线'],
             ['callout', '标注', '从要标注的位置拖到空白处，生成云状文字标注'],
             ['text', '文字', '点击位置输入文字'],
             ['class', '类', '插入类对象，可填写类名、类型、属性和方法'],
@@ -901,7 +906,7 @@
         };
         var toolIcons = {
             select: 'select', ellipse: 'ellipse', rect: 'rect', arrow: 'arrow',
-            polyline: 'polyline', bezier: 'bezier', callout: 'callout', text: 'text'
+            line: 'polyline', callout: 'callout', text: 'text'
         };
         state.syncToolButtons = function (tool) {
             toolsBar.querySelectorAll('.nm-annotate-tool').forEach(function (x) {
@@ -992,6 +997,17 @@
             state.markerEnd = markerEnd.value;
             state.applyStyle();
         });
+        var curveLabel = document.createElement('label');
+        curveLabel.className = 'nm-annotate-check';
+        var curveToggle = document.createElement('input');
+        curveToggle.type = 'checkbox';
+        curveToggle.title = '新绘制的线条使用曲线';
+        curveToggle.addEventListener('change', function () {
+            state.lineCurve = curveToggle.checked;
+        });
+        curveLabel.appendChild(curveToggle);
+        curveLabel.appendChild(document.createTextNode('曲线'));
+        propsBar.appendChild(curveLabel);
 
         var fontSize = document.createElement('select');
         fontSize.className = 'nm-annotate-width';
@@ -1374,6 +1390,7 @@
             dash: false,
             markerStart: '',
             markerEnd: '',
+            lineCurve: false,
             fontSize: 28,
             fillColor: '#ffeb3b',
             fillOpacity: 30,
@@ -1470,6 +1487,7 @@
                     var g = geometry(node);
                     moveTo(node, g, dx, dy);
                 });
+                updateBoundLines();
                 renderSelection();
             },
             duplicateSelection: function () {
@@ -1650,13 +1668,6 @@
             state.defs.appendChild(marker);
         }
 
-        function markerKind(node, position) {
-            var explicit = node.getAttribute && node.getAttribute('data-nm-' + position + '-marker');
-            if (explicit) return explicit;
-            if (position === 'end' && node.getAttribute && node.getAttribute('marker-end')) return 'arrow';
-            return '';
-        }
-
         function ensureShapeMarkers(node, color) {
             if (!state.defs || !node) return;
             ['start', 'end'].forEach(function (position) {
@@ -1677,6 +1688,151 @@
                     ensureMarkerDef(id, kind, color);
                 }
                 node.setAttribute('marker-' + position, 'url(#' + id + ')');
+            });
+        }
+
+        function lineLike(node) {
+            var kind = shapeKind(node);
+            return kind === 'line' || kind === 'polyline' || kind === 'bezier';
+        }
+
+        function lineEndpoints(node) {
+            var kind = shapeKind(node);
+            if (kind === 'line') {
+                return {
+                    start: {x: +node.getAttribute('x1') || 0, y: +node.getAttribute('y1') || 0},
+                    end: {x: +node.getAttribute('x2') || 0, y: +node.getAttribute('y2') || 0}
+                };
+            }
+            if (kind === 'polyline') {
+                var points = polylinePoints(node);
+                return {start: points[0], end: points[points.length - 1]};
+            }
+            if (kind === 'bezier') {
+                var nodes = bezierNodes(node);
+                return {start: nodes[0], end: nodes[nodes.length - 1]};
+            }
+            return null;
+        }
+
+        function setLineEndpoint(node, which, point) {
+            var kind = shapeKind(node);
+            if (kind === 'line') {
+                node.setAttribute(which === 'start' ? 'x1' : 'x2', point.x);
+                node.setAttribute(which === 'start' ? 'y1' : 'y2', point.y);
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'polyline') {
+                var points = polylinePoints(node);
+                if (!points.length) return;
+                if (which === 'start') points[0] = {x: point.x, y: point.y};
+                else points[points.length - 1] = {x: point.x, y: point.y};
+                setPolylinePoints(node, points);
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'bezier') {
+                var nodes = bezierNodes(node);
+                if (!nodes.length) return;
+                var index = which === 'start' ? 0 : nodes.length - 1;
+                var current = nodes[index];
+                var dx = point.x - current.x;
+                var dy = point.y - current.y;
+                current.x = point.x;
+                current.y = point.y;
+                current.ix += dx;
+                current.iy += dy;
+                current.ox += dx;
+                current.oy += dy;
+                setBezierNodes(node, nodes);
+                applyShapeRotation(node);
+            }
+        }
+
+        function findBindingTarget(point, exclude) {
+            var tolerance = 6 * screenScale();
+            for (var i = state.shapes.length - 1; i >= 0; i--) {
+                var node = state.shapes[i];
+                if (node === exclude || lineLike(node) || node.contains(exclude)) continue;
+                var box = visualBounds(node);
+                if (!box) continue;
+                if (point.x >= box.x - tolerance && point.x <= box.x + box.width + tolerance &&
+                    point.y >= box.y - tolerance && point.y <= box.y + box.height + tolerance) {
+                    return node;
+                }
+            }
+            return null;
+        }
+
+        function boundTarget(node, which) {
+            var id = node.getAttribute('data-nm-' + which + '-ref');
+            if (!id) return null;
+            var target = null;
+            try { target = svg.querySelector('[data-nm-id="' + id + '"]'); } catch (e) {}
+            return target || null;
+        }
+
+        function attachmentPoint(box, toward) {
+            if (!box) return toward;
+            var cx = box.x + box.width / 2;
+            var cy = box.y + box.height / 2;
+            var dx = toward.x - cx;
+            var dy = toward.y - cy;
+            if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return {x: cx, y: cy};
+            var sx = Math.abs(dx) > 0.001 ? (box.width / 2) / Math.abs(dx) : Infinity;
+            var sy = Math.abs(dy) > 0.001 ? (box.height / 2) / Math.abs(dy) : Infinity;
+            var scale = Math.min(sx, sy);
+            if (!isFinite(scale)) scale = 1;
+            return {x: cx + dx * scale, y: cy + dy * scale};
+        }
+
+        function updateLineBinding(node) {
+            if (!lineLike(node)) return;
+            var endpoints = lineEndpoints(node);
+            if (!endpoints) return;
+            ['start', 'end'].forEach(function (position) {
+                var target = boundTarget(node, position);
+                if (!target) {
+                    node.removeAttribute('data-nm-' + position + '-ref');
+                    return;
+                }
+                var other = position === 'start' ? endpoints.end : endpoints.start;
+                var box = visualBounds(target);
+                if (!box) return;
+                var point = attachmentPoint(box, other);
+                setLineEndpoint(node, position, point);
+                if (position === 'start') endpoints.start = point;
+                else endpoints.end = point;
+            });
+        }
+
+        function bindLineEndpoints(node, announce) {
+            if (!lineLike(node)) return;
+            var endpoints = lineEndpoints(node);
+            if (!endpoints) return;
+            ['start', 'end'].forEach(function (position) {
+                var target = findBindingTarget(endpoints[position], node);
+                if (target) {
+                    ensureShapeId(target);
+                    node.setAttribute('data-nm-' + position + '-ref', target.getAttribute('data-nm-id'));
+                } else {
+                    node.removeAttribute('data-nm-' + position + '-ref');
+                }
+            });
+            updateLineBinding(node);
+            if (announce && (node.getAttribute('data-nm-start-ref') ||
+                node.getAttribute('data-nm-end-ref'))) {
+                setStatus('线条端点已关联到对象');
+            }
+        }
+
+        function updateBoundLines() {
+            state.shapes.forEach(function (node) {
+                if (lineLike(node) &&
+                    (node.getAttribute('data-nm-start-ref') || node.getAttribute('data-nm-end-ref'))) {
+                    updateLineBinding(node);
+                }
             });
         }
 
@@ -2848,6 +3004,7 @@
             var node = pen.node;
             state.pen = null;
             state.shapes.push(node);
+            bindLineEndpoints(node, false);
             activateSelect();
             selectShape(node, false);
             setStatus(pen.closed ? '已闭合；勾选「填充」即可填充' : '');
@@ -3139,6 +3296,7 @@
             svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
             svg.setAttribute('width', w);
             svg.setAttribute('height', h);
+            updateBoundLines();
             syncStandaloneBackground();
             renderSelection();
             if (state.syncControls) state.syncControls();
@@ -3872,11 +4030,13 @@
                 setStatus('拖到空白处再松开；箭头会指回起点');
                 return;
             }
-            if (state.tool === 'polyline' || state.tool === 'bezier') {
+            if (state.tool === 'line' || state.tool === 'polyline' || state.tool === 'bezier') {
                 event.preventDefault();
                 var penPoint = point(event);
+                var penKind = state.tool === 'line'
+                    ? (state.lineCurve ? 'bezier' : 'polyline') : state.tool;
                 var pen = state.pen;
-                if (pen && pen.kind === state.tool) {
+                if (pen && pen.kind === penKind) {
                     var count = pen.kind === 'polyline' ? pen.points.length : pen.nodes.length;
                     var first = pen.kind === 'polyline' ? pen.points[0] : pen.nodes[0];
                     if (count >= 1 && first) {
@@ -3894,7 +4054,7 @@
                         }
                     }
                 }
-                startPen(state.tool, penPoint);
+                startPen(penKind, penPoint);
                 capturePointer(event);
                 return;
             }
@@ -3970,6 +4130,7 @@
                 state.moveOriginals.forEach(function (item) {
                     moveTo(item.node, item.geom, p.x - state.start.x, p.y - state.start.y);
                 });
+                updateBoundLines();
                 renderSelection();
                 return;
             }
@@ -3982,6 +4143,7 @@
             if (state.mode === 'resize' && state.selected) {
                 event.preventDefault();
                 resizeTo(state.selected, point(event));
+                updateBoundLines();
                 renderSelection();
                 return;
             }
@@ -4002,6 +4164,7 @@
                 return;
             }
             if (state.mode === 'node') {
+                if (state.selected && lineLike(state.selected)) bindLineEndpoints(state.selected, false);
                 state.mode = null;
                 state.nodeIndex = null;
                 state.nodeHandle = null;
@@ -4036,6 +4199,7 @@
                     shapeKind(state.selected) === 'callout') {
                     redrawCallout(state.selected);
                 }
+                if (state.selected && lineLike(state.selected)) bindLineEndpoints(state.selected, false);
                 state.mode = null;
                 state.resizePart = null;
                 state.start = null;
@@ -4058,6 +4222,7 @@
                 }
             }
             state.shapes.push(shape);
+            bindLineEndpoints(shape, false);
             activateSelect();
             selectShape(shape, false);
         });
@@ -4347,6 +4512,7 @@
             state.selected = state.selection[state.selection.length - 1] || null;
             applySelectionFilters();
             if (state.syncControls) state.syncControls();
+            updateBoundLines();
             renderSelection();
         };
 
@@ -4641,8 +4807,8 @@
         if (!event.ctrlKey && !event.metaKey && !event.altKey) {
             var singleKey = event.key.toLowerCase();
             var toolByKey = {
-                v: 'select', o: 'ellipse', r: 'rect', a: 'arrow',
-                p: 'polyline', c: 'bezier', n: 'callout', t: 'text'
+                v: 'select', o: 'ellipse', r: 'rect', l: 'line',
+                n: 'callout', t: 'text', k: 'class', i: 'interface'
             };
             if (toolByKey[singleKey]) {
                 event.preventDefault();
