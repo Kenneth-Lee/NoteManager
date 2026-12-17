@@ -214,6 +214,10 @@
         return node.nodeName.toLowerCase();
     }
 
+    function shapeRotation(node) {
+        return Number(node && node.getAttribute('data-nm-rotation')) || 0;
+    }
+
     function parsePointList(text) {
         var nums = String(text || '').trim().split(/[\s,]+/).map(Number);
         var points = [];
@@ -873,6 +877,19 @@
         });
         propsBar.appendChild(fontSize);
 
+        var rotation = document.createElement('input');
+        rotation.type = 'number';
+        rotation.min = '-360';
+        rotation.max = '360';
+        rotation.step = '1';
+        rotation.value = '0';
+        rotation.className = 'nm-annotate-width';
+        rotation.title = '旋转角度（度）';
+        rotation.addEventListener('change', function () {
+            state.setRotation(rotation.value);
+        });
+        propsBar.appendChild(rotation);
+
         var fillColor = document.createElement('input');
         fillColor.type = 'color';
         fillColor.value = '#ffeb3b';
@@ -927,7 +944,7 @@
         propsBar.appendChild(info);
 
         state.controls = {
-            color: color, width: width, dash: dash, fontSize: fontSize,
+            color: color, width: width, dash: dash, fontSize: fontSize, rotation: rotation,
             fillColor: fillColor, fillToggle: fillToggle, fillOpacity: fillOpacity,
             fillOpacityValue: fillOpacityValue, info: info
         };
@@ -981,6 +998,8 @@
                 width.disabled = false;
                 dash.disabled = false;
                 fontSize.disabled = false;
+                rotation.disabled = true;
+                rotation.value = '0';
                 fillColor.disabled = false;
                 fillToggle.disabled = false;
                 fillOpacity.disabled = false;
@@ -1030,6 +1049,8 @@
             width.disabled = isText;
             dash.disabled = isText;
             fontSize.disabled = !(isText || isCallout);
+            rotation.disabled = kind === 'group';
+            rotation.value = String(shapeRotation(node));
             fillToggle.checked = state.fillEnabled;
             fillColor.value = state.fillColor;
             fillOpacity.value = String(state.fillOpacity);
@@ -2251,6 +2272,7 @@
                     y: clampValue(points[index].y + dy, 0, viewSize().h)
                 };
                 setPolylinePoints(node, points);
+                applyShapeRotation(node);
                 return;
             }
             if (kind === 'bezier') {
@@ -2277,6 +2299,7 @@
                     }
                 }
                 setBezierNodes(node, nodes);
+                applyShapeRotation(node);
             }
         }
 
@@ -2466,11 +2489,47 @@
             return {};
         }
 
+        function applyShapeRotation(node) {
+            if (!node) return;
+            var angle = shapeRotation(node);
+            var kind = shapeKind(node);
+            var box = null;
+            try { box = node.getBBox(); } catch (e) { box = null; }
+            var cx = box ? box.x + box.width / 2 : 0;
+            var cy = box ? box.y + box.height / 2 : 0;
+            if (kind === 'group') {
+                var group = geometry(node);
+                var transform = 'translate(' + round2(group.tx || 0) + ' ' +
+                    round2(group.ty || 0) + ')';
+                if (angle && box) {
+                    transform += ' rotate(' + round2(angle) + ' ' + round2(cx) + ' ' + round2(cy) + ')';
+                }
+                node.setAttribute('transform', transform);
+                return;
+            }
+            if (angle && box && (box.width || box.height)) {
+                node.setAttribute('transform', 'rotate(' + round2(angle) + ' ' +
+                    round2(cx) + ' ' + round2(cy) + ')');
+            } else {
+                node.removeAttribute('transform');
+            }
+        }
+
         function moveTo(node, orig, dx, dy) {
             var kind = shapeKind(node);
             if (kind === 'group') {
-                node.setAttribute('transform', 'translate(' +
-                    round2((orig.tx || 0) + dx) + ' ' + round2((orig.ty || 0) + dy) + ')');
+                var group = geometry(node);
+                var groupAngle = shapeRotation(node);
+                var groupBox = null;
+                try { groupBox = node.getBBox(); } catch (e) { groupBox = null; }
+                var transform = 'translate(' +
+                    round2((orig.tx || 0) + dx) + ' ' + round2((orig.ty || 0) + dy) + ')';
+                if (groupAngle && groupBox) {
+                    transform += ' rotate(' + round2(groupAngle) + ' ' +
+                        round2(groupBox.x + groupBox.width / 2) + ' ' +
+                        round2(groupBox.y + groupBox.height / 2) + ')';
+                }
+                node.setAttribute('transform', transform);
                 return;
             }
             if (kind === 'rect' || kind === 'text') {
@@ -2509,6 +2568,7 @@
                 setCalloutInfo(node, info);
                 redrawCallout(node, {fit: false});
             }
+            applyShapeRotation(node);
         }
 
         function distanceToSegment(p, a, b) {
@@ -2574,6 +2634,7 @@
                 cinfo.ty = p.y;
                 setCalloutInfo(node, cinfo);
                 redrawCallout(node, {fit: false});
+                applyShapeRotation(node);
                 return;
             }
             if (kind === 'line') {
@@ -2584,6 +2645,7 @@
                     node.setAttribute('x2', p.x);
                     node.setAttribute('y2', p.y);
                 }
+                applyShapeRotation(node);
                 return;
             }
             if (kind === 'text') {
@@ -2601,6 +2663,7 @@
                 var newBox = node.getBBox();
                 var y = +node.getAttribute('y') || 0;
                 node.setAttribute('y', y + (oldTop - newBox.y));
+                applyShapeRotation(node);
                 return;
             }
             if (kind !== 'rect' && kind !== 'ellipse' && kind !== 'callout') return;
@@ -2648,6 +2711,7 @@
                 setCalloutInfo(node, info);
                 redrawCallout(node, {fit: false});
             }
+            applyShapeRotation(node);
         }
 
         svg.addEventListener('pointerdown', function (event) {
@@ -3082,6 +3146,17 @@
         state.history = history;
         state.undo = function () { history.undo(); };
         state.redo = function () { history.redo(); };
+        state.setRotation = function (angle) {
+            var value = Number(angle) || 0;
+            state.selection.forEach(function (node) {
+                if (shapeKind(node) === 'group') return;
+                if (value) node.setAttribute('data-nm-rotation', String(round2(value)));
+                else node.removeAttribute('data-nm-rotation');
+                applyShapeRotation(node);
+            });
+            renderSelection();
+            if (state.syncControls) state.syncControls();
+        };
 
         function copySelection() {
             if (!state.selection.length) return;

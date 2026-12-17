@@ -279,3 +279,57 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["edit"] is True and result["display"] != "none", result
     assert captured.get("file", "").endswith("a.png"), captured
     assert "test-editor" in result.get("status", ""), result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_rotation_property_and_undo(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      state.setTool('rect');
+      var rect = svg.getBoundingClientRect();
+      function pointer(x, y) {
+        return {clientX: rect.left + x, clientY: rect.top + y, pointerId: 1,
+                bubbles: true, button: 0, buttons: 1};
+      }
+      svg.dispatchEvent(new PointerEvent('pointerdown', pointer(10, 10)));
+      svg.dispatchEvent(new PointerEvent('pointermove', pointer(40, 40)));
+      svg.dispatchEvent(new PointerEvent('pointerup', pointer(40, 40)));
+      setTimeout(function () {
+        var rotation = overlay.querySelector(
+          '.nm-diagram-property-toolbar input[type="number"]'
+        );
+        rotation.value = '45';
+        rotation.dispatchEvent(new Event('change', {bubbles: true}));
+        setTimeout(function () {
+          out.transform = state.selected.getAttribute('transform');
+          var undo = Array.prototype.find.call(
+            document.querySelectorAll('.nm-diagram-edit-toolbar button'),
+            function (node) { return node.textContent === '撤销'; }
+          );
+          undo.click();
+          setTimeout(function () {
+            out.afterUndo = state.selected
+              ? state.selected.getAttribute('transform') : null;
+            document.title = JSON.stringify(out);
+          }, 200);
+        }, 250);
+      }, 250);
+    }, 700);
+  } catch (e) {
+    document.title = JSON.stringify({error: String(e), stack: e.stack});
+  }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert "rotate(45" in result["transform"], result
+    assert result["afterUndo"] in (None, ""), result
