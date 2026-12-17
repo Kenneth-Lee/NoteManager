@@ -240,6 +240,11 @@
         return Number(node && node.getAttribute('data-nm-rotation')) || 0;
     }
 
+    function lineLike(node) {
+        var kind = shapeKind(node);
+        return kind === 'line' || kind === 'polyline' || kind === 'bezier';
+    }
+
     function markerKind(node, position) {
         var explicit = node.getAttribute && node.getAttribute('data-nm-' + position + '-marker');
         if (explicit) return explicit;
@@ -1004,10 +1009,14 @@
         curveToggle.title = '新绘制的线条使用曲线';
         curveToggle.addEventListener('change', function () {
             state.lineCurve = curveToggle.checked;
+            if (state.selected && lineLike(state.selected) && state.convertLineKind) {
+                state.convertLineKind(state.selected, curveToggle.checked ? 'bezier' : 'polyline');
+            }
         });
         curveLabel.appendChild(curveToggle);
         curveLabel.appendChild(document.createTextNode('曲线'));
         propsBar.appendChild(curveLabel);
+        state.curveToggle = curveToggle;
 
         var fontSize = document.createElement('select');
         fontSize.className = 'nm-annotate-width';
@@ -1150,6 +1159,7 @@
                 markerEnd.disabled = false;
                 markerStart.value = state.markerStart || '';
                 markerEnd.value = state.markerEnd || '';
+                if (state.curveToggle) state.curveToggle.checked = !!state.lineCurve;
                 fontSize.disabled = false;
                 rotation.disabled = true;
                 rotation.value = '0';
@@ -1173,6 +1183,8 @@
             if (isLine) {
                 state.markerStart = markerKind(node, 'start') || '';
                 state.markerEnd = markerKind(node, 'end') || '';
+                state.lineCurve = kind === 'bezier';
+                if (state.curveToggle) state.curveToggle.checked = state.lineCurve;
             }
             markerStart.value = state.markerStart || '';
             markerEnd.value = state.markerEnd || '';
@@ -1691,10 +1703,69 @@
             });
         }
 
-        function lineLike(node) {
-            var kind = shapeKind(node);
-            return kind === 'line' || kind === 'polyline' || kind === 'bezier';
+        function convertLineKind(node, targetKind) {
+            if (!lineLike(node)) return node;
+            var current = shapeKind(node);
+            if (targetKind === 'bezier' && current === 'bezier') return node;
+            if (targetKind === 'polyline' && current === 'polyline') return node;
+            var closed = node.getAttribute('data-nm-closed') === '1';
+            var points = [];
+            var nodes = [];
+            if (current === 'line') {
+                points = [
+                    {x: +node.getAttribute('x1') || 0, y: +node.getAttribute('y1') || 0},
+                    {x: +node.getAttribute('x2') || 0, y: +node.getAttribute('y2') || 0}
+                ];
+                nodes = points.map(function (p) {
+                    return {x: p.x, y: p.y, ix: p.x, iy: p.y, ox: p.x, oy: p.y};
+                });
+            } else if (current === 'polyline') {
+                points = polylinePoints(node).map(function (p) { return {x: p.x, y: p.y}; });
+                nodes = points.map(function (p) {
+                    return {x: p.x, y: p.y, ix: p.x, iy: p.y, ox: p.x, oy: p.y};
+                });
+            } else if (current === 'bezier') {
+                nodes = bezierNodes(node).map(function (n) {
+                    return {x: n.x, y: n.y, ix: n.ix, iy: n.iy, ox: n.ox, oy: n.oy};
+                });
+                points = nodes.map(function (n) { return {x: n.x, y: n.y}; });
+            } else {
+                return node;
+            }
+            var tag = targetKind === 'bezier' ? 'path' : (closed ? 'polygon' : 'polyline');
+            var newNode = makeSvg(tag, {});
+            var skip = {d: 1, points: 1, x1: 1, y1: 1, x2: 1, y2: 1,
+                'data-nm-nodes': 1, 'data-nm-kind': 1, transform: 1};
+            Array.prototype.forEach.call(node.attributes || [], function (attr) {
+                if (skip[attr.name]) return;
+                newNode.setAttribute(attr.name, attr.value);
+            });
+            newNode.setAttribute('data-nm-kind', targetKind);
+            if (closed) newNode.setAttribute('data-nm-closed', '1');
+            if (targetKind === 'polyline') {
+                setPolylinePoints(newNode, points);
+            } else {
+                if (current !== 'bezier') smoothBezierNodes(nodes, closed);
+                setBezierNodes(newNode, nodes, closed);
+            }
+            newNode.style.pointerEvents = 'all';
+            newNode.style.cursor = 'move';
+            if (node.parentNode) node.parentNode.replaceChild(newNode, node);
+            var idx = state.shapes.indexOf(node);
+            if (idx >= 0) state.shapes[idx] = newNode;
+            state.selection = state.selection.map(function (item) {
+                return item === node ? newNode : item;
+            });
+            if (state.selected === node) state.selected = newNode;
+            ensureShapeMarkers(newNode, newNode.getAttribute('stroke') || state.color);
+            applyShapeRotation(newNode);
+            updateBoundLines();
+            if (state.history) state.history.commit();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+            return newNode;
         }
+        state.convertLineKind = convertLineKind;
 
         function lineEndpoints(node) {
             var kind = shapeKind(node);

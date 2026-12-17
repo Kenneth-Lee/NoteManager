@@ -1107,3 +1107,56 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["endRef"], result
     assert result["startBefore"] != result["startAfter"], result
     assert result["startRefAfter"] == result["startRef"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_line_curve_conversion_of_selected_line(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var curve = overlay.querySelector('input[title="新绘制的线条使用曲线"]');
+      var lineTool = document.querySelector('.nm-annotate-tool[data-tool="line"]');
+      lineTool.click();
+      var r = svg.getBoundingClientRect();
+      function ev(x, y) {
+        svg.dispatchEvent(new PointerEvent('pointerdown', {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: 1, bubbles: true, button: 0, buttons: 1
+        }));
+      }
+      ev(60, 80);
+      ev(200, 30);
+      ev(320, 120);
+      state.finishPen();
+      setTimeout(function () {
+        var first = state.selected;
+        out.before = first ? first.nodeName.toLowerCase() : '';
+        curve.click();
+        setTimeout(function () {
+          var second = state.selected;
+          out.curved = second ? second.nodeName.toLowerCase() : '';
+          curve.click();
+          setTimeout(function () {
+            var third = state.selected;
+            out.back = third ? third.nodeName.toLowerCase() : '';
+            document.title = JSON.stringify(out);
+          }, 200);
+        }, 200);
+      }, 250);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert result["before"] == "polyline", result
+    assert result["curved"] == "path", result
+    assert result["back"] == "polyline", result
