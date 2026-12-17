@@ -4476,9 +4476,9 @@ class NoteManagerDaemon:
         html_dir = root / ".NoteManager" / "html"
         if html_dir.is_dir():
             try:
-                from notemanager.builder import _copy_project_assets
+                from notemanager.builder import sync_project_asset
 
-                _copy_project_assets(root, html_dir)
+                sync_project_asset(root, asset_abs)
             except Exception as ex:
                 logger.warning("保存 SVG 文件后同步 html 资源目录失败: %s", ex)
         return {"ok": True, "svg_rel_path": rel.as_posix()}
@@ -4516,9 +4516,9 @@ class NoteManagerDaemon:
         html_dir = root / ".NoteManager" / "html"
         if html_dir.is_dir():
             try:
-                from notemanager.builder import _copy_project_assets
+                from notemanager.builder import sync_project_asset
 
-                _copy_project_assets(root, html_dir)
+                sync_project_asset(root, sidecar)
             except Exception as ex:
                 logger.warning("保存标注后同步 html 资源目录失败: %s", ex)
         return {
@@ -4891,9 +4891,9 @@ class NoteManagerDaemon:
         out_rel = out_abs.relative_to(root).as_posix()
         if html_dir.is_dir():
             try:
-                from notemanager.builder import _copy_project_assets
+                from notemanager.builder import sync_project_asset
 
-                _copy_project_assets(root, html_dir)
+                sync_project_asset(root, out_abs)
                 self._add_assets_to_index(root, [out_rel])
             except Exception as ex:
                 logger.warning("导出标注 SVG 后同步资源失败: %s", ex)
@@ -4997,9 +4997,9 @@ class NoteManagerDaemon:
         html_dir = root / ".NoteManager" / "html"
         if html_dir.is_dir():
             try:
-                from notemanager.builder import _copy_project_assets
+                from notemanager.builder import sync_project_asset
 
-                _copy_project_assets(root, html_dir)
+                sync_project_asset(root, out)
             except Exception as ex:
                 logger.warning("导入资源后同步 html 资源目录失败: %s", ex)
         return {
@@ -5124,9 +5124,9 @@ class NoteManagerDaemon:
         html_dir = root / ".NoteManager" / "html"
         if html_dir.is_dir():
             try:
-                from notemanager.builder import _copy_project_assets
+                from notemanager.builder import sync_project_asset
 
-                _copy_project_assets(root, html_dir)
+                sync_project_asset(root, out)
             except Exception as ex:
                 logger.warning("创建模板图片后同步 html 资源目录失败: %s", ex)
         return {
@@ -5225,9 +5225,9 @@ class NoteManagerDaemon:
         html_dir = root / ".NoteManager" / "html"
         if html_dir.is_dir():
             try:
-                from notemanager.builder import _copy_project_assets
+                from notemanager.builder import sync_project_asset
 
-                _copy_project_assets(root, html_dir)
+                sync_project_asset(root, out)
             except Exception as ex:
                 logger.warning("粘贴图片后同步 html 资源目录失败: %s", ex)
         return {

@@ -108,3 +108,18 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["calls"] and r["calls"][0]["kind"] == "svg", r
     assert r["dialogClosed"] is True, r
     assert "![](_static/diagram.png)" in (r["value"] or ""), r
+
+
+def test_create_template_image_syncs_only_new_asset(tmp_path, monkeypatch):
+    import notemanager.builder as builder
+
+    d, root = _daemon(tmp_path)
+    builder.full_build(root)
+    monkeypatch.setattr(
+        builder,
+        "_copy_project_assets",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("full asset copy")),
+    )
+    result = d.create_template_image(0, "note.md", "svg")
+    assert result["ok"] is True, result
+    assert (root / ".NoteManager" / "html" / result["saved_rel_path"]).is_file()

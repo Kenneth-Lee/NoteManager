@@ -2622,7 +2622,8 @@ body.nm-note-open { overflow: hidden; }
 .nm-annotation-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
                        overflow: visible; }
 .nm-image-actions { position: absolute; right: 8px; bottom: 8px; z-index: 2; display: flex;
-                    gap: 4px; opacity: 0; }
+                    flex-wrap: wrap; justify-content: flex-end; gap: 4px; opacity: 0;
+                    max-width: calc(100% - 16px); }
 .nm-annotated-media:hover .nm-image-actions, .nm-image-actions:focus-within { opacity: 1; }
 .nm-drawio:hover .nm-image-actions, .nm-drawio .nm-image-actions:focus-within { opacity: 1; }
 .nm-image-edit-status { font-size: 11px; color: #2e7d32; background: rgba(255,255,255,.92); border-radius: 4px; padding: 3px 6px; line-height: 1.4; }
@@ -2696,7 +2697,13 @@ body.nm-note-open { overflow: hidden; }
 .nm-annotate-opacity-wrap { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .nm-annotate-action-group { display: inline-flex; align-items: center; gap: 6px;
                             margin-left: auto; flex: 0 0 auto; }
-.nm-annotate-action-label { margin-left: 4px; }
+.nm-annotate-action-group .nm-annotate-action { position: relative; }
+.nm-annotate-action-group .nm-annotate-action[data-tip]:hover::after {
+    content: attr(data-tip); position: absolute; right: 0; top: calc(100% + 6px);
+    z-index: 80; padding: 4px 7px; border-radius: 4px; background: #263238; color: #fff;
+    font-size: 11px; line-height: 1.3; white-space: nowrap; pointer-events: none;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, .22);
+}
 .nm-canvas-size-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
                            margin: 12px 0 8px; font-size: 12px; color: #607d8b; }
 .nm-canvas-size-fields label { display: flex; flex-direction: column; gap: 4px; }
@@ -2705,13 +2712,6 @@ body.nm-note-open { overflow: hidden; }
 .nm-canvas-size-lock { margin: 6px 0; }
 .nm-canvas-size-status { min-height: 17px; color: #c62828; font-size: 11px; }
 .nm-canvas-size-apply { border-color: #1565c0; background: #1565c0; color: #fff; }
-.nm-image-context-menu { position: fixed; z-index: 1600; min-width: 150px; padding: 4px;
-                          background: #fff; border: 1px solid #cfd8dc; border-radius: 6px;
-                          box-shadow: 0 8px 26px rgba(0, 0, 0, .22); }
-.nm-image-context-menu button { display: block; width: 100%; border: 0; background: transparent;
-                                padding: 6px 9px; text-align: left; font-size: 12px; color: #37474f;
-                                cursor: pointer; border-radius: 4px; }
-.nm-image-context-menu button:hover { background: #f5f7f8; }
 .nm-image-delete-dialog { width: min(520px, 96vw); }
 .nm-image-delete-status { min-height: 17px; color: #c62828; font-size: 11px; margin-top: 6px; }
 .nm-annotate-key { display: inline-block; margin-left: 3px; padding: 0 3px;

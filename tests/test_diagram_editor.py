@@ -147,9 +147,10 @@ window.addEventListener('load', function () { setTimeout(function () {
       out.title = overlay.querySelector('h2').textContent;
       out.shapes = state.shapes.length;
       out.saveTitle = overlay.querySelector('.nm-annotate-save').title;
-      out.actionLabels = Array.prototype.map.call(
+      out.exportHidden = overlay.querySelector('.nm-annotate-export-btn').style.display === 'none';
+      out.actionTips = Array.prototype.map.call(
         overlay.querySelectorAll('.nm-annotate-action-group button'),
-        function (node) { return node.textContent.trim(); }
+        function (node) { return node.getAttribute('data-tip') || ''; }
       );
       overlay.querySelector('.nm-annotate-save').click();
       setTimeout(function () {
@@ -167,7 +168,10 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["title"] == "示意图编辑", result
     assert result["shapes"] == 2, result
     assert result["saveTitle"] == "保存 SVG（S）", result
-    assert result["actionLabels"] == ["改文字", "删除"], result
+    assert len(result["actionTips"]) == 2, result
+    assert "修改文字" in result["actionTips"][0], result
+    assert "删除选中图元" in result["actionTips"][1], result
+    assert result["exportHidden"] is True, result
     assert captured.get("svg_rel_path") == "pic.svg", captured
     assert "<rect" in captured.get("svg", ""), captured
     assert 'width="200"' in captured.get("svg", ""), captured
@@ -763,24 +767,16 @@ window.addEventListener('load', function () { setTimeout(function () {
 
 
 @pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
-def test_image_context_menu_opens_delete_dialog(tmp_path):
+def test_image_delete_button_opens_dialog(tmp_path):
     root = _annotation_project(tmp_path)
     page = root / ".NoteManager" / "html" / "a.html"
     script = """<script>
 window.addEventListener('load', function () { setTimeout(function () {
   var out = {};
   try {
-    var img = document.querySelector('.nm-annotated-media img');
-    out.image = !!img;
-    if (img) {
-      img.dispatchEvent(new MouseEvent('contextmenu', {
-        bubbles: true, cancelable: true, clientX: 100, clientY: 100
-      }));
-    }
-    var menu = document.querySelector('.nm-image-context-menu');
-    out.menu = !!menu;
-    out.menuText = menu ? menu.textContent.trim() : '';
-    if (menu) menu.querySelector('button').click();
+    var button = document.querySelector('.nm-annotated-media .nm-image-delete-btn');
+    out.button = !!button;
+    if (button) button.click();
     var dialog = document.querySelector('.nm-image-delete-dialog');
     out.dialog = !!dialog;
     out.checkbox = !!(dialog && dialog.querySelector('.nm-image-delete-asset'));
@@ -791,6 +787,54 @@ window.addEventListener('load', function () { setTimeout(function () {
 </script>"""
     result = _run_browser(page, script, budget_ms=5000)
     assert result.get("error") is None, result
-    assert result["image"] and result["menu"], result
-    assert result["menuText"] == "删除图片引用…", result
+    assert result["button"] is True, result
     assert result["dialog"] and result["checkbox"] and result["confirm"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_canvas_resize_scales_locked_background(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">'
+        '<defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">'
+        '<path d="M 40 0 L 0 0 0 40"/></pattern></defs>'
+        '<rect width="800" height="600" fill="#fff" data-nm-locked="1"/>'
+        '<rect width="800" height="600" fill="url(#grid)" data-nm-locked="1"/>'
+        '</svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      overlay._nmState.setCanvasSize(1600, 1200);
+      var bg = overlay.querySelectorAll('[data-nm-locked="1"]');
+      out.widths = Array.prototype.map.call(bg, function (node) {
+        return node.getAttribute('width');
+      });
+      out.heights = Array.prototype.map.call(bg, function (node) {
+        return node.getAttribute('height');
+      });
+      var pattern = overlay.querySelector('pattern');
+      out.pattern = pattern ? pattern.getAttribute('patternTransform') : '';
+      out.overflow = document.querySelector('.nm-annotate-svg').style.overflow;
+      out.status = overlay.querySelector('.nm-annotate-status').textContent;
+      document.title = JSON.stringify(out);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert result["widths"] == ["1600", "1600"], result
+    assert result["heights"] == ["1200", "1200"], result
+    assert "scale(2 2)" in result["pattern"], result
+    assert result["overflow"] == "hidden", result
+    assert "自动适配窗口" in result["status"], result

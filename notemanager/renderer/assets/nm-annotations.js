@@ -399,7 +399,6 @@
     }
 
     var zoomDialog = null;
-    var imageContextMenu = null;
 
     function pageSourceInfo() {
         var el = document.getElementById('nm-page-meta');
@@ -710,47 +709,19 @@
         if (!editor) document.body.classList.remove('nm-note-open');
     }
 
-    function closeImageContextMenu() {
-        if (!imageContextMenu) return;
-        if (imageContextMenu.parentNode) imageContextMenu.parentNode.removeChild(imageContextMenu);
-        imageContextMenu = null;
-    }
-
-    function openImageContextMenu(event, img, info) {
-        closeImageContextMenu();
-        var menu = document.createElement('div');
-        menu.className = 'nm-image-context-menu';
-        menu.setAttribute('role', 'menu');
-        var item = document.createElement('button');
-        item.type = 'button';
-        item.setAttribute('role', 'menuitem');
-        item.textContent = '删除图片引用…';
-        item.title = '从源文件中删除这一处图片引用，可选择同时删除图片文件';
-        menu.appendChild(item);
-        document.body.appendChild(menu);
-        var x = event.clientX || 0;
-        var y = event.clientY || 0;
-        menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
-        menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
-        imageContextMenu = menu;
-        function dismiss(e) {
-            if (e.type === 'keydown') {
-                if (e.key !== 'Escape') return;
-            } else if (e.type === 'mousedown' && menu.contains(e.target)) {
-                return;
-            }
-            closeImageContextMenu();
-            document.removeEventListener('mousedown', dismiss, true);
-            document.removeEventListener('keydown', dismiss, true);
-        }
-        document.addEventListener('mousedown', dismiss, true);
-        document.addEventListener('keydown', dismiss, true);
-        item.addEventListener('click', function () {
-            closeImageContextMenu();
-            document.removeEventListener('mousedown', dismiss, true);
-            document.removeEventListener('keydown', dismiss, true);
+    function addDeleteImageButton(actions, img, info) {
+        if (!info || !info.rel || !pageSourceInfo()) return;
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'nm-annotate-btn nm-image-delete-btn';
+        button.textContent = '删除';
+        button.title = '删除图片引用，可选择同时删除图片文件';
+        button.addEventListener('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
             openDeleteImageDialog(img, info);
         });
+        actions.appendChild(button);
     }
 
     function openDeleteImageDialog(img, info) {
@@ -890,11 +861,7 @@
 
         addSvgFileButton(actions, img, info);
         addEditButton(actions, info);
-        img.addEventListener('contextmenu', function (event) {
-            if (!info.rel || !pageSourceInfo()) return;
-            event.preventDefault();
-            openImageContextMenu(event, img, info);
-        });
+        addDeleteImageButton(actions, img, info);
         btn.style.display = info.rel ? '' : 'none';
         zoomBtn.addEventListener('click', function (event) {
             event.preventDefault();
@@ -1219,7 +1186,7 @@
         var editText = document.createElement('button');
         editText.type = 'button';
         editText.className = 'nm-annotate-action';
-        editText.innerHTML = iconHtml('edit') + '<span class="nm-annotate-action-label">改文字</span>';
+        editText.innerHTML = iconHtml('edit');
         editText.title = '修改文字（E）';
         editText.setAttribute('aria-label', '修改文字');
         editText.setAttribute('aria-keyshortcuts', 'E');
@@ -1228,7 +1195,7 @@
         var del = document.createElement('button');
         del.type = 'button';
         del.className = 'nm-annotate-action';
-        del.innerHTML = iconHtml('delete') + '<span class="nm-annotate-action-label">删除</span>';
+        del.innerHTML = iconHtml('delete');
         del.title = '删除选中图元（Delete / Backspace）';
         del.setAttribute('aria-label', '删除');
         del.setAttribute('aria-keyshortcuts', 'Delete Backspace');
@@ -1237,7 +1204,7 @@
         var clear = document.createElement('button');
         clear.type = 'button';
         clear.className = 'nm-annotate-action';
-        clear.innerHTML = iconHtml('clear') + '<span class="nm-annotate-action-label">清空标注层</span>';
+        clear.innerHTML = iconHtml('clear');
         clear.title = state.standalone ? '清空画布对象（锁定对象保留，X）' :
             '清空所有标注（锁定对象保留，X）';
         clear.setAttribute('aria-label', state.standalone ? '清空画布对象' : '清空标注层');
@@ -1300,6 +1267,11 @@
         dialog.querySelector('.nm-diagram-object-tools').appendChild(toolsBar);
         dialog.querySelector('.nm-diagram-edit-tools').appendChild(editBar);
         dialog.querySelector('.nm-diagram-property-tools').appendChild(propsBar);
+        dialog.querySelectorAll('.nm-annotate-action-group button[title]').forEach(function (button) {
+            button.setAttribute('data-tip', button.title);
+            if (!button.getAttribute('aria-label')) button.setAttribute('aria-label', button.title);
+            button.removeAttribute('title');
+        });
         return toolsBar;
     }
 
@@ -1335,8 +1307,11 @@
         var canvasBox = editor.querySelector('.nm-annotate-canvas');
         var edImg = editor.querySelector('.nm-annotate-image');
         var svg = editor.querySelector('.nm-annotate-svg');
+        if (standalone) svg.style.overflow = 'hidden';
         var status = editor.querySelector('#nm-annotate-status');
         var saveHeadButton = editor.querySelector('.nm-annotate-save');
+        var exportHeadButton = editor.querySelector('.nm-annotate-export-btn');
+        if (exportHeadButton && standalone) exportHeadButton.style.display = 'none';
         if (saveHeadButton) {
             saveHeadButton.title = standalone ? '保存 SVG（S）' : '保存标注（S）';
             saveHeadButton.setAttribute('aria-label', standalone ? '保存 SVG' : '保存标注');
@@ -2773,7 +2748,7 @@
             syncStandaloneBackground();
             renderSelection();
             if (state.syncControls) state.syncControls();
-            setStatus('画板已缩放');
+            setStatus('画板已缩放为 ' + w + '×' + h + '（显示时自动适配窗口）');
         };
 
         state.openCanvasDialog = function () {
@@ -2790,7 +2765,7 @@
                 '<div class="nm-zoom-head"><h2>缩放画板</h2>' +
                 '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
                 '<p class="nm-export-desc">当前画板 ' + Math.round(oldW) + ' × ' + Math.round(oldH) +
-                ' 像素。缩放会同时缩放画板上的全部内容；锁定比例时，修改宽、高或比例会联动。</p>' +
+                ' 像素。缩放会同时缩放画板上的全部内容；锁定比例时，修改宽、高或比例会联动。窗口显示会自动适配画板大小。</p>' +
                 '<div class="nm-canvas-size-fields">' +
                 '<label>宽度（px）<input class="nm-canvas-dialog-width" type="number" min="50" max="5000" step="1" value="' + Math.round(oldW) + '"></label>' +
                 '<label>高度（px）<input class="nm-canvas-dialog-height" type="number" min="50" max="5000" step="1" value="' + Math.round(oldH) + '"></label>' +
@@ -4250,6 +4225,7 @@
                 return;
             }
             if (singleKey === 'g') {
+                if (standalone) return;
                 event.preventDefault();
                 if (state.pen) state.finishPen();
                 var exportButton = editor.querySelector('.nm-annotate-export-btn');
