@@ -575,6 +575,11 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = self.daemon_ref.handle_default(data)
         elif path == "/api/client_active":
             resp = self.daemon_ref.touch_web_client(str(data.get("client_id", "")))
+        elif path == "/api/temp_template_image":
+            resp = self.daemon_ref.create_temp_template_image(
+                str(data.get("temp_key", "")),
+                str(data.get("kind", "png")),
+            )
         elif path == "/api/template_image":
             try:
                 pj = int(data.get("project", -1))
@@ -588,6 +593,8 @@ class WebHandler(BaseHTTPRequestHandler):
             )
         elif path == "/api/open_editor":
             resp = self.daemon_ref.open_editor(data)
+        elif path == "/api/open_temp_asset":
+            resp = self.daemon_ref.open_temp_asset(data)
         elif path == "/api/open_asset":
             resp = self.daemon_ref.open_asset(data)
         elif path == "/api/config_reload":
@@ -727,6 +734,17 @@ class WebHandler(BaseHTTPRequestHandler):
                 pj,
                 str(data.get("source_rel_path", "")),
                 bool(data.get("delete_assets")),
+            )
+        elif path == "/api/save_svg_asset":
+            try:
+                pj = int(data.get("project", -1))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "无效工程编号"})
+                return
+            resp = self.daemon_ref.save_svg_asset(
+                pj,
+                str(data.get("svg_rel_path", "")),
+                str(data.get("svg", "")),
             )
         elif path == "/api/save_annotation":
             try:

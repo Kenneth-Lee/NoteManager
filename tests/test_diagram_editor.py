@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import base64
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from notemanager.builder import full_build
+from notemanager.daemon import NoteManagerDaemon, _svg_asset_error
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_browser_editor_smoke import CHROMIUM, _run_browser  # noqa: E402
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAGQAAABkAQAAAABYmaj5AAAAIGNIUk0AAHomAACAhAAA+gAAAIDo"
+    "AAB1MAAA6mAAADqYAAAXcJy6UTwAAAACYktHRAAB3YoTpAAAAAd0SU1FB+oMEQcqIAcUtdoAAAAZ"
+    "SURBVDjLY/iPBD4wjPJGeaO8Ud4oj8Y8AL7rCVzcsTKLAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2"
+    "LTEyLTE3VDA3OjQyOjMyKzAwOjAwxa6B3gAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0xN1Qw"
+    "Nzo0MjozMiswMDowMLTzOWIAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTItMTdUMDc6NDI6"
+    "MzIrMDA6MDDj5hi9AAAAAElFTkSuQmCC"
+)
+
+
+def _annotation_project(tmp_path: Path) -> Path:
+    root = tmp_path / "project"
+    (root / "_static").mkdir(parents=True)
+    (root / "_static" / "a.png").write_bytes(PNG)
+    (root / "a.md").write_text("# A\n\n![](_static/a.png)\n", encoding="utf-8")
+    full_build(root)
+    return root
+
+
+def _svg_project(tmp_path: Path) -> Path:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+        '<rect x="10" y="10" width="50" height="30"/>'
+        '<text x="70" y="30">hello</text></svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    return root
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_diagram_workspace_history_and_clipboard(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var open = document.querySelector('.nm-annotate-btn');
+    if (open) open.click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      out.toolbox = !!document.querySelector('.nm-diagram-workspace');
+      out.objectTools = document.querySelectorAll('.nm-diagram-object-toolbar .nm-annotate-tool').length;
+      out.editButtons = Array.prototype.map.call(
+        document.querySelectorAll('.nm-diagram-edit-toolbar .nm-annotate-action'),
+        function (node) { return node.textContent; }
+      );
+      out.propertyControls = document.querySelectorAll(
+        '.nm-diagram-property-toolbar input, .nm-diagram-property-toolbar select'
+      ).length;
+      state.setTool('rect');
+      var rect = svg.getBoundingClientRect();
+      function pointer(x, y) {
+        return {clientX: rect.left + x, clientY: rect.top + y, pointerId: 1,
+                bubbles: true, button: 0, buttons: 1};
+      }
+      svg.dispatchEvent(new PointerEvent('pointerdown', pointer(20, 20)));
+      svg.dispatchEvent(new PointerEvent('pointermove', pointer(60, 60)));
+      svg.dispatchEvent(new PointerEvent('pointerup', pointer(60, 60)));
+      setTimeout(function () {
+        out.shapes = state.shapes.length;
+        var byText = function (text) {
+          return Array.prototype.find.call(
+            document.querySelectorAll('.nm-diagram-edit-toolbar button'),
+            function (node) { return node.textContent === text; }
+          );
+        };
+        byText('撤销').click();
+        out.afterUndo = state.shapes.length;
+        byText('重做').click();
+        byText('复制').click();
+        byText('粘贴').click();
+        setTimeout(function () {
+          out.afterPaste = state.shapes.length;
+          out.history = state.history ? {
+            entries: state.history.entries.length,
+            index: state.history.index
+          } : null;
+          document.title = JSON.stringify(out);
+        }, 200);
+      }, 250);
+    }, 700);
+  } catch (e) {
+    document.title = JSON.stringify({error: String(e), stack: e.stack});
+  }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert result["toolbox"] is True, result
+    assert result["objectTools"] == 8, result
+    assert result["editButtons"][:5] == ["撤销", "重做", "复制", "剪切", "粘贴"], result
+    assert result["propertyControls"] >= 7, result
+    assert result["shapes"] == 1, result
+    assert result["afterUndo"] == 0, result
+    assert result["afterPaste"] == 2, result
+    assert result["history"]["entries"] >= 2, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_standalone_svg_mode_loads_and_saves(tmp_path):
+    root = _svg_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    captured = {}
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", "0") or 0)
+        captured.update(json.loads(handler.rfile.read(length).decode("utf-8")))
+        body = json.dumps({"ok": True, "svg_rel_path": "pic.svg"}).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var button = document.querySelector('.nm-svg-file-edit-btn');
+    out.button = !!button;
+    if (button) button.click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      out.title = overlay.querySelector('h2').textContent;
+      out.shapes = state.shapes.length;
+      out.saveTitle = overlay.querySelector('.nm-annotate-save').title;
+      overlay.querySelector('.nm-annotate-save').click();
+      setTimeout(function () {
+        document.title = JSON.stringify(out);
+      }, 500);
+    }, 900);
+  } catch (e) {
+    document.title = JSON.stringify({error: String(e)});
+  }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000, api_handler=api_handler)
+    assert result.get("error") is None, result
+    assert result["button"] is True, result
+    assert result["title"] == "示意图编辑", result
+    assert result["shapes"] == 2, result
+    assert result["saveTitle"] == "保存 SVG（S）", result
+    assert captured.get("svg_rel_path") == "pic.svg", captured
+    assert "<rect" in captured.get("svg", ""), captured
+    assert _svg_asset_error(captured.get("svg", "")) is None
+
+
+def _daemon(root: Path) -> NoteManagerDaemon:
+    daemon = object.__new__(NoteManagerDaemon)
+    daemon._observers = {str(root): None}
+    daemon._lock = __import__("threading").Lock()
+    return daemon
+
+
+def test_save_svg_asset_and_copy(tmp_path):
+    root = _svg_project(tmp_path)
+    daemon = _daemon(root)
+    new_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        '<rect x="1" y="2" width="3" height="4"/></svg>'
+    )
+    result = daemon.save_svg_asset(0, "pic.svg", new_svg)
+    assert result["ok"] is True
+    assert (root / "pic.svg").read_text() == new_svg
+    assert (root / ".NoteManager" / "html" / "pic.svg").read_text() == new_svg
+    assert daemon.save_svg_asset(0, "pic.svg", "<svg><script>alert(1)</script></svg>")["ok"] is False
+    assert daemon.save_svg_asset(0, "pic.png", new_svg)["ok"] is False
+
+
+def test_temp_object_svg_uses_temp_endpoint(tmp_path):
+    source = tmp_path / "report" / "demo.md"
+    source.parent.mkdir()
+    source.write_text("# Demo\n\nbody\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
+    daemon._render_temp_view(source)
+    key = daemon._temp_key_for_source(source)
+    page = tmp_path / "temp_views" / f"{key}.html"
+    captured = {}
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", "0") or 0)
+        captured.update(json.loads(handler.rfile.read(length).decode("utf-8")))
+        body = json.dumps({
+            "ok": True,
+            "saved_rel_path": "_static/x.svg",
+            "filename": "x.svg",
+            "insert_markdown": "![]( _static/x.svg)",
+            "insert_rst": ".. image:: _static/x.svg",
+        }).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  try {
+    if (window.nmObjectCommand) window.nmObjectCommand('svg');
+    setTimeout(function () {
+      document.title = JSON.stringify({ok: true});
+    }, 600);
+  } catch (e) {
+    document.title = JSON.stringify({error: String(e)});
+  }
+}, 700); });
+</script>"""
+    result = _run_browser(
+        page, script, url_path="/temp/", budget_ms=6000, api_handler=api_handler
+    )
+    assert result.get("error") is None, result
+    assert captured.get("temp_key") == key, captured
+    assert "project" not in captured, captured
+    assert captured.get("kind") == "svg", captured
+
+
+def test_temp_image_exposes_external_edit_button(tmp_path):
+    source = tmp_path / "report" / "image.md"
+    source.parent.mkdir()
+    (source.parent / "_static").mkdir()
+    (source.parent / "_static" / "a.png").write_bytes(PNG)
+    source.write_text("# Image\n\n![]( _static/a.png)\n", encoding="utf-8")
+    daemon = NoteManagerDaemon()
+    daemon.get_temp_view_dir = lambda: tmp_path / "temp_views"
+    daemon._render_temp_view(source)
+    key = daemon._temp_key_for_source(source)
+    page = tmp_path / "temp_views" / f"{key}.html"
+    captured = {}
+
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", "0") or 0)
+        captured.update(json.loads(handler.rfile.read(length).decode("utf-8")))
+        body = json.dumps({"ok": True, "editor": "test-editor"}).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var edit = document.querySelector('.nm-image-edit-btn');
+  var out = {edit: !!edit, display: edit ? edit.style.display : ''};
+  if (edit) edit.click();
+  setTimeout(function () {
+    out.status = (document.querySelector('.nm-image-edit-status') || {}).textContent || '';
+    document.title = JSON.stringify(out);
+  }, 500);
+}, 1200); });
+</script>"""
+    result = _run_browser(
+        page, script, url_path="/temp/", budget_ms=7000, api_handler=api_handler
+    )
+    assert result.get("error") is None, result
+    assert result["edit"] is True and result["display"] != "none", result
+    assert captured.get("file", "").endswith("a.png"), captured
+    assert "test-editor" in result.get("status", ""), result

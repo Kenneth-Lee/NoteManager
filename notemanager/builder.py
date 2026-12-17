@@ -2718,6 +2718,27 @@ body.nm-note-open { overflow: hidden; }
 .nm-annotate-export-btn { border: 1px solid #2e7d32; background: #2e7d32; color: #fff;
                           border-radius: 4px; padding: 5px 12px; cursor: pointer; }
 .nm-annotate-export-btn:disabled { opacity: .55; cursor: wait; }
+.nm-annotate-export-btn:disabled { opacity: .55; cursor: wait; }
+.nm-annotate-dialog.nm-diagram-dialog { width: min(1400px, 96vw); height: min(92vh, 920px);
+    max-height: 94vh; }
+.nm-diagram-head-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.nm-annotate-head .nm-annotate-close.nm-annotate-cancel { border: 0; background: transparent;
+    padding: 0 2px; color: #999; }
+.nm-diagram-workspace { flex: 1 1 auto; min-height: 0; display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) 230px; gap: 8px; }
+.nm-diagram-object-tools, .nm-diagram-property-tools { min-height: 0; overflow: auto;
+    border: 1px solid #e0e0e0; border-radius: 6px; background: #fafafa; padding: 6px; }
+.nm-diagram-center { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.nm-diagram-edit-tools { flex: 0 0 auto; min-height: 34px; }
+.nm-diagram-center .nm-annotate-stage { flex: 1 1 auto; min-height: 0; }
+.nm-diagram-object-toolbar { flex-direction: column; align-items: center; gap: 4px; min-height: 0; }
+.nm-diagram-object-toolbar .nm-annotate-tool { width: 34px; height: 32px; padding: 4px;
+    display: inline-flex; align-items: center; justify-content: center; }
+.nm-diagram-property-toolbar { flex-direction: column; align-items: stretch; gap: 6px; min-height: 0; }
+.nm-diagram-property-toolbar .nm-annotate-info { flex: 0 0 auto; margin-left: 0; width: 100%; }
+.nm-diagram-edit-toolbar { flex-direction: row; flex-wrap: wrap; align-items: center;
+    gap: 4px; min-height: 32px; }
+.nm-diagram-edit-toolbar .nm-annotate-action { padding: 3px 7px; }
 .nm-annotate-export { z-index: 1300; }
 .nm-annotate-export-path { color: #37474f; font-family: monospace; font-size: 12px;
                            overflow-wrap: anywhere; margin: 4px 0; }

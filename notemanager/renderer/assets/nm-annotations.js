@@ -61,8 +61,13 @@
     /* “编辑”：按扩展名调用配置的外部编辑器（image_editors），没配置就用系统默认程序。
        保存后由 daemon 的文件监控重建页面。 */
     function openExternal(info, statusEl) {
-        fetch('/api/open_asset', {method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({project: project, path: info.rel})})
+        var tempAsset = !!info.tempAsset;
+        fetch(tempAsset ? '/api/open_temp_asset' : '/api/open_asset', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(tempAsset
+                ? {file: info.tempAsset.file, base: info.tempAsset.base}
+                : {project: project, path: info.rel})
+        })
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 if (statusEl) {
@@ -78,7 +83,7 @@
         edit.className = 'nm-annotate-btn nm-image-edit-btn';
         edit.textContent = '编辑';
         edit.title = '用外部编辑器打开这个文件（按扩展名在配置 image_editors 里选择；保存后自动刷新）';
-        edit.style.display = info.rel ? '' : 'none';
+        edit.style.display = (info.rel || info.tempAsset) ? '' : 'none';
         actions.appendChild(edit);
         var status = document.createElement('span');
         status.className = 'nm-image-edit-status';
@@ -88,6 +93,60 @@
             event.stopPropagation();
             openExternal(info, status);
         });
+    }
+
+    function blankSvgImageSrc(svgText) {
+        var doc = new DOMParser().parseFromString(String(svgText || ''), 'image/svg+xml');
+        var root = doc.documentElement;
+        var viewBox = root ? String(root.getAttribute('viewBox') || '').trim() : '';
+        var width = root ? parseFloat(root.getAttribute('width') || '0') : 0;
+        var height = root ? parseFloat(root.getAttribute('height') || '0') : 0;
+        if (viewBox) {
+            var parts = viewBox.replace(/,/g, ' ').split(/\s+/).map(Number);
+            if (parts.length === 4 && isFinite(parts[2]) && isFinite(parts[3]) &&
+                parts[2] > 0 && parts[3] > 0) {
+                width = parts[2];
+                height = parts[3];
+            }
+        }
+        if (!(width > 0) || !(height > 0)) { width = 1000; height = 700; }
+        var body = '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+            width + '" height="' + height + '"' +
+            (viewBox ? ' viewBox="' + viewBox + '"' : '') + '></svg>';
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(body);
+    }
+
+    function openSvgFileEditor(img, info) {
+        fetch(info.url, {cache: 'no-store'})
+            .then(function (response) {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.text();
+            })
+            .then(function (text) {
+                var next = {};
+                Object.keys(info || {}).forEach(function (key) { next[key] = info[key]; });
+                next.mode = 'svg';
+                next.initialSvg = text;
+                openEditor(img, next, null);
+            })
+            .catch(function (error) {
+                window.alert('无法打开 SVG 文件：' + (error && error.message ? error.message : error));
+            });
+    }
+
+    function addSvgFileButton(actions, img, info) {
+        if (!info || !info.rel || !/\.svg$/i.test(info.rel)) return;
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'nm-annotate-btn nm-svg-file-edit-btn';
+        button.textContent = '示意图编辑';
+        button.title = '用内置示意图编辑器编辑这个 SVG 文件（复杂 SVG 仍可使用外部“编辑”）';
+        button.addEventListener('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            openSvgFileEditor(img, info);
+        });
+        actions.appendChild(button);
     }
 
     function importSvgChildren(target, source) {
@@ -635,9 +694,21 @@
                 var u = new URL(img.currentSrc || img.src, window.location.href);
                 if (u.origin !== window.location.origin) return;
                 if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+                var tempAsset = null;
+                if (u.pathname === '/temp/asset') {
+                    var tempFile = u.searchParams.get('file') || '';
+                    var tempBase = u.searchParams.get('base') || '';
+                    if (tempFile && tempBase) tempAsset = {file: tempFile, base: tempBase};
+                }
+                var originalUrl = u.href;
                 u.search = '';
                 u.hash = '';
                 info = {url: u.href, rel: '', sidecar: u.href + '.ann.svg'};
+                if (tempAsset) {
+                    info.url = originalUrl;
+                    info.sidecar = '';
+                    info.tempAsset = tempAsset;
+                }
             } catch (e) {
                 return;
             }
@@ -682,6 +753,7 @@
         if (img.complete) ready();
         else img.addEventListener('load', ready, {once: true});
 
+        addSvgFileButton(actions, img, info);
         addEditButton(actions, info);
         btn.style.display = info.rel ? '' : 'none';
         zoomBtn.addEventListener('click', function (event) {
@@ -707,8 +779,12 @@
             ['callout', '标注', '从要标注的位置拖到空白处，生成云状文字标注'],
             ['text', '文字', '点击位置输入文字']
         ];
-        var bar = document.createElement('div');
-        bar.className = 'nm-annotate-toolbar';
+        var toolsBar = document.createElement('div');
+        toolsBar.className = 'nm-annotate-toolbar nm-diagram-object-toolbar';
+        var editBar = document.createElement('div');
+        editBar.className = 'nm-annotate-toolbar nm-diagram-edit-toolbar';
+        var propsBar = document.createElement('div');
+        propsBar.className = 'nm-annotate-toolbar nm-diagram-property-toolbar';
         var toolHotkeys = {
             select: 'V', ellipse: 'O', rect: 'R', arrow: 'A',
             polyline: 'P', bezier: 'C', callout: 'N', text: 'T'
@@ -718,7 +794,7 @@
             polyline: 'polyline', bezier: 'bezier', callout: 'callout', text: 'text'
         };
         state.syncToolButtons = function (tool) {
-            bar.querySelectorAll('.nm-annotate-tool').forEach(function (x) {
+            toolsBar.querySelectorAll('.nm-annotate-tool').forEach(function (x) {
                 x.classList.toggle('active', x.dataset.tool === tool);
             });
         };
@@ -737,7 +813,7 @@
                 state.setTool(pair[0]);
                 state.syncToolButtons(pair[0]);
             });
-            bar.appendChild(b);
+            toolsBar.appendChild(b);
         });
         var color = document.createElement('input');
         color.type = 'color';
@@ -748,7 +824,7 @@
             state.color = color.value;
             state.applyStyle();
         });
-        bar.appendChild(color);
+        propsBar.appendChild(color);
 
         var width = document.createElement('select');
         width.className = 'nm-annotate-width';
@@ -764,7 +840,7 @@
             state.width = Number(width.value) || 5;
             state.applyStyle();
         });
-        bar.appendChild(width);
+        propsBar.appendChild(width);
 
         var dash = document.createElement('select');
         dash.className = 'nm-annotate-width';
@@ -779,7 +855,7 @@
             state.dash = dash.value === 'dashed';
             state.applyStyle();
         });
-        bar.appendChild(dash);
+        propsBar.appendChild(dash);
 
         var fontSize = document.createElement('select');
         fontSize.className = 'nm-annotate-width';
@@ -795,7 +871,7 @@
             state.fontSize = Number(fontSize.value) || 28;
             state.applyStyle();
         });
-        bar.appendChild(fontSize);
+        propsBar.appendChild(fontSize);
 
         var fillColor = document.createElement('input');
         fillColor.type = 'color';
@@ -808,7 +884,7 @@
             fillToggle.checked = true;
             state.applyStyle();
         });
-        bar.appendChild(fillColor);
+        propsBar.appendChild(fillColor);
 
         var fillToggleLabel = document.createElement('label');
         fillToggleLabel.className = 'nm-annotate-check';
@@ -820,7 +896,7 @@
         });
         fillToggleLabel.appendChild(fillToggle);
         fillToggleLabel.appendChild(document.createTextNode('填充'));
-        bar.appendChild(fillToggleLabel);
+        propsBar.appendChild(fillToggleLabel);
 
         var fillOpacity = document.createElement('input');
         fillOpacity.type = 'range';
@@ -844,11 +920,11 @@
         fillOpacityWrap.className = 'nm-annotate-opacity-wrap';
         fillOpacityWrap.appendChild(fillOpacity);
         fillOpacityWrap.appendChild(fillOpacityValue);
-        bar.appendChild(fillOpacityWrap);
+        propsBar.appendChild(fillOpacityWrap);
 
         var info = document.createElement('span');
         info.className = 'nm-annotate-info';
-        bar.appendChild(info);
+        propsBar.appendChild(info);
 
         state.controls = {
             color: color, width: width, dash: dash, fontSize: fontSize,
@@ -873,13 +949,13 @@
             }
             var node = state.selection.length === 1 ? state.selected : null;
             if (!node) {
-                info.textContent = '';
+                info.textContent = '新建对象默认样式';
                 return;
             }
             var kind = shapeKind(node);
             var name = {
                 ellipse: '圈', rect: '框', arrow: '箭头', line: '线', text: '文字',
-                polyline: '折线', bezier: '曲线', callout: '标注'
+                polyline: '折线', bezier: '曲线', callout: '标注', group: '组合'
             }[kind] || node.nodeName.toLowerCase();
             if ((kind === 'polyline' || kind === 'bezier') &&
                 node.getAttribute('data-nm-closed') === '1') {
@@ -961,6 +1037,26 @@
             updateInfo();
         };
 
+        function editAction(text, title, handler) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'nm-annotate-action';
+            button.textContent = text;
+            button.title = title;
+            button.addEventListener('click', handler);
+            editBar.appendChild(button);
+            return button;
+        }
+        var undoButton = editAction('撤销', '撤销（Ctrl/⌘+Z）', function () { state.undo(); });
+        var redoButton = editAction('重做', '重做（Ctrl/⌘+Shift+Z）', function () { state.redo(); });
+        undoButton.disabled = true;
+        redoButton.disabled = true;
+        state.undoButton = undoButton;
+        state.redoButton = redoButton;
+        editAction('复制', '复制选中的对象（Ctrl/⌘+C）', function () { state.copySelection(); });
+        editAction('剪切', '剪切选中的对象（Ctrl/⌘+X）', function () { state.cutSelection(); });
+        editAction('粘贴', '粘贴对象（Ctrl/⌘+V）', function () { state.pasteSelection(); });
+
         var editText = document.createElement('button');
         editText.type = 'button';
         editText.className = 'nm-annotate-action';
@@ -989,31 +1085,66 @@
         clear.addEventListener('click', function () {
             if (!state.shapes.length || window.confirm('清空所有标注？')) state.clear();
         });
+        var alignSelect = document.createElement('select');
+        alignSelect.className = 'nm-annotate-width';
+        alignSelect.title = '对齐选中的对象';
+        [['', '对齐…'], ['left', '左对齐'], ['hcenter', '水平居中'], ['right', '右对齐'],
+         ['top', '顶对齐'], ['vcenter', '垂直居中'], ['bottom', '底对齐']].forEach(function (pair) {
+            var option = document.createElement('option');
+            option.value = pair[0];
+            option.textContent = pair[1];
+            alignSelect.appendChild(option);
+        });
+        alignSelect.addEventListener('change', function () {
+            if (alignSelect.value) state.alignSelection(alignSelect.value);
+            alignSelect.value = '';
+        });
+        editBar.appendChild(alignSelect);
+
+        editAction('组合', '组合选中的对象（Ctrl/⌘+G）', function () {
+            state.groupSelection();
+        });
+        editAction('取消组合', '取消组合（Ctrl/⌘+Shift+G）', function () {
+            state.ungroupSelection();
+        });
+
         var actionGroup = document.createElement('span');
         actionGroup.className = 'nm-annotate-action-group';
         actionGroup.appendChild(editText);
         actionGroup.appendChild(del);
         actionGroup.appendChild(clear);
-        bar.appendChild(actionGroup);
-        dialog.insertBefore(bar, dialog.querySelector('.nm-annotate-stage'));
-        return bar;
+        editBar.appendChild(actionGroup);
+        dialog.querySelector('.nm-diagram-object-tools').appendChild(toolsBar);
+        dialog.querySelector('.nm-diagram-edit-tools').appendChild(editBar);
+        dialog.querySelector('.nm-diagram-property-tools').appendChild(propsBar);
+        return toolsBar;
     }
 
     function openEditor(img, info, originalOverlay) {
         if (editor) closeEditor();
+        var standalone = info && info.mode === 'svg';
+        var initialSvg = standalone ? String(info.initialSvg || '') : '';
+        var editorTitle = standalone ? '示意图编辑' : '图片标注';
         editor = document.createElement('div');
         editor.className = 'nm-annotate-overlay';
-        editor.innerHTML = '<div class="nm-annotate-dialog" role="dialog" aria-label="图片标注">' +
-            '<div class="nm-annotate-head"><h2>图片标注</h2>' +
+        editor.innerHTML = '<div class="nm-annotate-dialog nm-diagram-dialog" role="dialog" aria-label="' + editorTitle + '">' +
+            '<div class="nm-annotate-head nm-diagram-head"><h2>' + editorTitle + '</h2>' +
             '<span class="nm-annotate-status" id="nm-annotate-status"></span>' +
-            '<button type="button" class="nm-annotate-close" title="关闭（Esc）" aria-label="关闭" aria-keyshortcuts="Escape">' + iconHtml('close') + '</button></div>' +
-            '<div class="nm-annotate-stage"><div class="nm-annotate-canvas">' +
-            '<img class="nm-annotate-image" alt="">' +
-            '<svg class="nm-annotate-svg" xmlns="http://www.w3.org/2000/svg"></svg></div></div>' +
-            '<div class="nm-annotate-actions">' +
+            '<div class="nm-diagram-head-actions">' +
             '<button type="button" class="nm-annotate-export-btn nm-annotate-action" title="导出 SVG（G）" aria-label="导出 SVG" aria-keyshortcuts="G">' + iconHtml('export') + '</button>' +
             '<button type="button" class="nm-annotate-save" title="保存标注（S）" aria-label="保存标注" aria-keyshortcuts="S">' + iconHtml('save') + '</button>' +
-            '<button type="button" class="nm-annotate-cancel" title="取消（Esc）" aria-label="取消" aria-keyshortcuts="Escape">' + iconHtml('close') + '</button></div></div>';
+            '<button type="button" class="nm-annotate-close nm-annotate-cancel" title="关闭（Esc）" aria-label="关闭" aria-keyshortcuts="Escape">' + iconHtml('close') + '</button></div></div>' +
+            '<div class="nm-diagram-workspace">' +
+                '<div class="nm-diagram-object-tools" aria-label="对象工具箱"></div>' +
+                '<div class="nm-diagram-center">' +
+                    '<div class="nm-diagram-edit-tools" aria-label="编辑工具箱"></div>' +
+                    '<div class="nm-annotate-stage"><div class="nm-annotate-canvas">' +
+                    '<img class="nm-annotate-image" alt="">' +
+                    '<svg class="nm-annotate-svg" xmlns="http://www.w3.org/2000/svg"></svg></div></div>' +
+                '</div>' +
+                '<div class="nm-diagram-property-tools" aria-label="对象属性修改工具箱"></div>' +
+            '</div>' +
+            '</div>';
         document.body.appendChild(editor);
         document.body.classList.add('nm-note-open');
         var dialog = editor.querySelector('.nm-annotate-dialog');
@@ -1021,6 +1152,12 @@
         var edImg = editor.querySelector('.nm-annotate-image');
         var svg = editor.querySelector('.nm-annotate-svg');
         var status = editor.querySelector('#nm-annotate-status');
+        var saveHeadButton = editor.querySelector('.nm-annotate-save');
+        if (saveHeadButton) {
+            saveHeadButton.title = standalone ? '保存 SVG（S）' : '保存标注（S）';
+            saveHeadButton.setAttribute('aria-label', standalone ? '保存 SVG' : '保存标注');
+        }
+        var shapeSeq = 0;
         var state = {
             tool: 'select',
             color: '#e53935',
@@ -1051,6 +1188,7 @@
             defs: null,
             arrowSeq: 0,
             shapes: [],
+            clipboard: [],
             clear: function () {
                 if (this.pen) cancelPen();
                 if (this.calloutDraft || this.calloutPrompt) cancelCalloutDraft();
@@ -1665,8 +1803,16 @@
             }
         }
 
-        function adoptShape(copy) {
+        function ensureShapeId(node) {
+            if (!node.getAttribute('data-nm-id')) {
+                node.setAttribute('data-nm-id', 'nm-shape-' + (++shapeSeq));
+            }
+            return node.getAttribute('data-nm-id');
+        }
+
+        function prepareShape(copy) {
             copy.setAttribute('data-nm-shape', '1');
+            ensureShapeId(copy);
             copy.style.pointerEvents = 'all';
             copy.style.cursor = 'move';
             var kind = shapeKind(copy);
@@ -1682,6 +1828,10 @@
             if (copy.nodeName.toLowerCase() === 'line' && copy.getAttribute('marker-end')) {
                 ensureArrowMarker(copy, copy.getAttribute('stroke') || state.color);
             }
+        }
+
+        function adoptShape(copy) {
+            prepareShape(copy);
             svg.appendChild(copy);
             state.shapes.push(copy);
         }
@@ -2136,7 +2286,7 @@
         state.cancelCalloutDraft = cancelCalloutDraft;
 
 
-        edImg.src = img.currentSrc || img.src;
+        edImg.src = standalone ? blankSvgImageSrc(initialSvg) : (img.currentSrc || img.src);
         createToolbar(dialog, state);
         state.syncControls();
         editor.querySelector('.nm-annotate-close').addEventListener('click', closeEditor);
@@ -2164,6 +2314,13 @@
             if (!importSvgChildren(temp, text)) return;
             var vb = temp.getAttribute('viewBox');
             if (vb) svg.setAttribute('viewBox', vb);
+            var sourceDefs = temp.querySelector('defs');
+            if (sourceDefs && state.defs) {
+                for (var di = 0; di < sourceDefs.childNodes.length; di++) {
+                    var dchild = sourceDefs.childNodes[di];
+                    if (dchild.nodeType === 1) state.defs.appendChild(dchild.cloneNode(true));
+                }
+            }
             for (var j = 0; j < temp.childNodes.length; j++) {
                 var child = temp.childNodes[j];
                 if (child.nodeType !== 1) continue;
@@ -2171,9 +2328,12 @@
                 adoptShape(child.cloneNode(true));
             }
             if (state.syncControls) state.syncControls();
+            if (state.history) state.history.reset();
         }
 
-        if (!state.shapes.length && info.sidecar) {
+        if (!state.shapes.length && standalone && initialSvg) {
+            importSidecar(initialSvg);
+        } else if (!state.shapes.length && info.sidecar) {
             fetch(info.sidecar, {cache: 'no-store'})
                 .then(function (r) { return r.ok ? r.text() : ''; })
                 .then(function (text) { if (text) importSidecar(text); })
@@ -2181,6 +2341,7 @@
         }
 
         function setStatus(text) { status.textContent = text || ''; }
+        state.setStatus = setStatus;
         function finishLoad() {
             var box = naturalBox(edImg, svg);
             if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', '0 0 ' + box.w + ' ' + box.h);
@@ -2268,6 +2429,12 @@
 
         function geometry(node) {
             var kind = shapeKind(node);
+            if (kind === 'group') {
+                var transform = node.getAttribute('transform') || '';
+                var match = transform.match(/translate\(\s*([-\d.]+)[,\s]+([-\d.]+)\s*\)/);
+                return {tx: match ? Number(match[1]) || 0 : 0,
+                        ty: match ? Number(match[2]) || 0 : 0};
+            }
             if (kind === 'rect') return {
                 x: +node.getAttribute('x') || 0, y: +node.getAttribute('y') || 0,
                 w: +node.getAttribute('width') || 0, h: +node.getAttribute('height') || 0
@@ -2301,6 +2468,11 @@
 
         function moveTo(node, orig, dx, dy) {
             var kind = shapeKind(node);
+            if (kind === 'group') {
+                node.setAttribute('transform', 'translate(' +
+                    round2((orig.tx || 0) + dx) + ' ' + round2((orig.ty || 0) + dy) + ')');
+                return;
+            }
             if (kind === 'rect' || kind === 'text') {
                 node.setAttribute('x', Math.max(0, orig.x + dx));
                 node.setAttribute('y', Math.max(0, orig.y + dy));
@@ -2814,6 +2986,245 @@
             return serializer.outerHTML;
         }
 
+        function restoreDocument(snapshot) {
+            if (!snapshot) return;
+            if (state.pen && state.cancelPen) state.cancelPen();
+            if (state.calloutDraft || state.calloutPrompt) {
+                if (state.cancelCalloutDraft) state.cancelCalloutDraft();
+            }
+            state.textPrompt = false;
+            state.setTool('select');
+            if (state.syncToolButtons) state.syncToolButtons('select');
+            if (!importSvgChildren(svg, snapshot.svg)) return;
+            var defs = svg.querySelector('defs');
+            if (!defs) {
+                defs = makeSvg('defs', {});
+                svg.insertBefore(defs, svg.firstChild);
+            }
+            state.defs = defs;
+            state.shapes = [];
+            Array.prototype.slice.call(svg.childNodes).forEach(function (node) {
+                if (node.nodeType !== 1) return;
+                if (node.nodeName.toLowerCase() === 'defs') return;
+                if (node.getAttribute('data-nm-editor-only')) return;
+                prepareShape(node);
+                state.shapes.push(node);
+            });
+            var byId = {};
+            state.shapes.forEach(function (node) {
+                var id = node.getAttribute('data-nm-id');
+                if (id) byId[id] = node;
+            });
+            state.selection = (snapshot.selection || []).map(function (id) {
+                return byId[id];
+            }).filter(Boolean);
+            state.selected = state.selection[state.selection.length - 1] || null;
+            applySelectionFilters();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        }
+
+        function snapshotDocument() {
+            state.shapes.forEach(ensureShapeId);
+            return {
+                svg: serializedSvg(),
+                selection: state.selection.map(ensureShapeId)
+            };
+        }
+
+        var history = {
+            entries: [],
+            index: -1,
+            suppress: false,
+            limit: 80,
+            same: function (a, b) {
+                return !!a && !!b && a.svg === b.svg &&
+                    (a.selection || []).join('\n') === (b.selection || []).join('\n');
+            },
+            reset: function () {
+                if (this.suppress) return;
+                this.entries = [snapshotDocument()];
+                this.index = 0;
+                this.update();
+            },
+            commit: function () {
+                if (this.suppress) return;
+                var snapshot = snapshotDocument();
+                if (this.index >= 0 && this.same(this.entries[this.index], snapshot)) return;
+                this.entries = this.entries.slice(0, this.index + 1);
+                this.entries.push(snapshot);
+                if (this.entries.length > this.limit) this.entries.shift();
+                this.index = this.entries.length - 1;
+                this.update();
+            },
+            undo: function () {
+                if (this.index <= 0) return;
+                this.suppress = true;
+                this.index -= 1;
+                restoreDocument(this.entries[this.index]);
+                this.suppress = false;
+                this.update();
+            },
+            redo: function () {
+                if (this.index < 0 || this.index >= this.entries.length - 1) return;
+                this.suppress = true;
+                this.index += 1;
+                restoreDocument(this.entries[this.index]);
+                this.suppress = false;
+                this.update();
+            },
+            update: function () {
+                if (state.undoButton) state.undoButton.disabled = this.index <= 0;
+                if (state.redoButton) state.redoButton.disabled =
+                    this.index < 0 || this.index >= this.entries.length - 1;
+            }
+        };
+        state.history = history;
+        state.undo = function () { history.undo(); };
+        state.redo = function () { history.redo(); };
+
+        function copySelection() {
+            if (!state.selection.length) return;
+            state.clipboard = state.selection.map(function (node) {
+                var copy = node.cloneNode(true);
+                copy.removeAttribute('data-nm-id');
+                cleanSvgStyles(copy);
+                return copy.outerHTML;
+            });
+            if (state.setStatus) state.setStatus('');
+        }
+        function pasteSelection() {
+            if (!state.clipboard.length) return;
+            var copies = [];
+            var parser = new DOMParser();
+            state.clipboard.forEach(function (markup) {
+                var doc = parser.parseFromString(
+                    '<svg xmlns="http://www.w3.org/2000/svg">' + markup + '</svg>',
+                    'image/svg+xml'
+                );
+                var node = doc.documentElement && doc.documentElement.firstElementChild;
+                if (!node || node.nodeType !== 1) return;
+                var copy = document.importNode(node, true);
+                copy.removeAttribute('data-nm-id');
+                var g = geometry(copy);
+                moveTo(copy, g, 16, 16);
+                adoptShape(copy);
+                copies.push(copy);
+            });
+            if (!copies.length) return;
+            state.selection = copies;
+            state.selected = copies[copies.length - 1] || null;
+            applySelectionFilters();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        }
+        state.copySelection = copySelection;
+        state.cutSelection = function () {
+            copySelection();
+            state.deleteSelected();
+        };
+        state.pasteSelection = pasteSelection;
+
+        function alignSelection(mode) {
+            if (state.selection.length < 2) return;
+            var items = [];
+            var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            state.selection.forEach(function (node) {
+                var box;
+                try { box = node.getBBox(); } catch (e) { box = null; }
+                if (!box) return;
+                var item = {node: node, box: box};
+                items.push(item);
+                minX = Math.min(minX, box.x);
+                minY = Math.min(minY, box.y);
+                maxX = Math.max(maxX, box.x + box.width);
+                maxY = Math.max(maxY, box.y + box.height);
+            });
+            if (items.length < 2) return;
+            var centerX = (minX + maxX) / 2;
+            var centerY = (minY + maxY) / 2;
+            items.forEach(function (item) {
+                var dx = 0, dy = 0;
+                if (mode === 'left') dx = minX - item.box.x;
+                else if (mode === 'right') dx = maxX - (item.box.x + item.box.width);
+                else if (mode === 'hcenter') dx = centerX - (item.box.x + item.box.width / 2);
+                else if (mode === 'top') dy = minY - item.box.y;
+                else if (mode === 'bottom') dy = maxY - (item.box.y + item.box.height);
+                else if (mode === 'vcenter') dy = centerY - (item.box.y + item.box.height / 2);
+                if (dx || dy) moveTo(item.node, geometry(item.node), dx, dy);
+            });
+            renderSelection();
+            if (state.syncControls) state.syncControls();
+        }
+        state.alignSelection = alignSelection;
+
+        state.groupSelection = function () {
+            if (state.selection.length < 2) return;
+            var group = makeSvg('g', {
+                'data-nm-shape': '1',
+                'data-nm-kind': 'group'
+            });
+            ensureShapeId(group);
+            var selected = state.selection.slice();
+            selected.forEach(function (node) {
+                var index = state.shapes.indexOf(node);
+                if (index >= 0) state.shapes.splice(index, 1);
+                if (node.parentNode) node.parentNode.removeChild(node);
+                node.setAttribute('data-nm-shape', '0');
+                group.appendChild(node);
+            });
+            svg.appendChild(group);
+            state.shapes.push(group);
+            state.selection = [group];
+            state.selected = group;
+            applySelectionFilters();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        };
+
+        state.ungroupSelection = function () {
+            if (state.selection.length !== 1 || !state.selected ||
+                shapeKind(state.selected) !== 'group') return;
+            var group = state.selected;
+            var groupGeom = geometry(group);
+            var children = Array.prototype.slice.call(group.children || []).filter(function (node) {
+                return node.nodeType === 1;
+            });
+            var index = state.shapes.indexOf(group);
+            if (index >= 0) state.shapes.splice(index, 1);
+            if (group.parentNode) group.parentNode.removeChild(group);
+            children.forEach(function (child) {
+                if (child.getAttribute('data-nm-editor-only')) return;
+                if (groupGeom.tx || groupGeom.ty) {
+                    moveTo(child, geometry(child), groupGeom.tx || 0, groupGeom.ty || 0);
+                }
+                child.setAttribute('data-nm-shape', '1');
+                svg.appendChild(child);
+                state.shapes.push(child);
+            });
+            state.selection = state.shapes.filter(function (node) {
+                return children.indexOf(node) >= 0;
+            });
+            state.selected = state.selection[state.selection.length - 1] || null;
+            applySelectionFilters();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        };
+
+        var historyTimer = null;
+        function scheduleHistoryCommit() {
+            if (history.suppress) return;
+            if (historyTimer) clearTimeout(historyTimer);
+            historyTimer = setTimeout(function () {
+                historyTimer = null;
+                history.commit();
+            }, 0);
+        }
+        editor.addEventListener('pointerup', scheduleHistoryCommit);
+        editor.addEventListener('click', scheduleHistoryCommit);
+        editor.addEventListener('change', scheduleHistoryCommit);
+        editor.addEventListener('keyup', scheduleHistoryCommit);
+
         function docRelative(target) {
             try {
                 var page = decodeURIComponent(window.location.pathname)
@@ -2921,12 +3332,17 @@
             var btn = this;
             btn.disabled = true;
             setStatus('保存中…');
-            var payload = {
+            var svgText = serializedSvg();
+            var payload = standalone ? {
+                project: project,
+                svg_rel_path: info.rel,
+                svg: svgText
+            } : {
                 project: project,
                 image_rel_path: info.rel,
-                svg: serializedSvg()
+                svg: svgText
             };
-            fetch('/api/save_annotation', {
+            fetch(standalone ? '/api/save_svg_asset' : '/api/save_annotation', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json; charset=utf-8'},
                 body: JSON.stringify(payload)
@@ -2936,6 +3352,11 @@
                     return d;
                 });
             }).then(function () {
+                if (standalone) {
+                    try { img.src = info.url + '?v=' + Date.now(); } catch (e) {}
+                    closeEditor();
+                    return;
+                }
                 if (originalOverlay) {
                     originalOverlay.setAttribute('viewBox', svg.getAttribute('viewBox') || '');
                     originalOverlay.innerHTML = '';
@@ -2956,6 +3377,7 @@
             });
         });
 
+        if (state.history) state.history.reset();
         setTimeout(function () { dialog.scrollIntoView({block: 'center'}); }, 0);
     }
 
@@ -3017,6 +3439,41 @@
             event.preventDefault();
             if (state.shapes.length) state.selectAll();
             return;
+        }
+        if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+            var commandKey = event.key.toLowerCase();
+            if (commandKey === 'z') {
+                event.preventDefault();
+                if (event.shiftKey) state.redo();
+                else state.undo();
+                return;
+            }
+            if (commandKey === 'y') {
+                event.preventDefault();
+                state.redo();
+                return;
+            }
+            if (commandKey === 'c') {
+                event.preventDefault();
+                state.copySelection();
+                return;
+            }
+            if (commandKey === 'x') {
+                event.preventDefault();
+                state.cutSelection();
+                return;
+            }
+            if (commandKey === 'v') {
+                event.preventDefault();
+                state.pasteSelection();
+                return;
+            }
+            if (commandKey === 'g') {
+                event.preventDefault();
+                if (event.shiftKey) state.ungroupSelection();
+                else state.groupSelection();
+                return;
+            }
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
             if (state.selection.length) {

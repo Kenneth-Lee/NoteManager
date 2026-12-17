@@ -51,6 +51,18 @@
     });
   }
 
+  function openImageObjectDialog() {
+    if (document.getElementById('nm-source-template-image')) {
+      clickButton('nm-source-template-image');
+      return;
+    }
+    if (typeof window.nmOpenTemplateDialog === 'function') {
+      window.nmOpenTemplateDialog();
+      return;
+    }
+    clickButton('nm-source-template-image');
+  }
+
   function showCreateChooser() {
     var overlay = document.createElement('div');
     overlay.className = 'nm-note-overlay';
@@ -90,7 +102,7 @@
         var kind = button.getAttribute('data-object');
         close();
         if (kind === 'image') {
-          clickButton('nm-source-template-image');
+          openImageObjectDialog();
           return;
         }
         var target = kind === 'table' ? 'nm-source-table'
@@ -169,7 +181,7 @@
       return {message: err, error: true};
     }
     if (kind === 'image') {
-      clickButton('nm-source-template-image');
+      openImageObjectDialog();
       return null;
     }
     if (kind === 'png' || kind === 'jpg' || kind === 'svg' || kind === 'drawio') {

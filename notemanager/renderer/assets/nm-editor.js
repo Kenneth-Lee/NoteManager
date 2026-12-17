@@ -671,8 +671,8 @@
     }
 
     function openTemplateDialog() {
-      if (isTemp || project < 0) {
-        setStatus('只有工程内的可编辑笔记才能创建模板图片', true);
+      if ((!isTemp && project < 0) || (isTemp && !cfg.source_path)) {
+        setStatus('当前页面缺少可用的源文件，无法创建模板图片', true);
         return;
       }
       ensureTemplateDialog();
@@ -683,6 +683,7 @@
       if (kind) kind.value = 'png';
       setTimeout(function () { if (kind) kind.focus(); }, 0);
     }
+    window.nmOpenTemplateDialog = openTemplateDialog;
 
     function createTemplateImage(kindOverride) {
       var kind = typeof kindOverride === 'string' && kindOverride
@@ -694,10 +695,17 @@
       if (templateOverlay) setTemplateError('');
       setStatus('创建模板图片…');
       suppressBuildReloadWhile(function () {
-        return fetch('/api/template_image', {
+        return fetch(isTemp ? '/api/temp_template_image' : '/api/template_image', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({project: project, source_rel_path: cfg.source_rel, kind: kind}),
+          body: JSON.stringify(isTemp ? {
+            temp_key: cfg.temp_key,
+            kind: kind
+          } : {
+            project: project,
+            source_rel_path: cfg.source_rel,
+            kind: kind
+          }),
         });
       }).then(function (r) {
         return r.json().then(function (d) {

@@ -85,6 +85,23 @@ def _annotation_svg_error(text: str) -> str | None:
         return "SVG 包含不允许的事件属性"
     return None
 
+def _svg_asset_error(text: str) -> str | None:
+    """Validate an SVG file written by the internal diagram editor."""
+    if len(text.encode("utf-8")) > 8 * 1024 * 1024:
+        return "SVG 文件过大"
+    stripped = text.lstrip()
+    lowered = text.lower()
+    if not (stripped.startswith("<svg") or stripped.startswith("<?xml")) or "</svg>" not in lowered:
+        return "不是有效的 SVG"
+    for bad in ("<script", "<foreignobject", "<iframe", "<object", "<embed",
+                "javascript:"):
+        if bad in lowered:
+            return "SVG 包含不允许的内容"
+    if _ANNOTATION_BAD_RE.search(text):
+        return "SVG 包含不允许的事件属性"
+    return None
+
+
 # A main page that disconnects (navigation/reload) keeps its role for a short
 # grace period so a normal page transition does not hand the role to another tab.
 WEB_MAIN_GRACE_SECONDS = 3.0
@@ -904,6 +921,32 @@ class NoteManagerDaemon:
             logger.info("外部编辑器打开: %s", abs_path)
         else:
             logger.warning("外部编辑器打开失败: %s: %s", abs_path, result.get("error"))
+        return result
+
+    def open_temp_asset(self, payload: dict) -> dict:
+        """Open an asset referenced by a temporary rendered page externally."""
+        raw = str(payload.get("file", "") or "")
+        base_raw = str(payload.get("base", "") or "")
+        if not raw or not base_raw:
+            return {"ok": False, "error": "无效资源路径"}
+        try:
+            candidate = Path(raw).expanduser().resolve()
+            base = Path(base_raw).expanduser().resolve()
+            candidate.relative_to(base)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "非法路径"}
+        if not candidate.is_file():
+            return {"ok": False, "error": f"文件不存在: {candidate}"}
+        try:
+            result = editor_launcher.open_asset(self.current_config("image_editors"), candidate)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("临时资源外部编辑器启动异常: %s", candidate)
+            result = {"ok": False, "error": editor_launcher._friendly_launch_error(e, str(candidate))}
+        result["path"] = str(candidate)
+        if result.get("ok"):
+            logger.info("临时资源外部编辑器打开: %s（%s）", candidate, result.get("via"))
+        else:
+            logger.warning("临时资源外部编辑器打开失败: %s: %s", candidate, result.get("error"))
         return result
 
     def open_asset(self, payload: dict) -> dict:
@@ -4384,6 +4427,62 @@ class NoteManagerDaemon:
             candidate = f"{stem}-{stamp}-{secrets.token_hex(3)}{safe_ext}"
         return candidate
 
+    def save_svg_asset(
+        self, project_idx: int, svg_rel_posix: str, svg_text: str
+    ) -> dict:
+        """Save a standalone SVG asset edited by the internal diagram editor."""
+        text = str(svg_text or "")
+        error = _svg_asset_error(text)
+        if error:
+            return {"ok": False, "error": error}
+
+        with self._lock:
+            dirs = list(self._observers.keys())
+        if not (0 <= project_idx < len(dirs)):
+            return {"ok": False, "error": "无效工程编号"}
+        root = Path(dirs[project_idx]).resolve()
+        rel = Path(str(svg_rel_posix or "").replace("\\", "/"))
+        if rel.is_absolute() or any(part == ".." for part in rel.parts):
+            return {"ok": False, "error": "非法 SVG 路径"}
+        if rel.suffix.lower() != ".svg":
+            return {"ok": False, "error": "只支持 SVG 文件"}
+        if rel.parts and rel.parts[0] in {".NoteManager", ".git"}:
+            return {"ok": False, "error": "拒绝保存到内部目录"}
+        asset_abs = (root / rel).resolve()
+        try:
+            asset_abs.relative_to(root)
+        except ValueError:
+            return {"ok": False, "error": "拒绝路径"}
+        if not asset_abs.is_file():
+            return {"ok": False, "error": "SVG 文件不存在"}
+        suppress_path(asset_abs)
+        tmp_name = None
+        try:
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=".nm-svg-", suffix=".tmp", dir=str(asset_abs.parent)
+            )
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+                handle.write(text)
+            os.replace(tmp_name, asset_abs)
+            tmp_name = None
+        except OSError as e:
+            return {"ok": False, "error": f"写入 SVG 失败: {e}"}
+        finally:
+            if tmp_name:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+        html_dir = root / ".NoteManager" / "html"
+        if html_dir.is_dir():
+            try:
+                from notemanager.builder import _copy_project_assets
+
+                _copy_project_assets(root, html_dir)
+            except Exception as ex:
+                logger.warning("保存 SVG 文件后同步 html 资源目录失败: %s", ex)
+        return {"ok": True, "svg_rel_path": rel.as_posix()}
+
     def save_annotation(self, project_idx: int, image_rel_posix: str, svg_text: str) -> dict:
         """Save a transparent SVG annotation layer next to an image."""
         text = str(svg_text or "")
@@ -4772,6 +4871,58 @@ class NoteManagerDaemon:
             "filename": name,
             "insert_markdown": insert_markdown,
             "insert_rst": insert_rst,
+        }
+
+    def create_temp_template_image(self, temp_key: str, kind: str) -> dict:
+        """Create a blank template image beside a temp-rendered source file."""
+        ext = str(kind or "").strip().lower()
+        if ext and not ext.startswith("."):
+            ext = "." + ext
+        if ext not in {".jpg", ".png", ".svg", ".drawio"}:
+            return {"ok": False, "error": "模板图片类型只支持 jpg / png / svg / drawio"}
+        if not re.fullmatch(r"[0-9a-f]{16}", str(temp_key or "")):
+            return {"ok": False, "error": "无效的临时页面编号"}
+        root = self.get_temp_view_dir()
+        meta_path = root / f"{temp_key}.meta.json"
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return {"ok": False, "error": "临时页面已过期，请重新打开"}
+        source_path = str(meta.get("source_path") or "")
+        if not source_path:
+            return {"ok": False, "error": "临时页面缺少源文件"}
+        source = Path(source_path).expanduser().resolve()
+        if not source.is_file():
+            return {"ok": False, "error": "源文件不存在"}
+        if self._temp_key_for_source(source) != temp_key:
+            return {"ok": False, "error": "临时页面与源文件不匹配"}
+        dest_dir = (source.parent / "_static").resolve()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        template = Path(__file__).resolve().parent / "assets" / "templates" / ("blank" + ext)
+        try:
+            data = template.read_bytes()
+        except OSError as e:
+            return {"ok": False, "error": f"模板图片资源不可用: {e}"}
+        safe_stem = re.sub(
+            r"[^0-9A-Za-z_.\-\u4e00-\u9fff]+", "-", source.stem
+        ).strip("-_. ") or "note"
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        filename = f"diagram-{safe_stem[:50]}-{stamp}-{secrets.token_hex(4)}{ext}"
+        out = (dest_dir / filename).resolve()
+        try:
+            out.relative_to(source.parent.resolve())
+        except ValueError:
+            return {"ok": False, "error": "拒绝路径"}
+        try:
+            out.write_bytes(data)
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        return {
+            "ok": True,
+            "saved_rel_path": f"_static/{filename}",
+            "filename": filename,
+            "insert_markdown": f"![](_static/{filename})",
+            "insert_rst": f".. image:: _static/{filename}",
         }
 
     def create_template_image(
