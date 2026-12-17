@@ -30,6 +30,16 @@ window.addEventListener('load', function () { setTimeout(function () {
     out.menuClosed = !document.getElementById('nm-search-categories').classList.contains('show');
     out.helpButton = !!document.querySelector('.nm-search-help');
     out.oldPopup = !!document.getElementById('nm-search-help');
+    var ir = input.getBoundingClientRect();
+    var cr = document.getElementById('nm-search-cat-btn').getBoundingClientRect();
+    var hr = document.querySelector('.nm-search-help').getBoundingClientRect();
+    out.catAfterInput = cr.left >= ir.right - 1;
+    out.helpAfterCat = hr.left >= cr.right - 1;
+    var ic = (ir.top + ir.bottom) / 2;
+    var cc = (cr.top + cr.bottom) / 2;
+    var hc = (hr.top + hr.bottom) / 2;
+    out.sameRow = Math.abs(cc - ic) < 4 && Math.abs(hc - ic) < 4;
+    out.shortcutHelpGone = !document.getElementById('nm-shortcuts-help-link');
     document.title = JSON.stringify(out);
   } catch (e) { document.title = JSON.stringify({error: String(e)}); }
 }, 800); });
@@ -42,3 +52,5 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r["plain"] == "alpha", r
     assert r["menuClosed"] is True, r
     assert r["helpButton"] is True and r["oldPopup"] is False, r
+    assert r["catAfterInput"] and r["helpAfterCat"] and r["sameRow"], r
+    assert r["shortcutHelpGone"] is True, r

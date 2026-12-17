@@ -414,19 +414,18 @@ body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
 .nm-trash-btn {{ border: 1px solid #e0e0e0; background: #fafafa; color: #777; border-radius: 4px;
                  font-size: 10px; padding: 2px 5px; cursor: pointer; font-weight: 400; white-space: nowrap; }}
 .nm-trash-btn:hover {{ background: #f0f0f0; color: #333; }}
-.nm-sidebar-search {{ padding: 8px 12px; border-bottom: 1px solid #e0e0e0; position: relative; }}
-.nm-sidebar-search input {{ width: calc(100% - 76px); padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px;
+.nm-sidebar-search {{ padding: 8px 12px; border-bottom: 1px solid #e0e0e0; }}
+.nm-search-box {{ display: flex; align-items: center; gap: 4px; position: relative; }}
+.nm-sidebar-search input {{ flex: 1 1 auto; width: auto; min-width: 0; padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px;
                             font-size: 13px; box-sizing: border-box; }}
 .nm-sidebar-search input:focus {{ outline: none; border-color: #0066cc; }}
-.nm-search-help {{ position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
-                    background: none; border: none; color: #999; cursor: pointer; font-size: 15px;
+.nm-search-help {{ flex: 0 0 auto; background: none; border: none; color: #999; cursor: pointer; font-size: 15px;
                     padding: 0 4px; line-height: 1; }}
 .nm-search-help:hover {{ color: #0066cc; }}
-.nm-search-cat-btn {{ position: absolute; right: 38px; top: 50%; transform: translateY(-50%);
-    background: none; border: none; color: #777; cursor: pointer; font-size: 11px;
+.nm-search-cat-btn {{ flex: 0 0 auto; background: none; border: none; color: #777; cursor: pointer; font-size: 11px;
     padding: 0 2px; line-height: 1; }}
 .nm-search-cat-btn:hover {{ color: #0066cc; }}
-.nm-search-cat-popup {{ display: none; position: absolute; top: 100%; left: 12px; right: 12px;
+.nm-search-cat-popup {{ display: none; position: absolute; top: 100%; left: 0; right: 0;
     background: white; border: 1px solid #ddd; border-radius: 6px; padding: 8px;
     box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 200; flex-wrap: wrap; gap: 4px; }}
 .nm-search-cat-popup.show {{ display: flex; }}
@@ -912,9 +911,10 @@ window.NM_PROFILE = (function () {{
 <button type="button" id="nm-assets-open" class="nm-trash-btn nm-icon-btn" title="清理未引用图片" aria-label="资源清理"><span data-nm-icon="assets"></span></button>
 </div>
 <div class="nm-sidebar-search">
+<div class="nm-search-box">
 <input type="text" id="nm-search" placeholder="搜索...">
-<button class="nm-search-help" onclick="return nmHelpSearchDoc(event)" title="搜索帮助">?</button>
 <button type="button" id="nm-search-cat-btn" class="nm-search-cat-btn" onclick="return nmToggleSearchCategories()" title="选择搜索类别" aria-haspopup="true">类别</button>
+<button class="nm-search-help" onclick="return nmHelpSearchDoc(event)" title="搜索帮助">?</button>
 <div id="nm-search-categories" class="nm-search-cat-popup" role="menu" aria-label="搜索类别">
 <button type="button" role="menuitem" data-search-prefix="">全部</button>
 <button type="button" role="menuitem" data-search-prefix="chapter:">章节</button>
@@ -925,11 +925,10 @@ window.NM_PROFILE = (function () {{
 <button type="button" role="menuitem" data-search-prefix="grep:">全文</button>
 <button type="button" role="menuitem" data-search-prefix="dgrep:">当前目录全文</button>
 </div>
+</div>
 <div class="nm-search-shortcut-hint">
 <kbd>Ctrl/⌘ K</kbd>
 <button type="button" id="nm-command-hint-btn" class="nm-shortcut-link">命令面板</button>
-<span>·</span>
-<button type="button" id="nm-shortcuts-help-link" class="nm-shortcut-link">快捷键说明</button>
 </div>
 </div>
 <div class="nm-sidebar-switch">

@@ -668,7 +668,8 @@ window.addEventListener('load', function () {
         tocLabel: toc.textContent,
         resultsLabel: results.textContent,
         searchHelp: (document.getElementById('nm-search-help') || {}).textContent || '',
-        shortcutLink: (document.getElementById('nm-shortcuts-help-link') || {}).textContent || '',
+        categoryButton: (document.getElementById('nm-search-cat-btn') || {}).textContent || '',
+        shortcutLinkMissing: !document.getElementById('nm-shortcuts-help-link'),
         resultsStored: resultsStored,
         tocStored: sessionStorage.getItem('nm-sidebar-view')
       });
@@ -684,7 +685,8 @@ window.addEventListener('load', function () {
     assert result["tocLabel"].strip() == "目录"
     assert result["resultsLabel"].strip() == "搜索结果"
     assert "Ctrl/⌘+Alt+D" not in result["searchHelp"]
-    assert result["shortcutLink"].strip() == "快捷键说明"
+    assert result["categoryButton"].strip() == "类别"
+    assert result["shortcutLinkMissing"] is True
 
 
 def test_render_vim_search_enter_closes_box_and_n_works(tmp_path):
@@ -2436,8 +2438,8 @@ window.addEventListener('load', function () {
     assert result["missOK"] is True, result
 
 
-def test_shortcuts_sidebar_link_opens_help_topic(tmp_path):
-    """侧边栏“快捷键说明”是一次主题查询：直达快捷键帮助页。"""
+def test_shortcuts_help_topic(tmp_path):
+    """命令面板仍可直达快捷键帮助主题（侧边栏的快捷键说明链接已移除）。"""
     ui = _make_project(tmp_path, "# Link\n\nbody\n")
     result = _run_browser(
         ui / "a.html",
@@ -2455,10 +2457,10 @@ window.addEventListener('load', function () {
       var opened = null;
       var realOpen = window.open;
       window.open = function (url) { opened = url; return null; };
-      document.getElementById('nm-shortcuts-help-link').click();
+      window.nmOpenShortcutsHelp();
       out.topic = called;
       window.nmHelp = undefined;
-      document.getElementById('nm-shortcuts-help-link').click();
+      window.nmOpenShortcutsHelp();
       out.fallback = opened;
       window.open = realOpen;
       document.title = JSON.stringify(out);

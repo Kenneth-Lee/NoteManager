@@ -17,7 +17,8 @@ def test_full_build_writes_command_palette_hooks(tmp_path):
     assert "nm-command.js" in landing
     assert "nm-command.js" in doc
     assert 'id="nm-command-hint-btn"' in doc
-    assert 'id="nm-shortcuts-help-link"' in doc
+    assert 'id="nm-shortcuts-help-link"' not in doc
+    assert 'id="nm-search-cat-btn"' in doc
     command_js = (html_dir / "_static" / "nm-command.js").read_text(encoding="utf-8")
     assert "nm-help-overlay" in command_js
     assert "nmOpenShortcutsHelp" in command_js

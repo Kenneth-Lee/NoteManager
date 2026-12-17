@@ -418,10 +418,6 @@
     if (commandHint) {
         commandHint.addEventListener('click', openPalette);
     }
-    var shortcutsHelpLink = document.getElementById('nm-shortcuts-help-link');
-    if (shortcutsHelpLink) {
-        shortcutsHelpLink.addEventListener('click', openShortcutsHelp);
-    }
 
     window.nmOpenCommandPalette = openPalette;
     window.nmOpenShortcutsHelp = openShortcutsHelp;
