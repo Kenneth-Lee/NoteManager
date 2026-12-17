@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="161.99864mm"
+   height="127.27827mm"
+   viewBox="0 0 161.99864 127.27827"
+   version="1.1"
+   id="svg1"
+   inkscape:version="1.4 (e7c3feb100, 2024-10-09)"
+   sodipodi:docname="svg编辑器界面示例.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#666666"
+     borderopacity="1.0"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm"
+     inkscape:zoom="0.79748907"
+     inkscape:cx="309.72211"
+     inkscape:cy="316.61876"
+     inkscape:window-width="1440"
+     inkscape:window-height="831"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1" />
+  <defs
+     id="defs1" />
+  <g
+     inkscape:label="图层 1"
+     inkscape:groupmode="layer"
+     id="layer1"
+     transform="translate(-26.211576,-59.055177)">
+    <rect
+       style="opacity:1;fill:none;stroke:#000080;stroke-width:1.065;stroke-miterlimit:3.9;stroke-dasharray:none"
+       id="rect1"
+       width="160.93364"
+       height="126.21327"
+       x="26.744076"
+       y="59.587677"
+       ry="1.7949245" />
+    <rect
+       style="opacity:1;fill:none;stroke:#000080;stroke-width:1.065;stroke-miterlimit:3.9;stroke-dasharray:none"
+       id="rect2"
+       width="12.199052"
+       height="86.800949"
+       x="27.149965"
+       y="75.946182"
+       ry="1.1029236" />
+    <rect
+       style="fill:none;stroke:#000080;stroke-width:1.065;stroke-miterlimit:3.9;stroke-dasharray:none"
+       id="rect2-5"
+       width="123.34216"
+       height="10.82551"
+       x="50.172283"
+       y="62.044987"
+       ry="0.13755277" />
+    <text
+       xml:space="preserve"
+       style="font-size:5.64444px;line-height:1.25;font-family:sans-serif;text-align:center;text-anchor:middle;stroke-width:0.264583"
+       x="43.79541"
+       y="122.42335"
+       id="text2"><tspan
+         sodipodi:role="line"
+         id="tspan2"
+         style="stroke-width:0.264583"
+         x="43.79541"
+         y="122.42335">对象工具箱</tspan></text>
+    <text
+       xml:space="preserve"
+       style="font-size:5.64444px;line-height:1.25;font-family:sans-serif;text-align:center;text-anchor:middle;stroke-width:0.264583"
+       x="159.53685"
+       y="101.15141"
+       id="text2-0"><tspan
+         sodipodi:role="line"
+         id="tspan2-6"
+         style="stroke-width:0.264583"
+         x="159.53685"
+         y="101.15141">对象属性修改工具箱</tspan></text>
+    <text
+       xml:space="preserve"
+       style="font-size:5.64444px;line-height:1.25;font-family:sans-serif;text-align:center;text-anchor:middle;stroke-width:0.264583"
+       x="108.88152"
+       y="125.63995"
+       id="text2-0-8"><tspan
+         sodipodi:role="line"
+         id="tspan2-6-7"
+         style="stroke-width:0.264583"
+         x="108.88152"
+         y="125.63995">绘图空间</tspan></text>
+    <text
+       xml:space="preserve"
+       style="font-size:5.64444px;line-height:1.25;font-family:sans-serif;text-align:center;text-anchor:middle;stroke-width:0.264583"
+       x="100.80096"
+       y="70.238441"
+       id="text2-2"><tspan
+         sodipodi:role="line"
+         id="tspan2-9"
+         style="stroke-width:0.264583"
+         x="100.80096"
+         y="70.238441">编辑工具箱</tspan></text>
+    <rect
+       style="fill:none;stroke:#000080;stroke-width:1.065;stroke-miterlimit:3.9;stroke-dasharray:none"
+       id="rect2-5-0"
+       width="11.203742"
+       height="87.796257"
+       x="175.15233"
+       y="81.196579"
+       ry="1.1155704" />
+  </g>
+</svg>

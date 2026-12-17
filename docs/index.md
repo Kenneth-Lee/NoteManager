@@ -34,6 +34,7 @@
 * [粘贴图片 / 导入资源](asset-import.md)
 * [图片标注](image-annotations.md)
 * [SVG 编辑器需求分析](svg编辑器需求分析.md)
+* [SVG 示意图编辑器设计](svg编辑器设计.md)
 * [表格图形编辑器](table-editor.md)
 * [数学公式编辑器](math-editor.md)
 * [Mermaid 编辑器](mermaid-editor.md)
