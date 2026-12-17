@@ -908,6 +908,31 @@
         });
         propsBar.appendChild(rotation);
 
+        var canvasWidth = document.createElement('input');
+        canvasWidth.type = 'number';
+        canvasWidth.min = '50';
+        canvasWidth.max = '5000';
+        canvasWidth.step = '1';
+        canvasWidth.className = 'nm-annotate-width nm-diagram-canvas-width';
+        canvasWidth.placeholder = '画板宽';
+        canvasWidth.title = '画板宽度（仅 SVG 文件）';
+        var canvasHeight = document.createElement('input');
+        canvasHeight.type = 'number';
+        canvasHeight.min = '50';
+        canvasHeight.max = '5000';
+        canvasHeight.step = '1';
+        canvasHeight.className = 'nm-annotate-width nm-diagram-canvas-height';
+        canvasHeight.placeholder = '画板高';
+        canvasHeight.title = '画板高度（仅 SVG 文件）';
+        canvasWidth.addEventListener('change', function () {
+            state.setCanvasSize(Number(canvasWidth.value), Number(canvasHeight.value));
+        });
+        canvasHeight.addEventListener('change', function () {
+            state.setCanvasSize(Number(canvasWidth.value), Number(canvasHeight.value));
+        });
+        propsBar.appendChild(canvasWidth);
+        propsBar.appendChild(canvasHeight);
+
         var fillColor = document.createElement('input');
         fillColor.type = 'color';
         fillColor.value = '#ffeb3b';
@@ -963,6 +988,7 @@
 
         state.controls = {
             color: color, width: width, dash: dash, fontSize: fontSize, rotation: rotation,
+            canvasWidth: canvasWidth, canvasHeight: canvasHeight,
             fillColor: fillColor, fillToggle: fillToggle, fillOpacity: fillOpacity,
             fillOpacityValue: fillOpacityValue, info: info
         };
@@ -1012,6 +1038,11 @@
         state.updateInfo = updateInfo;
         state.syncControls = function () {
             var node = state.selected;
+            var canvasSize = state.getViewSize ? state.getViewSize() : {w: 0, h: 0};
+            canvasWidth.value = String(Math.round(canvasSize.w || 0));
+            canvasHeight.value = String(Math.round(canvasSize.h || 0));
+            canvasWidth.disabled = !state.standalone;
+            canvasHeight.disabled = !state.standalone;
             if (!node) {
                 width.disabled = false;
                 dash.disabled = false;
@@ -1023,6 +1054,7 @@
                 fillOpacity.disabled = false;
                 editText.disabled = true;
                 updateInfo();
+                if (state.updateLockButtons) state.updateLockButtons();
                 return;
             }
             var kind = shapeKind(node);
@@ -1074,6 +1106,7 @@
             fillOpacity.value = String(state.fillOpacity);
             fillOpacityValue.textContent = state.fillOpacity + '%';
             updateInfo();
+            if (state.updateLockButtons) state.updateLockButtons();
         };
 
         function editAction(text, title, handler) {
@@ -1146,6 +1179,22 @@
         editAction('取消组合', '取消组合（Ctrl/⌘+Shift+G）', function () {
             state.ungroupSelection();
         });
+        var lockButton = editAction('锁定', '锁定选中的对象，使其暂时不能选择或移动', function () {
+            state.lockSelection();
+        });
+        var unlockButton = editAction('解除全部锁定', '解除当前画布中全部对象的锁定', function () {
+            state.unlockAll();
+        });
+        state.lockButton = lockButton;
+        state.unlockButton = unlockButton;
+        state.updateLockButtons = function () {
+            if (state.lockButton) state.lockButton.disabled = !state.selection.length;
+            if (state.unlockButton) {
+                state.unlockButton.disabled = !dialog.querySelector(
+                    '.nm-annotate-svg [data-nm-locked="1"]'
+                );
+            }
+        };
 
         var actionGroup = document.createElement('span');
         actionGroup.className = 'nm-annotate-action-group';
@@ -2351,6 +2400,73 @@
             }
         }
 
+        function syncStandaloneBackground() {
+            if (!standalone) return;
+            var src = blankSvgImageSrc(serializedSvg());
+            if (edImg.src === src) return;
+            edImg.src = src;
+            var onLoad = function () {
+                edImg.removeEventListener('load', onLoad);
+                renderSelection();
+                if (state.syncControls) state.syncControls();
+            };
+            edImg.addEventListener('load', onLoad);
+        }
+
+        state.setCanvasSize = function (width, height) {
+            if (!standalone) return;
+            var w = Math.round(Number(width) || 0);
+            var h = Math.round(Number(height) || 0);
+            if (w < 50 || h < 50 || w > 5000 || h > 5000) {
+                if (state.syncControls) state.syncControls();
+                setStatus('画板尺寸需要在 50 到 5000 之间');
+                return;
+            }
+            svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+            svg.setAttribute('width', w);
+            svg.setAttribute('height', h);
+            syncStandaloneBackground();
+            renderSelection();
+            if (state.syncControls) state.syncControls();
+        };
+
+        state.lockSelection = function () {
+            if (!state.selection.length) return;
+            var selected = state.selection.slice();
+            selected.forEach(function (node) {
+                var index = state.shapes.indexOf(node);
+                if (index >= 0) state.shapes.splice(index, 1);
+                node.setAttribute('data-nm-locked', '1');
+                node.setAttribute('pointer-events', 'none');
+                if (node.style) node.style.pointerEvents = 'none';
+                if (node.style) node.style.filter = '';
+            });
+            state.selection = [];
+            state.selected = null;
+            applySelectionFilters();
+            renderSelection();
+            if (state.syncControls) state.syncControls();
+        };
+
+        state.unlockAll = function () {
+            var locked = Array.prototype.slice.call(svg.children).filter(function (node) {
+                return node.getAttribute && node.getAttribute('data-nm-locked') === '1';
+            });
+            if (!locked.length) return;
+            locked.forEach(function (node) {
+                node.removeAttribute('data-nm-locked');
+                node.removeAttribute('pointer-events');
+                if (node.style) node.style.pointerEvents = '';
+                prepareShape(node);
+                if (state.shapes.indexOf(node) < 0) state.shapes.push(node);
+            });
+            state.selection = [];
+            state.selected = null;
+            applySelectionFilters();
+            renderSelection();
+            if (state.syncControls) state.syncControls();
+        };
+
         state.cancelPen = cancelPen;
         state.finishPen = finishPen;
         state.removeLastPenPoint = removeLastPenPoint;
@@ -2358,6 +2474,8 @@
 
 
         edImg.src = standalone ? blankSvgImageSrc(initialSvg) : (img.currentSrc || img.src);
+        state.standalone = standalone;
+        state.getViewSize = viewSize;
         createToolbar(dialog, state);
         state.syncControls();
         editor.querySelector('.nm-annotate-close').addEventListener('click', closeEditor);
@@ -2378,31 +2496,6 @@
             }
         }
 
-        function parseSvgBox(root) {
-            var vb = String(root.getAttribute('viewBox') || '').replace(/,/g, ' ').trim().split(/\s+/).map(Number);
-            if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
-                return {x: vb[0], y: vb[1], w: vb[2], h: vb[3]};
-            }
-            var w = parseFloat(root.getAttribute('width') || '0');
-            var h = parseFloat(root.getAttribute('height') || '0');
-            if (w > 0 && h > 0) return {x: 0, y: 0, w: w, h: h};
-            return null;
-        }
-
-        function isCanvasBackgroundRect(node, box) {
-            if (!box || !node || node.nodeName.toLowerCase() !== 'rect') return false;
-            var x = Number(node.getAttribute('x')) || 0;
-            var y = Number(node.getAttribute('y')) || 0;
-            var w = Number(node.getAttribute('width')) || 0;
-            var h = Number(node.getAttribute('height')) || 0;
-            if (x > box.x + 2 || y > box.y + 2 ||
-                w < box.w * 0.97 || h < box.h * 0.97) return false;
-            var fill = String(node.getAttribute('fill') || '').trim().toLowerCase();
-            var stroke = String(node.getAttribute('stroke') || '').trim();
-            return fill === '#fff' || fill === '#ffffff' || fill === 'white' ||
-                fill.indexOf('url(') === 0 || (fill === 'none' && stroke);
-        }
-
         function importSidecar(text) {
             if (state.shapes.length) return;
             var temp = makeSvg('svg', {});
@@ -2416,7 +2509,6 @@
                     if (dchild.nodeType === 1) state.defs.appendChild(dchild.cloneNode(true));
                 }
             }
-            var box = parseSvgBox(temp);
             function appendLocked(node, tx, ty) {
                 var copy = node.cloneNode(true);
                 copy.setAttribute('data-nm-locked', '1');
@@ -2429,10 +2521,6 @@
             function importElement(node, tx, ty) {
                 if (!node || node.nodeType !== 1) return;
                 if (node.getAttribute('data-nm-locked') === '1') {
-                    appendLocked(node, tx, ty);
-                    return;
-                }
-                if (standalone && isCanvasBackgroundRect(node, box)) {
                     appendLocked(node, tx, ty);
                     return;
                 }
@@ -2556,6 +2644,7 @@
 
         function shapeFromTarget(target) {
             while (target && target !== svg) {
+                if (target.getAttribute && target.getAttribute('data-nm-locked') === '1') return null;
                 if (target.getAttribute && target.getAttribute('data-nm-shape') === '1') return target;
                 target = target.parentNode;
             }
@@ -3199,6 +3288,7 @@
             applySelectionFilters();
             if (state.syncControls) state.syncControls();
             renderSelection();
+            syncStandaloneBackground();
         }
 
         function snapshotDocument() {

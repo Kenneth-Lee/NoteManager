@@ -381,7 +381,7 @@ window.addEventListener('load', function () { setTimeout(function () {
 
 
 @pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
-def test_old_svg_import_flattens_layers_and_locks_background(tmp_path):
+def test_old_svg_import_skips_metadata_and_flattens_layers(tmp_path):
     root = tmp_path / "project"
     root.mkdir()
     (root / "pic.svg").write_text(
@@ -392,9 +392,6 @@ def test_old_svg_import_flattens_layers_and_locks_background(tmp_path):
         '<sodipodi:namedview id="namedview1"/>'
         '<defs><pattern id="grid" width="20" height="20" '
         'patternUnits="userSpaceOnUse"><path d="M 20 0 L 0 0 0 20"/></pattern></defs>'
-        '<rect width="200" height="100" fill="#ffffff"/>'
-        '<rect width="200" height="100" fill="url(#grid)"/>'
-        '<rect x="1" y="1" width="198" height="98" fill="none" stroke="#94a3b8"/>'
         '<g transform="translate(10 20)">'
         '<rect x="0" y="0" width="30" height="20"/>'
         '<circle cx="60" cy="20" r="10"/>'
@@ -417,7 +414,6 @@ window.addEventListener('load', function () { setTimeout(function () {
       out.kinds = state ? state.shapes.map(function (n) {
         return n.getAttribute('data-nm-kind') || n.nodeName.toLowerCase();
       }) : [];
-      out.bg = overlay ? overlay.querySelectorAll('[data-nm-locked="1"]').length : 0;
       out.rectX = state && state.shapes[0] ? state.shapes[0].getAttribute('x') : null;
       document.title = JSON.stringify(out);
     }, 1000);
@@ -429,7 +425,6 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["title"] == "示意图编辑", result
     assert result["shapes"] == 2, result
     assert result["kinds"] == ["rect", "circle"], result
-    assert result["bg"] == 3, result
     assert result["rectX"] == "10", result
 
 
@@ -503,3 +498,100 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["before"] == "5.5", result
     assert result["after"] == "45.5", result
     assert result["transform"] == "translate(40 20)", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_lock_selection_and_unlock_all(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var byText = function (text) {
+        return Array.prototype.find.call(
+          document.querySelectorAll('.nm-diagram-edit-toolbar button'),
+          function (node) { return node.textContent === text; }
+        );
+      };
+      state.setTool('rect');
+      var rect = svg.getBoundingClientRect();
+      function pointer(x, y) {
+        return {clientX: rect.left + x, clientY: rect.top + y, pointerId: 1,
+                bubbles: true, button: 0, buttons: 1};
+      }
+      svg.dispatchEvent(new PointerEvent('pointerdown', pointer(10, 10)));
+      svg.dispatchEvent(new PointerEvent('pointermove', pointer(40, 40)));
+      svg.dispatchEvent(new PointerEvent('pointerup', pointer(40, 40)));
+      setTimeout(function () {
+        byText('锁定').click();
+        out.lockedShapes = state.shapes.length;
+        out.lockedCount = svg.querySelectorAll('[data-nm-locked="1"]').length;
+        out.lockedAttr = svg.querySelector('[data-nm-locked="1"]')
+          ? svg.querySelector('[data-nm-locked="1"]').getAttribute('pointer-events') : null;
+        byText('解除全部锁定').click();
+        out.unlockedShapes = state.shapes.length;
+        out.unlockedCount = svg.querySelectorAll('[data-nm-locked="1"]').length;
+        document.title = JSON.stringify(out);
+      }, 250);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert result["lockedShapes"] == 0, result
+    assert result["lockedCount"] == 1, result
+    assert result["lockedAttr"] == "none", result
+    assert result["unlockedShapes"] == 1, result
+    assert result["unlockedCount"] == 0, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_canvas_size_can_be_changed_in_svg_mode(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" '
+        'viewBox="0 0 200 100"><rect x="10" y="10" width="40" height="20"/></svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var width = overlay.querySelector('.nm-diagram-canvas-width');
+      var height = overlay.querySelector('.nm-diagram-canvas-height');
+      width.value = '400';
+      height.value = '300';
+      height.dispatchEvent(new Event('change', {bubbles: true}));
+      setTimeout(function () {
+        var svg = overlay.querySelector('.nm-annotate-svg');
+        out.viewBox = svg.getAttribute('viewBox');
+        out.width = svg.getAttribute('width');
+        out.height = svg.getAttribute('height');
+        out.inputWidth = width.value;
+        out.inputHeight = height.value;
+        document.title = JSON.stringify(out);
+      }, 600);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert result["viewBox"] == "0 0 400 300", result
+    assert result["width"] == "400" and result["height"] == "300", result
+    assert result["inputWidth"] == "400", result
+    assert result["inputHeight"] == "300", result
