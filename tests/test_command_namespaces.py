@@ -980,3 +980,32 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert "help" in result["items"] and "to" in result["items"] and "q" in result["items"], result
     assert result["arrowMoved"] is True, result
     assert result["arrowCompleted"] == result["arrowSelected"] + " ", result
+
+
+def test_colon_command_line_opens_with_sidebar_focus(tmp_path: Path):
+    ui = _make_project(tmp_path, "# Colon\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var target = document.querySelector('.nm-sidebar a, .nm-sidebar summary, .nm-sidebar button');
+    if (target) target.focus();
+    out.targetFocus = !!(target && document.activeElement === target);
+    if (target) {
+      target.dispatchEvent(new KeyboardEvent('keydown', {key: ':', code: 'Semicolon', keyCode: 186, which: 186,
+        bubbles: true, cancelable: true}));
+    }
+    var box = document.querySelector('.nm-cmd-line');
+    out.open = !!(box && !box.hidden);
+    out.focus = !!(box && document.activeElement === box.querySelector('.nm-cmd-input'));
+    document.title = JSON.stringify(out);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 800); });
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["targetFocus"] is True, result
+    assert result["open"] is True, result
+    assert result["focus"] is True, result

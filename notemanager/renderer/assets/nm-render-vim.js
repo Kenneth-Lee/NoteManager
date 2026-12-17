@@ -511,12 +511,6 @@
     if (uiBlocked()) return;
     if (searchBox && !searchBox.hidden) return;
 
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && key === ':') {
-      event.preventDefault();
-      openCmdline();
-      return;
-    }
-
     /* 诊断视图（诊断页签激活）的页面级键位面向记录列表：j/k/n/p 切换当前问题，Enter 定位。
        分屏里这些键属于编辑器，不在此处理（列表聚焦时由 nmDiag 自己处理）。 */
     if (window.NmEx && window.NmEx.currentView() === 'warnings' && window.nmDiag &&
@@ -650,6 +644,19 @@
       }
     }
   }
+  /* 冒号命令行是页面级入口，任何非输入焦点（包括侧边栏）都能打开。 */
+  function onPageGlobalKey(event) {
+    if (event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isTypingTarget(event.target)) return;
+    if (!renderVisible() || uiBlocked()) return;
+    if (event.key !== ':' && event.key !== '：') return;
+    event.preventDefault();
+    openCmdline();
+  }
+  if (window.NmKeys) window.NmKeys.register('global', onPageGlobalKey);
+  else document.addEventListener('keydown', onPageGlobalKey);
+
   if (window.NmKeys) window.NmKeys.register('info', onInfoKey);
   else document.addEventListener('keydown', onInfoKey);
 
