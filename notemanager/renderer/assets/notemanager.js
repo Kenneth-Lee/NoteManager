@@ -22,7 +22,10 @@
     index: "索引",
     dtag: "标记",
     grep: "全文",
+    dgrep: "目录全文",
     fname: "文件名",
+    fn: "文件/目录",
+    dir: "目录",
   };
 
   function escapeHtml(s) {

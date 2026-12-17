@@ -144,3 +144,44 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r.get("error") is None, r
     assert any("sub/note.html" in row for row in r["rows"]), r
     assert not any("root.html" in row for row in r["rows"]), r
+
+
+def test_fn_search_finds_directories_in_sidebar_and_command_palette(tmp_path):
+    from notemanager.builder import full_build
+    from test_browser_editor_smoke import _run_browser
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "root.md").write_text("# Root\n\nbody\n", encoding="utf-8")
+    (root / "sub").mkdir()
+    (root / "sub" / "note.md").write_text("# Sub\n\nbody\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "index.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var input = document.getElementById('nm-search');
+    input.value = 'fn:sub';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    setTimeout(function () {
+      var sr = document.getElementById('nm-sidebar-search-results');
+      out.sidebar = sr ? sr.innerHTML : '';
+      window.nmOpenCommandPalette();
+      var cmd = document.getElementById('nm-cmd-input');
+      cmd.value = 'fn:sub';
+      cmd.dispatchEvent(new Event('input', {bubbles: true}));
+      setTimeout(function () {
+        out.palette = Array.prototype.map.call(document.querySelectorAll('.nm-cmd-item'), function (n) {
+          return n.textContent;
+        });
+        document.title = JSON.stringify(out);
+      }, 1500);
+    }, 1500);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 800); });
+</script>"""
+    r = _run_browser(page, script, budget_ms=10000)
+    assert r.get("error") is None, r
+    assert "index.html#nm-dir=sub" in r["sidebar"], r
+    assert any("sub" in row for row in r["palette"]), r

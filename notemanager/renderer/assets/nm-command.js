@@ -15,7 +15,7 @@
     var LEGACY_VIEW_PREFIX = 'nm-views:';
     var TYPE_LABELS = {
         chapter: '章节', label: '标签', index: '索引', dtag: '标记',
-        grep: '正文', dgrep: '目录正文', fname: '文件名'
+        grep: '正文', dgrep: '目录正文', fname: '文件名', fn: '文件/目录', dir: '目录'
     };
 
     var views = loadViews();

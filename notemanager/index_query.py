@@ -16,6 +16,7 @@ import math
 import posixpath
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from notemanager import index_db
 from notemanager.index_update import open_usable_index
@@ -28,7 +29,7 @@ from notemanager.relations import (
     _terms,
 )
 
-_TYPE_RE = re.compile(r"^(chapter|label|index|dtag|fname|grep|dgrep):\s*(.*)$", re.IGNORECASE)
+_TYPE_RE = re.compile(r"^(chapter|label|index|dtag|fname|grep|dgrep|fn):\s*(.*)$", re.IGNORECASE)
 _MAX_RESULTS = 200
 
 
@@ -37,6 +38,26 @@ def _open(project_root: str | Path):
     if index is None:
         return None
     return index
+
+
+def _directory_search_entries(index) -> list[dict]:
+    """Derive directory results from indexed source file paths for ``fn:``."""
+    dirs: set[str] = set()
+    for (rel_path,) in index.conn.execute("SELECT rel_path FROM files"):
+        parent = posixpath.dirname(str(rel_path or "").replace("\\", "/"))
+        while parent:
+            dirs.add(parent)
+            parent = posixpath.dirname(parent)
+    out = []
+    for parent in sorted(dirs):
+        out.append({
+            "type": "dir",
+            "title": posixpath.basename(parent),
+            "path": "index.html#nm-dir=" + quote(parent, safe=""),
+            "text": parent + "/",
+            "snippet": "目录: " + parent + "/",
+        })
+    return out
 
 
 def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS, scope: str = ""):
@@ -58,6 +79,7 @@ def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS, scop
     # dgrep is grep's search over rendered blocks, restricted to the current
     # directory.  The stored entry type remains "grep" so rendering and badges
     # stay the same.
+    fn_mode = entry_type == "fn"
     if entry_type == "dgrep":
         entry_type = "grep"
     scope_prefix = str(scope or "").replace("\\", "/").strip("/")
@@ -80,14 +102,15 @@ def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS, scop
     if index is None:
         return None
     try:
+        query_type = "fname" if fn_mode else entry_type
         sql = (
             "SELECT type, title, path, text, snippet FROM search_entries "
             "WHERE type != 'grep' ORDER BY id"
-            if entry_type is None
+            if query_type is None
             else "SELECT type, title, path, text, snippet FROM search_entries "
                  "WHERE type = ? ORDER BY id"
         )
-        rows = index.conn.execute(sql, () if entry_type is None else (entry_type,))
+        rows = index.conn.execute(sql, () if query_type is None else (query_type,))
         results = []
         for entry_type_value, title, path, text, snippet in rows:
             path_value = str(path or "").replace("\\", "/")
@@ -107,6 +130,16 @@ def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS, scop
                 })
                 if len(results) >= cap:
                     break
+        if fn_mode:
+            for item in _directory_search_entries(index):
+                if len(results) >= cap:
+                    break
+                if (
+                    pattern.search(item["title"])
+                    or pattern.search(item["text"])
+                    or pattern.search(item["snippet"])
+                ):
+                    results.append(item)
         return results
     finally:
         index.close()

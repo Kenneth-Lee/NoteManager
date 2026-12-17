@@ -2983,7 +2983,9 @@ window.nmRevealSidebarDir = function(id) {
         dtag: '标记',
         grep: '渲染块',
         dgrep: '目录全文',
-        fname: '文件名'
+        fname: '文件名',
+        fn: '文件/目录',
+        dir: '目录'
     };
 
     function escapeHtml(s) {
@@ -3129,12 +3131,37 @@ window.nmRevealSidebarDir = function(id) {
 
     function parseQuery(query) {
         var raw = String(query || '').trim();
-        var match = raw.match(/^(chapter|label|index|dtag|fname|grep|dgrep):\\s*(.*)$/i);
+        var match = raw.match(/^(chapter|label|index|dtag|fname|grep|dgrep|fn):\\s*(.*)$/i);
         if (match) {
             var core = (match[2] || '').trim();
             return { type: match[1].toLowerCase(), query: core };
         }
         return { type: null, query: raw };
+    }
+
+    function directorySearchDocs(docs) {
+        var seen = {};
+        var out = [];
+        for (var i = 0; i < docs.length; i++) {
+            var path = String((docs[i] && docs[i].path) || '').split('#')[0];
+            var slash = path.lastIndexOf('/');
+            var dir = slash >= 0 ? path.slice(0, slash) : '';
+            while (dir) {
+                if (!seen[dir]) {
+                    seen[dir] = true;
+                    out.push({
+                        type: 'dir',
+                        title: dir.split('/').pop(),
+                        path: 'index.html#nm-dir=' + encodeURIComponent(dir),
+                        text: dir + '/',
+                        snippet: '目录: ' + dir + '/'
+                    });
+                }
+                var parentSlash = dir.lastIndexOf('/');
+                dir = parentSlash >= 0 ? dir.slice(0, parentSlash) : '';
+            }
+        }
+        return out;
     }
 
     function regexSearch(query) {
@@ -3148,6 +3175,8 @@ window.nmRevealSidebarDir = function(id) {
         }
         var results = [];
         var docs = searchData.documents;
+        var fnMode = parsed.type === 'fn';
+        if (fnMode) docs = docs.concat(directorySearchDocs(docs));
         var wantedType = parsed.type === 'dgrep' ? 'grep' : parsed.type;
         var scope = parsed.type === 'dgrep' ? currentSearchDir() : '';
         var scopePrefix = String(scope || '').replace(/\\\\/g, '/').replace(/^\\/+|\\/+$/g, '');
@@ -3156,10 +3185,14 @@ window.nmRevealSidebarDir = function(id) {
             var doc = docs[i];
             var docPath = String(doc.path || '').replace(/\\\\/g, '/');
             if (scopePrefix && docPath.indexOf(scopePrefix) !== 0) continue;
-            // Default (mapped) search: do NOT include grep/render blocks unless user
-            // explicitly uses `grep:`. This matches docs/搜索策略说明.md.
-            if (!parsed.type && doc.type === 'grep') continue;
-            if (wantedType && doc.type !== wantedType) continue;
+            if (fnMode) {
+                if (doc.type !== 'fname' && doc.type !== 'dir') continue;
+            } else {
+                // Default (mapped) search: do NOT include grep/render blocks unless user
+                // explicitly uses `grep:`. This matches docs/搜索策略说明.md.
+                if (!parsed.type && doc.type === 'grep') continue;
+                if (wantedType && doc.type !== wantedType) continue;
+            }
             var sn = doc.snippet || '';
             re.lastIndex = 0;
             if (re.test(doc.title || '') || re.test(doc.text || '') || re.test(sn)) {

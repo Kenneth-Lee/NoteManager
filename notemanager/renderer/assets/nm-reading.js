@@ -42,59 +42,92 @@
         return !!page && page !== 'index.html';
     }
 
+    function directoryFromHash() {
+        var marker = '#nm-dir=';
+        var h = String(location.hash || '');
+        if (h.indexOf(marker) !== 0) return '';
+        try { return decodeURIComponent(h.slice(marker.length)); }
+        catch (e) { return h.slice(marker.length); }
+    }
+
+    function directoryKey(dir) {
+        return 'dir:' + String(dir || '');
+    }
+
+    function controlTarget() {
+        if (isDocumentPage()) return {key: page, document: true};
+        if (page === 'index.html') {
+            var dir = directoryFromHash();
+            return {key: directoryKey(dir), document: false, dir: dir};
+        }
+        return null;
+    }
+
     function renderControls() {
         var host = document.getElementById('nm-reading-controls');
-        if (!host || !isDocumentPage()) return;
-        markRecent(page);
+        var target = controlTarget();
+        if (!host || !target) return;
+        if (target.document) markRecent(page);
         host.innerHTML = '';
 
-        var readBtn = document.createElement('button');
-        readBtn.type = 'button';
-        readBtn.className = 'nm-reading-btn';
+        var readBtn = null;
+        if (target.document) {
+            readBtn = document.createElement('button');
+            readBtn.type = 'button';
+            readBtn.className = 'nm-reading-btn';
+        }
         var starBtn = document.createElement('button');
         starBtn.type = 'button';
         starBtn.className = 'nm-reading-btn';
 
         function refresh() {
-            var read = !!state.read[page];
-            var star = !!state.star[page];
-            readBtn.textContent = read ? '已读 ✓' : '标记已读';
-            readBtn.title = read ? '点击标记为未读' : '标记这篇文档为已读';
-            readBtn.classList.toggle('active', read);
+            if (readBtn) {
+                var read = !!state.read[page];
+                readBtn.textContent = read ? '已读 ✓' : '标记已读';
+                readBtn.title = read ? '点击标记为未读' : '标记这篇文档为已读';
+                readBtn.classList.toggle('active', read);
+            }
+            var star = !!state.star[target.key];
             starBtn.textContent = star ? '★ 已星标' : '☆ 星标';
-            starBtn.title = star ? '取消星标' : '加入星标';
+            starBtn.title = star
+                ? (target.document ? '取消星标' : '取消星标目录')
+                : (target.document ? '加入星标' : '星标目录');
             starBtn.classList.toggle('active', star);
         }
 
-        readBtn.addEventListener('click', function () {
-            if (autoReadTimer) {
-                clearTimeout(autoReadTimer);
-                autoReadTimer = null;
-            }
-            if (state.read[page]) delete state.read[page];
-            else state.read[page] = now();
-            saveState();
-            refresh();
-        });
+        if (readBtn) {
+            readBtn.addEventListener('click', function () {
+                if (autoReadTimer) {
+                    clearTimeout(autoReadTimer);
+                    autoReadTimer = null;
+                }
+                if (state.read[page]) delete state.read[page];
+                else state.read[page] = now();
+                saveState();
+                refresh();
+            });
+        }
         starBtn.addEventListener('click', function () {
-            if (state.star[page]) delete state.star[page];
-            else state.star[page] = now();
+            if (state.star[target.key]) delete state.star[target.key];
+            else state.star[target.key] = now();
             saveState();
             refresh();
         });
-        host.appendChild(readBtn);
+        if (readBtn) host.appendChild(readBtn);
         host.appendChild(starBtn);
         refresh();
 
         // Opening a document counts as reading it after a short dwell time;
         // the explicit button can still mark it unread again.
-        autoReadTimer = setTimeout(function () {
-            if (!state.read[page]) {
-                state.read[page] = now();
-                saveState();
-                refresh();
-            }
-        }, 2000);
+        if (target.document) {
+            autoReadTimer = setTimeout(function () {
+                if (!state.read[page]) {
+                    state.read[page] = now();
+                    saveState();
+                    refresh();
+                }
+            }, 2000);
+        }
     }
 
     function makeItem(doc, showDate) {
@@ -103,7 +136,7 @@
         a.href = doc.path;
         a.textContent = doc.title || doc.path;
         li.appendChild(a);
-        if (showDate) {
+        if (showDate && doc.date) {
             var date = document.createElement('span');
             date.className = 'nm-reading-date';
             date.textContent = doc.date || '';
@@ -112,11 +145,28 @@
         return li;
     }
 
+    function directoryTitle(dir) {
+        if (dir) return String(dir).split('/').pop();
+        var h = document.querySelector('#nm-panel-render h1');
+        return (h && h.textContent.trim()) || '工程首页';
+    }
+
     function renderHome(data) {
         var home = document.getElementById('nm-reading-home');
         if (!home) return;
         var docs = Array.isArray(data.docs) ? data.docs : [];
-        if (!docs.length) return;
+        var starredDirItems = Object.keys(state.star)
+            .filter(function (key) { return key.indexOf('dir:') === 0; })
+            .map(function (key) {
+                var dir = key.slice(4);
+                return {
+                    path: dir ? 'index.html#nm-dir=' + encodeURIComponent(dir) : 'index.html',
+                    title: directoryTitle(dir),
+                    date: '',
+                    _starKey: key
+                };
+            });
+        if (!docs.length && !starredDirItems.length) return;
         var byPath = Object.create(null);
         docs.forEach(function (d) { byPath[d.path] = d; });
 
@@ -125,7 +175,16 @@
             ? docs.slice(0, 6)
             : docs.filter(function (d) { return d.mtime > state.lastVisit + 1; }).slice(0, 6);
         var unread = docs.filter(function (d) { return !state.read[d.path]; });
-        var starred = docs.filter(function (d) { return state.star[d.path]; });
+        var starredDocs = docs.filter(function (d) { return state.star[d.path]; })
+            .map(function (d) {
+                var item = Object.assign({}, d);
+                item._starKey = d.path;
+                return item;
+            });
+        var starred = starredDocs.concat(starredDirItems);
+        starred.sort(function (a, b) {
+            return (state.star[b._starKey] || 0) - (state.star[a._starKey] || 0);
+        });
         var recent = state.recent.map(function (p) { return byPath[p]; }).filter(Boolean);
         var readCount = docs.length - unread.length;
 
@@ -182,7 +241,7 @@
         grid.appendChild(card(
             '星标（' + starred.length + '）',
             starred.slice(0, 4),
-            '还没有星标文档',
+            '还没有星标条目',
             true
         ));
         grid.appendChild(card(
@@ -223,4 +282,13 @@
             loadHome();
         }
     });
+    // The landing overview changes #nm-dir without a page reload; keep the
+    // directory star button in sync with the directory being viewed.
+    function refreshReadingControls() {
+        state = loadState();
+        renderControls();
+    }
+    window.addEventListener('hashchange', refreshReadingControls);
+    window.addEventListener('popstate', refreshReadingControls);
+    window.addEventListener('nm-dir-changed', refreshReadingControls);
 })();

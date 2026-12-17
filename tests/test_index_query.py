@@ -107,3 +107,12 @@ def test_daemon_index_search_passes_dgrep_scope(tmp_path: Path):
     r = d.index_search(0, "dgrep:正文", scope="sub")
     assert r["ok"] is True, r
     assert {x["path"] for x in r["results"]} == {"sub/c.html"}
+
+
+def test_fn_search_finds_files_and_directories(tmp_path: Path):
+    root = _project(tmp_path)
+    files = index_query.search(root, "fn:Alpha")
+    assert {r["type"] for r in files} == {"fname"}
+    dirs = index_query.search(root, "fn:sub")
+    assert any(r["type"] == "dir" and r["path"] == "index.html#nm-dir=sub" for r in dirs), dirs
+    assert index_query.search(root, "fname:sub") == []

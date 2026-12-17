@@ -12,9 +12,11 @@ Extracts structured entries from rendered HTML:
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import quote
 from notemanager.page_paths import page_rel_path
 
 from notemanager.encoding import read_source_text, SourceDecodeError
@@ -64,7 +66,7 @@ def parse_search_query(query: str) -> tuple[str | None, str]:
     """解析 ``chapter:`` / ``grep:`` 等前缀，返回 (类型或 None, 核心查询串)。"""
     raw = query.strip()
     m = re.match(
-        r"^(chapter|label|index|dtag|grep|fname):\s*(.*)$",
+        r"^(chapter|label|index|dtag|grep|fname|fn):\s*(.*)$",
         raw,
         re.IGNORECASE,
     )
@@ -72,6 +74,32 @@ def parse_search_query(query: str) -> tuple[str | None, str]:
         core = (m.group(2) or "").strip()
         return m.group(1).lower(), core
     return None, raw
+
+
+def _directory_search_entries(entries: list[dict]) -> list[dict]:
+    """Build virtual directory entries from the paths of indexed documents.
+
+    Directories are not separate files in the search index/FK model, so derive
+    them from document paths for ``fn:`` searches in the Web fallback and CLI.
+    Root itself is represented by the project landing page, not an entry.
+    """
+    seen: set[str] = set()
+    out: list[dict] = []
+    for entry in entries:
+        path = str(entry.get("path") or "").split("#", 1)[0].replace("\\", "/")
+        parent = posixpath.dirname(path)
+        while parent:
+            if parent not in seen:
+                seen.add(parent)
+                out.append({
+                    "type": "dir",
+                    "title": posixpath.basename(parent),
+                    "path": "index.html#nm-dir=" + quote(parent, safe=""),
+                    "text": parent + "/",
+                    "snippet": "目录: " + parent + "/",
+                })
+            parent = posixpath.dirname(parent)
+    return out
 
 
 def filter_search_documents(
@@ -88,9 +116,14 @@ def filter_search_documents(
         rex = re.compile(core, re.IGNORECASE)
     except re.error:
         rex = re.compile(re.escape(core), re.IGNORECASE)
+    fn_mode = typ == "fn"
+    candidates = entries + _directory_search_entries(entries) if fn_mode else entries
     results = []
-    for e in entries:
-        if typ and e.get("type") != typ:
+    for e in candidates:
+        if fn_mode:
+            if e.get("type") not in ("fname", "dir"):
+                continue
+        elif typ and e.get("type") != typ:
             continue
         title = e.get("title", "") or ""
         text = e.get("text", "") or ""

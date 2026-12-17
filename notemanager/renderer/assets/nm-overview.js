@@ -504,6 +504,7 @@
             );
         } catch (e) {}
         render(node);
+        try { window.dispatchEvent(new Event('nm-dir-changed')); } catch (e) {}
     }
 
     function pathFromLocation() {
@@ -557,6 +558,7 @@
             ? String(event.state.nmDirPath)
             : pathFromLocation();
         popToPath(path);
+        try { window.dispatchEvent(new Event('nm-dir-changed')); } catch (e) {}
     });
 
     var initialPath = pathFromLocation();

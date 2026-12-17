@@ -459,6 +459,8 @@
     'svg': 'objects.html#对象-图片',
     'drawio': 'objects.html#对象-图片',
     'dgrep': 'workspace.html#搜索-语法',
+    'fn': 'workspace.html#搜索-语法',
+    'fname': 'workspace.html#搜索-语法',
     'split': 'hotkey_cmd.html#命令名称空间',
     'diag': 'hotkey_cmd.html#命令名称空间',
     'sync': 'hotkey_cmd.html#命令名称空间',

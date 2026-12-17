@@ -972,7 +972,7 @@ class NoteManagerDaemon:
     def _parse_search_terms(query: str) -> list[dict]:
         out: list[dict] = []
         for tok in NoteManagerDaemon._tokenize_search_query(query):
-            m = re.match(r"^(chapter|label|index|dtag|fname|grep|dgrep):(.*)$", tok, re.IGNORECASE)
+            m = re.match(r"^(chapter|label|index|dtag|fname|grep|dgrep|fn):(.*)$", tok, re.IGNORECASE)
             if m:
                 typ = m.group(1).lower()
                 q = (m.group(2) or "").strip()
