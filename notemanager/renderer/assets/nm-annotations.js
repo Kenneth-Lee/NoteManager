@@ -884,7 +884,9 @@
             ['polyline', '折线', '点击添加顶点，双击或 Enter 完成；两个顶点就是直线'],
             ['bezier', '曲线', '点击添加节点，拖动拉出控制柄；双击或 Enter 完成'],
             ['callout', '标注', '从要标注的位置拖到空白处，生成云状文字标注'],
-            ['text', '文字', '点击位置输入文字']
+            ['text', '文字', '点击位置输入文字'],
+            ['class', '类', '插入类对象，可填写类名、类型、属性和方法'],
+            ['interface', '接口', '插入接口对象']
         ];
         var toolsBar = document.createElement('div');
         toolsBar.className = 'nm-annotate-toolbar nm-diagram-object-toolbar';
@@ -894,7 +896,8 @@
         propsBar.className = 'nm-annotate-toolbar nm-diagram-property-toolbar';
         var toolHotkeys = {
             select: 'V', ellipse: 'O', rect: 'R', arrow: 'A',
-            polyline: 'P', bezier: 'C', callout: 'N', text: 'T'
+            polyline: 'P', bezier: 'C', callout: 'N', text: 'T',
+            'class': 'K', interface: 'I'
         };
         var toolIcons = {
             select: 'select', ellipse: 'ellipse', rect: 'rect', arrow: 'arrow',
@@ -963,6 +966,32 @@
             state.applyStyle();
         });
         propsBar.appendChild(dash);
+
+        function markerSelect(title) {
+            var select = document.createElement('select');
+            select.className = 'nm-annotate-width';
+            select.title = title;
+            [['', '无箭头'], ['arrow', '实心箭头'], ['open', '开放箭头'],
+             ['triangle', '空心三角（继承）'], ['diamond', '实心菱形（组合）'],
+             ['odiamond', '空心菱形（聚合）'], ['dot', '圆点'], ['bar', '竖线']].forEach(function (pair) {
+                var option = document.createElement('option');
+                option.value = pair[0];
+                option.textContent = pair[1];
+                select.appendChild(option);
+            });
+            propsBar.appendChild(select);
+            return select;
+        }
+        var markerStart = markerSelect('起点箭头/marker');
+        var markerEnd = markerSelect('终点箭头/marker');
+        markerStart.addEventListener('change', function () {
+            state.markerStart = markerStart.value;
+            state.applyStyle();
+        });
+        markerEnd.addEventListener('change', function () {
+            state.markerEnd = markerEnd.value;
+            state.applyStyle();
+        });
 
         var fontSize = document.createElement('select');
         fontSize.className = 'nm-annotate-width';
@@ -1075,14 +1104,15 @@
             var kind = shapeKind(node);
             var name = {
                 ellipse: '圈', rect: '框', arrow: '箭头', line: '线', text: '文字',
-                polyline: '折线', bezier: '曲线', callout: '标注', group: '组合'
+                polyline: '折线', bezier: '曲线', callout: '标注', group: '组合',
+                'class': '类', interface: '接口'
             }[kind] || node.nodeName.toLowerCase();
             if ((kind === 'polyline' || kind === 'bezier') &&
                 node.getAttribute('data-nm-closed') === '1') {
                 name = '闭合' + name;
             }
             var box = null;
-            if (kind === 'callout') {
+            if (kind === 'callout' || kind === 'class' || kind === 'interface') {
                 box = {
                     width: numberOr(node.getAttribute('data-nm-w'), 0),
                     height: numberOr(node.getAttribute('data-nm-h'), 0)
@@ -1100,6 +1130,10 @@
             if (!node) {
                 width.disabled = false;
                 dash.disabled = false;
+                markerStart.disabled = false;
+                markerEnd.disabled = false;
+                markerStart.value = state.markerStart || '';
+                markerEnd.value = state.markerEnd || '';
                 fontSize.disabled = false;
                 rotation.disabled = true;
                 rotation.value = '0';
@@ -1107,6 +1141,8 @@
                 fillToggle.disabled = false;
                 fillOpacity.disabled = false;
                 editText.disabled = true;
+                editText.setAttribute('data-tip', '修改文字（E）');
+                editText.setAttribute('aria-label', '修改文字');
                 updateInfo();
                 if (state.updateLockButtons) state.updateLockButtons();
                 return;
@@ -1114,12 +1150,26 @@
             var kind = shapeKind(node);
             var isText = kind === 'text';
             var isCallout = kind === 'callout';
-            editText.disabled = state.selection.length !== 1 || !(isText || isCallout);
+            var isClass = kind === 'class' || kind === 'interface';
+            var isLine = kind === 'line' || kind === 'polyline' || kind === 'bezier';
+            markerStart.disabled = !isLine;
+            markerEnd.disabled = !isLine;
+            if (isLine) {
+                state.markerStart = markerKind(node, 'start') || '';
+                state.markerEnd = markerKind(node, 'end') || '';
+            }
+            markerStart.value = state.markerStart || '';
+            markerEnd.value = state.markerEnd || '';
+            editText.disabled = state.selection.length !== 1 || !(isText || isCallout || isClass);
+            editText.setAttribute('data-tip', isClass ? '编辑类/接口（E）' : '修改文字（E）');
+            editText.setAttribute('aria-label', isClass ? '编辑类/接口' : '修改文字');
             var styleNode = node;
             var textNode = isText ? node : null;
             if (isCallout) {
                 styleNode = node.querySelector('[data-nm-part="cloud"]') || node;
                 textNode = node.querySelector('[data-nm-part="text"]');
+            } else if (isClass) {
+                textNode = node.querySelector('[data-nm-part="name"]');
             }
             state.color = styleNode.getAttribute('stroke') || state.color;
             state.width = Number(styleNode.getAttribute('stroke-width')) || state.width;
@@ -1138,7 +1188,7 @@
             fontSize.value = String(state.fontSize);
             var closedShape = (kind === 'polyline' || kind === 'bezier') &&
                 node.getAttribute('data-nm-closed') === '1';
-            var closed = kind === 'rect' || kind === 'ellipse' || isCallout || closedShape;
+            var closed = kind === 'rect' || kind === 'ellipse' || isCallout || isClass || closedShape;
             var fill = styleNode.getAttribute('fill') || 'none';
             state.fillEnabled = closed && fill !== 'none';
             state.fillColor = fill !== 'none' ? fill : state.fillColor;
@@ -1322,6 +1372,8 @@
             color: '#e53935',
             width: 5,
             dash: false,
+            markerStart: '',
+            markerEnd: '',
             fontSize: 28,
             fillColor: '#ffeb3b',
             fillOpacity: 30,
@@ -1347,6 +1399,7 @@
             marqueeAdd: false,
             defs: null,
             arrowSeq: 0,
+            markerSeq: 0,
             shapes: [],
             clipboard: [],
             clear: function () {
@@ -1482,6 +1535,17 @@
                 redrawCallout(node);
                 return;
             }
+            if (kind === 'class' || kind === 'interface') {
+                node.setAttribute('stroke', state.color);
+                node.setAttribute('stroke-width', state.width);
+                node.setAttribute('fill', state.fillEnabled ? state.fillColor : 'none');
+                if (state.fillEnabled) node.setAttribute('fill-opacity', state.fillOpacity / 100);
+                else node.removeAttribute('fill-opacity');
+                if (state.dash) node.setAttribute('stroke-dasharray', state.width * 3 + ' ' + state.width * 2);
+                else node.removeAttribute('stroke-dasharray');
+                redrawClass(node);
+                return;
+            }
             if (kind === 'polyline' || kind === 'bezier') {
                 node.setAttribute('stroke', state.color);
                 node.setAttribute('stroke-width', state.width);
@@ -1494,6 +1558,7 @@
                 }
                 if (state.dash) node.setAttribute('stroke-dasharray', (state.width * 3) + ' ' + (state.width * 2));
                 else node.removeAttribute('stroke-dasharray');
+                applyMarkersFromState(node);
                 return;
             }
             if (kind === 'rect' || kind === 'ellipse') {
@@ -1512,6 +1577,9 @@
             else node.removeAttribute('stroke-dasharray');
             if (node.nodeName.toLowerCase() === 'line' && node.getAttribute('marker-end')) {
                 ensureArrowMarker(node, state.color);
+            }
+            if (kind === 'line' || kind === 'polyline' || kind === 'bezier') {
+                applyMarkersFromState(node);
             }
         }
 
@@ -1534,6 +1602,91 @@
             var path = marker.querySelector('path');
             if (path) path.setAttribute('fill', color);
             line.setAttribute('marker-end', 'url(#' + id + ')');
+        }
+
+        function markerParts(kind) {
+            if (kind === 'open') {
+                return {viewBox: '0 0 12 12', refX: 10, refY: 6, markerWidth: 6, markerHeight: 6,
+                    shape: {tag: 'path', attrs: {d: 'M 0 0 L 10 6 L 0 12', fill: 'none', 'stroke-width': '1.6'}}};
+            }
+            if (kind === 'triangle') {
+                return {viewBox: '0 0 12 12', refX: 10, refY: 6, markerWidth: 6, markerHeight: 6,
+                    shape: {tag: 'path', attrs: {d: 'M 0 0 L 10 6 L 0 12 Z', fill: '#fff', 'stroke-width': '1.5'}}};
+            }
+            if (kind === 'diamond' || kind === 'odiamond') {
+                return {viewBox: '0 0 12 12', refX: 10, refY: 6, markerWidth: 6, markerHeight: 6,
+                    shape: {tag: 'path', attrs: {d: 'M 0 6 L 5 0 L 10 6 L 5 12 Z',
+                        fill: kind === 'diamond' ? 'currentColor' : '#fff', 'stroke-width': '1.5'}}};
+            }
+            if (kind === 'dot') {
+                return {viewBox: '0 0 12 12', refX: 6, refY: 6, markerWidth: 4, markerHeight: 4,
+                    shape: {tag: 'circle', attrs: {cx: 6, cy: 6, r: 4, fill: 'currentColor'}}};
+            }
+            if (kind === 'bar') {
+                return {viewBox: '0 0 12 12', refX: 6, refY: 6, markerWidth: 5, markerHeight: 5,
+                    shape: {tag: 'path', attrs: {d: 'M 6 0 L 6 12', fill: 'none', 'stroke-width': '1.5'}}};
+            }
+            return {viewBox: '0 0 12 12', refX: 10, refY: 6, markerWidth: 5, markerHeight: 5,
+                shape: {tag: 'path', attrs: {d: 'M 0 0 L 10 6 L 0 12 Z', fill: 'currentColor'}}};
+        }
+
+        function ensureMarkerDef(id, kind, color) {
+            if (!state.defs) return;
+            var old = state.defs.querySelector('marker[id="' + id + '"]');
+            if (old) old.parentNode.removeChild(old);
+            var spec = markerParts(kind);
+            var marker = makeSvg('marker', {
+                id: id, viewBox: spec.viewBox, refX: spec.refX, refY: spec.refY,
+                markerWidth: spec.markerWidth, markerHeight: spec.markerHeight,
+                orient: 'auto-start-reverse', 'data-nm-marker-kind': kind,
+                'data-nm-marker-color': color
+            });
+            var attrs = {};
+            Object.keys(spec.shape.attrs).forEach(function (key) { attrs[key] = spec.shape.attrs[key]; });
+            if (attrs.fill === 'currentColor') attrs.fill = color;
+            if (attrs.stroke === undefined) attrs.stroke = color;
+            var shape = makeSvg(spec.shape.tag, attrs);
+            marker.appendChild(shape);
+            state.defs.appendChild(marker);
+        }
+
+        function markerKind(node, position) {
+            var explicit = node.getAttribute && node.getAttribute('data-nm-' + position + '-marker');
+            if (explicit) return explicit;
+            if (position === 'end' && node.getAttribute && node.getAttribute('marker-end')) return 'arrow';
+            return '';
+        }
+
+        function ensureShapeMarkers(node, color) {
+            if (!state.defs || !node) return;
+            ['start', 'end'].forEach(function (position) {
+                var kind = markerKind(node, position);
+                if (!kind) {
+                    node.removeAttribute('marker-' + position);
+                    return;
+                }
+                var key = 'data-nm-' + position + '-marker-id';
+                var id = node.getAttribute(key);
+                if (!id) {
+                    id = 'nm-marker-' + position + '-' + (++state.markerSeq) + '-' + Date.now().toString(36);
+                    node.setAttribute(key, id);
+                }
+                var current = state.defs.querySelector('marker[id="' + id + '"]');
+                if (!current || current.getAttribute('data-nm-marker-kind') !== kind ||
+                    current.getAttribute('data-nm-marker-color') !== color) {
+                    ensureMarkerDef(id, kind, color);
+                }
+                node.setAttribute('marker-' + position, 'url(#' + id + ')');
+            });
+        }
+
+        function applyMarkersFromState(node) {
+            if (!node) return;
+            var kind = shapeKind(node);
+            if (kind !== 'line' && kind !== 'polyline' && kind !== 'bezier') return;
+            node.setAttribute('data-nm-start-marker', state.markerStart || '');
+            node.setAttribute('data-nm-end-marker', state.markerEnd || '');
+            ensureShapeMarkers(node, state.color);
         }
 
         function applySelectionFilters() {
@@ -1759,6 +1912,13 @@
                 addBoxHandle(cinfo.x, cinfo.y + cinfo.h, 'sw');
                 addBoxHandle(cinfo.x + cinfo.w, cinfo.y + cinfo.h, 'se');
                 addCircleHandle(cinfo.tx, cinfo.ty, {'data-nm-resize': 'target'}, 'crosshair', size * 0.5);
+            } else if (kind === 'class' || kind === 'interface') {
+                var classBox = classInfo(node);
+                addBox({x: classBox.x, y: classBox.y, width: classBox.w, height: classBox.h}, null, 'none');
+                addBoxHandle(classBox.x, classBox.y, 'nw');
+                addBoxHandle(classBox.x + classBox.w, classBox.y, 'ne');
+                addBoxHandle(classBox.x, classBox.y + classBox.h, 'sw');
+                addBoxHandle(classBox.x + classBox.w, classBox.y + classBox.h, 'se');
             } else {
                 var obox;
                 try { obox = node.getBBox(); } catch (e) { return; }
@@ -1993,6 +2153,222 @@
             }
         }
 
+        function classInfo(node) {
+            var kind = shapeKind(node);
+            return {
+                x: numberOr(node.getAttribute('data-nm-x'), 0),
+                y: numberOr(node.getAttribute('data-nm-y'), 0),
+                w: Math.max(120, numberOr(node.getAttribute('data-nm-w'), 200)),
+                h: Math.max(80, numberOr(node.getAttribute('data-nm-h'), 140)),
+                name: node.getAttribute('data-nm-name') ||
+                    (kind === 'interface' ? 'Interface' : 'Class'),
+                stereotype: node.getAttribute('data-nm-stereotype') || '',
+                attributes: node.getAttribute('data-nm-attributes') || '',
+                methods: node.getAttribute('data-nm-methods') || ''
+            };
+        }
+
+        function setClassInfo(node, info) {
+            node.setAttribute('data-nm-x', round2(info.x));
+            node.setAttribute('data-nm-y', round2(info.y));
+            node.setAttribute('data-nm-w', round2(info.w));
+            node.setAttribute('data-nm-h', round2(info.h));
+            node.setAttribute('data-nm-name', info.name == null ? '' : String(info.name));
+            node.setAttribute('data-nm-stereotype', info.stereotype == null ? '' : String(info.stereotype));
+            node.setAttribute('data-nm-attributes', info.attributes == null ? '' : String(info.attributes));
+            node.setAttribute('data-nm-methods', info.methods == null ? '' : String(info.methods));
+        }
+
+        function classStyle(node) {
+            return {
+                stroke: node.getAttribute('stroke') || state.color,
+                strokeWidth: numberOr(node.getAttribute('stroke-width'), state.width),
+                fill: node.getAttribute('fill') || '#ffffff',
+                fillOpacity: numberOr(node.getAttribute('fill-opacity'), 1),
+                dash: node.getAttribute('stroke-dasharray') || ''
+            };
+        }
+
+        function displayStereotype(value) {
+            var text = String(value || '').trim();
+            if (!text) return '';
+            if (text.charAt(0) === '<' && text.charAt(1) === '<') return text;
+            return '<<' + text + '>>';
+        }
+
+        function redrawClass(node) {
+            var info = classInfo(node);
+            var style = classStyle(node);
+            var textColor = style.stroke;
+            var family = 'sans-serif';
+            var children = Array.prototype.slice.call(node.children || []);
+            if (children.length) node.textContent = '';
+            var box = makeSvg('rect', {
+                'data-nm-part': 'box',
+                x: round2(info.x), y: round2(info.y),
+                width: round2(info.w), height: round2(info.h),
+                fill: style.fill, 'fill-opacity': style.fillOpacity,
+                stroke: style.stroke, 'stroke-width': style.strokeWidth
+            });
+            if (style.dash) box.setAttribute('stroke-dasharray', style.dash);
+            node.appendChild(box);
+            var headerH = Math.min(48, Math.max(26, info.h * 0.30));
+            var splitY = info.y + headerH + Math.max(1, (info.h - headerH) * 0.48);
+            var headerBottom = info.y + headerH;
+            node.appendChild(makeSvg('line', {
+                'data-nm-part': 'header-line',
+                x1: round2(info.x), y1: round2(headerBottom),
+                x2: round2(info.x + info.w), y2: round2(headerBottom),
+                stroke: style.stroke, 'stroke-width': style.strokeWidth
+            }));
+            node.appendChild(makeSvg('line', {
+                'data-nm-part': 'method-line',
+                x1: round2(info.x), y1: round2(splitY),
+                x2: round2(info.x + info.w), y2: round2(splitY),
+                stroke: style.stroke, 'stroke-width': style.strokeWidth
+            }));
+            var stereo = displayStereotype(info.stereotype);
+            var nameSize = 16;
+            var small = 11;
+            var bodySize = 12;
+            if (stereo) {
+                var stereoNode = makeSvg('text', {
+                    'data-nm-part': 'stereotype',
+                    x: round2(info.x + info.w / 2), y: round2(info.y + 15),
+                    'text-anchor': 'middle', fill: textColor,
+                    'font-size': small, 'font-family': family
+                });
+                stereoNode.textContent = stereo;
+                node.appendChild(stereoNode);
+            }
+            var nameNode = makeSvg('text', {
+                'data-nm-part': 'name',
+                x: round2(info.x + info.w / 2),
+                y: round2(stereo ? headerBottom - 7 : info.y + headerH / 2 + 5),
+                'text-anchor': 'middle', fill: textColor,
+                'font-size': nameSize, 'font-family': family
+            });
+            nameNode.textContent = info.name || '';
+            node.appendChild(nameNode);
+            function appendLines(text, top, maxBottom, part) {
+                if (!text) return;
+                var size = bodySize;
+                var lineHeight = size * 1.25;
+                var maxLines = Math.max(1, Math.floor((maxBottom - top) / lineHeight));
+                var lines = wrapAnnotText(text, Math.max(20, info.w - 16), size);
+                lines.slice(0, maxLines).forEach(function (line, index) {
+                    var el = makeSvg('text', {
+                        'data-nm-part': part,
+                        x: round2(info.x + 8),
+                        y: round2(top + size * 0.82 + index * lineHeight),
+                        fill: textColor, 'font-size': size, 'font-family': family
+                    });
+                    el.textContent = line || ' ';
+                    node.appendChild(el);
+                });
+            }
+            appendLines(info.attributes, headerBottom + 16, splitY - 3, 'attribute');
+            appendLines(info.methods, splitY + 16, info.y + info.h - 4, 'method');
+        }
+
+        function makeClassNode(kind, x, y, width, height) {
+            var group = makeSvg('g', {
+                'data-nm-shape': '1',
+                'data-nm-kind': kind,
+                stroke: state.color,
+                'stroke-width': state.width,
+                fill: '#ffffff',
+                'fill-opacity': '1'
+            });
+            if (state.dash) group.setAttribute('stroke-dasharray', state.width * 3 + ' ' + state.width * 2);
+            group.style.pointerEvents = 'all';
+            group.style.cursor = 'move';
+            setClassInfo(group, {
+                x: x, y: y, w: width, h: height,
+                name: kind === 'interface' ? 'Interface' : 'Class',
+                stereotype: kind === 'interface' ? 'interface' : '',
+                attributes: '', methods: ''
+            });
+            redrawClass(group);
+            return group;
+        }
+
+        function adoptClass(node) {
+            var kind = shapeKind(node);
+            if (!node.hasAttribute('data-nm-x')) {
+                var box = null;
+                try { box = node.getBBox(); } catch (e) {}
+                setClassInfo(node, {
+                    x: box ? box.x : 0,
+                    y: box ? box.y : 0,
+                    w: box && box.width > 0 ? box.width : 200,
+                    h: box && box.height > 0 ? box.height : 140,
+                    name: kind === 'interface' ? 'Interface' : 'Class',
+                    stereotype: kind === 'interface' ? 'interface' : '',
+                    attributes: '', methods: ''
+                });
+            }
+            if (!node.hasAttribute('stroke')) node.setAttribute('stroke', state.color);
+            if (!node.hasAttribute('stroke-width')) node.setAttribute('stroke-width', state.width);
+            if (!node.hasAttribute('fill')) node.setAttribute('fill', '#ffffff');
+            redrawClass(node);
+        }
+
+        function openClassDialog(node) {
+            if (!node) return;
+            var info = classInfo(node);
+            var overlay = document.createElement('div');
+            overlay.className = 'nm-zoom-overlay nm-class-dialog-overlay';
+            overlay.innerHTML = '<div class="nm-zoom-dialog nm-class-dialog" role="dialog" aria-label="编辑类对象">' +
+                '<div class="nm-zoom-head"><h2>' + (shapeKind(node) === 'interface' ? '编辑接口' : '编辑类') + '</h2>' +
+                '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
+                '<div class="nm-class-fields">' +
+                '<label class="nm-class-field">类名<input class="nm-class-name" type="text" value="' +
+                String(info.name).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"></label>' +
+                '<label class="nm-class-field">类型（显示为 &lt;&lt;type&gt;&gt;）<input class="nm-class-stereotype" type="text" value="' +
+                String(info.stereotype).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"></label>' +
+                '<label class="nm-class-field">属性<textarea class="nm-class-attributes" rows="3"></textarea></label>' +
+                '<label class="nm-class-field">方法<textarea class="nm-class-methods" rows="3"></textarea></label>' +
+                '</div>' +
+                '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-class-cancel">取消</button>' +
+                '<button type="button" class="nm-note-primary nm-class-save">应用</button></div></div>';
+            editor.appendChild(overlay);
+            var name = overlay.querySelector('.nm-class-name');
+            var stereotype = overlay.querySelector('.nm-class-stereotype');
+            var attributes = overlay.querySelector('.nm-class-attributes');
+            var methods = overlay.querySelector('.nm-class-methods');
+            attributes.value = info.attributes;
+            methods.value = info.methods;
+            function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
+            overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
+            overlay.querySelector('.nm-class-cancel').addEventListener('click', close);
+            overlay.addEventListener('mousedown', function (event) {
+                if (event.target === overlay) close();
+            });
+            overlay.addEventListener('keydown', function (event) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    close();
+                }
+            });
+            overlay.querySelector('.nm-class-save').addEventListener('click', function () {
+                var next = classInfo(node);
+                next.name = name.value.trim() || (shapeKind(node) === 'interface' ? 'Interface' : 'Class');
+                next.stereotype = stereotype.value.trim();
+                next.attributes = attributes.value;
+                next.methods = methods.value;
+                setClassInfo(node, next);
+                redrawClass(node);
+                renderSelection();
+                if (state.syncControls) state.syncControls();
+                if (state.history) state.history.commit();
+                close();
+            });
+            name.focus();
+            name.select();
+        }
+
         function ensureShapeId(node) {
             if (!node.getAttribute('data-nm-id')) {
                 node.setAttribute('data-nm-id', 'nm-shape-' + (++shapeSeq));
@@ -2009,6 +2385,8 @@
             var kind = shapeKind(copy);
             if (kind === 'callout') {
                 adoptCallout(copy);
+            } else if (kind === 'class' || kind === 'interface') {
+                adoptClass(copy);
             } else if (kind === 'polyline') {
                 var points = parsePointList(copy.getAttribute('data-nm-points') || copy.getAttribute('points'));
                 if (points.length >= 2) setPolylinePoints(copy, points);
@@ -2016,8 +2394,8 @@
             Array.prototype.forEach.call(copy.querySelectorAll('line[marker-end]'), function (line) {
                 ensureArrowMarker(line, line.getAttribute('stroke') || state.color);
             });
-            if (copy.nodeName.toLowerCase() === 'line' && copy.getAttribute('marker-end')) {
-                ensureArrowMarker(copy, copy.getAttribute('stroke') || state.color);
+            if (kind === 'line' || kind === 'polyline' || kind === 'bezier') {
+                ensureShapeMarkers(copy, copy.getAttribute('stroke') || state.color);
             }
             return true;
         }
@@ -2030,6 +2408,10 @@
 
         function editNodeText(node) {
             var kind = shapeKind(node);
+            if (kind === 'class' || kind === 'interface') {
+                openClassDialog(node);
+                return;
+            }
             if (kind === 'callout') {
                 startInlineText({kind: 'callout', node: node});
                 return;
@@ -2614,6 +2996,18 @@
                 applyShapeRotation(node);
                 return;
             }
+            if (kind === 'class' || kind === 'interface') {
+                var classBox = classInfo(node);
+                classBox.x = (classBox.x || 0) * sx + offsetX;
+                classBox.y = (classBox.y || 0) * sy + offsetY;
+                classBox.w = (classBox.w || 0) * sx;
+                classBox.h = (classBox.h || 0) * sy;
+                setClassInfo(node, classBox);
+                scaleSvgStyle(node, sx, sy);
+                redrawClass(node);
+                applyShapeRotation(node);
+                return;
+            }
             if (kind === 'callout') {
                 var info = calloutInfo(node);
                 info.x = (info.x || 0) * sx + offsetX;
@@ -3046,11 +3440,14 @@
             else if (tool === 'ellipse') shape = makeSvg('ellipse', Object.assign({cx: p.x, cy: p.y, rx: 0, ry: 0}, common));
             else if (tool === 'arrow' || tool === 'line') {
                 shape = makeSvg('line', Object.assign({x1: p.x, y1: p.y, x2: p.x, y2: p.y}, common));
+                shape.setAttribute('data-nm-start-marker', state.markerStart || '');
+                shape.setAttribute('data-nm-end-marker', tool === 'arrow'
+                    ? (state.markerEnd || 'arrow') : (state.markerEnd || ''));
             }
             if (shape) {
                 shape.setAttribute('data-nm-shape', '1');
                 shape.style.cursor = state.tool === 'select' ? 'move' : 'crosshair';
-                if (tool === 'arrow') ensureArrowMarker(shape, state.color);
+                if (tool === 'arrow' || tool === 'line') ensureShapeMarkers(shape, state.color);
             }
             return shape;
         }
@@ -3117,6 +3514,10 @@
                     x: info.x, y: info.y, w: info.w, h: info.h,
                     tx: info.tx, ty: info.ty, text: info.text
                 };
+            }
+            if (kind === 'class' || kind === 'interface') {
+                var classBox = classInfo(node);
+                return {x: classBox.x, y: classBox.y, w: classBox.w, h: classBox.h};
             }
             return {};
         }
@@ -3199,6 +3600,13 @@
                 info.y = clampValue(orig.y + dy, 0, Math.max(0, size.h - info.h));
                 setCalloutInfo(node, info);
                 redrawCallout(node, {fit: false});
+            } else if (kind === 'class' || kind === 'interface') {
+                var classBox = classInfo(node);
+                var classSize = viewSize();
+                classBox.x = clampValue(orig.x + dx, 0, Math.max(0, classSize.w - classBox.w));
+                classBox.y = clampValue(orig.y + dy, 0, Math.max(0, classSize.h - classBox.h));
+                setClassInfo(node, classBox);
+                redrawClass(node);
             }
             applyShapeRotation(node);
         }
@@ -3260,6 +3668,29 @@
         function resizeTo(node, p) {
             var kind = shapeKind(node);
             var part = state.resizePart;
+            if (kind === 'class' || kind === 'interface') {
+                var original = state.original || classInfo(node);
+                var minW = 120;
+                var minH = 80;
+                var left0 = original.x;
+                var top0 = original.y;
+                var right0 = left0 + original.w;
+                var bottom0 = top0 + original.h;
+                var left = left0, top = top0, right = right0, bottom = bottom0;
+                if (part.indexOf('w') >= 0) left = Math.min(p.x, right0 - minW);
+                if (part.indexOf('e') >= 0) right = Math.max(p.x, left0 + minW);
+                if (part.indexOf('n') >= 0) top = Math.min(p.y, bottom0 - minH);
+                if (part.indexOf('s') >= 0) bottom = Math.max(p.y, top0 + minH);
+                var classInfoNow = classInfo(node);
+                classInfoNow.x = left;
+                classInfoNow.y = top;
+                classInfoNow.w = Math.max(minW, right - left);
+                classInfoNow.h = Math.max(minH, bottom - top);
+                setClassInfo(node, classInfoNow);
+                redrawClass(node);
+                applyShapeRotation(node);
+                return;
+            }
             if (kind === 'callout' && part === 'target') {
                 var cinfo = calloutInfo(node);
                 cinfo.tx = p.x;
@@ -3479,6 +3910,23 @@
                 });
                 return;
             }
+            if (state.tool === 'class' || state.tool === 'interface') {
+                event.preventDefault();
+                var cp = point(event);
+                var size = viewSize();
+                var w = 200;
+                var h = 140;
+                var x = clampValue(cp.x - w / 2, 0, Math.max(0, size.w - w));
+                var y = clampValue(cp.y - h / 2, 0, Math.max(0, size.h - h));
+                var cls = makeClassNode(state.tool, x, y, w, h);
+                svg.appendChild(cls);
+                state.shapes.push(cls);
+                activateSelect();
+                selectShape(cls, false);
+                if (state.history) state.history.commit();
+                openClassDialog(cls);
+                return;
+            }
             event.preventDefault();
             deselect();
             var p = point(event);
@@ -3643,7 +4091,7 @@
             var hit = shapeFromTarget(event.target);
             if (!hit) return;
             var kind = shapeKind(hit);
-            if (kind !== 'text' && kind !== 'callout') return;
+            if (kind !== 'text' && kind !== 'callout' && kind !== 'class' && kind !== 'interface') return;
             event.preventDefault();
             editNodeText(hit);
             activateSelect();
