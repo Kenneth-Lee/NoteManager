@@ -2710,6 +2710,11 @@ body.nm-note-open { overflow: hidden; }
                      -webkit-user-drag: none; }
 .nm-annotate-svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none;
                    cursor: default; overflow: visible; pointer-events: all; }
+.nm-inline-text-editor { position: absolute; z-index: 30; box-sizing: border-box; margin: 0;
+                         padding: 2px 4px; border: 1px solid #1565c0; border-radius: 3px;
+                         background: #fff; color: #111; font-family: sans-serif; line-height: 1.2;
+                         outline: none; resize: none; overflow: hidden; white-space: pre-wrap;
+                         box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .nm-annotate-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .nm-annotate-save { border: 1px solid #1565c0; background: #1565c0; color: #fff; border-radius: 4px;
                     padding: 5px 12px; cursor: pointer; }

@@ -165,6 +165,8 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["saveTitle"] == "保存 SVG（S）", result
     assert captured.get("svg_rel_path") == "pic.svg", captured
     assert "<rect" in captured.get("svg", ""), captured
+    assert 'width="200"' in captured.get("svg", ""), captured
+    assert 'height="100"' in captured.get("svg", ""), captured
     assert _svg_asset_error(captured.get("svg", "")) is None
 
 
@@ -575,14 +577,19 @@ window.addEventListener('load', function () { setTimeout(function () {
       var height = overlay.querySelector('.nm-diagram-canvas-height');
       width.value = '400';
       height.value = '300';
-      height.dispatchEvent(new Event('change', {bubbles: true}));
+      overlay.querySelector('.nm-diagram-canvas-apply').click();
       setTimeout(function () {
         var svg = overlay.querySelector('.nm-annotate-svg');
+        var shape = overlay._nmState.shapes[0];
         out.viewBox = svg.getAttribute('viewBox');
         out.width = svg.getAttribute('width');
         out.height = svg.getAttribute('height');
         out.inputWidth = width.value;
         out.inputHeight = height.value;
+        out.shape = shape ? {
+          x: shape.getAttribute('x'), y: shape.getAttribute('y'),
+          w: shape.getAttribute('width'), h: shape.getAttribute('height')
+        } : null;
         document.title = JSON.stringify(out);
       }, 600);
     }, 800);
@@ -595,3 +602,99 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["width"] == "400" and result["height"] == "300", result
     assert result["inputWidth"] == "400", result
     assert result["inputHeight"] == "300", result
+    assert result["shape"] == {"x": "20", "y": "70", "w": "80", "h": "40"}, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_text_tool_creates_text_in_place(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var textTool = document.querySelector(
+        '.nm-diagram-object-toolbar .nm-annotate-tool[data-tool="text"]'
+      );
+      textTool.click();
+      var rect = svg.getBoundingClientRect();
+      svg.dispatchEvent(new PointerEvent('pointerdown', {
+        clientX: rect.left + 60, clientY: rect.top + 60,
+        pointerId: 1, bubbles: true, button: 0
+      }));
+      setTimeout(function () {
+        var input = document.querySelector('.nm-inline-text-editor');
+        out.input = !!input;
+        if (input) {
+          input.value = 'hello';
+          input.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Enter', bubbles: true
+          }));
+        }
+        setTimeout(function () {
+          var state = overlay._nmState;
+          var node = state.shapes[state.shapes.length - 1];
+          out.shapes = state.shapes.length;
+          out.selected = state.selected === node;
+          out.kind = node ? node.nodeName.toLowerCase() : '';
+          out.text = node ? node.textContent : '';
+          out.inline = state.inlineText !== null;
+          document.title = JSON.stringify(out);
+        }, 300);
+      }, 300);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert result["input"] is True, result
+    assert result["shapes"] == 1, result
+    assert result["selected"] is True, result
+    assert result["kind"] == "text", result
+    assert result["text"] == "hello", result
+    assert result["inline"] is False, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_canvas_resize_scales_content_outside_viewbox(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" '
+        'viewBox="0 0 200 200"><rect x="0" y="0" width="800" height="600"/>'
+        '</svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      overlay.querySelector('.nm-diagram-canvas-apply').click();
+      setTimeout(function () {
+        var shape = overlay._nmState.shapes[0];
+        out.viewBox = overlay.querySelector('.nm-annotate-svg').getAttribute('viewBox');
+        out.shape = shape ? {
+          x: shape.getAttribute('x'), y: shape.getAttribute('y'),
+          w: shape.getAttribute('width'), h: shape.getAttribute('height')
+        } : null;
+        document.title = JSON.stringify(out);
+      }, 600);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=7000)
+    assert result.get("error") is None, result
+    assert result["viewBox"] == "0 0 200 200", result
+    assert result["shape"] == {"x": "0", "y": "25", "w": "200", "h": "150"}, result

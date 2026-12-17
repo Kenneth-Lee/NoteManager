@@ -162,6 +162,10 @@
         if (!root || root.nodeName.toLowerCase() !== 'svg') return false;
         var viewBox = root.getAttribute('viewBox');
         if (viewBox) target.setAttribute('viewBox', viewBox);
+        ['width', 'height'].forEach(function (name) {
+            var value = root.getAttribute(name);
+            if (value) target.setAttribute(name, value);
+        });
         var children = root.childNodes;
         for (var i = 0; i < children.length; i++) {
             var node = children[i];
@@ -924,14 +928,17 @@
         canvasHeight.className = 'nm-annotate-width nm-diagram-canvas-height';
         canvasHeight.placeholder = '画板高';
         canvasHeight.title = '画板高度（仅 SVG 文件）';
-        canvasWidth.addEventListener('change', function () {
-            state.setCanvasSize(Number(canvasWidth.value), Number(canvasHeight.value));
-        });
-        canvasHeight.addEventListener('change', function () {
+        var canvasApply = document.createElement('button');
+        canvasApply.type = 'button';
+        canvasApply.className = 'nm-annotate-action nm-diagram-canvas-apply';
+        canvasApply.textContent = '应用画板';
+        canvasApply.title = '按新宽高等比缩放全部内容并居中';
+        canvasApply.addEventListener('click', function () {
             state.setCanvasSize(Number(canvasWidth.value), Number(canvasHeight.value));
         });
         propsBar.appendChild(canvasWidth);
         propsBar.appendChild(canvasHeight);
+        propsBar.appendChild(canvasApply);
 
         var fillColor = document.createElement('input');
         fillColor.type = 'color';
@@ -1043,6 +1050,7 @@
             canvasHeight.value = String(Math.round(canvasSize.h || 0));
             canvasWidth.disabled = !state.standalone;
             canvasHeight.disabled = !state.standalone;
+            canvasApply.disabled = !state.standalone;
             if (!node) {
                 width.disabled = false;
                 dash.disabled = false;
@@ -1151,11 +1159,14 @@
         clear.type = 'button';
         clear.className = 'nm-annotate-action';
         clear.innerHTML = iconHtml('clear');
-        clear.title = '清空所有标注（X）';
+        clear.title = state.standalone ? '清空画布对象（锁定对象保留，X）' :
+            '清空所有标注（锁定对象保留，X）';
         clear.setAttribute('aria-label', '清空');
         clear.setAttribute('aria-keyshortcuts', 'X');
         clear.addEventListener('click', function () {
-            if (!state.shapes.length || window.confirm('清空所有标注？')) state.clear();
+            if (!state.shapes.length || window.confirm(state.standalone ?
+                '清空画布对象？锁定的对象会保留。' :
+                '清空所有标注？锁定的对象会保留。')) state.clear();
         });
         var alignSelect = document.createElement('select');
         alignSelect.className = 'nm-annotate-width';
@@ -1237,6 +1248,7 @@
         document.body.classList.add('nm-note-open');
         var dialog = editor.querySelector('.nm-annotate-dialog');
         var stage = editor.querySelector('.nm-annotate-stage');
+        var canvasBox = editor.querySelector('.nm-annotate-canvas');
         var edImg = editor.querySelector('.nm-annotate-image');
         var svg = editor.querySelector('.nm-annotate-svg');
         var status = editor.querySelector('#nm-annotate-status');
@@ -1261,6 +1273,7 @@
             textPrompt: false,
             calloutDraft: null,
             calloutPrompt: null,
+            inlineText: null,
             nodeIndex: null,
             nodeHandle: null,
             mode: null,
@@ -1278,6 +1291,7 @@
             shapes: [],
             clipboard: [],
             clear: function () {
+                if (this.inlineText) this.inlineText.cancel();
                 if (this.pen) cancelPen();
                 if (this.calloutDraft || this.calloutPrompt) cancelCalloutDraft();
                 this.textPrompt = false;
@@ -1289,6 +1303,7 @@
                 if (this.syncControls) this.syncControls();
             },
             setTool: function (tool) {
+                if (this.inlineText) this.inlineText.commit();
                 if (this.pen) cancelPen();
                 if (this.calloutDraft || this.calloutPrompt) cancelCalloutDraft();
                 this.textPrompt = false;
@@ -1957,59 +1972,170 @@
         function editNodeText(node) {
             var kind = shapeKind(node);
             if (kind === 'callout') {
-                var info = calloutInfo(node);
-                var text = window.prompt('标注文字', info.text || '');
-                if (text === null) return;
-                info.text = text || '文字';
-                setCalloutInfo(node, info);
-                redrawCallout(node);
-                renderSelection();
+                startInlineText({kind: 'callout', node: node});
                 return;
             }
             if (kind !== 'text') return;
-            var value = window.prompt('修改标注文字', node.textContent || '');
-            if (value === null) return;
-            node.textContent = value;
-            renderSelection();
+            startInlineText({kind: 'text', node: node});
         }
 
-        function promptAfterPaint(callback) {
-            var owner = editor;
+        function startInlineText(options) {
+            if (state.inlineText) return;
+            options = options || {};
+            var kind = options.kind || 'text';
+            var target = options.node || null;
+            var isDraft = !!options.draft;
+            var create = !target;
+            var value = '';
+            var fontSvg = state.fontSize;
+            var textPart = null;
+            if (create) {
+                value = '';
+                fontSvg = options.size || state.fontSize;
+            } else if (kind === 'callout') {
+                var info = calloutInfo(target);
+                value = info.text || '';
+                textPart = target.querySelector('[data-nm-part="text"]');
+                if (textPart) fontSvg = Number(textPart.getAttribute('font-size')) || fontSvg;
+            } else {
+                value = target.textContent || '';
+                fontSvg = Number(target.getAttribute('font-size')) || fontSvg;
+            }
+            var imageRect = edImg.getBoundingClientRect();
+            var canvasRect = canvasBox.getBoundingClientRect();
+            var scale = imageRect.width / Math.max(1, viewSize().w);
+            var fontPx = Math.max(8, fontSvg * scale);
+            var left, top, width, height;
+            if (create) {
+                left = imageRect.left - canvasRect.left + options.point.x * scale;
+                top = imageRect.top - canvasRect.top +
+                    (options.point.y - fontSvg * 1.2) * scale;
+                width = 220;
+                height = fontPx * 1.5;
+            } else {
+                var targetRect = (kind === 'callout' && textPart ? textPart : target)
+                    .getBoundingClientRect();
+                left = targetRect.left - canvasRect.left - 4;
+                top = targetRect.top - canvasRect.top - 3;
+                width = Math.max(80, targetRect.width + 20);
+                height = Math.max(fontPx * 1.5, targetRect.height + 8);
+            }
+            var input = document.createElement(kind === 'callout' ? 'textarea' : 'input');
+            if (kind !== 'callout') input.type = 'text';
+            input.className = 'nm-inline-text-editor';
+            input.value = value;
+            input.placeholder = '输入文字';
+            input.style.left = left + 'px';
+            input.style.top = top + 'px';
+            input.style.width = width + 'px';
+            input.style.height = height + 'px';
+            input.style.fontFamily = create ? 'sans-serif' :
+                (target.getAttribute && target.getAttribute('font-family')) || 'sans-serif';
+            input.style.fontSize = fontPx + 'px';
+            if (kind === 'callout' && textPart) {
+                input.style.color = textPart.getAttribute('fill') || state.color;
+            } else if (!create) {
+                input.style.color = (kind === 'text' ? target.getAttribute('fill') : '') ||
+                    state.color;
+            } else {
+                input.style.color = options.color || state.color;
+            }
+            input.setAttribute('aria-label', '在画布中编辑文字');
+            var hidden = [];
+            if (target) {
+                var hideNode = kind === 'callout' && textPart ? textPart : target;
+                hidden.push({node: hideNode, visibility: hideNode.style.visibility});
+                hideNode.style.visibility = 'hidden';
+            }
             var done = false;
-            function run() {
+            function removeInput() {
+                if (input.parentNode) input.parentNode.removeChild(input);
+            }
+            function restoreHidden() {
+                hidden.forEach(function (item) {
+                    try { item.node.style.visibility = item.visibility; } catch (e) {}
+                });
+            }
+            function finish(commit) {
                 if (done) return;
                 done = true;
-                if (!owner || editor !== owner || !owner.parentNode) return;
-                callback();
+                var textValue = input.value;
+                removeInput();
+                restoreHidden();
+                state.inlineText = null;
+                state.textPrompt = false;
+                if (!commit) {
+                    if (isDraft) {
+                        if (target && target.parentNode) target.parentNode.removeChild(target);
+                        state.calloutPrompt = null;
+                        setStatus('');
+                    }
+                    return;
+                }
+                if (kind === 'callout') {
+                    if (!textValue) textValue = '文字';
+                    var callout = calloutInfo(target);
+                    callout.text = textValue;
+                    setCalloutInfo(target, callout);
+                    redrawCallout(target);
+                    if (isDraft) {
+                        state.calloutPrompt = null;
+                        target.removeAttribute('data-nm-editor-only');
+                        target.style.pointerEvents = 'all';
+                        target.style.cursor = 'move';
+                        state.shapes.push(target);
+                        activateSelect();
+                        selectShape(target, false);
+                        setStatus('拖四角改大小，拖箭头尖改指向；双击或「改文字」编辑文字');
+                    } else {
+                        renderSelection();
+                    }
+                } else if (create) {
+                    if (!textValue.trim()) return;
+                    var textNode = makeSvg('text', {
+                        x: round2(options.point.x), y: round2(options.point.y),
+                        fill: options.color || state.color,
+                        'font-size': options.size || state.fontSize,
+                        'font-family': 'sans-serif', 'data-nm-shape': '1'
+                    });
+                    textNode.textContent = textValue;
+                    svg.appendChild(textNode);
+                    state.shapes.push(textNode);
+                    activateSelect();
+                    selectShape(textNode, false);
+                } else {
+                    if (textValue.trim()) target.textContent = textValue;
+                    renderSelection();
+                }
+                if (state.history) state.history.commit();
+                if (state.syncControls) state.syncControls();
             }
-            if (window.requestAnimationFrame) {
-                window.requestAnimationFrame(function () {
-                    window.requestAnimationFrame(run);
-                });
-                setTimeout(run, 80);
-            } else {
-                setTimeout(run, 32);
-            }
-        }
-
-        function makeTextAnchor(p) {
-            var group = makeSvg('g', {'data-nm-editor-only': '1', 'data-nm-text-anchor': '1'});
-            var strokeW = Math.max(1, handleStroke());
-            var caret = state.fontSize;
-            group.appendChild(makeSvg('line', {
-                x1: round2(p.x), y1: round2(p.y - caret),
-                x2: round2(p.x), y2: round2(p.y + 4),
-                stroke: state.color, 'stroke-width': strokeW,
-                'stroke-dasharray': (strokeW * 3) + ' ' + (strokeW * 2),
-                'pointer-events': 'none'
-            }));
-            group.appendChild(makeSvg('line', {
-                x1: round2(p.x - 9), y1: round2(p.y),
-                x2: round2(p.x + 9), y2: round2(p.y),
-                stroke: state.color, 'stroke-width': strokeW,
-                'pointer-events': 'none'
-            }));
-            return group;
+            state.inlineText = {
+                commit: function () { finish(true); },
+                cancel: function () { finish(false); }
+            };
+            input.addEventListener('keydown', function (event) {
+                if (event.isComposing) return;
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    finish(false);
+                    return;
+                }
+                if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    finish(true);
+                }
+            });
+            input.addEventListener('blur', function () {
+                setTimeout(function () {
+                    if (!done) finish(true);
+                }, 0);
+            });
+            canvasBox.appendChild(input);
+            input.focus();
+            if (input.select) input.select();
         }
 
         function activateSelect() {
@@ -2296,6 +2422,7 @@
         }
 
         function cancelCalloutDraft() {
+            if (state.calloutPrompt && state.inlineText) state.inlineText.cancel();
             if (state.calloutPrompt) {
                 var pending = state.calloutPrompt;
                 state.calloutPrompt = null;
@@ -2326,31 +2453,7 @@
                 return;
             }
             state.calloutPrompt = draft;
-            promptAfterPaint(function () {
-                if (state.calloutPrompt !== draft) {
-                    if (draft.group.parentNode) draft.group.parentNode.removeChild(draft.group);
-                    return;
-                }
-                state.calloutPrompt = null;
-                if (!draft.group.parentNode) return;
-                if (state.tool !== 'callout' || document.querySelector('.nm-annotate-export')) {
-                    draft.group.parentNode.removeChild(draft.group);
-                    return;
-                }
-                var text = window.prompt('标注文字', '文字');
-                if (text === null) text = '文字';
-                var info = calloutInfo(draft.group);
-                info.text = text || '文字';
-                setCalloutInfo(draft.group, info);
-                redrawCallout(draft.group);
-                draft.group.removeAttribute('data-nm-editor-only');
-                draft.group.style.pointerEvents = 'all';
-                draft.group.style.cursor = 'move';
-                state.shapes.push(draft.group);
-                activateSelect();
-                selectShape(draft.group, false);
-                setStatus('拖四角改大小，拖箭头尖改指向；双击或「改文字」编辑文字');
-            });
+            startInlineText({kind: 'callout', node: draft.group, draft: true});
         }
 
         function updateNodeDrag(node, p) {
@@ -2413,6 +2516,130 @@
             edImg.addEventListener('load', onLoad);
         }
 
+        function scaleSvgStyle(node, factor) {
+            if (!node || node.nodeType !== 1) return;
+            ['stroke-width', 'stroke-dashoffset'].forEach(function (name) {
+                var value = node.getAttribute(name);
+                if (value !== null && String(value).trim() !== '') {
+                    var number = parseFloat(value);
+                    if (!isNaN(number)) node.setAttribute(name, String(round2(number * factor)));
+                }
+            });
+            var dash = node.getAttribute('stroke-dasharray');
+            if (dash && dash !== 'none') {
+                node.setAttribute('stroke-dasharray', dash.trim().split(/[\s,]+/).map(function (part) {
+                    var number = parseFloat(part);
+                    return isNaN(number) ? part : String(round2(number * factor));
+                }).join(' '));
+            }
+            var fontSize = node.getAttribute('font-size');
+            if (fontSize !== null && String(fontSize).trim() !== '') {
+                var size = parseFloat(fontSize);
+                if (!isNaN(size)) node.setAttribute('font-size', String(round2(size * factor)));
+            }
+        }
+
+        function scaleNodeGeometry(node, factor, offsetX, offsetY) {
+            if (!node || node.nodeType !== 1) return;
+            var kind = shapeKind(node);
+            var childOffsetX = 0;
+            var childOffsetY = 0;
+            if (kind === 'group') {
+                Array.prototype.slice.call(node.children || []).forEach(function (child) {
+                    scaleNodeGeometry(child, factor, 0, 0);
+                });
+                var group = geometry(node);
+                node.setAttribute('transform', 'translate(' +
+                    round2((group.tx || 0) * factor + offsetX) + ' ' +
+                    round2((group.ty || 0) * factor + offsetY) + ')');
+                scaleSvgStyle(node, factor);
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'callout') {
+                var info = calloutInfo(node);
+                info.x = (info.x || 0) * factor + offsetX;
+                info.y = (info.y || 0) * factor + offsetY;
+                info.w = (info.w || 0) * factor;
+                info.h = (info.h || 0) * factor;
+                info.tx = (info.tx || 0) * factor + offsetX;
+                info.ty = (info.ty || 0) * factor + offsetY;
+                var parts = node.querySelectorAll('[data-nm-part]');
+                Array.prototype.forEach.call(parts, function (part) {
+                    scaleSvgStyle(part, factor);
+                });
+                setCalloutInfo(node, info);
+                redrawCallout(node, {fit: false});
+                applyShapeRotation(node);
+                return;
+            }
+            scaleSvgStyle(node, factor);
+            if (kind === 'rect') {
+                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * factor + offsetX));
+                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * factor + offsetY));
+                node.setAttribute('width', round2((Number(node.getAttribute('width')) || 0) * factor));
+                node.setAttribute('height', round2((Number(node.getAttribute('height')) || 0) * factor));
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'ellipse') {
+                node.setAttribute('cx', round2((Number(node.getAttribute('cx')) || 0) * factor + offsetX));
+                node.setAttribute('cy', round2((Number(node.getAttribute('cy')) || 0) * factor + offsetY));
+                node.setAttribute('rx', round2((Number(node.getAttribute('rx')) || 0) * factor));
+                node.setAttribute('ry', round2((Number(node.getAttribute('ry')) || 0) * factor));
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'line') {
+                ['x1', 'x2'].forEach(function (name) {
+                    node.setAttribute(name, round2((Number(node.getAttribute(name)) || 0) * factor +
+                        offsetX));
+                });
+                ['y1', 'y2'].forEach(function (name) {
+                    node.setAttribute(name, round2((Number(node.getAttribute(name)) || 0) * factor +
+                        offsetY));
+                });
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'text') {
+                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * factor + offsetX));
+                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * factor + offsetY));
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'polyline') {
+                var points = polylinePoints(node).map(function (point) {
+                    return {x: point.x * factor + offsetX, y: point.y * factor + offsetY};
+                });
+                setPolylinePoints(node, points);
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'bezier') {
+                var nodes = bezierNodes(node).map(function (point) {
+                    return {
+                        x: point.x * factor + offsetX, y: point.y * factor + offsetY,
+                        ix: point.ix * factor + offsetX, iy: point.iy * factor + offsetY,
+                        ox: point.ox * factor + offsetX, oy: point.oy * factor + offsetY
+                    };
+                });
+                setBezierNodes(node, nodes);
+                applyShapeRotation(node);
+                return;
+            }
+            if (kind === 'image') {
+                node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * factor + offsetX));
+                node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * factor + offsetY));
+                node.setAttribute('width', round2((Number(node.getAttribute('width')) || 0) * factor));
+                node.setAttribute('height', round2((Number(node.getAttribute('height')) || 0) * factor));
+                return;
+            }
+            var oldTransform = node.getAttribute('transform') || '';
+            node.setAttribute('transform', 'translate(' + round2(offsetX) + ' ' + round2(offsetY) +
+                ') scale(' + factor + ') ' + oldTransform);
+        }
+
         state.setCanvasSize = function (width, height) {
             if (!standalone) return;
             var w = Math.round(Number(width) || 0);
@@ -2422,12 +2649,45 @@
                 setStatus('画板尺寸需要在 50 到 5000 之间');
                 return;
             }
+            var oldSize = viewSize();
+            if (selectionGroup && selectionGroup.parentNode) {
+                selectionGroup.parentNode.removeChild(selectionGroup);
+                selectionGroup = null;
+            }
+            var unionX = 0, unionY = 0, unionRight = oldSize.w, unionBottom = oldSize.h;
+            try {
+                var contentBox = svg.getBBox();
+                if (contentBox && contentBox.width > 0 && contentBox.height > 0) {
+                    unionX = Math.min(unionX, contentBox.x);
+                    unionY = Math.min(unionY, contentBox.y);
+                    unionRight = Math.max(unionRight, contentBox.x + contentBox.width);
+                    unionBottom = Math.max(unionBottom, contentBox.y + contentBox.height);
+                }
+            } catch (e) {}
+            var unionW = Math.max(1, unionRight - unionX);
+            var unionH = Math.max(1, unionBottom - unionY);
+            var factor = Math.min(w / unionW, h / unionH);
+            var offsetX = (w - unionW * factor) / 2 - unionX * factor;
+            var offsetY = (h - unionH * factor) / 2 - unionY * factor;
+            Array.prototype.slice.call(svg.children).forEach(function (node) {
+                var tag = node.nodeName.toLowerCase();
+                if (tag === 'defs' || node.getAttribute('data-nm-editor-only')) return;
+                scaleNodeGeometry(node, factor, offsetX, offsetY);
+            });
+            if (state.defs) {
+                Array.prototype.forEach.call(state.defs.querySelectorAll('pattern'), function (pattern) {
+                    var old = pattern.getAttribute('patternTransform') || '';
+                    pattern.setAttribute('patternTransform', (old ? old + ' ' : '') +
+                        'scale(' + factor + ')');
+                });
+            }
             svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
             svg.setAttribute('width', w);
             svg.setAttribute('height', h);
             syncStandaloneBackground();
             renderSelection();
             if (state.syncControls) state.syncControls();
+            setStatus('画板已按比例缩放并居中');
         };
 
         state.lockSelection = function () {
@@ -2550,6 +2810,11 @@
                 if (child.nodeName.toLowerCase() === 'defs') return;
                 importElement(child, 0, 0);
             });
+            if (standalone) {
+                if (temp.getAttribute('width')) svg.setAttribute('width', temp.getAttribute('width'));
+                if (temp.getAttribute('height')) svg.setAttribute('height', temp.getAttribute('height'));
+                ensureStandaloneSvgSize();
+            }
             if (state.syncControls) state.syncControls();
             if (state.history) state.history.reset();
         }
@@ -2565,10 +2830,19 @@
 
         function setStatus(text) { status.textContent = text || ''; }
         state.setStatus = setStatus;
+        function ensureStandaloneSvgSize() {
+            if (!standalone) return;
+            var vb = String(svg.getAttribute('viewBox') || '').trim().split(/\s+/).map(Number);
+            if (vb.length !== 4 || !vb[2] || !vb[3]) return;
+            if (!svg.getAttribute('width')) svg.setAttribute('width', vb[2]);
+            if (!svg.getAttribute('height')) svg.setAttribute('height', vb[3]);
+        }
+
         function finishLoad() {
             var box = naturalBox(edImg, svg);
             if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', '0 0 ' + box.w + ' ' + box.h);
             svg.setAttribute('preserveAspectRatio', 'none');
+            ensureStandaloneSvgSize();
         }
         if (edImg.complete) finishLoad();
         else edImg.addEventListener('load', finishLoad, {once: true});
@@ -3038,37 +3312,13 @@
             }
             if (state.tool === 'text') {
                 event.preventDefault();
-                if (state.textPrompt) return;
+                if (state.inlineText) return;
                 var tp = point(event);
-                var textColor = state.color;
-                var textSize = state.fontSize;
-                var anchor = makeTextAnchor(tp);
-                svg.appendChild(anchor);
-                state.textPrompt = true;
-                promptAfterPaint(function () {
-                    if (!state.textPrompt) {
-                        if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
-                        return;
-                    }
-                    if (document.querySelector('.nm-annotate-export')) {
-                        state.textPrompt = false;
-                        if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
-                        return;
-                    }
-                    state.textPrompt = false;
-                    var text = window.prompt('标注文字');
-                    if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
-                    if (!text) return;
-                    var textNode = makeSvg('text', {
-                        x: round2(tp.x), y: round2(tp.y),
-                        fill: textColor, 'font-size': textSize,
-                        'font-family': 'sans-serif', 'data-nm-shape': '1'
-                    });
-                    textNode.textContent = text;
-                    svg.appendChild(textNode);
-                    state.shapes.push(textNode);
-                    activateSelect();
-                    selectShape(textNode, false);
+                startInlineText({
+                    kind: 'text',
+                    point: tp,
+                    color: state.color,
+                    size: state.fontSize
                 });
                 return;
             }
@@ -3267,6 +3517,7 @@
                 svg.insertBefore(defs, svg.firstChild);
             }
             state.defs = defs;
+            ensureStandaloneSvgSize();
             state.shapes = [];
             Array.prototype.slice.call(svg.childNodes).forEach(function (node) {
                 if (node.nodeType !== 1) return;
@@ -3803,7 +4054,9 @@
             }
             if (singleKey === 'x') {
                 event.preventDefault();
-                if (!state.shapes.length || window.confirm('清空所有标注？')) state.clear();
+                if (!state.shapes.length || window.confirm(state.standalone ?
+                    '清空画布对象？锁定的对象会保留。' :
+                    '清空所有标注？锁定的对象会保留。')) state.clear();
                 return;
             }
             if (singleKey === 's') {
