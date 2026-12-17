@@ -115,4 +115,6 @@ def test_fn_search_finds_files_and_directories(tmp_path: Path):
     assert {r["type"] for r in files} == {"fname"}
     dirs = index_query.search(root, "fn:sub")
     assert any(r["type"] == "dir" and r["path"] == "index.html#nm-dir=sub" for r in dirs), dirs
-    assert index_query.search(root, "fname:sub") == []
+    # fname is a backwards-compatible alias of fn.
+    alias = index_query.search(root, "fname:sub")
+    assert any(r["type"] == "dir" and r["path"] == "index.html#nm-dir=sub" for r in alias), alias

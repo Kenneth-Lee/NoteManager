@@ -76,10 +76,14 @@ def search(project_root: str | Path, query: str, limit: int = _MAX_RESULTS, scop
     else:
         entry_type = None
         pattern_text = raw
+    # fn is the canonical file/directory search; fname is kept as its alias
+    # for old saved views and links.
+    if entry_type == "fname":
+        entry_type = "fn"
+    fn_mode = entry_type == "fn"
     # dgrep is grep's search over rendered blocks, restricted to the current
     # directory.  The stored entry type remains "grep" so rendering and badges
     # stay the same.
-    fn_mode = entry_type == "fn"
     if entry_type == "dgrep":
         entry_type = "grep"
     scope_prefix = str(scope or "").replace("\\", "/").strip("/")

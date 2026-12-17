@@ -11,12 +11,14 @@ def test_window_id_in_browser_title_and_copy_badge():
     assert "页面 ID:" in CLIENT_BOOTSTRAP_JS
 
 
-def test_search_help_contains_regex_cheatsheet():
+def test_search_help_lives_in_help_and_has_category_button():
     page = wrap_html("<p>x</p>", "X", "x.html")
-    assert "正则表达式速查" in page
-    assert "&#92;bpi&#92;b" in page
-    assert "chapter:^pi$" in page
-    assert "ASCII 单词边界" in page
+    assert 'id="nm-search-cat-btn"' in page
+    assert 'data-search-prefix="fn:"' in page
+    assert 'nmHelpSearchDoc(event)' in page
+    # The long syntax/regex cheatsheet lives in the built-in help, not another
+    # copy inside every page.
+    assert "正则表达式速查" not in page
 
 
 def test_source_path_badge_is_copyable():

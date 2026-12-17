@@ -3134,7 +3134,9 @@ window.nmRevealSidebarDir = function(id) {
         var match = raw.match(/^(chapter|label|index|dtag|fname|grep|dgrep|fn):\\s*(.*)$/i);
         if (match) {
             var core = (match[2] || '').trim();
-            return { type: match[1].toLowerCase(), query: core };
+            var type = match[1].toLowerCase();
+            if (type === 'fname') type = 'fn';   // fname is an alias of fn
+            return { type: type, query: core };
         }
         return { type: null, query: raw };
     }

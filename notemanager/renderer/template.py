@@ -415,31 +415,24 @@ body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
                  font-size: 10px; padding: 2px 5px; cursor: pointer; font-weight: 400; white-space: nowrap; }}
 .nm-trash-btn:hover {{ background: #f0f0f0; color: #333; }}
 .nm-sidebar-search {{ padding: 8px 12px; border-bottom: 1px solid #e0e0e0; position: relative; }}
-.nm-sidebar-search input {{ width: calc(100% - 30px); padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px;
+.nm-sidebar-search input {{ width: calc(100% - 76px); padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px;
                             font-size: 13px; box-sizing: border-box; }}
 .nm-sidebar-search input:focus {{ outline: none; border-color: #0066cc; }}
 .nm-search-help {{ position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
                     background: none; border: none; color: #999; cursor: pointer; font-size: 15px;
                     padding: 0 4px; line-height: 1; }}
 .nm-search-help:hover {{ color: #0066cc; }}
-.nm-search-help-popup {{ display: none; position: absolute; top: 100%; left: 12px; right: 12px;
-    background: white; border: 1px solid #ddd; border-radius: 6px; padding: 12px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 200; font-size: 12px; color: #333; line-height: 1.6;
-    max-height: 72vh; overflow-y: auto; }}
-.nm-search-help-popup.show {{ display: block; }}
-.nm-search-help-popup h4 {{ margin: 0 0 6px 0; font-size: 13px; color: #333; }}
-.nm-search-help-links {{ margin: 0 0 8px 0; font-size: 12px; }}
-.nm-search-help-links a {{ color: #0066cc; }}
-.nm-search-help-popup code {{ background: #f0f0f0; padding: 1px 4px; border-radius: 2px; font-size: 11px; }}
-.nm-search-help-popup ul {{ margin: 4px 0; padding-left: 16px; }}
-.nm-search-help-popup li {{ margin: 2px 0; }}
-.nm-regex-help {{ margin-top: 8px; border-top: 1px solid #eee; padding-top: 7px; }}
-.nm-regex-help summary {{ cursor: pointer; color: #1565c0; font-weight: 600; }}
-.nm-regex-table {{ width: 100%; border-collapse: collapse; margin: 6px 0 2px; font-size: 11px; }}
-.nm-regex-table th, .nm-regex-table td {{ border-bottom: 1px solid #eee; padding: 3px 4px;
-    text-align: left; vertical-align: top; }}
-.nm-regex-table th {{ color: #777; font-weight: 500; }}
-.nm-regex-table code {{ white-space: nowrap; }}
+.nm-search-cat-btn {{ position: absolute; right: 38px; top: 50%; transform: translateY(-50%);
+    background: none; border: none; color: #777; cursor: pointer; font-size: 11px;
+    padding: 0 2px; line-height: 1; }}
+.nm-search-cat-btn:hover {{ color: #0066cc; }}
+.nm-search-cat-popup {{ display: none; position: absolute; top: 100%; left: 12px; right: 12px;
+    background: white; border: 1px solid #ddd; border-radius: 6px; padding: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 200; flex-wrap: wrap; gap: 4px; }}
+.nm-search-cat-popup.show {{ display: flex; }}
+.nm-search-cat-popup button {{ border: 1px solid #dce8f5; background: #f7fbff; color: #1565c0;
+    border-radius: 4px; padding: 3px 7px; font-size: 11px; cursor: pointer; }}
+.nm-search-cat-popup button:hover {{ background: #e3f2fd; }}
 .nm-search-shortcut-hint {{ display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
     margin-top: 6px; padding: 4px 6px; background: #f5f9ff; border: 1px solid #e1ecf8;
     border-radius: 4px; color: #607d8b; font-size: 11px; }}
@@ -920,42 +913,17 @@ window.NM_PROFILE = (function () {{
 </div>
 <div class="nm-sidebar-search">
 <input type="text" id="nm-search" placeholder="搜索...">
-<button class="nm-search-help" onclick="nmToggleHelp()" title="搜索语法帮助">?</button>
-<div id="nm-search-help" class="nm-search-help-popup">
-<div class="nm-search-help-links"><a href="/help/index.html?q=%E6%90%9C%E7%B4%A2" target="nm-help" onclick="return nmHelpSearchDoc(event)">完整说明与索引速查：帮助 › 搜索</a></div>
-<h4>搜索语法</h4>
-<ul>
-<li><code>关键词</code> — 搜索所有类型</li>
-<li><code>chapter:关键词</code> — 仅搜索章节标题</li>
-<li><code>chapter:^pi$</code> — 章节标题完全等于 pi（区分大小写时仍忽略大小写）</li>
-<li><code>chapter:&#92;bpi&#92;b</code> — 章节标题中的全词 pi；<code>&#92;bpi&#92;b</code> 可搜索所有类型</li>
-<li><code>label:关键词</code> — 仅搜索锚点标签</li>
-<li><code>index:关键词</code> — 仅搜索索引条目</li>
-<li><code>dtag:关键词</code> — 仅搜索文档标签（reST 用 <code>:dtag:`标签`</code>；Markdown 用行内 <code>#标签</code>，须跟在空格或 <code>，。：</code> 等标点之后）</li>
-<li><code>grep:正则</code> — 在当前工程内全局扫描源码（按 Enter 触发，结果逐步更新）</li>
-<li><code>dgrep:正则</code> — 与 grep 相同，但只搜索当前目录（当前笔记所在目录或目录页）</li>
-<li><code>fn:关键词</code> — 同时搜索文件名和目录名（目录结果打开目录首页）</li>
-<li>笔记里可以写搜索链接 <code>[相关](nmr:grep:正则)</code> / <code>[数学](nmr:search:dtag:数学)</code>，点了就在这里搜索</li>
-</ul>
-<div style="margin-top:6px;color:#888;">支持正则；可写多条件（空格分隔，AND），如 <code>dtag:数学 grep:\"pi.*=\"</code>；值含空格请用引号。带映射条件键入即查；含 <code>grep:</code> 时按 Enter 执行并渐进返回结果。</div>
-<details class="nm-regex-help">
-<summary>正则表达式速查</summary>
-<p style="margin:4px 0;color:#888;">默认忽略大小写。搜索框会保留反斜杠转义；引号只用于包含空格，不会自动变成全词匹配。</p>
-<table class="nm-regex-table">
-<tr><th>写法</th><th>含义</th><th>例子</th></tr>
-<tr><td><code>pi</code></td><td>包含子串 pi</td><td><code>chapter:pi</code> 会命中 acpi、API</td></tr>
-<tr><td><code>^pi$</code></td><td>整个字段就是 pi</td><td><code>chapter:^pi$</code></td></tr>
-<tr><td><code>&#92;bpi&#92;b</code></td><td>完整单词 pi</td><td><code>chapter:&#92;bpi&#92;b</code></td></tr>
-<tr><td><code>pi|acpi</code></td><td>二选一</td><td><code>chapter:pi|acpi</code></td></tr>
-<tr><td><code>pi.*</code> / <code>.*pi</code></td><td>以 pi 开头 / 结尾</td><td><code>chapter:^pi.*</code></td></tr>
-<tr><td><code>[Pp]i</code></td><td>字符集合</td><td><code>chapter:[Pp]i</code></td></tr>
-<tr><td><code>(pi|acpi)</code></td><td>分组</td><td><code>chapter:(pi|acpi)</code></td></tr>
-<tr><td><code>&#92;d+</code> / <code>&#92;s+</code></td><td>数字 / 空白</td><td><code>grep:&#92;d+</code></td></tr>
-<tr><td><code>&#92;.</code></td><td>字面点号</td><td><code>grep:pi&#92;.</code></td></tr>
-</table>
-<p style="margin:4px 0 0;color:#888;">&#92;b 是 ASCII 单词边界，对中文通常不起作用；中文关键词直接写即可。</p>
-</details>
-
+<button class="nm-search-help" onclick="return nmHelpSearchDoc(event)" title="搜索帮助">?</button>
+<button type="button" id="nm-search-cat-btn" class="nm-search-cat-btn" onclick="return nmToggleSearchCategories()" title="选择搜索类别" aria-haspopup="true">类别</button>
+<div id="nm-search-categories" class="nm-search-cat-popup" role="menu" aria-label="搜索类别">
+<button type="button" role="menuitem" data-search-prefix="">全部</button>
+<button type="button" role="menuitem" data-search-prefix="chapter:">章节</button>
+<button type="button" role="menuitem" data-search-prefix="label:">标签</button>
+<button type="button" role="menuitem" data-search-prefix="index:">索引</button>
+<button type="button" role="menuitem" data-search-prefix="dtag:">标记</button>
+<button type="button" role="menuitem" data-search-prefix="fn:">文件/目录</button>
+<button type="button" role="menuitem" data-search-prefix="grep:">全文</button>
+<button type="button" role="menuitem" data-search-prefix="dgrep:">当前目录全文</button>
 </div>
 <div class="nm-search-shortcut-hint">
 <kbd>Ctrl/⌘ K</kbd>
@@ -1210,10 +1178,31 @@ document.querySelectorAll('.nm-tab').forEach(function(tab){{
         document.getElementById('nm-panel-'+name).classList.add('active');
     }});
 }});
-/* Search help toggle */
-function nmToggleHelp(){{
-    var p=document.getElementById('nm-search-help');
-    p.classList.toggle('show');
+/* 搜索类别按钮：选择后替换/添加搜索前缀，完整语法在帮助里。 */
+function nmToggleSearchCategories(){{
+    var p=document.getElementById('nm-search-categories');
+    if (p) p.classList.toggle('show');
+    return false;
+}}
+function nmChooseSearchCategory(prefix){{
+    var input=document.getElementById('nm-search');
+    if (!input) return false;
+    var value=String(input.value || '');
+    var types=['chapter:','label:','index:','dtag:','fname:','fn:','grep:','dgrep:'];
+    var rest=value;
+    for (var i=0;i<types.length;i++) {{
+        if (value.toLowerCase().indexOf(types[i]) === 0) {{
+            rest=value.slice(types[i].length);
+            break;
+        }}
+    }}
+    input.value=(prefix || '') + rest;
+    input.focus();
+    try {{ input.setSelectionRange(input.value.length, input.value.length); }} catch (e) {{}}
+    var p=document.getElementById('nm-search-categories');
+    if (p) p.classList.remove('show');
+    input.dispatchEvent(new Event('input', {{bubbles:true}}));
+    return false;
 }}
 /* 帮助入口（页面右上角 ?、主页新手引导、控制台链接）：复用同一个帮助窗口（命名 nm-help），
    按主题定位；nmHelp 由平台脚本提供，缺失时退化为直接打开帮助首页。 */
@@ -1233,13 +1222,15 @@ function nmHelpSearchDoc(ev){{
       var topic='搜索';
       if (window.nmHelp && typeof window.nmHelp.open === 'function') {{ window.nmHelp.open(topic); }}
       else {{ var w=window.open('/help/index.html?q='+encodeURIComponent(topic)+'&from='+encodeURIComponent(location.href),'nm-help'); if (w) w.focus(); }}
-      var p=document.getElementById('nm-search-help'); if (p) p.classList.remove('show');
+      var p=document.getElementById('nm-search-categories'); if (p) p.classList.remove('show');
     }} catch (e) {{}}
     return false;
 }}
 document.addEventListener('click',function(e){{
+    var cat = e.target.closest && e.target.closest('[data-search-prefix]');
+    if (cat) {{ nmChooseSearchCategory(cat.getAttribute('data-search-prefix') || ''); return; }}
     if(!e.target.closest('.nm-sidebar-search')){{
-        var p=document.getElementById('nm-search-help');
+        var p=document.getElementById('nm-search-categories');
         if(p)p.classList.remove('show');
     }}
 }});

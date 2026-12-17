@@ -72,7 +72,10 @@ def parse_search_query(query: str) -> tuple[str | None, str]:
     )
     if m:
         core = (m.group(2) or "").strip()
-        return m.group(1).lower(), core
+        typ = m.group(1).lower()
+        if typ == "fname":
+            typ = "fn"
+        return typ, core
     return None, raw
 
 
