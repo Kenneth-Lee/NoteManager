@@ -2644,8 +2644,10 @@
         state.setChangeArrow = function (node, field, value) {
             if (!node || shapeKind(node) !== 'change-arrow') return;
             var info = changeArrowInfo(node);
-            if (field === 'bend') info.bend = clampValue(Number(value) || 0, -100, 100);
-            else if (field === 'thickness') info.thickness = clampValue(Number(value) || 28, 6, 160);
+            if (field === 'bend') {
+                info.bend = clampValue(Number(value) || 0, -100, 100);
+                info.mid = null;
+            } else if (field === 'thickness') info.thickness = clampValue(Number(value) || 28, 6, 160);
             else return;
             setChangeArrowInfo(node, info);
             redrawChangeArrow(node);
@@ -3033,6 +3035,8 @@
                 if (cabox) addBox(cabox);
                 addBoxHandle(ca.x1, ca.y1, 'start');
                 addBoxHandle(ca.x2, ca.y2, 'end');
+                var mid = changeArrowMid(ca);
+                addCircleHandle(mid.x, mid.y, {'data-nm-resize': 'mid'}, 'move', size * 0.55);
             } else {
                 var obox;
                 try { obox = node.getBBox(); } catch (e) { return; }
@@ -3643,7 +3647,7 @@
                 node.appendChild(line);
             });
             var angle = Math.atan2(direction.y, direction.x);
-            var socketRot = angle * 180 / Math.PI + 270;
+            var socketRot = angle * 180 / Math.PI + (info.mode === 'both' && provider ? 90 : 270);
             function addSocket(radius) {
                 var path = makeSvg('path', {
                     'data-nm-part': 'socket',
@@ -3710,7 +3714,11 @@
                 x2: numberOr(node.getAttribute('data-nm-x2'), 0),
                 y2: numberOr(node.getAttribute('data-nm-y2'), 0),
                 bend: clampValue(numberOr(node.getAttribute('data-nm-bend'), 0), -100, 100),
-                thickness: clampValue(numberOr(node.getAttribute('data-nm-thickness'), 28), 6, 160)
+                thickness: clampValue(numberOr(node.getAttribute('data-nm-thickness'), 28), 6, 160),
+                mid: node.hasAttribute('data-nm-mid-x') && node.hasAttribute('data-nm-mid-y')
+                    ? {x: numberOr(node.getAttribute('data-nm-mid-x'), 0),
+                       y: numberOr(node.getAttribute('data-nm-mid-y'), 0)}
+                    : null
             };
         }
 
@@ -3721,6 +3729,51 @@
             node.setAttribute('data-nm-y2', round2(info.y2));
             node.setAttribute('data-nm-bend', round2(info.bend || 0));
             node.setAttribute('data-nm-thickness', round2(info.thickness || 28));
+            if (info.mid) {
+                node.setAttribute('data-nm-mid-x', round2(info.mid.x));
+                node.setAttribute('data-nm-mid-y', round2(info.mid.y));
+            } else {
+                node.removeAttribute('data-nm-mid-x');
+                node.removeAttribute('data-nm-mid-y');
+            }
+        }
+
+        function changeArrowControl(info) {
+            var p0 = {x: info.x1, y: info.y1};
+            var p2 = {x: info.x2, y: info.y2};
+            if (info.mid) {
+                return {x: 2 * info.mid.x - (p0.x + p2.x) / 2,
+                    y: 2 * info.mid.y - (p0.y + p2.y) / 2};
+            }
+            var dx = p2.x - p0.x;
+            var dy = p2.y - p0.y;
+            var len = Math.sqrt(dx * dx + dy * dy) || 1;
+            return {
+                x: (p0.x + p2.x) / 2 + (-dy / len) * len * (info.bend || 0) / 100 * 0.5,
+                y: (p0.y + p2.y) / 2 + (dx / len) * len * (info.bend || 0) / 100 * 0.5
+            };
+        }
+
+        function changeArrowMid(info) {
+            if (info.mid) return info.mid;
+            var control = changeArrowControl(info);
+            return {
+                x: (info.x1 + 2 * control.x + info.x2) / 4,
+                y: (info.y1 + 2 * control.y + info.y2) / 4
+            };
+        }
+
+        function changeArrowBendFromMid(info) {
+            var p0 = {x: info.x1, y: info.y1};
+            var p2 = {x: info.x2, y: info.y2};
+            var dx = p2.x - p0.x;
+            var dy = p2.y - p0.y;
+            var len = Math.sqrt(dx * dx + dy * dy);
+            if (!len || !info.mid) return info.bend || 0;
+            var control = changeArrowControl(info);
+            var offset = (control.x - (p0.x + p2.x) / 2) * (-dy / len) +
+                (control.y - (p0.y + p2.y) / 2) * (dx / len);
+            return clampValue(offset * 200 / len, -100, 100);
         }
 
         function changeArrowPath(info) {
@@ -3730,13 +3783,7 @@
             var dy = p2.y - p0.y;
             var len = Math.sqrt(dx * dx + dy * dy);
             if (len < 1) return '';
-            var nx = -dy / len;
-            var ny = dx / len;
-            var bend = clampValue(info.bend || 0, -100, 100);
-            var control = {
-                x: (p0.x + p2.x) / 2 + nx * len * bend / 100 * 0.5,
-                y: (p0.y + p2.y) / 2 + ny * len * bend / 100 * 0.5
-            };
+            var control = changeArrowControl(info);
             function q(t) {
                 var u = 1 - t;
                 return {
@@ -4461,6 +4508,9 @@
                 ca.y1 = (ca.y1 || 0) * sy + offsetY;
                 ca.x2 = (ca.x2 || 0) * sx + offsetX;
                 ca.y2 = (ca.y2 || 0) * sy + offsetY;
+                if (ca.mid) {
+                    ca.mid = {x: ca.mid.x * sx + offsetX, y: ca.mid.y * sy + offsetY};
+                }
                 ca.thickness = Math.max(6, ca.thickness * Math.min(sx, sy));
                 setChangeArrowInfo(node, ca);
                 redrawChangeArrow(node);
@@ -4993,7 +5043,7 @@
             if (kind === 'change-arrow') {
                 var ca = changeArrowInfo(node);
                 return {x1: ca.x1, y1: ca.y1, x2: ca.x2, y2: ca.y2,
-                    bend: ca.bend, thickness: ca.thickness};
+                    bend: ca.bend, thickness: ca.thickness, mid: ca.mid};
             }
             return {};
         }
@@ -5097,6 +5147,10 @@
                 ca.y1 = clampValue(orig.y1 + dy, 0, caSize.h);
                 ca.x2 = clampValue(orig.x2 + dx, 0, caSize.w);
                 ca.y2 = clampValue(orig.y2 + dy, 0, caSize.h);
+                if (orig.mid) {
+                    ca.mid = {x: clampValue(orig.mid.x + dx, 0, caSize.w),
+                        y: clampValue(orig.mid.y + dy, 0, caSize.h)};
+                }
                 setChangeArrowInfo(node, ca);
                 redrawChangeArrow(node);
             }
@@ -5194,7 +5248,10 @@
             }
             if (kind === 'change-arrow') {
                 var ca = changeArrowInfo(node);
-                if (part === 'start') {
+                if (part === 'mid') {
+                    ca.mid = {x: p.x, y: p.y};
+                    ca.bend = changeArrowBendFromMid(ca);
+                } else if (part === 'start') {
                     ca.x1 = p.x;
                     ca.y1 = p.y;
                 } else {

@@ -1807,3 +1807,80 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["handle"] is True, result
     assert result["rotation"] and abs(float(result["rotation"])) > 1, result
     assert "rotate(" in result["transform"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_change_arrow_middle_node_width_and_fill(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var rect = svg.getBoundingClientRect();
+      document.querySelector('.nm-annotate-tool[data-tool="change-arrow"]').click();
+      function pointer(type, x, y, id) {
+        return new PointerEvent(type, {
+          clientX: rect.left + x, clientY: rect.top + y,
+          pointerId: id || 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      svg.dispatchEvent(pointer('pointerdown', 60, 120, 1));
+      svg.dispatchEvent(pointer('pointermove', 300, 160, 1));
+      svg.dispatchEvent(pointer('pointerup', 300, 160, 1));
+      setTimeout(function () {
+        var node = state.selected;
+        var labels = Array.prototype.filter.call(
+          overlay.querySelectorAll('.nm-prop-row'),
+          function (row) { return getComputedStyle(row).display !== 'none'; }
+        ).map(function (row) { return row.querySelector('.nm-prop-label').textContent; });
+        out.labels = labels;
+        out.fillControl = !!overlay.querySelector('input[title="填充颜色"]');
+        out.widthControl = !!overlay.querySelector('select[title="箭身宽度"]');
+        var mid = svg.querySelector('[data-nm-resize="mid"]');
+        out.midHandle = !!mid;
+        var d0 = node.getAttribute('d');
+        if (mid) {
+          var mb = mid.getBoundingClientRect();
+          mid.dispatchEvent(new PointerEvent('pointerdown', {
+            clientX: (mb.left + mb.right) / 2, clientY: (mb.top + mb.bottom) / 2,
+            pointerId: 2, bubbles: true, button: 0, buttons: 1
+          }));
+          svg.dispatchEvent(pointer('pointermove', (mb.left + mb.right) / 2 - rect.left + 50,
+            (mb.top + mb.bottom) / 2 - rect.top + 30, 2));
+          svg.dispatchEvent(pointer('pointerup', (mb.left + mb.right) / 2 - rect.left + 50,
+            (mb.top + mb.bottom) / 2 - rect.top + 30, 2));
+        }
+        var fill = overlay.querySelector('input[title="填充颜色"]');
+        if (fill) {
+          fill.value = '#00ff00';
+          fill.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+        setTimeout(function () {
+          out.midX = node.getAttribute('data-nm-mid-x');
+          out.midY = node.getAttribute('data-nm-mid-y');
+          out.pathChanged = (node.getAttribute('d') || '') !== d0;
+          out.fill = node.getAttribute('fill');
+          document.title = JSON.stringify(out);
+        }, 250);
+      }, 300);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["midHandle"] is True, result
+    assert "弯曲度" in result["labels"], result
+    assert "箭身宽度" in result["labels"], result
+    assert "填充颜色" in result["labels"], result
+    assert result["fillControl"] is True, result
+    assert result["widthControl"] is True, result
+    assert result["midX"] is not None and result["midY"] is not None, result
+    assert result["pathChanged"] is True, result
+    assert result["fill"] == "#00ff00", result
