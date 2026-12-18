@@ -62,7 +62,7 @@
     'shape-activate': '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>',
     'shape-deactivate': '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9z"/>',
     'shape-class': '<rect x="5" y="4" width="14" height="16"/><path d="M5 9h14M5 14h14"/>',
-    'shape-interface': '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M5 9h14"/><circle cx="9" cy="6.7" r=".8"/><path d="M5 14h14"/>',
+    'shape-interface': '<circle cx="12" cy="8" r="4"/><path d="M12 12v8"/>',
     'shape-attr': '<path d="M5 7h14M5 12h14M5 17h9"/>',
     'shape-method': '<path d="M7 5v14M5 19h4M10 8a2 2 0 0 1 3-1l4 4a2 2 0 0 1 0 3l-3 3M17 5l2 2"/>',
     'shape-inherit': '<path d="M12 4l7 12H5z"/><path d="M12 9v7M9 13l3 3 3-3"/>',

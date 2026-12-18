@@ -168,9 +168,8 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["title"] == "示意图编辑", result
     assert result["shapes"] == 2, result
     assert result["saveTitle"] == "保存 SVG（S）", result
-    assert len(result["actionTips"]) == 2, result
-    assert "修改文字" in result["actionTips"][0], result
-    assert "删除选中图元" in result["actionTips"][1], result
+    assert len(result["actionTips"]) == 1, result
+    assert "删除选中图元" in result["actionTips"][0], result
     assert result["exportHidden"] is True, result
     assert captured.get("svg_rel_path") == "pic.svg", captured
     assert "<rect" in captured.get("svg", ""), captured
@@ -859,6 +858,9 @@ window.addEventListener('load', function () { setTimeout(function () {
       var svg = overlay.querySelector('.nm-annotate-svg');
       var rect = svg.getBoundingClientRect();
       var classTool = document.querySelector('.nm-annotate-tool[data-tool="class"]');
+      out.selectIcon = document.querySelector('.nm-annotate-tool[data-tool="select"]').innerHTML;
+      out.classIcon = classTool.innerHTML;
+      out.interfaceIcon = document.querySelector('.nm-annotate-tool[data-tool="interface"]').innerHTML;
       classTool.click();
       svg.dispatchEvent(new PointerEvent('pointerdown', {
         clientX: rect.left + 120, clientY: rect.top + 120,
@@ -893,18 +895,14 @@ window.addEventListener('load', function () { setTimeout(function () {
             pointerId: 2, bubbles: true, button: 0
           }));
           setTimeout(function () {
-            var d2 = overlay.querySelector('.nm-class-dialog');
-            out.interfaceDialog = !!d2;
-            if (d2) d2.querySelector('.nm-class-save').click();
-            setTimeout(function () {
-              var last = state.shapes[state.shapes.length - 1];
-              out.interfaceKind = last ? last.getAttribute('data-nm-kind') : '';
-              out.interfaceStereo = last ? last.getAttribute('data-nm-stereotype') : '';
-              out.interfaceRenderedStereo = last && last.querySelector('[data-nm-part="stereotype"]')
-                ? last.querySelector('[data-nm-part="stereotype"]').textContent : '';
-              document.title = JSON.stringify(out);
-            }, 200);
-          }, 200);
+            out.interfaceDialog = !!overlay.querySelector('.nm-class-dialog');
+            var last = state.shapes[state.shapes.length - 1];
+            out.interfaceKind = last ? last.getAttribute('data-nm-kind') : '';
+            out.interfaceMode = last ? last.getAttribute('data-nm-interface-mode') : '';
+            out.interfaceCircle = !!(last && last.querySelector('[data-nm-part="circle"]'));
+            out.interfaceStem = !!(last && last.querySelector('[data-nm-part^="stem"]'));
+            document.title = JSON.stringify(out);
+          }, 300);
         }, 300);
       }, 200);
     }, 700);
@@ -914,6 +912,10 @@ window.addEventListener('load', function () { setTimeout(function () {
     result = _run_browser(page, script, budget_ms=7000)
     assert result.get("error") is None, result
     assert result["dialog"] is True, result
+    assert result["classIcon"] != result["selectIcon"], result
+    assert result["interfaceIcon"] != result["selectIcon"], result
+    assert result["classIcon"] != result["interfaceIcon"], result
+    assert "<circle" in result["interfaceIcon"], result
     assert result["kind"] == "class", result
     assert result["name"] == "User", result
     assert result["stereotype"] == "entity", result
@@ -921,10 +923,11 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["methods"] == "save()", result
     assert result["renderedName"] == "User", result
     assert result["renderedStereo"] == "<<entity>>", result
-    assert result["interfaceDialog"] is True, result
-    assert result["interfaceKind"] == "interface", result
-    assert result["interfaceStereo"] == "interface", result
-    assert result["interfaceRenderedStereo"] == "<<interface>>", result
+    assert result["interfaceDialog"] is False, result
+    assert result["interfaceKind"] == "uml-interface", result
+    assert result["interfaceMode"] == "provider", result
+    assert result["interfaceCircle"] is True, result
+    assert result["interfaceStem"] is True, result
 
 
 @pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
@@ -1241,6 +1244,7 @@ window.addEventListener('load', function () { setTimeout(function () {
           out.attrs = count('attribute');
           out.methods = count('method');
           out.nameFont = node.querySelector('[data-nm-part="name"]').getAttribute('font-size');
+          out.nameStroke = node.querySelector('[data-nm-part="name"]').getAttribute('stroke');
           out.heightBefore = Number(node.getAttribute('data-nm-h'));
           var attrNode = node.querySelector('[data-nm-part="attribute"]');
           out.attrFont = attrNode ? attrNode.getAttribute('font-size') : '';
@@ -1273,6 +1277,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["attrs"] == 2, result
     assert result["methods"] == 2, result
     assert result["nameFont"] == "20", result
+    assert result["nameStroke"] == "none", result
     assert result["attrFont"] == "12", result
     assert result["controls"] is True, result
     assert result["nameFontAfter"] == "28", result
@@ -1407,3 +1412,251 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["select"] is True, result
     assert result["targetRef"], result
     assert result["targetBefore"] != result["targetAfter"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_property_panel_labels_visibility_and_direct_text_edit(tmp_path):
+    root = _svg_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var rect = svg.querySelector('rect');
+      var text = svg.querySelector('text');
+      function select(el) {
+        var b = el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent('pointerdown', {
+          clientX: Math.max(1, (b.left + b.right) / 2),
+          clientY: Math.max(1, (b.top + b.bottom) / 2),
+          pointerId: 1, bubbles: true, button: 0, buttons: 1
+        }));
+        svg.dispatchEvent(new PointerEvent('pointerup', {
+          clientX: Math.max(1, (b.left + b.right) / 2),
+          clientY: Math.max(1, (b.top + b.bottom) / 2),
+          pointerId: 1, bubbles: true
+        }));
+      }
+      function labels() {
+        return Array.prototype.filter.call(
+          overlay.querySelectorAll('.nm-prop-row'),
+          function (row) { return getComputedStyle(row).display !== 'none'; }
+        ).map(function (row) { return row.querySelector('.nm-prop-label').textContent; });
+      }
+      select(text);
+      out.textSelected = state.selected === text;
+      out.textLabels = labels();
+      var badge = overlay.querySelector('.nm-selection-name');
+      out.badgeText = badge ? badge.textContent : '';
+      var textEdit = overlay.querySelector('textarea[title="文本内容"]');
+      out.textEdit = !!textEdit;
+      if (textEdit) {
+        out.textValue = textEdit.value;
+        out.textEditVisible = getComputedStyle(textEdit.parentElement).display !== 'none';
+        textEdit.value = 'Hi';
+        textEdit.dispatchEvent(new Event('input', {bubbles: true}));
+      }
+      out.textAfter = text.textContent;
+      select(rect);
+      out.rectSelected = state.selected === rect;
+      out.rectLabels = labels();
+      out.badgeAfter = badge ? badge.textContent : '';
+      out.hasEditTextButton = Array.prototype.some.call(
+        overlay.querySelectorAll('.nm-annotate-action-group button'),
+        function (b) { return (b.getAttribute('data-tip') || b.title || '').indexOf('修改文字') >= 0; }
+      );
+      document.title = JSON.stringify(out);
+    }, 900);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["textSelected"] is True, result
+    assert "hello" in result["badgeText"], result
+    assert result["textEdit"] is True, result
+    assert result["textEditVisible"] is True, result
+    assert result["textValue"] == "hello", result
+    assert result["textAfter"] == "Hi", result
+    assert "文本内容" in result["textLabels"], result
+    assert "文字大小" in result["textLabels"], result
+    assert "线宽" not in result["textLabels"], result
+    assert "起点箭头" not in result["textLabels"], result
+    assert result["rectSelected"] is True, result
+    assert "框" in result["badgeAfter"], result
+    assert "线宽" in result["rectLabels"], result
+    assert "文本内容" not in result["rectLabels"], result
+    assert "类名字号" not in result["rectLabels"], result
+    assert result["hasEditTextButton"] is False, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_interface_symbol_roles_and_object_association(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="220" '
+        'viewBox="0 0 420 220">'
+        '<rect x="40" y="40" width="100" height="70"/>'
+        '<rect x="290" y="40" width="100" height="70"/></svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var rect = svg.getBoundingClientRect();
+      document.querySelector('.nm-annotate-tool[data-tool="interface"]').click();
+      svg.dispatchEvent(new PointerEvent('pointerdown', {
+        clientX: rect.left + 220, clientY: rect.top + 100,
+        pointerId: 1, bubbles: true, button: 0
+      }));
+      setTimeout(function () {
+        var symbol = state.selected;
+        var mode = overlay.querySelector('select[title="接口角色"]');
+        mode.value = 'both';
+        mode.dispatchEvent(new Event('change', {bubbles: true}));
+        var targets = state.shapes.filter(function (n) {
+          return n.nodeName.toLowerCase() === 'rect';
+        });
+        var provider = overlay.querySelector('select[title="提供方对象"]');
+        var consumer = overlay.querySelector('select[title="使用方对象"]');
+        provider.value = targets[0].getAttribute('data-nm-id');
+        provider.dispatchEvent(new Event('change', {bubbles: true}));
+        consumer.value = targets[1].getAttribute('data-nm-id');
+        consumer.dispatchEvent(new Event('change', {bubbles: true}));
+        out.kind = symbol ? symbol.getAttribute('data-nm-kind') : '';
+        out.mode = symbol ? symbol.getAttribute('data-nm-interface-mode') : '';
+        out.providerRef = symbol ? symbol.getAttribute('data-nm-provider-ref') : '';
+        out.consumerRef = symbol ? symbol.getAttribute('data-nm-consumer-ref') : '';
+        out.stems = symbol ? symbol.querySelectorAll('[data-nm-part^="stem"]').length : 0;
+        out.circle = !!(symbol && symbol.querySelector('[data-nm-part="circle"]'));
+        out.socket = !!(symbol && symbol.querySelector('[data-nm-part="socket"]'));
+        var stem = symbol ? symbol.querySelector('[data-nm-part="stem-0"]') : null;
+        out.stemBefore = stem ? [stem.getAttribute('x2'), stem.getAttribute('y2')] : [];
+        var target = targets[0];
+        var box = target.getBoundingClientRect();
+        var cx = (box.left + box.right) / 2;
+        var cy = (box.top + box.bottom) / 2;
+        target.dispatchEvent(new PointerEvent('pointerdown', {
+          clientX: cx, clientY: cy, pointerId: 3, bubbles: true, button: 0, buttons: 1
+        }));
+        svg.dispatchEvent(new PointerEvent('pointermove', {
+          clientX: cx + 40, clientY: cy + 50, pointerId: 3, bubbles: true, buttons: 1
+        }));
+        svg.dispatchEvent(new PointerEvent('pointerup', {
+          clientX: cx + 40, clientY: cy + 50, pointerId: 3, bubbles: true
+        }));
+        setTimeout(function () {
+          var stem2 = symbol ? symbol.querySelector('[data-nm-part="stem-0"]') : null;
+          out.stemAfter = stem2 ? [stem2.getAttribute('x2'), stem2.getAttribute('y2')] : [];
+          document.title = JSON.stringify(out);
+        }, 300);
+      }, 300);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["kind"] == "uml-interface", result
+    assert result["mode"] == "both", result
+    assert result["providerRef"], result
+    assert result["consumerRef"], result
+    assert result["stems"] == 2, result
+    assert result["circle"] is True, result
+    assert result["socket"] is True, result
+    assert result["stemBefore"] != result["stemAfter"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_class_fields_editable_in_property_panel(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var rect = svg.getBoundingClientRect();
+      document.querySelector('.nm-annotate-tool[data-tool="class"]').click();
+      svg.dispatchEvent(new PointerEvent('pointerdown', {
+        clientX: rect.left + 150, clientY: rect.top + 150,
+        pointerId: 1, bubbles: true, button: 0
+      }));
+      setTimeout(function () {
+        var dialog = overlay.querySelector('.nm-class-dialog');
+        if (dialog) dialog.querySelector('.nm-class-save').click();
+        setTimeout(function () {
+          var state = overlay._nmState;
+          var node = state.shapes[state.shapes.length - 1];
+          var field = overlay.querySelector('textarea[title="文本内容"]');
+          out.nameField = !!field;
+          if (field) {
+            field.value = 'Account';
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+          }
+          var stereotype = overlay.querySelector('input[title="类型（显示为 <<type>>）"]');
+          if (stereotype) {
+            stereotype.value = 'entity';
+            stereotype.dispatchEvent(new Event('input', {bubbles: true}));
+          }
+          var attributes = overlay.querySelector('textarea[title="类属性"]');
+          var methods = overlay.querySelector('textarea[title="类方法"]');
+          out.attributesField = !!attributes;
+          out.methodsField = !!methods;
+          if (attributes) {
+            attributes.value = 'id: int\\nname: str';
+            attributes.dispatchEvent(new Event('input', {bubbles: true}));
+          }
+          if (methods) {
+            methods.value = 'save()';
+            methods.dispatchEvent(new Event('input', {bubbles: true}));
+          }
+          setTimeout(function () {
+            out.name = node.getAttribute('data-nm-name');
+            out.stereotype = node.getAttribute('data-nm-stereotype');
+            out.attributes = node.getAttribute('data-nm-attributes');
+            out.methods = node.getAttribute('data-nm-methods');
+            out.nameText = node.querySelector('[data-nm-part="name"]')
+              ? node.querySelector('[data-nm-part="name"]').textContent : '';
+            out.attributeCount = Array.prototype.filter.call(
+              node.querySelectorAll('[data-nm-part="attribute"]'),
+              function (el) { return el.textContent.trim(); }
+            ).length;
+            document.title = JSON.stringify(out);
+          }, 300);
+        }, 250);
+      }, 250);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["nameField"] is True, result
+    assert result["attributesField"] is True, result
+    assert result["methodsField"] is True, result
+    assert result["name"] == "Account", result
+    assert result["stereotype"] == "entity", result
+    assert "id: int" in result["attributes"], result
+    assert "name: str" in result["attributes"], result
+    assert result["methods"] == "save()", result
+    assert result["nameText"] == "Account", result
+    assert result["attributeCount"] == 2, result

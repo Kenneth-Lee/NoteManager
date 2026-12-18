@@ -2766,6 +2766,18 @@ body.nm-note-open { overflow: hidden; }
     display: inline-flex; align-items: center; justify-content: center; }
 .nm-diagram-property-toolbar { flex-direction: column; align-items: stretch; gap: 6px; min-height: 0; }
 .nm-diagram-property-toolbar .nm-annotate-info { flex: 0 0 auto; margin-left: 0; width: 100%; }
+.nm-prop-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nm-prop-label { flex: 0 0 62px; text-align: right; font-size: 11px; color: #78909c; white-space: nowrap; }
+.nm-prop-row .nm-annotate-width, .nm-prop-row .nm-prop-text,
+.nm-prop-row .nm-annotate-opacity-wrap { flex: 1 1 auto; min-width: 0; }
+.nm-prop-row .nm-annotate-color { flex: 0 0 auto; }
+.nm-prop-row .nm-annotate-check { justify-content: flex-start; }
+.nm-prop-text { box-sizing: border-box; width: 100%; border: 1px solid #cfd8dc; border-radius: 4px;
+                padding: 4px 6px; font-size: 12px; font-family: inherit; resize: vertical; min-height: 42px; }
+.nm-selection-name { position: fixed; z-index: 1050; pointer-events: none; max-width: min(360px, 80vw);
+                     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                     background: rgba(21,101,192,.94); color: #fff; border-radius: 4px;
+                     padding: 2px 7px; font-size: 11px; line-height: 1.5; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
 .nm-diagram-edit-toolbar { flex-direction: row; flex-wrap: wrap; align-items: center;
     gap: 4px; min-height: 32px; }
 .nm-diagram-edit-toolbar .nm-annotate-action { padding: 3px 7px; }

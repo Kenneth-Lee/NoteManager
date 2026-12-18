@@ -284,13 +284,17 @@
     function bindingTargetLabel(node) {
         var kind = shapeKind(node);
         var names = {
-            rect: '框', ellipse: '圈', text: '文字', callout: '标注', group: '组合',
-            'class': '类', interface: '接口'
+            rect: '框', ellipse: '圈', line: '线', arrow: '箭头', polyline: '折线',
+            bezier: '曲线', text: '文字', callout: '标注', group: '组合',
+            'class': '类', interface: '接口', 'uml-interface': '接口'
         };
         var name = names[kind] || kind || node.nodeName.toLowerCase();
         if (kind === 'class' || kind === 'interface') {
             var cls = node.getAttribute('data-nm-name') || '';
             if (cls) name = name + ' ' + cls;
+        } else if (kind === 'uml-interface') {
+            var mode = node.getAttribute('data-nm-interface-mode') || 'provider';
+            name = name + '（' + ({provider: '提供', consumer: '使用', both: '提供+使用'}[mode] || mode) + '）';
         } else if (kind === 'text') {
             name = name + ' ' + String(node.textContent || '').slice(0, 20);
         }
@@ -949,7 +953,7 @@
             ['callout', '标注', '从要标注的位置拖到空白处，生成云状文字标注'],
             ['text', '文字', '点击位置输入文字'],
             ['class', '类', '插入类对象，可填写类名、类型、属性和方法'],
-            ['interface', '接口', '插入接口对象']
+            ['interface', '接口', '插入 UML 接口符号（提供/使用/组合）']
         ];
         var toolsBar = document.createElement('div');
         toolsBar.className = 'nm-annotate-toolbar nm-diagram-object-toolbar';
@@ -964,7 +968,8 @@
         };
         var toolIcons = {
             select: 'select', ellipse: 'ellipse', rect: 'rect', arrow: 'arrow',
-            line: 'polyline', callout: 'callout', text: 'text'
+            line: 'polyline', callout: 'callout', text: 'text',
+            'class': 'shape-class', interface: 'shape-interface'
         };
         state.syncToolButtons = function (tool) {
             toolsBar.querySelectorAll('.nm-annotate-tool').forEach(function (x) {
@@ -988,6 +993,21 @@
             });
             toolsBar.appendChild(b);
         });
+        var propRows = {};
+        function wrapProp(key, label, control) {
+            var row = document.createElement('div');
+            row.className = 'nm-prop-row';
+            row.setAttribute('data-nm-prop', key);
+            var text = document.createElement('span');
+            text.className = 'nm-prop-label';
+            text.textContent = label;
+            row.appendChild(text);
+            propsBar.insertBefore(row, control);
+            row.appendChild(control);
+            propRows[key] = row;
+            return row;
+        }
+
         var color = document.createElement('input');
         color.type = 'color';
         color.value = '#e53935';
@@ -1067,7 +1087,6 @@
             }
         });
         curveLabel.appendChild(curveToggle);
-        curveLabel.appendChild(document.createTextNode('曲线'));
         propsBar.appendChild(curveLabel);
         state.curveToggle = curveToggle;
 
@@ -1095,6 +1114,50 @@
         calloutBind.addEventListener('change', function () {
             if (state.selected && shapeKind(state.selected) === 'callout') {
                 state.bindCalloutTarget(state.selected, calloutBind.value);
+            }
+        });
+        var interfaceMode = document.createElement('select');
+        interfaceMode.className = 'nm-annotate-width';
+        interfaceMode.title = '接口角色';
+        [['provider', '提供接口（圆）'], ['consumer', '使用接口（半圆）'],
+         ['both', '提供+使用（组合）']].forEach(function (pair) {
+            var option = document.createElement('option');
+            option.value = pair[0];
+            option.textContent = pair[1];
+            interfaceMode.appendChild(option);
+        });
+        propsBar.appendChild(interfaceMode);
+        interfaceMode.addEventListener('change', function () {
+            if (state.selected && shapeKind(state.selected) === 'uml-interface') {
+                state.setInterfaceMode(state.selected, interfaceMode.value);
+            }
+        });
+        var interfaceProvider = bindingSelect('提供方对象');
+        var interfaceConsumer = bindingSelect('使用方对象');
+        interfaceProvider.addEventListener('change', function () {
+            if (state.selected && shapeKind(state.selected) === 'uml-interface') {
+                state.bindInterfaceTarget(state.selected, 'provider', interfaceProvider.value);
+            }
+        });
+        interfaceConsumer.addEventListener('change', function () {
+            if (state.selected && shapeKind(state.selected) === 'uml-interface') {
+                state.bindInterfaceTarget(state.selected, 'consumer', interfaceConsumer.value);
+            }
+        });
+        var interfaceSize = document.createElement('select');
+        interfaceSize.className = 'nm-annotate-width';
+        interfaceSize.title = '接口符号大小';
+        [12, 16, 20, 24, 28, 32, 40, 48, 64].forEach(function (size) {
+            var option = document.createElement('option');
+            option.value = String(size);
+            option.textContent = size + 'px';
+            if (size === 20) option.selected = true;
+            interfaceSize.appendChild(option);
+        });
+        propsBar.appendChild(interfaceSize);
+        interfaceSize.addEventListener('change', function () {
+            if (state.selected && shapeKind(state.selected) === 'uml-interface') {
+                state.setInterfaceSize(state.selected, interfaceSize.value);
             }
         });
 
@@ -1158,6 +1221,51 @@
         });
         propsBar.appendChild(classBodySize);
 
+        var classStereotype = document.createElement('input');
+        classStereotype.type = 'text';
+        classStereotype.className = 'nm-annotate-width';
+        classStereotype.title = '类型（显示为 <<type>>）';
+        classStereotype.addEventListener('input', function () {
+            if (state.selected && state.applyClassField) state.applyClassField(state.selected, 'stereotype', classStereotype.value);
+        });
+        classStereotype.addEventListener('change', function () { if (state.history) state.history.commit(); });
+        propsBar.appendChild(classStereotype);
+        var classAttributes = document.createElement('textarea');
+        classAttributes.className = 'nm-prop-text';
+        classAttributes.rows = 2;
+        classAttributes.title = '类属性';
+        classAttributes.placeholder = '每行一个属性';
+        classAttributes.addEventListener('input', function () {
+            if (state.selected && state.applyClassField) state.applyClassField(state.selected, 'attributes', classAttributes.value);
+        });
+        classAttributes.addEventListener('change', function () { if (state.history) state.history.commit(); });
+        propsBar.appendChild(classAttributes);
+        var classMethods = document.createElement('textarea');
+        classMethods.className = 'nm-prop-text';
+        classMethods.rows = 2;
+        classMethods.title = '类方法';
+        classMethods.placeholder = '每行一个方法';
+        classMethods.addEventListener('input', function () {
+            if (state.selected && state.applyClassField) state.applyClassField(state.selected, 'methods', classMethods.value);
+        });
+        classMethods.addEventListener('change', function () { if (state.history) state.history.commit(); });
+        propsBar.appendChild(classMethods);
+
+        var textEdit = document.createElement('textarea');
+        textEdit.className = 'nm-prop-text';
+        textEdit.rows = 2;
+        textEdit.title = '文本内容';
+        textEdit.placeholder = '文本内容';
+        textEdit.addEventListener('input', function () {
+            if (state.selected && state.applyTextEdit) {
+                state.applyTextEdit(state.selected, textEdit.value);
+            }
+        });
+        textEdit.addEventListener('change', function () {
+            if (state.history) state.history.commit();
+        });
+        propsBar.appendChild(textEdit);
+
         var fillColor = document.createElement('input');
         fillColor.type = 'color';
         fillColor.value = '#ffeb3b';
@@ -1180,7 +1288,6 @@
             state.applyStyle();
         });
         fillToggleLabel.appendChild(fillToggle);
-        fillToggleLabel.appendChild(document.createTextNode('填充'));
         propsBar.appendChild(fillToggleLabel);
 
         var fillOpacity = document.createElement('input');
@@ -1206,6 +1313,31 @@
         fillOpacityWrap.appendChild(fillOpacity);
         fillOpacityWrap.appendChild(fillOpacityValue);
         propsBar.appendChild(fillOpacityWrap);
+
+        wrapProp('color', '颜色', color);
+        wrapProp('width', '线宽', width);
+        wrapProp('dash', '线型', dash);
+        wrapProp('markerStart', '起点箭头', markerStart);
+        wrapProp('markerEnd', '终点箭头', markerEnd);
+        wrapProp('curve', '曲线', curveLabel);
+        wrapProp('bindStart', '起点关联', bindStart);
+        wrapProp('bindEnd', '终点关联', bindEnd);
+        wrapProp('calloutBind', '标注关联', calloutBind);
+        wrapProp('interfaceMode', '接口角色', interfaceMode);
+        wrapProp('interfaceProvider', '提供方对象', interfaceProvider);
+        wrapProp('interfaceConsumer', '使用方对象', interfaceConsumer);
+        wrapProp('interfaceSize', '接口大小', interfaceSize);
+        wrapProp('fontSize', '文字大小', fontSize);
+        wrapProp('rotation', '旋转角度', rotation);
+        wrapProp('classNameSize', '类名字号', classNameSize);
+        wrapProp('classBodySize', '类正文字号', classBodySize);
+        wrapProp('classStereotype', '类型', classStereotype);
+        wrapProp('classAttributes', '属性', classAttributes);
+        wrapProp('classMethods', '方法', classMethods);
+        wrapProp('text', '文本内容', textEdit);
+        wrapProp('fillColor', '填充颜色', fillColor);
+        wrapProp('fillToggle', '填充', fillToggleLabel);
+        wrapProp('fillOpacity', '填充透明度', fillOpacityWrap);
 
         var info = document.createElement('span');
         info.className = 'nm-annotate-info';
@@ -1238,11 +1370,7 @@
                 return;
             }
             var kind = shapeKind(node);
-            var name = {
-                ellipse: '圈', rect: '框', arrow: '箭头', line: '线', text: '文字',
-                polyline: '折线', bezier: '曲线', callout: '标注', group: '组合',
-                'class': '类', interface: '接口'
-            }[kind] || node.nodeName.toLowerCase();
+            var name = bindingTargetLabel(node);
             if ((kind === 'polyline' || kind === 'bezier') &&
                 node.getAttribute('data-nm-closed') === '1') {
                 name = '闭合' + name;
@@ -1253,6 +1381,9 @@
                     width: numberOr(node.getAttribute('data-nm-w'), 0),
                     height: numberOr(node.getAttribute('data-nm-h'), 0)
                 };
+            } else if (kind === 'uml-interface') {
+                var interfaceSize = clampValue(numberOr(node.getAttribute('data-nm-size'), 20), 8, 100);
+                box = {width: interfaceSize * 2, height: interfaceSize * 2};
             } else {
                 try { box = node.getBBox(); } catch (e) { box = null; }
             }
@@ -1339,9 +1470,127 @@
             }
             select.value = current;
         }
+        function showProp(key, visible) {
+            if (propRows[key]) propRows[key].style.display = visible ? '' : 'none';
+        }
+
+        function applyPropVisibility(kind, multiple) {
+            Object.keys(propRows).forEach(function (key) { showProp(key, false); });
+            if (multiple) {
+                ['color', 'width', 'dash', 'fillColor', 'fillToggle', 'fillOpacity'].forEach(function (key) {
+                    showProp(key, true);
+                });
+                return;
+            }
+            if (!kind) {
+                ['color', 'width', 'dash', 'markerStart', 'markerEnd', 'curve',
+                 'fontSize', 'fillColor', 'fillToggle', 'fillOpacity'].forEach(function (key) {
+                    showProp(key, true);
+                });
+                return;
+            }
+            var isText = kind === 'text';
+            var isCallout = kind === 'callout';
+            var isClass = kind === 'class' || kind === 'interface';
+            var isLine = kind === 'line' || kind === 'polyline' || kind === 'bezier';
+            var isClosed = (kind === 'polyline' || kind === 'bezier') &&
+                state.selected && state.selected.getAttribute('data-nm-closed') === '1';
+            if (kind === 'uml-interface') {
+                ['color', 'width', 'dash', 'interfaceMode', 'interfaceProvider', 'interfaceConsumer',
+                 'interfaceSize'].forEach(function (key) {
+                    showProp(key, true);
+                });
+                return;
+            }
+            if (isText) {
+                ['color', 'fontSize', 'rotation', 'text'].forEach(function (key) { showProp(key, true); });
+                return;
+            }
+            if (isCallout) {
+                ['color', 'width', 'dash', 'fontSize', 'rotation', 'calloutBind', 'text',
+                 'fillColor', 'fillToggle', 'fillOpacity'].forEach(function (key) { showProp(key, true); });
+                return;
+            }
+            if (isClass) {
+                ['color', 'width', 'dash', 'rotation', 'classNameSize', 'classBodySize',
+                 'classStereotype', 'classAttributes', 'classMethods', 'text',
+                 'fillColor', 'fillToggle', 'fillOpacity'].forEach(function (key) { showProp(key, true); });
+                return;
+            }
+            if (isLine) {
+                ['color', 'width', 'dash', 'markerStart', 'markerEnd', 'curve',
+                 'bindStart', 'bindEnd', 'rotation'].forEach(function (key) { showProp(key, true); });
+                if (isClosed) {
+                    ['fillColor', 'fillToggle', 'fillOpacity'].forEach(function (key) { showProp(key, true); });
+                }
+                return;
+            }
+            if (kind === 'rect' || kind === 'ellipse') {
+                ['color', 'width', 'dash', 'rotation', 'fillColor', 'fillToggle', 'fillOpacity'].forEach(function (key) {
+                    showProp(key, true);
+                });
+                return;
+            }
+            if (kind === 'group') {
+                ['color', 'width', 'dash'].forEach(function (key) { showProp(key, true); });
+                return;
+            }
+            ['color', 'width', 'dash', 'rotation'].forEach(function (key) { showProp(key, true); });
+        }
+
+        function fillInterfaceMode(select, node) {
+            if (!node || shapeKind(node) !== 'uml-interface') {
+                select.disabled = true;
+                select.value = 'provider';
+                return;
+            }
+            select.disabled = false;
+            select.value = state.interfaceInfo(node).mode || 'provider';
+        }
+
+        function fillInterfaceSelect(select, node, role) {
+            select.textContent = '';
+            var blank = document.createElement('option');
+            blank.value = '';
+            blank.textContent = '未关联';
+            select.appendChild(blank);
+            if (!node || shapeKind(node) !== 'uml-interface') {
+                select.disabled = true;
+                select.value = '';
+                return;
+            }
+            select.disabled = false;
+            var current = node.getAttribute(role === 'provider' ? 'data-nm-provider-ref' : 'data-nm-consumer-ref') || '';
+            var seen = {};
+            state.shapes.forEach(function (target) {
+                if (!target || target === node || lineLike(target) || shapeKind(target) === 'uml-interface' ||
+                    target.contains(node)) return;
+                var id = target.getAttribute('data-nm-id');
+                if (!id && state.ensureShapeId) id = state.ensureShapeId(target);
+                if (!id || seen[id]) return;
+                seen[id] = true;
+                var option = document.createElement('option');
+                option.value = id;
+                option.textContent = bindingTargetLabel(target);
+                select.appendChild(option);
+            });
+            if (current && !seen[current]) {
+                var target = null;
+                try { target = svg.querySelector('[data-nm-id="' + current + '"]'); } catch (e) {}
+                if (target) {
+                    var extra = document.createElement('option');
+                    extra.value = current;
+                    extra.textContent = bindingTargetLabel(target);
+                    select.appendChild(extra);
+                }
+            }
+            select.value = current;
+        }
         state.syncControls = function () {
             var node = state.selected;
             if (!node) {
+                applyPropVisibility(null, false);
+                textEdit.value = '';
                 width.disabled = false;
                 dash.disabled = false;
                 markerStart.disabled = false;
@@ -1352,28 +1601,41 @@
                 fillBindingSelect(bindStart, null, 'start');
                 fillBindingSelect(bindEnd, null, 'end');
                 fillCalloutSelect(calloutBind, null);
+                fillInterfaceMode(interfaceMode, null);
+                fillInterfaceSelect(interfaceProvider, null, 'provider');
+                fillInterfaceSelect(interfaceConsumer, null, 'consumer');
+                interfaceSize.disabled = true;
+                interfaceSize.value = '20';
                 classNameSize.value = String(state.classNameSize || 20);
                 classBodySize.value = String(state.classBodySize || 12);
                 classNameSize.disabled = true;
                 classBodySize.disabled = true;
+                classStereotype.value = '';
+                classAttributes.value = '';
+                classMethods.value = '';
                 fontSize.disabled = false;
                 rotation.disabled = true;
                 rotation.value = '0';
                 fillColor.disabled = false;
                 fillToggle.disabled = false;
                 fillOpacity.disabled = false;
-                editText.disabled = true;
-                editText.setAttribute('data-tip', '修改文字（E）');
-                editText.setAttribute('aria-label', '修改文字');
                 updateInfo();
                 if (state.updateLockButtons) state.updateLockButtons();
                 return;
             }
             var kind = shapeKind(node);
+            var multiple = state.selection.length > 1;
+            applyPropVisibility(multiple ? null : kind, multiple);
             var isText = kind === 'text';
             var isCallout = kind === 'callout';
             var isClass = kind === 'class' || kind === 'interface';
             var isLine = kind === 'line' || kind === 'polyline' || kind === 'bezier';
+            var textLabel = propRows.text ? propRows.text.querySelector('.nm-prop-label') : null;
+            if (textLabel) textLabel.textContent = isClass ? '类名' : '文本内容';
+            if (isText) textEdit.value = node.textContent || '';
+            else if (isCallout) textEdit.value = node.getAttribute('data-nm-text') || '';
+            else if (isClass) textEdit.value = state.classInfo(node).name || '';
+            else textEdit.value = '';
             classNameSize.disabled = !isClass;
             classBodySize.disabled = !isClass;
             if (isClass) {
@@ -1384,6 +1646,13 @@
                 ensureOption(classBodySize, classMeta.bodySize, classMeta.bodySize + 'px');
                 classNameSize.value = String(classMeta.nameSize);
                 classBodySize.value = String(classMeta.bodySize);
+                classStereotype.value = classMeta.stereotype || '';
+                classAttributes.value = classMeta.attributes || '';
+                classMethods.value = classMeta.methods || '';
+            } else {
+                classStereotype.value = '';
+                classAttributes.value = '';
+                classMethods.value = '';
             }
             markerStart.disabled = !isLine;
             markerEnd.disabled = !isLine;
@@ -1396,11 +1665,29 @@
             fillBindingSelect(bindStart, node, 'start');
             fillBindingSelect(bindEnd, node, 'end');
             fillCalloutSelect(calloutBind, node);
+            fillInterfaceMode(interfaceMode, node);
+            fillInterfaceSelect(interfaceProvider, node, 'provider');
+            fillInterfaceSelect(interfaceConsumer, node, 'consumer');
+            if (kind === 'uml-interface') {
+                var ifaceSizeValue = state.interfaceInfo(node).size;
+                ensureOption(interfaceSize, ifaceSizeValue, ifaceSizeValue + 'px');
+                interfaceSize.disabled = false;
+                interfaceSize.value = String(ifaceSizeValue);
+            } else {
+                interfaceSize.disabled = true;
+                interfaceSize.value = '20';
+            }
+            if (kind === 'uml-interface') {
+                var ifaceMode = state.interfaceInfo(node).mode;
+                if (propRows.interfaceProvider) {
+                    propRows.interfaceProvider.style.display = ifaceMode === 'consumer' ? 'none' : '';
+                }
+                if (propRows.interfaceConsumer) {
+                    propRows.interfaceConsumer.style.display = ifaceMode === 'provider' ? 'none' : '';
+                }
+            }
             markerStart.value = state.markerStart || '';
             markerEnd.value = state.markerEnd || '';
-            editText.disabled = state.selection.length !== 1 || !(isText || isCallout || isClass);
-            editText.setAttribute('data-tip', isClass ? '编辑类/接口（E）' : '修改文字（E）');
-            editText.setAttribute('aria-label', isClass ? '编辑类/接口' : '修改文字');
             var styleNode = node;
             var textNode = isText ? node : null;
             if (isCallout) {
@@ -1471,15 +1758,6 @@
         editAction('剪切', '剪切选中的对象（Ctrl/⌘+X）', function () { state.cutSelection(); });
         editAction('粘贴', '粘贴对象（Ctrl/⌘+V）', function () { state.pasteSelection(); });
 
-        var editText = document.createElement('button');
-        editText.type = 'button';
-        editText.className = 'nm-annotate-action';
-        editText.innerHTML = iconHtml('edit');
-        editText.title = '修改文字（E）';
-        editText.setAttribute('aria-label', '修改文字');
-        editText.setAttribute('aria-keyshortcuts', 'E');
-        editText.addEventListener('click', function () { state.editText(); });
-
         var del = document.createElement('button');
         del.type = 'button';
         del.className = 'nm-annotate-action';
@@ -1548,7 +1826,6 @@
 
         var actionGroup = document.createElement('span');
         actionGroup.className = 'nm-annotate-action-group';
-        actionGroup.appendChild(editText);
         actionGroup.appendChild(del);
         if (!state.standalone) actionGroup.appendChild(clear);
         editBar.appendChild(actionGroup);
@@ -1742,8 +2019,49 @@
         };
         state.ensureShapeId = ensureShapeId;
         state.classInfo = classInfo;
+        state.interfaceInfo = interfaceInfo;
         editor._nmState = state;
         var selectionGroup = null;
+        var selectionNameBadge = null;
+
+        function updateSelectionName() {
+            if (!selectionNameBadge) {
+                selectionNameBadge = document.createElement('div');
+                selectionNameBadge.className = 'nm-selection-name';
+                selectionNameBadge.setAttribute('data-nm-selection-name', '1');
+                editor.appendChild(selectionNameBadge);
+            }
+            var node = state.selected;
+            if (state.tool !== 'select' || state.selection.length !== 1 || !node) {
+                selectionNameBadge.style.display = 'none';
+                return;
+            }
+            var left = 0, top = 0;
+            var kind = shapeKind(node);
+            if (kind === 'callout' || kind === 'class' || kind === 'interface' || kind === 'uml-interface') {
+                var imageRect = edImg.getBoundingClientRect();
+                var vs = viewSize();
+                var info = kind === 'callout' ? calloutInfo(node)
+                    : kind === 'uml-interface' ? interfaceInfo(node) : classInfo(node);
+                var vx = kind === 'uml-interface' ? info.x - info.size - (info.mode === 'both' ? 5 : 0) : info.x;
+                var vy = kind === 'uml-interface' ? info.y - info.size - (info.mode === 'both' ? 5 : 0) : info.y;
+                left = imageRect.left + vx * imageRect.width / Math.max(1, vs.w);
+                top = imageRect.top + vy * imageRect.height / Math.max(1, vs.h);
+            } else {
+                var box = null;
+                try { box = node.getBoundingClientRect(); } catch (e) { box = null; }
+                if (!box || !box.width || !box.height) {
+                    selectionNameBadge.style.display = 'none';
+                    return;
+                }
+                left = box.left;
+                top = box.top;
+            }
+            selectionNameBadge.textContent = bindingTargetLabel(node);
+            selectionNameBadge.style.display = 'block';
+            selectionNameBadge.style.left = Math.max(4, left) + 'px';
+            selectionNameBadge.style.top = Math.max(4, top - 24) + 'px';
+        }
 
         function applyStyleTo(node) {
             var kind = shapeKind(node);
@@ -1777,6 +2095,14 @@
                     label.setAttribute('font-size', state.fontSize);
                 }
                 redrawCallout(node);
+                return;
+            }
+            if (kind === 'uml-interface') {
+                node.setAttribute('stroke', state.color);
+                node.setAttribute('stroke-width', state.width);
+                if (state.dash) node.setAttribute('stroke-dasharray', state.width * 3 + ' ' + state.width * 2);
+                else node.removeAttribute('stroke-dasharray');
+                redrawInterface(node);
                 return;
             }
             if (kind === 'class' || kind === 'interface') {
@@ -2181,6 +2507,18 @@
                     updateCalloutBinding(node);
                 }
             });
+            state.shapes.forEach(function (node) {
+                if (shapeKind(node) !== 'uml-interface') return;
+                var nodeId = node.getAttribute('data-nm-id');
+                var changedSelf = changed && nodeId && changed[nodeId];
+                var provider = interfaceTarget(node, 'provider');
+                var consumer = interfaceTarget(node, 'consumer');
+                var providerChanged = provider && changed && changed[provider.getAttribute('data-nm-id')];
+                var consumerChanged = consumer && changed && changed[consumer.getAttribute('data-nm-id')];
+                if (!changed || changedSelf || providerChanged || consumerChanged) {
+                    redrawInterface(node);
+                }
+            });
         }
 
         state.bindLineEndpoint = function (node, position, targetId) {
@@ -2215,6 +2553,80 @@
             if (state.history) state.history.commit();
             if (state.syncControls) state.syncControls();
             renderSelection();
+        };
+
+        state.setInterfaceSize = function (node, size) {
+            if (!node || shapeKind(node) !== 'uml-interface') return;
+            var info = interfaceInfo(node);
+            info.size = clampValue(Number(size) || 20, 8, 100);
+            setInterfaceInfo(node, info);
+            redrawInterface(node);
+            if (state.history) state.history.commit();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        };
+
+        state.setInterfaceMode = function (node, mode) {
+            if (!node || shapeKind(node) !== 'uml-interface') return;
+            if (mode !== 'provider' && mode !== 'consumer' && mode !== 'both') return;
+            var info = interfaceInfo(node);
+            info.mode = mode;
+            setInterfaceInfo(node, info);
+            redrawInterface(node);
+            if (state.history) state.history.commit();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        };
+
+        state.bindInterfaceTarget = function (node, role, targetId) {
+            if (!node || shapeKind(node) !== 'uml-interface' || (role !== 'provider' && role !== 'consumer')) return;
+            var attr = role === 'provider' ? 'data-nm-provider-ref' : 'data-nm-consumer-ref';
+            var value = String(targetId || '');
+            if (!value) {
+                node.removeAttribute(attr);
+            } else {
+                var target = null;
+                try { target = svg.querySelector('[data-nm-id="' + value + '"]'); } catch (e) {}
+                if (!target || target === node || lineLike(target) || shapeKind(target) === 'uml-interface') return;
+                node.setAttribute(attr, value);
+            }
+            redrawInterface(node);
+            if (state.history) state.history.commit();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        };
+
+        state.applyClassField = function (node, field, value) {
+            if (!node || (shapeKind(node) !== 'class' && shapeKind(node) !== 'interface')) return;
+            if (field !== 'stereotype' && field !== 'attributes' && field !== 'methods') return;
+            var info = classInfo(node);
+            info[field] = value;
+            setClassInfo(node, info);
+            redrawClass(node, {fit: true});
+            renderSelection();
+            if (state.updateInfo) state.updateInfo();
+        };
+
+        state.applyTextEdit = function (node, value) {
+            if (!node) return;
+            var kind = shapeKind(node);
+            if (kind === 'text') {
+                node.textContent = value;
+            } else if (kind === 'callout') {
+                var info = calloutInfo(node);
+                info.text = value;
+                setCalloutInfo(node, info);
+                redrawCallout(node);
+            } else if (kind === 'class' || kind === 'interface') {
+                var info = classInfo(node);
+                info.name = value;
+                setClassInfo(node, info);
+                redrawClass(node, {fit: true});
+            } else {
+                return;
+            }
+            renderSelection();
+            if (state.updateInfo) state.updateInfo();
         };
 
         function applyMarkersFromState(node) {
@@ -2283,6 +2695,12 @@
         }
 
         function visualBounds(node) {
+            if (shapeKind(node) === 'uml-interface') {
+                var info = interfaceInfo(node);
+                var radius = info.size + (info.mode === 'both' ? 5 : 0) + 8;
+                return {x: info.x - radius, y: info.y - radius,
+                    width: radius * 2, height: radius * 2};
+            }
             try {
                 var rect = node.getBoundingClientRect();
                 var imageRect = edImg.getBoundingClientRect();
@@ -2304,6 +2722,7 @@
                 selectionGroup.parentNode.removeChild(selectionGroup);
             }
             selectionGroup = null;
+            if (selectionNameBadge) selectionNameBadge.style.display = 'none';
             if (state.tool !== 'select' || !state.selection.length) return;
             selectionGroup = makeSvg('g', {'data-nm-editor-only': '1'});
             if (state.selection.length > 1) {
@@ -2388,6 +2807,7 @@
                 addBox(gbox);
                 svg.appendChild(selectionGroup);
                 if (state.updateInfo) state.updateInfo();
+                updateSelectionName();
                 return;
             }
             if (kind === 'line') {
@@ -2456,6 +2876,11 @@
                 addBoxHandle(classBox.x + classBox.w, classBox.y, 'ne');
                 addBoxHandle(classBox.x, classBox.y + classBox.h, 'sw');
                 addBoxHandle(classBox.x + classBox.w, classBox.y + classBox.h, 'se');
+            } else if (kind === 'uml-interface') {
+                var iface = interfaceInfo(node);
+                var ifaceRadius = iface.size + (iface.mode === 'both' ? 5 : 0) + 8;
+                addBox({x: iface.x - ifaceRadius, y: iface.y - ifaceRadius,
+                    width: ifaceRadius * 2, height: ifaceRadius * 2}, null, 'none');
             } else {
                 var obox;
                 try { obox = node.getBBox(); } catch (e) { return; }
@@ -2463,6 +2888,7 @@
             }
             svg.appendChild(selectionGroup);
             if (state.updateInfo) state.updateInfo();
+            updateSelectionName();
         }
 
         function viewSize() {
@@ -2805,7 +3231,7 @@
                     'data-nm-part': 'stereotype',
                     x: round2(info.x + info.w / 2), y: round2(info.y + stereoFont + 3),
                     'text-anchor': 'middle', fill: textColor,
-                    'font-size': stereoFont, 'font-family': family
+                    'font-size': stereoFont, 'font-family': family, stroke: 'none'
                 });
                 stereoNode.textContent = stereo;
                 node.appendChild(stereoNode);
@@ -2815,7 +3241,7 @@
                 x: round2(info.x + info.w / 2),
                 y: round2(headerBottom - 8),
                 'text-anchor': 'middle', fill: textColor,
-                'font-size': nameFont, 'font-family': family
+                'font-size': nameFont, 'font-family': family, stroke: 'none'
             });
             nameNode.textContent = info.name || '';
             node.appendChild(nameNode);
@@ -2825,7 +3251,7 @@
                         'data-nm-part': part,
                         x: round2(info.x + 8),
                         y: round2(top + bodyFont + index * lineHeight),
-                        fill: textColor, 'font-size': bodyFont, 'font-family': family
+                        fill: textColor, 'font-size': bodyFont, 'font-family': family, stroke: 'none'
                     });
                     el.textContent = line || ' ';
                     node.appendChild(el);
@@ -2953,6 +3379,8 @@
                 adoptCallout(copy);
             } else if (kind === 'class' || kind === 'interface') {
                 adoptClass(copy);
+            } else if (kind === 'uml-interface') {
+                adoptInterface(copy);
             } else if (kind === 'polyline') {
                 var points = parsePointList(copy.getAttribute('data-nm-points') || copy.getAttribute('points'));
                 if (points.length >= 2) setPolylinePoints(copy, points);
@@ -2964,6 +3392,151 @@
                 ensureShapeMarkers(copy, copy.getAttribute('stroke') || state.color);
             }
             return true;
+        }
+
+        function interfaceInfo(node) {
+            var mode = node.getAttribute('data-nm-interface-mode') || 'provider';
+            if (mode !== 'provider' && mode !== 'consumer' && mode !== 'both') mode = 'provider';
+            return {
+                x: numberOr(node.getAttribute('data-nm-x'), 0),
+                y: numberOr(node.getAttribute('data-nm-y'), 0),
+                size: clampValue(numberOr(node.getAttribute('data-nm-size'), 20), 8, 100),
+                mode: mode,
+                providerRef: node.getAttribute('data-nm-provider-ref') || '',
+                consumerRef: node.getAttribute('data-nm-consumer-ref') || ''
+            };
+        }
+
+        function setInterfaceInfo(node, info) {
+            node.setAttribute('data-nm-x', round2(info.x));
+            node.setAttribute('data-nm-y', round2(info.y));
+            node.setAttribute('data-nm-size', round2(info.size));
+            node.setAttribute('data-nm-interface-mode', info.mode || 'provider');
+            if (info.providerRef) node.setAttribute('data-nm-provider-ref', info.providerRef);
+            else node.removeAttribute('data-nm-provider-ref');
+            if (info.consumerRef) node.setAttribute('data-nm-consumer-ref', info.consumerRef);
+            else node.removeAttribute('data-nm-consumer-ref');
+        }
+
+        function interfaceTarget(node, role) {
+            var attr = role === 'provider' ? 'data-nm-provider-ref' : 'data-nm-consumer-ref';
+            var id = node.getAttribute(attr);
+            if (!id) return null;
+            var target = null;
+            try { target = svg.querySelector('[data-nm-id="' + id + '"]'); } catch (e) {}
+            return target;
+        }
+
+        function redrawInterface(node) {
+            if (!node) return;
+            var info = interfaceInfo(node);
+            var stroke = node.getAttribute('stroke') || state.color;
+            var width = numberOr(node.getAttribute('stroke-width'), state.width);
+            var dash = node.getAttribute('stroke-dasharray') || '';
+            node.textContent = '';
+            var provider = info.mode === 'consumer' ? null : interfaceTarget(node, 'provider');
+            var consumer = info.mode === 'provider' ? null : interfaceTarget(node, 'consumer');
+            var primary = provider || consumer;
+            var center = {x: info.x, y: info.y};
+            var direction = {x: 0, y: 1};
+            if (primary) {
+                var pb = visualBounds(primary);
+                if (pb) {
+                    var pp = attachmentPoint(pb, center);
+                    var pdx = pp.x - center.x;
+                    var pdy = pp.y - center.y;
+                    var plen = Math.sqrt(pdx * pdx + pdy * pdy);
+                    if (plen > 0.001) {
+                        direction = {x: pdx / plen, y: pdy / plen};
+                        if (Math.abs(pdy) < 0.001) direction = {x: 0, y: 1};
+                    }
+                }
+            }
+            var outer = info.size + (info.mode === 'both' ? 5 : 0);
+            var stems = [];
+            if (provider) stems.push(provider);
+            if (consumer) stems.push(consumer);
+            if (!stems.length) stems.push(null);
+            stems.forEach(function (target, index) {
+                var end;
+                if (target) {
+                    var box = visualBounds(target);
+                    if (!box) return;
+                    end = attachmentPoint(box, center);
+                } else {
+                    end = {x: center.x + direction.x * (outer + 32),
+                        y: center.y + direction.y * (outer + 32)};
+                }
+                var start = {x: center.x + direction.x * outer,
+                    y: center.y + direction.y * outer};
+                var line = makeSvg('line', {
+                    'data-nm-part': 'stem-' + index,
+                    x1: round2(start.x), y1: round2(start.y),
+                    x2: round2(end.x), y2: round2(end.y),
+                    stroke: stroke, 'stroke-width': width, fill: 'none'
+                });
+                if (dash) line.setAttribute('stroke-dasharray', dash);
+                node.appendChild(line);
+            });
+            var angle = Math.atan2(direction.y, direction.x);
+            var socketRot = angle * 180 / Math.PI + 270;
+            function addSocket(radius) {
+                var path = makeSvg('path', {
+                    'data-nm-part': 'socket',
+                    d: 'M ' + round2(center.x - radius) + ' ' + round2(center.y) +
+                        ' C ' + round2(center.x - radius) + ' ' + round2(center.y + radius * 4 / 3) + ' ' +
+                        round2(center.x + radius) + ' ' + round2(center.y + radius * 4 / 3) + ' ' +
+                        round2(center.x + radius) + ' ' + round2(center.y),
+                    transform: 'rotate(' + round2(socketRot) + ' ' + round2(center.x) + ' ' + round2(center.y) + ')',
+                    stroke: stroke, 'stroke-width': width, fill: 'none'
+                });
+                if (dash) path.setAttribute('stroke-dasharray', dash);
+                node.appendChild(path);
+            }
+            function addCircle(radius) {
+                node.appendChild(makeSvg('circle', {
+                    'data-nm-part': 'circle',
+                    cx: round2(center.x), cy: round2(center.y), r: radius,
+                    stroke: stroke, 'stroke-width': width, fill: 'none'
+                }));
+            }
+            if (info.mode === 'provider') addCircle(info.size);
+            else if (info.mode === 'consumer') addSocket(info.size);
+            else {
+                addSocket(info.size + 5);
+                addCircle(info.size);
+            }
+        }
+
+        function makeInterfaceNode(mode, x, y) {
+            var group = makeSvg('g', {
+                'data-nm-kind': 'uml-interface',
+                'data-nm-shape': '1',
+                'data-nm-x': round2(x), 'data-nm-y': round2(y),
+                'data-nm-size': '20',
+                'data-nm-interface-mode': mode || 'provider'
+            });
+            group.style.pointerEvents = 'all';
+            group.style.cursor = 'move';
+            group.setAttribute('stroke', state.color);
+            group.setAttribute('stroke-width', state.width);
+            if (state.dash) group.setAttribute('stroke-dasharray', state.width * 3 + ' ' + state.width * 2);
+            redrawInterface(group);
+            return group;
+        }
+
+        function adoptInterface(node) {
+            if (!node.getAttribute('data-nm-kind')) node.setAttribute('data-nm-kind', 'uml-interface');
+            if (!node.hasAttribute('data-nm-x') || !node.hasAttribute('data-nm-y')) {
+                try {
+                    var box = node.getBBox();
+                    node.setAttribute('data-nm-x', box.x + box.width / 2);
+                    node.setAttribute('data-nm-y', box.y + box.height / 2);
+                } catch (e) {}
+            }
+            if (!node.hasAttribute('data-nm-size')) node.setAttribute('data-nm-size', '20');
+            if (!node.hasAttribute('data-nm-interface-mode')) node.setAttribute('data-nm-interface-mode', 'provider');
+            redrawInterface(node);
         }
 
         function adoptShape(copy) {
@@ -3574,6 +4147,16 @@
                 applyShapeRotation(node);
                 return;
             }
+            if (kind === 'uml-interface') {
+                var iface = interfaceInfo(node);
+                iface.x = (iface.x || 0) * sx + offsetX;
+                iface.y = (iface.y || 0) * sy + offsetY;
+                iface.size = Math.max(8, iface.size * Math.min(sx, sy));
+                setInterfaceInfo(node, iface);
+                redrawInterface(node);
+                applyShapeRotation(node);
+                return;
+            }
             if (kind === 'callout') {
                 var info = calloutInfo(node);
                 info.x = (info.x || 0) * sx + offsetX;
@@ -4086,6 +4669,10 @@
                 var classBox = classInfo(node);
                 return {x: classBox.x, y: classBox.y, w: classBox.w, h: classBox.h};
             }
+            if (kind === 'uml-interface') {
+                var iface = interfaceInfo(node);
+                return {x: iface.x, y: iface.y, size: iface.size};
+            }
             return {};
         }
 
@@ -4174,6 +4761,13 @@
                 classBox.y = clampValue(orig.y + dy, 0, Math.max(0, classSize.h - classBox.h));
                 setClassInfo(node, classBox);
                 redrawClass(node);
+            } else if (kind === 'uml-interface') {
+                var iface = interfaceInfo(node);
+                var ifaceSize = viewSize();
+                iface.x = clampValue(orig.x + dx, 0, ifaceSize.w);
+                iface.y = clampValue(orig.y + dy, 0, ifaceSize.h);
+                setInterfaceInfo(node, iface);
+                redrawInterface(node);
             }
             applyShapeRotation(node);
         }
@@ -4479,7 +5073,18 @@
                 });
                 return;
             }
-            if (state.tool === 'class' || state.tool === 'interface') {
+            if (state.tool === 'interface') {
+                event.preventDefault();
+                var ifacePoint = point(event);
+                var iface = makeInterfaceNode('provider', ifacePoint.x, ifacePoint.y);
+                svg.appendChild(iface);
+                state.shapes.push(iface);
+                activateSelect();
+                selectShape(iface, false);
+                if (state.history) state.history.commit();
+                return;
+            }
+            if (state.tool === 'class') {
                 event.preventDefault();
                 var cp = point(event);
                 var size = viewSize();
@@ -4487,7 +5092,7 @@
                 var h = 140;
                 var x = clampValue(cp.x - w / 2, 0, Math.max(0, size.w - w));
                 var y = clampValue(cp.y - h / 2, 0, Math.max(0, size.h - h));
-                var cls = makeClassNode(state.tool, x, y, w, h);
+                var cls = makeClassNode('class', x, y, w, h);
                 svg.appendChild(cls);
                 state.shapes.push(cls);
                 activateSelect();
