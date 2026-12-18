@@ -2316,7 +2316,11 @@ window.addEventListener('load', function () { setTimeout(function () {
               out.lines = node.querySelectorAll('tspan').length;
               out.source = node.getAttribute('data-nm-text');
               out.encoded = node.getAttribute('data-nm-text-json');
-              out.widthHandle = !!svg.querySelector('[data-nm-resize="width"]');
+              out.corners = svg.querySelectorAll(
+                '[data-nm-resize="nw"],[data-nm-resize="ne"],' +
+                '[data-nm-resize="sw"],[data-nm-resize="se"]'
+              ).length;
+              out.fontHandle = !!svg.querySelector('[data-nm-resize="font"]');
               out.rendered = Array.prototype.map.call(node.querySelectorAll('tspan'), function (t) {
                 return t.textContent;
               });
@@ -2336,12 +2340,13 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["lines"] >= 2, result
     assert "\n" in result["source"], result
     assert "\\n" in result["encoded"], result
-    assert result["widthHandle"] is True, result
+    assert result["corners"] == 4, result
+    assert result["fontHandle"] is False, result
     assert len(result["rendered"]) >= 2, result
 
 
 @pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
-def test_text_width_handle_wraps_text(tmp_path):
+def test_text_corner_handle_wraps_text(tmp_path):
     root = _annotation_project(tmp_path)
     page = root / ".NoteManager" / "html" / "a.html"
     script = """<script>
@@ -2368,8 +2373,9 @@ window.addEventListener('load', function () { setTimeout(function () {
         setTimeout(function () {
           var node = state.selected;
           out.widthBefore = node.getAttribute('data-nm-w');
+          out.fontBefore = node.getAttribute('font-size');
           out.linesBefore = node.querySelectorAll('tspan').length;
-          var handle = svg.querySelector('[data-nm-resize="width"]');
+          var handle = svg.querySelector('[data-nm-resize="se"]');
           if (handle) {
             var b = handle.getBoundingClientRect();
             var hx = (b.left + b.right) / 2, hy = (b.top + b.bottom) / 2;
@@ -2385,6 +2391,7 @@ window.addEventListener('load', function () { setTimeout(function () {
           }
           setTimeout(function () {
             out.widthAfter = node.getAttribute('data-nm-w');
+            out.fontAfter = node.getAttribute('font-size');
             out.linesAfter = node.querySelectorAll('tspan').length;
             out.handle = !!handle;
             document.title = JSON.stringify(out);
@@ -2399,6 +2406,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result.get("error") is None, result
     assert result["handle"] is True, result
     assert float(result["widthAfter"]) < float(result["widthBefore"]), result
+    assert result["fontAfter"] == result["fontBefore"], result
     assert result["linesAfter"] > result["linesBefore"], result
 
 
@@ -2619,3 +2627,74 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert len(set(result["xs"])) == 1, result
     assert result["xs"][0] == result["parentX"], result
     assert all(b > a for a, b in zip(result["ys"], result["ys"][1:])), result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_closed_line_toggle_and_fill(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var r = svg.getBoundingClientRect();
+      function ev(x, y) {
+        return new PointerEvent('pointerdown', {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: 1, bubbles: true, button: 0
+        });
+      }
+      document.querySelector('.nm-annotate-tool[data-tool="line"]').click();
+      svg.dispatchEvent(ev(20, 20));
+      svg.dispatchEvent(ev(60, 20));
+      svg.dispatchEvent(ev(40, 60));
+      state.finishPen();
+      setTimeout(function () {
+        var close = overlay.querySelector('input[title="首尾相连（闭合后可填充）"]');
+        out.hasClose = !!close;
+        out.beforeTag = state.selected ? state.selected.nodeName.toLowerCase() : '';
+        if (close) close.click();
+        setTimeout(function () {
+          out.closed = state.selected ? state.selected.getAttribute('data-nm-closed') : null;
+          out.closedTag = state.selected ? state.selected.nodeName.toLowerCase() : '';
+          var rows = Array.prototype.slice.call(overlay.querySelectorAll('.nm-prop-row'));
+          var fillRow = rows.filter(function (row) {
+            var label = row.querySelector('.nm-prop-label');
+            return label && label.textContent === '填充';
+          })[0];
+          out.fillVisible = !!fillRow && fillRow.style.display !== 'none';
+          var fill = fillRow ? fillRow.querySelector('input[type="checkbox"]') : null;
+          if (fill) fill.click();
+          setTimeout(function () {
+            out.fill = state.selected ? state.selected.getAttribute('fill') : null;
+            var close2 = overlay.querySelector('input[title="首尾相连（闭合后可填充）"]');
+            if (close2) close2.click();
+            setTimeout(function () {
+              out.unclosed = state.selected ? state.selected.getAttribute('data-nm-closed') : null;
+              out.unclosedTag = state.selected ? state.selected.nodeName.toLowerCase() : '';
+              out.unclosedFill = state.selected ? state.selected.getAttribute('fill') : null;
+              document.title = JSON.stringify(out);
+            }, 200);
+          }, 200);
+        }, 200);
+      }, 300);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["hasClose"] is True, result
+    assert result["beforeTag"] == "polyline", result
+    assert result["closed"] == "1", result
+    assert result["closedTag"] == "polygon", result
+    assert result["fillVisible"] is True, result
+    assert result["fill"] not in (None, "none"), result
+    assert result["unclosed"] is None, result
+    assert result["unclosedTag"] == "polyline", result
+    assert result["unclosedFill"] == "none", result

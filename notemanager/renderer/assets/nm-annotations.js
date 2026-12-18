@@ -1107,6 +1107,19 @@
         curveLabel.appendChild(curveToggle);
         propsBar.appendChild(curveLabel);
         state.curveToggle = curveToggle;
+        var closedLabel = document.createElement('label');
+        closedLabel.className = 'nm-annotate-check';
+        var closedToggle = document.createElement('input');
+        closedToggle.type = 'checkbox';
+        closedToggle.title = '首尾相连（闭合后可填充）';
+        closedToggle.addEventListener('change', function () {
+            if (state.selected && state.setLineClosed) {
+                state.setLineClosed(state.selected, closedToggle.checked);
+            }
+        });
+        closedLabel.appendChild(closedToggle);
+        propsBar.appendChild(closedLabel);
+        state.closedToggle = closedToggle;
 
         function bindingSelect(title) {
             var select = document.createElement('select');
@@ -1392,6 +1405,7 @@
         wrapProp('markerStart', '起点箭头', markerStart);
         wrapProp('markerEnd', '终点箭头', markerEnd);
         wrapProp('curve', '曲线', curveLabel);
+        wrapProp('closed', '闭合', closedLabel);
         wrapProp('bindStart', '起点关联', bindStart);
         wrapProp('bindEnd', '终点关联', bindEnd);
         wrapProp('calloutBind', '标注关联', calloutBind);
@@ -1600,6 +1614,7 @@
             if (isLine) {
                 ['color', 'width', 'dash', 'markerStart', 'markerEnd', 'curve',
                  'bindStart', 'bindEnd', 'rotation'].forEach(function (key) { showProp(key, true); });
+                if (kind === 'polyline' || kind === 'bezier') showProp('closed', true);
                 if (isClosed) {
                     ['fillColor', 'fillToggle', 'fillOpacity'].forEach(function (key) { showProp(key, true); });
                 }
@@ -1673,6 +1688,8 @@
                 textEdit.value = '';
                 textWidth.disabled = true;
                 textWidth.value = '';
+                closedToggle.disabled = true;
+                closedToggle.checked = false;
                 width.disabled = false;
                 dash.disabled = false;
                 markerStart.disabled = false;
@@ -1820,6 +1837,10 @@
             fontSize.value = String(state.fontSize);
             var closedShape = (kind === 'polyline' || kind === 'bezier') &&
                 node.getAttribute('data-nm-closed') === '1';
+            var canCloseLine = (kind === 'polyline' || kind === 'bezier') &&
+                state.linePointCount && state.linePointCount(node) >= 3;
+            closedToggle.disabled = !canCloseLine;
+            closedToggle.checked = canCloseLine && closedShape;
             var closed = kind === 'rect' || kind === 'ellipse' || isCallout || isClass || closedShape;
             var fill = styleNode.getAttribute('fill') || 'none';
             state.fillEnabled = closed && fill !== 'none';
@@ -2397,12 +2418,15 @@
             });
         }
 
-        function convertLineKind(node, targetKind) {
+        function convertLineKind(node, targetKind, closedOverride) {
             if (!lineLike(node)) return node;
             var current = shapeKind(node);
-            if (targetKind === 'bezier' && current === 'bezier') return node;
-            if (targetKind === 'polyline' && current === 'polyline') return node;
-            var closed = node.getAttribute('data-nm-closed') === '1';
+            var currentClosed = node.getAttribute('data-nm-closed') === '1';
+            if (targetKind === 'bezier' && current === 'bezier' &&
+                (closedOverride == null || !!closedOverride === currentClosed)) return node;
+            if (targetKind === 'polyline' && current === 'polyline' &&
+                (closedOverride == null || !!closedOverride === currentClosed)) return node;
+            var closed = closedOverride == null ? currentClosed : !!closedOverride;
             var points = [];
             var nodes = [];
             if (current === 'line') {
@@ -2429,7 +2453,7 @@
             var tag = targetKind === 'bezier' ? 'path' : (closed ? 'polygon' : 'polyline');
             var newNode = makeSvg(tag, {});
             var skip = {d: 1, points: 1, x1: 1, y1: 1, x2: 1, y2: 1,
-                'data-nm-nodes': 1, 'data-nm-kind': 1, transform: 1};
+                'data-nm-nodes': 1, 'data-nm-kind': 1, 'data-nm-closed': 1, transform: 1};
             Array.prototype.forEach.call(node.attributes || [], function (attr) {
                 if (skip[attr.name]) return;
                 newNode.setAttribute(attr.name, attr.value);
@@ -2460,6 +2484,27 @@
             return newNode;
         }
         state.convertLineKind = convertLineKind;
+        state.linePointCount = function (node) {
+            var kind = shapeKind(node);
+            if (kind === 'polyline') return polylinePoints(node).length;
+            if (kind === 'bezier') return bezierNodes(node).length;
+            return 0;
+        };
+        state.setLineClosed = function (node, closed) {
+            var kind = shapeKind(node);
+            if (kind !== 'polyline' && kind !== 'bezier') return;
+            if (closed && state.linePointCount(node) < 3) {
+                if (state.setStatus) state.setStatus('至少需要 3 个点才能闭合');
+                if (state.syncControls) state.syncControls();
+                return;
+            }
+            var result = convertLineKind(node, kind, !!closed);
+            if (result && result !== node) {
+                applyStyleTo(result);
+                renderSelection();
+                if (state.syncControls) state.syncControls();
+            }
+        };
 
         function lineEndpoints(node) {
             var kind = shapeKind(node);
@@ -3109,9 +3154,19 @@
                 var tbox;
                 try { tbox = node.getBBox(); } catch (e) { return; }
                 if (!tbox || (!tbox.width && !tbox.height)) return;
-                addBox(tbox);
-                addBoxHandle(tbox.x + tbox.width, tbox.y + tbox.height, 'font');
-                addBoxHandle(tbox.x + tbox.width, tbox.y + tbox.height / 2, 'width', 'ew-resize');
+                // 文本像标注一样用四角拖文本框；字号只在右侧属性栏修改。
+                // 高度随行数自动变化，四角拖动只改宽度并重新换行。
+                var textBox = {
+                    x: numberOr(node.getAttribute('x'), tbox.x),
+                    y: tbox.y,
+                    width: Math.max(20, numberOr(node.getAttribute('data-nm-w'), tbox.width)),
+                    height: tbox.height
+                };
+                addBox(textBox);
+                addBoxHandle(textBox.x, textBox.y, 'nw', 'ew-resize');
+                addBoxHandle(textBox.x + textBox.width, textBox.y, 'ne', 'ew-resize');
+                addBoxHandle(textBox.x, textBox.y + textBox.height, 'sw', 'ew-resize');
+                addBoxHandle(textBox.x + textBox.width, textBox.y + textBox.height, 'se', 'ew-resize');
             } else if (kind === 'polyline') {
                 var points = polylinePoints(node);
                 if (points.length < 2) return;
@@ -5550,27 +5605,18 @@
             }
             if (kind === 'text') {
                 var orig = state.original || {};
-                var box = orig.box || node.getBBox();
-                if (part === 'width') {
-                    var newWidth = Math.max(20, Math.min(4000, p.x - (box.x || 0)));
-                    node.setAttribute('data-nm-w', round2(newWidth));
-                    redrawText(node);
-                    applyShapeRotation(node);
-                    return;
+                var left0 = numberOr(orig.x, numberOr(node.getAttribute('x'), 0));
+                var width0 = Math.max(20, numberOr(orig.width,
+                    numberOr(node.getAttribute('data-nm-w'), 20)));
+                var right0 = left0 + width0;
+                var newWidth = width0;
+                if (part.indexOf('w') >= 0) {
+                    newWidth = Math.max(20, Math.min(4000, right0 - p.x));
+                    node.setAttribute('x', round2(Math.max(0, right0 - newWidth)));
+                } else {
+                    newWidth = Math.max(20, Math.min(4000, p.x - left0));
                 }
-                var fontSize = orig.fontSize || Number(node.getAttribute('font-size')) || 28;
-                var left = box.x || 0;
-                var width = Math.max(1, box.width || 1);
-                var scaleX = (p.x - left) / width;
-                var scaleY = (p.y - (box.y || 0)) / Math.max(1, box.height || 1);
-                var scale = Math.max(scaleX, scaleY);
-                var size = Math.max(8, Math.min(160, fontSize * scale));
-                var oldTop = box.y;
-                node.setAttribute('font-size', size);
-                redrawText(node);
-                var newBox = node.getBBox();
-                var y = +node.getAttribute('y') || 0;
-                node.setAttribute('y', y + (oldTop - newBox.y));
+                node.setAttribute('data-nm-w', round2(newWidth));
                 redrawText(node);
                 applyShapeRotation(node);
                 return;
@@ -5684,7 +5730,8 @@
                 if (selectedKind === 'text') {
                     state.original = {
                         box: state.selected.getBBox(),
-                        fontSize: Number(state.selected.getAttribute('font-size')) || 28
+                        x: numberOr(state.selected.getAttribute('x'), 0),
+                        width: Math.max(20, numberOr(state.selected.getAttribute('data-nm-w'), 20))
                     };
                 } else {
                     state.original = geometry(state.selected);
