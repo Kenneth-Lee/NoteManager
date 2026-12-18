@@ -3271,13 +3271,17 @@
                 ? wrapAnnotText(text, width, fontSize)
                 : String(text || '').split(/\r?\n/);
             if (!lines.length) lines = [''];
+            var x = numberOr(node.getAttribute('x'), 0);
+            var y = numberOr(node.getAttribute('y'), 0);
             var lineHeight = fontSize * 1.25;
             node.textContent = '';
-            // tspan 不能写绝对的 x/y：文本的移动、字号调整、画板缩放都只改
-            // 外层 <text> 的 x/y；绝对坐标会把外层移动盖住，表现为文字拖不动、
-            // 编辑后位置跳走。只写相对 dy，让所有行继承外层坐标。
+            // 每行都必须有 x 才能从同一个左边开始（只写相对 dy 会让下一行
+            // 接着上一行的结尾继续排，形成阶梯）。外层 x/y 仍是唯一的位置
+            // 来源；所有修改外层位置的地方都必须调用 redrawText 同步这里。
             lines.forEach(function (line, index) {
-                var tspan = makeSvg('tspan', index ? {dy: round2(lineHeight)} : {});
+                var tspan = makeSvg('tspan', {
+                    x: round2(x), y: round2(y + index * lineHeight)
+                });
                 tspan.textContent = line || ' ';
                 node.appendChild(tspan);
             });
@@ -5363,6 +5367,7 @@
             if (kind === 'rect' || kind === 'text') {
                 node.setAttribute('x', Math.max(0, orig.x + dx));
                 node.setAttribute('y', Math.max(0, orig.y + dy));
+                if (kind === 'text') redrawText(node);
             } else if (kind === 'ellipse') {
                 node.setAttribute('cx', Math.max(0, orig.cx + dx));
                 node.setAttribute('cy', Math.max(0, orig.cy + dy));
@@ -5566,6 +5571,7 @@
                 var newBox = node.getBBox();
                 var y = +node.getAttribute('y') || 0;
                 node.setAttribute('y', y + (oldTop - newBox.y));
+                redrawText(node);
                 applyShapeRotation(node);
                 return;
             }

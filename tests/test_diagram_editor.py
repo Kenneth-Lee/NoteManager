@@ -2439,6 +2439,9 @@ window.addEventListener('load', function () { setTimeout(function () {
           out.created = [node.getAttribute('x'), node.getAttribute('y')];
           out.expected = [30 * vb[2] / r.width, 40 * vb[3] / r.height];
           out.tspanAbsolute = !!node.querySelector('tspan[x], tspan[y]');
+          out.createdXs = Array.prototype.map.call(node.querySelectorAll('tspan'), function (t) {
+            return t.getAttribute('x');
+          });
           var target = node.querySelector('tspan') || node;
           var b = target.getBoundingClientRect();
           target.dispatchEvent(new PointerEvent('pointerdown', {
@@ -2464,6 +2467,9 @@ window.addEventListener('load', function () { setTimeout(function () {
               out.afterEdit = [node.getAttribute('x'), node.getAttribute('y')];
               out.lines = node.querySelectorAll('tspan').length;
               out.tspanAbsoluteAfter = !!node.querySelector('tspan[x], tspan[y]');
+              out.editXs = Array.prototype.map.call(node.querySelectorAll('tspan'), function (t) {
+                return t.getAttribute('x');
+              });
               node.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
               setTimeout(function () {
                 var inline = overlay.querySelector('.nm-inline-text-editor');
@@ -2489,12 +2495,14 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result.get("error") is None, result
     assert float(result["created"][0]) == pytest.approx(float(result["expected"][0]), abs=2), result
     assert float(result["created"][1]) == pytest.approx(float(result["expected"][1]), abs=2), result
-    assert result["tspanAbsolute"] is False, result
+    assert result["tspanAbsolute"] is True, result
+    assert len(set(result["createdXs"])) == 1, result
     assert float(result["dragged"][0]) > float(result["created"][0]) + 10, result
     assert float(result["dragged"][1]) > float(result["created"][1]) + 10, result
     assert result["afterEdit"] == result["dragged"], result
     assert result["lines"] >= 2, result
-    assert result["tspanAbsoluteAfter"] is False, result
+    assert result["tspanAbsoluteAfter"] is True, result
+    assert len(set(result["editXs"])) == 1, result
     assert result["afterInline"] == result["dragged"], result
     assert result["inlineDone"] is True, result
 
@@ -2555,3 +2563,59 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert abs(result["inputLeft"] - result["clickX"]) < 4, result
     assert abs(float(result["textX"]) - float(result["expectedX"])) < 2, result
     assert result["text"] == "zoomed", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_wrapped_text_lines_share_left_edge(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var r = svg.getBoundingClientRect();
+      document.querySelector('.nm-annotate-tool[data-tool="text"]').click();
+      svg.dispatchEvent(new PointerEvent('pointerdown', {
+        clientX: r.left + 30, clientY: r.top + 40,
+        pointerId: 1, bubbles: true, button: 0
+      }));
+      setTimeout(function () {
+        var input = overlay.querySelector('.nm-inline-text-editor');
+        if (input) {
+          input.value = '文本\\n这里包括很多内容';
+          input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+        }
+        setTimeout(function () {
+          var node = state.selected;
+          var width = overlay.querySelector('input[title="文本宽度（自动换行）"]');
+          if (width) {
+            width.value = '50';
+            width.dispatchEvent(new Event('input', {bubbles: true}));
+          }
+          setTimeout(function () {
+            var spans = Array.prototype.slice.call(node.querySelectorAll('tspan'));
+            out.width = node.getAttribute('data-nm-w');
+            out.xs = spans.map(function (t) { return t.getAttribute('x'); });
+            out.ys = spans.map(function (t) { return Number(t.getAttribute('y')); });
+            out.parentX = node.getAttribute('x');
+            out.lines = spans.length;
+            document.title = JSON.stringify(out);
+          }, 250);
+        }, 300);
+      }, 250);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["width"] == "50", result
+    assert result["lines"] >= 2, result
+    assert len(set(result["xs"])) == 1, result
+    assert result["xs"][0] == result["parentX"], result
+    assert all(b > a for a, b in zip(result["ys"], result["ys"][1:])), result
