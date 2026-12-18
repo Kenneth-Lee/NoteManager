@@ -72,26 +72,61 @@
             .then(function (data) {
                 if (statusEl) {
                     statusEl.textContent = data.ok ? ('已用 ' + (data.editor || '系统程序') + ' 打开，保存后页面自动刷新') : ('打开失败：' + (data.error || ''));
-                    setTimeout(function () { statusEl.textContent = ''; }, 4000);
+                    statusEl.style.display = 'inline-block';
+                    setTimeout(function () { statusEl.textContent = ''; statusEl.style.display = 'none'; }, 4000);
                 }
             })
-            .catch(function () { if (statusEl) statusEl.textContent = '打开失败：网络错误'; });
+            .catch(function () {
+                if (statusEl) {
+                    statusEl.textContent = '打开失败：网络错误';
+                    statusEl.style.display = 'inline-block';
+                }
+            });
     }
-    function addEditButton(actions, info) {
+    function openSvgEditChoice(img, info, status) {
+        var overlay = document.createElement('div');
+        overlay.className = 'nm-zoom-overlay nm-edit-choice-overlay';
+        overlay.innerHTML = '<div class="nm-zoom-dialog nm-edit-choice-dialog" role="dialog" aria-label="编辑 SVG">' +
+            '<div class="nm-zoom-head"><h2>编辑 SVG</h2>' +
+            '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
+            '<p class="nm-export-desc">这个 SVG 可以用内置简单示意图编辑器，或用外部编辑器编辑。</p>' +
+            '<div class="nm-export-actions">' +
+            '<button type="button" class="nm-annotate-cancel nm-edit-external">外部编辑</button>' +
+            '<button type="button" class="nm-annotate-save nm-edit-internal">内置示意图编辑</button>' +
+            '</div></div>';
+        document.body.appendChild(overlay);
+        function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
+        overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
+        overlay.addEventListener('mousedown', function (event) {
+            if (event.target === overlay) close();
+        });
+        overlay.querySelector('.nm-edit-external').addEventListener('click', function () {
+            close();
+            openExternal(info, status);
+        });
+        overlay.querySelector('.nm-edit-internal').addEventListener('click', function () {
+            close();
+            openSvgFileEditor(img, info);
+        });
+    }
+
+    function addEditButton(actions, img, info) {
         var edit = document.createElement('button');
         edit.type = 'button';
         edit.className = 'nm-annotate-btn nm-image-edit-btn';
         edit.textContent = '编辑';
-        edit.title = '用外部编辑器打开这个文件（按扩展名在配置 image_editors 里选择；保存后自动刷新）';
+        edit.title = '编辑文件；SVG 可选择内置示意图编辑器或外部编辑器';
         edit.style.display = (info.rel || info.tempAsset) ? '' : 'none';
         actions.appendChild(edit);
         var status = document.createElement('span');
         status.className = 'nm-image-edit-status';
+        status.style.display = 'none';
         actions.appendChild(status);
         edit.addEventListener('click', function (event) {
             event.preventDefault();
             event.stopPropagation();
-            openExternal(info, status);
+            if (info.rel && /\.svg$/i.test(info.rel)) openSvgEditChoice(img, info, status);
+            else openExternal(info, status);
         });
     }
 
@@ -139,6 +174,7 @@
         var button = document.createElement('button');
         button.type = 'button';
         button.className = 'nm-annotate-btn nm-svg-file-edit-btn';
+        button.style.display = 'none';
         button.textContent = '示意图编辑';
         button.title = '用内置示意图编辑器编辑这个 SVG 文件（复杂 SVG 仍可使用外部“编辑”）';
         button.addEventListener('click', function (event) {
@@ -243,6 +279,23 @@
     function lineLike(node) {
         var kind = shapeKind(node);
         return kind === 'line' || kind === 'polyline' || kind === 'bezier';
+    }
+
+    function bindingTargetLabel(node) {
+        var kind = shapeKind(node);
+        var names = {
+            rect: '框', ellipse: '圈', text: '文字', callout: '标注', group: '组合',
+            'class': '类', interface: '接口'
+        };
+        var name = names[kind] || kind || node.nodeName.toLowerCase();
+        if (kind === 'class' || kind === 'interface') {
+            var cls = node.getAttribute('data-nm-name') || '';
+            if (cls) name = name + ' ' + cls;
+        } else if (kind === 'text') {
+            name = name + ' ' + String(node.textContent || '').slice(0, 20);
+        }
+        var id = node.getAttribute('data-nm-id') || '';
+        return name + (id ? ' [' + id + ']' : '');
     }
 
     function markerKind(node, position) {
@@ -872,7 +925,7 @@
         else img.addEventListener('load', ready, {once: true});
 
         addSvgFileButton(actions, img, info);
-        addEditButton(actions, info);
+        addEditButton(actions, img, info);
         addDeleteImageButton(actions, img, info);
         btn.style.display = info.rel ? '' : 'none';
         zoomBtn.addEventListener('click', function (event) {
@@ -1018,6 +1071,33 @@
         propsBar.appendChild(curveLabel);
         state.curveToggle = curveToggle;
 
+        function bindingSelect(title) {
+            var select = document.createElement('select');
+            select.className = 'nm-annotate-width';
+            select.title = title;
+            select.disabled = true;
+            propsBar.appendChild(select);
+            return select;
+        }
+        var bindStart = bindingSelect('起点关联对象');
+        var bindEnd = bindingSelect('终点关联对象');
+        var calloutBind = bindingSelect('标注关联对象');
+        bindStart.addEventListener('change', function () {
+            if (state.selected && lineLike(state.selected)) {
+                state.bindLineEndpoint(state.selected, 'start', bindStart.value);
+            }
+        });
+        bindEnd.addEventListener('change', function () {
+            if (state.selected && lineLike(state.selected)) {
+                state.bindLineEndpoint(state.selected, 'end', bindEnd.value);
+            }
+        });
+        calloutBind.addEventListener('change', function () {
+            if (state.selected && shapeKind(state.selected) === 'callout') {
+                state.bindCalloutTarget(state.selected, calloutBind.value);
+            }
+        });
+
         var fontSize = document.createElement('select');
         fontSize.className = 'nm-annotate-width';
         fontSize.title = '文字大小';
@@ -1046,6 +1126,37 @@
             state.setRotation(rotation.value);
         });
         propsBar.appendChild(rotation);
+
+        var classNameSize = document.createElement('select');
+        classNameSize.className = 'nm-annotate-width';
+        classNameSize.title = '类名字号';
+        [12, 16, 20, 24, 28, 32, 40, 48].forEach(function (size) {
+            var option = document.createElement('option');
+            option.value = String(size);
+            option.textContent = size + 'px';
+            if (size === (state.classNameSize || 20)) option.selected = true;
+            classNameSize.appendChild(option);
+        });
+        classNameSize.addEventListener('change', function () {
+            state.classNameSize = Number(classNameSize.value) || 20;
+            state.applyStyle();
+        });
+        propsBar.appendChild(classNameSize);
+        var classBodySize = document.createElement('select');
+        classBodySize.className = 'nm-annotate-width';
+        classBodySize.title = '类正文（类型、属性、方法）字号';
+        [10, 12, 14, 16, 18, 20, 24].forEach(function (size) {
+            var option = document.createElement('option');
+            option.value = String(size);
+            option.textContent = size + 'px';
+            if (size === (state.classBodySize || 12)) option.selected = true;
+            classBodySize.appendChild(option);
+        });
+        classBodySize.addEventListener('change', function () {
+            state.classBodySize = Number(classBodySize.value) || 12;
+            state.applyStyle();
+        });
+        propsBar.appendChild(classBodySize);
 
         var fillColor = document.createElement('input');
         fillColor.type = 'color';
@@ -1150,6 +1261,84 @@
         }
 
         state.updateInfo = updateInfo;
+        function fillBindingSelect(select, node, position) {
+            select.textContent = '';
+            var empty = document.createElement('option');
+            empty.value = '';
+            empty.textContent = '未关联';
+            select.appendChild(empty);
+            if (!node || !lineLike(node)) {
+                select.disabled = true;
+                select.value = '';
+                return;
+            }
+            select.disabled = false;
+            var seen = {};
+            state.shapes.forEach(function (target) {
+                if (!target || target === node || lineLike(target) || target.contains(node)) return;
+                var id = target.getAttribute('data-nm-id');
+                if (!id && state.ensureShapeId) id = state.ensureShapeId(target);
+                if (!id || seen[id]) return;
+                seen[id] = true;
+                var option = document.createElement('option');
+                option.value = id;
+                option.textContent = bindingTargetLabel(target);
+                select.appendChild(option);
+            });
+            var current = node.getAttribute('data-nm-' + position + '-ref') || '';
+            if (current && !seen[current]) {
+                var target = null;
+                try { target = document.querySelector('.nm-annotate-svg [data-nm-id="' + current + '"]'); } catch (e) {}
+                if (target) {
+                    var extra = document.createElement('option');
+                    extra.value = current;
+                    extra.textContent = bindingTargetLabel(target);
+                    select.appendChild(extra);
+                }
+            }
+            select.value = current;
+        }
+        function fillCalloutSelect(select, node) {
+            select.textContent = '';
+            if (!node || shapeKind(node) !== 'callout') {
+                var empty = document.createElement('option');
+                empty.value = '';
+                empty.textContent = '未关联';
+                select.appendChild(empty);
+                select.disabled = true;
+                select.value = '';
+                return;
+            }
+            var blank = document.createElement('option');
+            blank.value = '';
+            blank.textContent = '未关联';
+            select.appendChild(blank);
+            select.disabled = false;
+            var current = node.getAttribute('data-nm-target-ref') || '';
+            var seen = {};
+            state.shapes.forEach(function (target) {
+                if (!target || target === node || lineLike(target) || target.contains(node)) return;
+                var id = target.getAttribute('data-nm-id');
+                if (!id && state.ensureShapeId) id = state.ensureShapeId(target);
+                if (!id || seen[id]) return;
+                seen[id] = true;
+                var option = document.createElement('option');
+                option.value = id;
+                option.textContent = bindingTargetLabel(target);
+                select.appendChild(option);
+            });
+            if (current && !seen[current]) {
+                var target = null;
+                try { target = svg.querySelector('[data-nm-id="' + current + '"]'); } catch (e) {}
+                if (target) {
+                    var extra = document.createElement('option');
+                    extra.value = current;
+                    extra.textContent = bindingTargetLabel(target);
+                    select.appendChild(extra);
+                }
+            }
+            select.value = current;
+        }
         state.syncControls = function () {
             var node = state.selected;
             if (!node) {
@@ -1160,6 +1349,13 @@
                 markerStart.value = state.markerStart || '';
                 markerEnd.value = state.markerEnd || '';
                 if (state.curveToggle) state.curveToggle.checked = !!state.lineCurve;
+                fillBindingSelect(bindStart, null, 'start');
+                fillBindingSelect(bindEnd, null, 'end');
+                fillCalloutSelect(calloutBind, null);
+                classNameSize.value = String(state.classNameSize || 20);
+                classBodySize.value = String(state.classBodySize || 12);
+                classNameSize.disabled = true;
+                classBodySize.disabled = true;
                 fontSize.disabled = false;
                 rotation.disabled = true;
                 rotation.value = '0';
@@ -1178,6 +1374,17 @@
             var isCallout = kind === 'callout';
             var isClass = kind === 'class' || kind === 'interface';
             var isLine = kind === 'line' || kind === 'polyline' || kind === 'bezier';
+            classNameSize.disabled = !isClass;
+            classBodySize.disabled = !isClass;
+            if (isClass) {
+                var classMeta = state.classInfo(node);
+                state.classNameSize = classMeta.nameSize;
+                state.classBodySize = classMeta.bodySize;
+                ensureOption(classNameSize, classMeta.nameSize, classMeta.nameSize + 'px');
+                ensureOption(classBodySize, classMeta.bodySize, classMeta.bodySize + 'px');
+                classNameSize.value = String(classMeta.nameSize);
+                classBodySize.value = String(classMeta.bodySize);
+            }
             markerStart.disabled = !isLine;
             markerEnd.disabled = !isLine;
             if (isLine) {
@@ -1186,6 +1393,9 @@
                 state.lineCurve = kind === 'bezier';
                 if (state.curveToggle) state.curveToggle.checked = state.lineCurve;
             }
+            fillBindingSelect(bindStart, node, 'start');
+            fillBindingSelect(bindEnd, node, 'end');
+            fillCalloutSelect(calloutBind, node);
             markerStart.value = state.markerStart || '';
             markerEnd.value = state.markerEnd || '';
             editText.disabled = state.selection.length !== 1 || !(isText || isCallout || isClass);
@@ -1403,6 +1613,8 @@
             markerStart: '',
             markerEnd: '',
             lineCurve: false,
+            classNameSize: 20,
+            classBodySize: 12,
             fontSize: 28,
             fillColor: '#ffeb3b',
             fillOpacity: 30,
@@ -1499,7 +1711,7 @@
                     var g = geometry(node);
                     moveTo(node, g, dx, dy);
                 });
-                updateBoundLines();
+                updateBoundLines(this.selection);
                 renderSelection();
             },
             duplicateSelection: function () {
@@ -1528,6 +1740,8 @@
                 renderSelection();
             }
         };
+        state.ensureShapeId = ensureShapeId;
+        state.classInfo = classInfo;
         editor._nmState = state;
         var selectionGroup = null;
 
@@ -1573,7 +1787,9 @@
                 else node.removeAttribute('fill-opacity');
                 if (state.dash) node.setAttribute('stroke-dasharray', state.width * 3 + ' ' + state.width * 2);
                 else node.removeAttribute('stroke-dasharray');
-                redrawClass(node);
+                node.setAttribute('data-nm-name-size', state.classNameSize || 20);
+                node.setAttribute('data-nm-body-size', state.classBodySize || 12);
+                redrawClass(node, {fit: true});
                 return;
             }
             if (kind === 'polyline' || kind === 'bezier') {
@@ -1644,8 +1860,8 @@
                     shape: {tag: 'path', attrs: {d: 'M 0 0 L 10 6 L 0 12 Z', fill: '#fff', 'stroke-width': '1.5'}}};
             }
             if (kind === 'diamond' || kind === 'odiamond') {
-                return {viewBox: '0 0 12 12', refX: 10, refY: 6, markerWidth: 6, markerHeight: 6,
-                    shape: {tag: 'path', attrs: {d: 'M 0 6 L 5 0 L 10 6 L 5 12 Z',
+                return {viewBox: '0 0 12 8', refX: 12, refY: 4, markerWidth: 7, markerHeight: 4.5,
+                    shape: {tag: 'path', attrs: {d: 'M 0 4 L 6 0 L 12 4 L 6 8 Z',
                         fill: kind === 'diamond' ? 'currentColor' : '#fff', 'stroke-width': '1.5'}}};
             }
             if (kind === 'dot') {
@@ -1695,10 +1911,14 @@
                     node.setAttribute(key, id);
                 }
                 var current = state.defs.querySelector('marker[id="' + id + '"]');
-                if (!current || current.getAttribute('data-nm-marker-kind') !== kind ||
-                    current.getAttribute('data-nm-marker-color') !== color) {
-                    ensureMarkerDef(id, kind, color);
+                if (current && (current.getAttribute('data-nm-marker-kind') !== kind ||
+                    current.getAttribute('data-nm-marker-color') !== color)) {
+                    if (current.parentNode) current.parentNode.removeChild(current);
+                    id = 'nm-marker-' + position + '-' + (++state.markerSeq) + '-' + Date.now().toString(36);
+                    node.setAttribute(key, id);
+                    current = null;
                 }
+                if (!current) ensureMarkerDef(id, kind, color);
                 node.setAttribute('marker-' + position, 'url(#' + id + ')');
             });
         }
@@ -1759,7 +1979,7 @@
             if (state.selected === node) state.selected = newNode;
             ensureShapeMarkers(newNode, newNode.getAttribute('stroke') || state.color);
             applyShapeRotation(newNode);
-            updateBoundLines();
+            updateBoundLines([newNode]);
             if (state.history) state.history.commit();
             if (state.syncControls) state.syncControls();
             renderSelection();
@@ -1786,7 +2006,7 @@
             return null;
         }
 
-        function setLineEndpoint(node, which, point) {
+        function setLineEndpoint(node, which, point, align) {
             var kind = shapeKind(node);
             if (kind === 'line') {
                 node.setAttribute(which === 'start' ? 'x1' : 'x2', point.x);
@@ -1816,6 +2036,17 @@
                 current.iy += dy;
                 current.ox += dx;
                 current.oy += dy;
+                if (align && nodes.length > 1) {
+                    if (which === 'start') {
+                        var afterStart = nodes[1];
+                        current.ox = point.x + (afterStart.x - point.x) / 3;
+                        current.oy = point.y + (afterStart.y - point.y) / 3;
+                    } else {
+                        var beforeEnd = nodes[nodes.length - 2];
+                        current.ix = point.x + (beforeEnd.x - point.x) / 3;
+                        current.iy = point.y + (beforeEnd.y - point.y) / 3;
+                    }
+                }
                 setBezierNodes(node, nodes);
                 applyShapeRotation(node);
             }
@@ -1858,11 +2089,12 @@
             return {x: cx + dx * scale, y: cy + dy * scale};
         }
 
-        function updateLineBinding(node) {
+        function updateLineBinding(node, onlyPosition) {
             if (!lineLike(node)) return;
             var endpoints = lineEndpoints(node);
             if (!endpoints) return;
-            ['start', 'end'].forEach(function (position) {
+            var positions = onlyPosition ? [onlyPosition] : ['start', 'end'];
+            positions.forEach(function (position) {
                 var target = boundTarget(node, position);
                 if (!target) {
                     node.removeAttribute('data-nm-' + position + '-ref');
@@ -1872,40 +2104,118 @@
                 var box = visualBounds(target);
                 if (!box) return;
                 var point = attachmentPoint(box, other);
-                setLineEndpoint(node, position, point);
+                setLineEndpoint(node, position, point, true);
                 if (position === 'start') endpoints.start = point;
                 else endpoints.end = point;
             });
         }
 
-        function bindLineEndpoints(node, announce) {
-            if (!lineLike(node)) return;
-            var endpoints = lineEndpoints(node);
-            if (!endpoints) return;
-            ['start', 'end'].forEach(function (position) {
-                var target = findBindingTarget(endpoints[position], node);
-                if (target) {
-                    ensureShapeId(target);
-                    node.setAttribute('data-nm-' + position + '-ref', target.getAttribute('data-nm-id'));
-                } else {
-                    node.removeAttribute('data-nm-' + position + '-ref');
-                }
-            });
-            updateLineBinding(node);
-            if (announce && (node.getAttribute('data-nm-start-ref') ||
-                node.getAttribute('data-nm-end-ref'))) {
-                setStatus('线条端点已关联到对象');
+        function updateCalloutBinding(node) {
+            if (shapeKind(node) !== 'callout') return;
+            var id = node.getAttribute('data-nm-target-ref');
+            if (!id) return;
+            var target = null;
+            try { target = svg.querySelector('[data-nm-id="' + id + '"]'); } catch (e) {}
+            if (!target) {
+                node.removeAttribute('data-nm-target-ref');
+                return;
             }
+            var info = calloutInfo(node);
+            var box = visualBounds(target);
+            if (!box) return;
+            var point = attachmentPoint(box, {
+                x: info.x + info.w / 2, y: info.y + info.h / 2
+            });
+            info.tx = point.x;
+            info.ty = point.y;
+            setCalloutInfo(node, info);
+            redrawCallout(node, {fit: false});
+            applyShapeRotation(node);
         }
 
-        function updateBoundLines() {
+        function updateBoundLines(changedNodes) {
+            var changed = null;
+            if (changedNodes) {
+                changed = {};
+                changedNodes.forEach(function (node) {
+                    if (!node) return;
+                    var id = node.getAttribute && node.getAttribute('data-nm-id');
+                    if (id) changed[id] = true;
+                    if (node.querySelectorAll) {
+                        node.querySelectorAll('[data-nm-id]').forEach(function (child) {
+                            changed[child.getAttribute('data-nm-id')] = true;
+                        });
+                    }
+                });
+            }
             state.shapes.forEach(function (node) {
-                if (lineLike(node) &&
-                    (node.getAttribute('data-nm-start-ref') || node.getAttribute('data-nm-end-ref'))) {
-                    updateLineBinding(node);
+                if (!lineLike(node)) return;
+                var lineId = node.getAttribute('data-nm-id');
+                var lineChanged = changed && lineId && changed[lineId];
+                ['start', 'end'].forEach(function (position) {
+                    if (!node.getAttribute('data-nm-' + position + '-ref')) return;
+                    var target = boundTarget(node, position);
+                    if (!target) {
+                        node.removeAttribute('data-nm-' + position + '-ref');
+                        return;
+                    }
+                    if (!changed || lineChanged ||
+                        changed[target.getAttribute('data-nm-id')]) {
+                        updateLineBinding(node, position);
+                    }
+                });
+            });
+            state.shapes.forEach(function (node) {
+                if (shapeKind(node) !== 'callout') return;
+                var ref = node.getAttribute('data-nm-target-ref');
+                if (!ref) return;
+                var target = null;
+                try { target = svg.querySelector('[data-nm-id="' + ref + '"]'); } catch (e) {}
+                if (!target) {
+                    node.removeAttribute('data-nm-target-ref');
+                    return;
+                }
+                var calloutId = node.getAttribute('data-nm-id');
+                var calloutChanged = changed && calloutId && changed[calloutId];
+                if (!changed || calloutChanged || changed[target.getAttribute('data-nm-id')]) {
+                    updateCalloutBinding(node);
                 }
             });
         }
+
+        state.bindLineEndpoint = function (node, position, targetId) {
+            if (!lineLike(node)) return;
+            var value = String(targetId || '');
+            if (!value) {
+                node.removeAttribute('data-nm-' + position + '-ref');
+            } else {
+                var target = null;
+                try { target = svg.querySelector('[data-nm-id="' + value + '"]'); } catch (e) {}
+                if (!target || target === node || lineLike(target)) return;
+                node.setAttribute('data-nm-' + position + '-ref', value);
+            }
+            updateLineBinding(node, position);
+            if (state.history) state.history.commit();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        };
+
+        state.bindCalloutTarget = function (node, targetId) {
+            if (shapeKind(node) !== 'callout') return;
+            var value = String(targetId || '');
+            if (!value) {
+                node.removeAttribute('data-nm-target-ref');
+            } else {
+                var target = null;
+                try { target = svg.querySelector('[data-nm-id="' + value + '"]'); } catch (e) {}
+                if (!target || target === node || lineLike(target)) return;
+                node.setAttribute('data-nm-target-ref', value);
+            }
+            updateCalloutBinding(node);
+            if (state.history) state.history.commit();
+            if (state.syncControls) state.syncControls();
+            renderSelection();
+        };
 
         function applyMarkersFromState(node) {
             if (!node) return;
@@ -2380,6 +2690,19 @@
             }
         }
 
+        function decodeClassText(value) {
+            if (value == null) return '';
+            try {
+                var parsed = JSON.parse(value);
+                if (typeof parsed === 'string') return parsed;
+            } catch (e) {}
+            return String(value);
+        }
+
+        function encodeClassText(value) {
+            return JSON.stringify(String(value == null ? '' : value));
+        }
+
         function classInfo(node) {
             var kind = shapeKind(node);
             return {
@@ -2390,8 +2713,12 @@
                 name: node.getAttribute('data-nm-name') ||
                     (kind === 'interface' ? 'Interface' : 'Class'),
                 stereotype: node.getAttribute('data-nm-stereotype') || '',
-                attributes: node.getAttribute('data-nm-attributes') || '',
-                methods: node.getAttribute('data-nm-methods') || ''
+                attributes: decodeClassText(node.getAttribute('data-nm-attributes-json') ||
+                    node.getAttribute('data-nm-attributes') || ''),
+                methods: decodeClassText(node.getAttribute('data-nm-methods-json') ||
+                    node.getAttribute('data-nm-methods') || ''),
+                nameSize: numberOr(node.getAttribute('data-nm-name-size'), 20),
+                bodySize: numberOr(node.getAttribute('data-nm-body-size'), 12)
             };
         }
 
@@ -2404,6 +2731,10 @@
             node.setAttribute('data-nm-stereotype', info.stereotype == null ? '' : String(info.stereotype));
             node.setAttribute('data-nm-attributes', info.attributes == null ? '' : String(info.attributes));
             node.setAttribute('data-nm-methods', info.methods == null ? '' : String(info.methods));
+            node.setAttribute('data-nm-attributes-json', encodeClassText(info.attributes));
+            node.setAttribute('data-nm-methods-json', encodeClassText(info.methods));
+            if (info.nameSize != null) node.setAttribute('data-nm-name-size', round2(info.nameSize));
+            if (info.bodySize != null) node.setAttribute('data-nm-body-size', round2(info.bodySize));
         }
 
         function classStyle(node) {
@@ -2423,13 +2754,29 @@
             return '<<' + text + '>>';
         }
 
-        function redrawClass(node) {
+        function redrawClass(node, options) {
+            options = options || {};
             var info = classInfo(node);
             var style = classStyle(node);
             var textColor = style.stroke;
             var family = 'sans-serif';
-            var children = Array.prototype.slice.call(node.children || []);
-            if (children.length) node.textContent = '';
+            if (node.children && node.children.length) node.textContent = '';
+            var nameFont = Math.max(8, Math.min(96, info.nameSize || 20));
+            var bodyFont = Math.max(8, Math.min(96, info.bodySize || 12));
+            var stereoFont = Math.max(9, Math.min(96, bodyFont - 2));
+            var stereo = displayStereotype(info.stereotype);
+            var headerH = nameFont + (stereo ? stereoFont + 10 : 0) + 14;
+            var lineHeight = bodyFont * 1.3;
+            var attrLines = info.attributes
+                ? wrapAnnotText(info.attributes, Math.max(20, info.w - 16), bodyFont) : [];
+            var methodLines = info.methods
+                ? wrapAnnotText(info.methods, Math.max(20, info.w - 16), bodyFont) : [];
+            var attrH = attrLines.length ? attrLines.length * lineHeight + 18 : 18;
+            var methodH = methodLines.length ? methodLines.length * lineHeight + 18 : 18;
+            if (options.fit === true) {
+                info.h = Math.max(80, headerH + attrH + methodH);
+                setClassInfo(node, info);
+            }
             var box = makeSvg('rect', {
                 'data-nm-part': 'box',
                 x: round2(info.x), y: round2(info.y),
@@ -2439,9 +2786,8 @@
             });
             if (style.dash) box.setAttribute('stroke-dasharray', style.dash);
             node.appendChild(box);
-            var headerH = Math.min(48, Math.max(26, info.h * 0.30));
-            var splitY = info.y + headerH + Math.max(1, (info.h - headerH) * 0.48);
             var headerBottom = info.y + headerH;
+            var splitY = Math.min(info.y + info.h, headerBottom + attrH);
             node.appendChild(makeSvg('line', {
                 'data-nm-part': 'header-line',
                 x1: round2(info.x), y1: round2(headerBottom),
@@ -2454,16 +2800,12 @@
                 x2: round2(info.x + info.w), y2: round2(splitY),
                 stroke: style.stroke, 'stroke-width': style.strokeWidth
             }));
-            var stereo = displayStereotype(info.stereotype);
-            var nameSize = 16;
-            var small = 11;
-            var bodySize = 12;
             if (stereo) {
                 var stereoNode = makeSvg('text', {
                     'data-nm-part': 'stereotype',
-                    x: round2(info.x + info.w / 2), y: round2(info.y + 15),
+                    x: round2(info.x + info.w / 2), y: round2(info.y + stereoFont + 3),
                     'text-anchor': 'middle', fill: textColor,
-                    'font-size': small, 'font-family': family
+                    'font-size': stereoFont, 'font-family': family
                 });
                 stereoNode.textContent = stereo;
                 node.appendChild(stereoNode);
@@ -2471,31 +2813,26 @@
             var nameNode = makeSvg('text', {
                 'data-nm-part': 'name',
                 x: round2(info.x + info.w / 2),
-                y: round2(stereo ? headerBottom - 7 : info.y + headerH / 2 + 5),
+                y: round2(headerBottom - 8),
                 'text-anchor': 'middle', fill: textColor,
-                'font-size': nameSize, 'font-family': family
+                'font-size': nameFont, 'font-family': family
             });
             nameNode.textContent = info.name || '';
             node.appendChild(nameNode);
-            function appendLines(text, top, maxBottom, part) {
-                if (!text) return;
-                var size = bodySize;
-                var lineHeight = size * 1.25;
-                var maxLines = Math.max(1, Math.floor((maxBottom - top) / lineHeight));
-                var lines = wrapAnnotText(text, Math.max(20, info.w - 16), size);
-                lines.slice(0, maxLines).forEach(function (line, index) {
+            function appendLines(lines, top, part) {
+                lines.forEach(function (line, index) {
                     var el = makeSvg('text', {
                         'data-nm-part': part,
                         x: round2(info.x + 8),
-                        y: round2(top + size * 0.82 + index * lineHeight),
-                        fill: textColor, 'font-size': size, 'font-family': family
+                        y: round2(top + bodyFont + index * lineHeight),
+                        fill: textColor, 'font-size': bodyFont, 'font-family': family
                     });
                     el.textContent = line || ' ';
                     node.appendChild(el);
                 });
             }
-            appendLines(info.attributes, headerBottom + 16, splitY - 3, 'attribute');
-            appendLines(info.methods, splitY + 16, info.y + info.h - 4, 'method');
+            appendLines(attrLines, headerBottom + 6, 'attribute');
+            appendLines(methodLines, splitY + 6, 'method');
         }
 
         function makeClassNode(kind, x, y, width, height) {
@@ -2514,9 +2851,11 @@
                 x: x, y: y, w: width, h: height,
                 name: kind === 'interface' ? 'Interface' : 'Class',
                 stereotype: kind === 'interface' ? 'interface' : '',
-                attributes: '', methods: ''
+                attributes: '', methods: '',
+                nameSize: state.classNameSize || 20,
+                bodySize: state.classBodySize || 12
             });
-            redrawClass(group);
+            redrawClass(group, {fit: true});
             return group;
         }
 
@@ -2586,7 +2925,7 @@
                 next.attributes = attributes.value;
                 next.methods = methods.value;
                 setClassInfo(node, next);
-                redrawClass(node);
+                redrawClass(node, {fit: true});
                 renderSelection();
                 if (state.syncControls) state.syncControls();
                 if (state.history) state.history.commit();
@@ -3075,7 +3414,6 @@
             var node = pen.node;
             state.pen = null;
             state.shapes.push(node);
-            bindLineEndpoints(node, false);
             activateSelect();
             selectShape(node, false);
             setStatus(pen.closed ? '已闭合；勾选「填充」即可填充' : '');
@@ -4201,7 +4539,7 @@
                 state.moveOriginals.forEach(function (item) {
                     moveTo(item.node, item.geom, p.x - state.start.x, p.y - state.start.y);
                 });
-                updateBoundLines();
+                updateBoundLines(state.moveOriginals.map(function (item) { return item.node; }));
                 renderSelection();
                 return;
             }
@@ -4214,7 +4552,7 @@
             if (state.mode === 'resize' && state.selected) {
                 event.preventDefault();
                 resizeTo(state.selected, point(event));
-                updateBoundLines();
+                updateBoundLines([state.selected]);
                 renderSelection();
                 return;
             }
@@ -4235,7 +4573,6 @@
                 return;
             }
             if (state.mode === 'node') {
-                if (state.selected && lineLike(state.selected)) bindLineEndpoints(state.selected, false);
                 state.mode = null;
                 state.nodeIndex = null;
                 state.nodeHandle = null;
@@ -4270,7 +4607,6 @@
                     shapeKind(state.selected) === 'callout') {
                     redrawCallout(state.selected);
                 }
-                if (state.selected && lineLike(state.selected)) bindLineEndpoints(state.selected, false);
                 state.mode = null;
                 state.resizePart = null;
                 state.start = null;
@@ -4293,7 +4629,6 @@
                 }
             }
             state.shapes.push(shape);
-            bindLineEndpoints(shape, false);
             activateSelect();
             selectShape(shape, false);
         });
@@ -4456,6 +4791,7 @@
             });
             renderSelection();
             if (state.syncControls) state.syncControls();
+            updateBoundLines(state.selection);
         };
 
         function copySelection() {
@@ -4583,7 +4919,7 @@
             state.selected = state.selection[state.selection.length - 1] || null;
             applySelectionFilters();
             if (state.syncControls) state.syncControls();
-            updateBoundLines();
+            updateBoundLines(children);
             renderSelection();
         };
 
@@ -4948,7 +5284,7 @@
             if (!info) return;
             var actions = document.createElement('span');
             actions.className = 'nm-image-actions nm-drawio-actions';
-            addEditButton(actions, info);
+            addEditButton(actions, null, info);
             node.appendChild(actions);
         });
     }

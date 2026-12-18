@@ -275,10 +275,13 @@ def test_temp_image_exposes_external_edit_button(tmp_path):
     script = """<script>
 window.addEventListener('load', function () { setTimeout(function () {
   var edit = document.querySelector('.nm-image-edit-btn');
-  var out = {edit: !!edit, display: edit ? edit.style.display : ''};
+  var status = document.querySelector('.nm-image-edit-status');
+  var out = {edit: !!edit, display: edit ? edit.style.display : '',
+    statusDisplay: status ? status.style.display : ''};
   if (edit) edit.click();
   setTimeout(function () {
-    out.status = (document.querySelector('.nm-image-edit-status') || {}).textContent || '';
+    out.status = (status || {}).textContent || '';
+    out.statusDisplayAfter = status ? status.style.display : '';
     document.title = JSON.stringify(out);
   }, 500);
 }, 1200); });
@@ -288,6 +291,8 @@ window.addEventListener('load', function () { setTimeout(function () {
     )
     assert result.get("error") is None, result
     assert result["edit"] is True and result["display"] != "none", result
+    assert result["statusDisplay"] == "none", result
+    assert result["statusDisplayAfter"] != "none", result
     assert captured.get("file", "").endswith("a.png"), captured
     assert "test-editor" in result.get("status", ""), result
 
@@ -966,7 +971,21 @@ window.addEventListener('load', function () { setTimeout(function () {
               return m.getAttribute('data-nm-marker-kind');
             }
           );
-          document.title = JSON.stringify(out);
+          var dm = overlay.querySelector('marker[data-nm-marker-kind="diamond"]');
+          out.diamondViewBox = dm ? dm.getAttribute('viewBox') : '';
+          out.startIdBefore = line.getAttribute('data-nm-start-marker-id');
+          start.value = 'odiamond';
+          start.dispatchEvent(new Event('change', {bubbles: true}));
+          setTimeout(function () {
+            out.startIdAfter = line.getAttribute('data-nm-start-marker-id');
+            out.markerAfterChange = line.getAttribute('marker-start');
+            out.kindsAfterChange = Array.prototype.map.call(
+              overlay.querySelectorAll('marker'), function (m) {
+                return m.getAttribute('data-nm-marker-kind');
+              }
+            );
+            document.title = JSON.stringify(out);
+          }, 300);
         }, 300);
       }, 250);
     }, 700);
@@ -983,6 +1002,10 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["endMarker"].startswith("url(#nm-marker-end-"), result
     assert "diamond" in result["markers"], result
     assert "triangle" in result["markers"], result
+    assert result["diamondViewBox"] == "0 0 12 8", result
+    assert result["startIdBefore"] != result["startIdAfter"], result
+    assert "odiamond" in result["kindsAfterChange"], result
+    assert result["markerAfterChange"].startswith("url(#nm-marker-start-"), result
 
 
 @pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
@@ -1070,13 +1093,28 @@ window.addEventListener('load', function () { setTimeout(function () {
           return n.nodeName.toLowerCase() === 'polyline';
         })[0];
         out.hasLine = !!line;
+        var rects = state.shapes.filter(function (n) {
+          return n.nodeName.toLowerCase() === 'rect';
+        });
+        var startSelect = overlay.querySelector('select[title="起点关联对象"]');
+        var endSelect = overlay.querySelector('select[title="终点关联对象"]');
+        out.startSelect = !!startSelect;
+        if (startSelect) {
+          startSelect.value = rects[0].getAttribute('data-nm-id');
+          startSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+        if (endSelect) {
+          endSelect.value = rects[1].getAttribute('data-nm-id');
+          endSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        }
         out.startRef = line ? line.getAttribute('data-nm-start-ref') : '';
         out.endRef = line ? line.getAttribute('data-nm-end-ref') : '';
-        var first = line ? line.getAttribute('points').trim().split(/\\s+/)[0] : '';
+        var segments = line ? line.getAttribute('points').trim().split(/\\s+/) : [];
+        var first = segments[0] || '';
+        var last = segments[segments.length - 1] || '';
         out.startBefore = first.split(',');
-        var target = state.shapes.filter(function (n) {
-          return n.nodeName.toLowerCase() === 'rect';
-        })[0];
+        out.endBefore = last.split(',');
+        var target = rects[0];
         var box = target.getBoundingClientRect();
         var cx = (box.left + box.right) / 2;
         var cy = (box.top + box.bottom) / 2;
@@ -1090,8 +1128,9 @@ window.addEventListener('load', function () { setTimeout(function () {
           clientX: cx, clientY: cy - 40, pointerId: 3, bubbles: true
         }));
         setTimeout(function () {
-          var after = line ? line.getAttribute('points').trim().split(/\\s+/)[0] : '';
-          out.startAfter = after.split(',');
+          var afterSegments = line ? line.getAttribute('points').trim().split(/\\s+/) : [];
+          out.startAfter = (afterSegments[0] || '').split(',');
+          out.endAfter = (afterSegments[afterSegments.length - 1] || '').split(',');
           out.startRefAfter = line ? line.getAttribute('data-nm-start-ref') : '';
           document.title = JSON.stringify(out);
         }, 300);
@@ -1103,9 +1142,11 @@ window.addEventListener('load', function () { setTimeout(function () {
     result = _run_browser(page, script, budget_ms=8000)
     assert result.get("error") is None, result
     assert result["hasLine"] is True, result
+    assert result["startSelect"] is True, result
     assert result["startRef"], result
     assert result["endRef"], result
     assert result["startBefore"] != result["startAfter"], result
+    assert result["endBefore"] == result["endAfter"], result
     assert result["startRefAfter"] == result["startRef"], result
 
 
@@ -1160,3 +1201,209 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["before"] == "polyline", result
     assert result["curved"] == "path", result
     assert result["back"] == "polyline", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_class_font_controls_and_multiline_layout(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var rect = svg.getBoundingClientRect();
+      document.querySelector('.nm-annotate-tool[data-tool="class"]').click();
+      svg.dispatchEvent(new PointerEvent('pointerdown', {
+        clientX: rect.left + 120, clientY: rect.top + 120,
+        pointerId: 1, bubbles: true, button: 0
+      }));
+      setTimeout(function () {
+        var dialog = overlay.querySelector('.nm-class-dialog');
+        if (dialog) {
+          dialog.querySelector('.nm-class-name').value = 'User';
+          dialog.querySelector('.nm-class-attributes').value = 'id: int\\nname: str';
+          dialog.querySelector('.nm-class-methods').value = 'save()\\nload()';
+          dialog.querySelector('.nm-class-save').click();
+        }
+        setTimeout(function () {
+          var state = overlay._nmState;
+          var node = state.shapes[state.shapes.length - 1];
+          function count(part) {
+            return Array.prototype.filter.call(
+              node.querySelectorAll('[data-nm-part="' + part + '"]'),
+              function (el) { return el.textContent.trim(); }
+            ).length;
+          }
+          out.attrs = count('attribute');
+          out.methods = count('method');
+          out.nameFont = node.querySelector('[data-nm-part="name"]').getAttribute('font-size');
+          out.heightBefore = Number(node.getAttribute('data-nm-h'));
+          var attrNode = node.querySelector('[data-nm-part="attribute"]');
+          out.attrFont = attrNode ? attrNode.getAttribute('font-size') : '';
+          var nameControl = overlay.querySelector('select[title="类名字号"]');
+          var bodyControl = overlay.querySelector('select[title="类正文（类型、属性、方法）字号"]');
+          out.controls = !!nameControl && !!bodyControl;
+          if (nameControl) {
+            nameControl.value = '28';
+            nameControl.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+          if (bodyControl) {
+            bodyControl.value = '16';
+            bodyControl.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+          setTimeout(function () {
+            out.nameFontAfter = node.querySelector('[data-nm-part="name"]').getAttribute('font-size');
+            out.attrFontAfter = node.querySelector('[data-nm-part="attribute"]').getAttribute('font-size');
+            out.heightAfter = Number(node.getAttribute('data-nm-h'));
+            out.encoded = node.getAttribute('data-nm-attributes-json') || '';
+            document.title = JSON.stringify(out);
+          }, 250);
+        }, 350);
+      }, 250);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["attrs"] == 2, result
+    assert result["methods"] == 2, result
+    assert result["nameFont"] == "20", result
+    assert result["attrFont"] == "12", result
+    assert result["controls"] is True, result
+    assert result["nameFontAfter"] == "28", result
+    assert result["attrFontAfter"] == "16", result
+    assert "\\n" in result["encoded"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_svg_edit_button_offers_internal_editor(tmp_path):
+    root = _svg_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    var edit = document.querySelector('.nm-image-edit-btn');
+    out.edit = !!edit;
+    var hidden = document.querySelector('.nm-svg-file-edit-btn');
+    out.hidden = hidden ? hidden.style.display : '';
+    if (edit) edit.click();
+    setTimeout(function () {
+      var choice = document.querySelector('.nm-edit-choice-dialog');
+      out.choice = !!choice;
+      if (choice) choice.querySelector('.nm-edit-internal').click();
+      setTimeout(function () {
+        var overlay = document.querySelector('.nm-annotate-overlay');
+        out.overlay = !!overlay;
+        out.title = overlay ? overlay.querySelector('h2').textContent : '';
+        document.title = JSON.stringify(out);
+      }, 900);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["edit"] is True, result
+    assert result["hidden"] == "none", result
+    assert result["choice"] is True, result
+    assert result["overlay"] is True, result
+    assert result["title"] == "示意图编辑", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_callout_arrow_binding_follows_target(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="220" '
+        'viewBox="0 0 400 220">'
+        '<rect x="40" y="30" width="100" height="70"/></svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var r = svg.getBoundingClientRect();
+      function pointer(type, x, y, id) {
+        return new PointerEvent(type, {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: id || 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      document.querySelector('.nm-annotate-tool[data-tool="callout"]').click();
+      svg.dispatchEvent(pointer('pointerdown', 90, 65, 2));
+      svg.dispatchEvent(pointer('pointermove', 260, 160, 2));
+      svg.dispatchEvent(pointer('pointerup', 260, 160, 2));
+      setTimeout(function () {
+        var input = overlay.querySelector('.nm-inline-text-editor');
+        out.input = !!input;
+        if (input) {
+          input.value = '说明';
+          input.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Enter', bubbles: true, cancelable: true
+          }));
+        }
+        setTimeout(function () {
+          var callout = state.selected;
+          out.callout = !!callout && callout.getAttribute('data-nm-kind') === 'callout';
+          var select = overlay.querySelector('select[title="标注关联对象"]');
+          out.select = !!select;
+          var rect = state.shapes.filter(function (n) {
+            return n.nodeName.toLowerCase() === 'rect';
+          })[0];
+          if (select) {
+            select.value = rect.getAttribute('data-nm-id');
+            select.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+          out.targetRef = callout ? callout.getAttribute('data-nm-target-ref') : '';
+          out.targetBefore = callout ? [
+            callout.getAttribute('data-nm-target-x'),
+            callout.getAttribute('data-nm-target-y')
+          ] : [];
+          var box = rect.getBoundingClientRect();
+          var cx = (box.left + box.right) / 2;
+          var cy = (box.top + box.bottom) / 2;
+          rect.dispatchEvent(new PointerEvent('pointerdown', {
+            clientX: cx, clientY: cy, pointerId: 3, bubbles: true, button: 0, buttons: 1
+          }));
+          svg.dispatchEvent(new PointerEvent('pointermove', {
+            clientX: cx + 50, clientY: cy + 30, pointerId: 3, bubbles: true, buttons: 1
+          }));
+          svg.dispatchEvent(new PointerEvent('pointerup', {
+            clientX: cx + 50, clientY: cy + 30, pointerId: 3, bubbles: true
+          }));
+          setTimeout(function () {
+            out.targetAfter = callout ? [
+              callout.getAttribute('data-nm-target-x'),
+              callout.getAttribute('data-nm-target-y')
+            ] : [];
+            document.title = JSON.stringify(out);
+          }, 300);
+        }, 300);
+      }, 250);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["input"] is True, result
+    assert result["callout"] is True, result
+    assert result["select"] is True, result
+    assert result["targetRef"], result
+    assert result["targetBefore"] != result["targetAfter"], result
