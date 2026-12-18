@@ -286,7 +286,8 @@
         var names = {
             rect: '框', ellipse: '圈', line: '线', arrow: '箭头', polyline: '折线',
             bezier: '曲线', text: '文字', callout: '标注', group: '组合',
-            'class': '类', interface: '接口', 'uml-interface': '接口'
+            'class': '类', interface: '接口', 'uml-interface': '接口',
+            'change-arrow': '示意箭头'
         };
         var name = names[kind] || kind || node.nodeName.toLowerCase();
         if (kind === 'class' || kind === 'interface') {
@@ -950,6 +951,7 @@
             ['ellipse', '圈', '拖动绘制椭圆'],
             ['rect', '框', '拖动绘制矩形'],
             ['line', '线条', '点击添加节点，双击或 Enter 完成；可设置两端 marker 和曲线'],
+            ['change-arrow', '示意箭头', '拖动绘制粗箭头；可调弯曲度和箭身宽度'],
             ['callout', '标注', '从要标注的位置拖到空白处，生成云状文字标注'],
             ['text', '文字', '点击位置输入文字'],
             ['class', '类', '插入类对象，可填写类名、类型、属性和方法'],
@@ -964,12 +966,12 @@
         var toolHotkeys = {
             select: 'V', ellipse: 'O', rect: 'R', arrow: 'A',
             polyline: 'P', bezier: 'C', callout: 'N', text: 'T',
-            'class': 'K', interface: 'I'
+            'class': 'K', interface: 'I', 'change-arrow': 'A'
         };
         var toolIcons = {
             select: 'select', ellipse: 'ellipse', rect: 'rect', arrow: 'arrow',
             line: 'polyline', callout: 'callout', text: 'text',
-            'class': 'shape-class', interface: 'shape-interface'
+            'class': 'shape-class', interface: 'shape-interface', 'change-arrow': 'shape-change-arrow'
         };
         state.syncToolButtons = function (tool) {
             toolsBar.querySelectorAll('.nm-annotate-tool').forEach(function (x) {
@@ -1160,6 +1162,46 @@
                 state.setInterfaceSize(state.selected, interfaceSize.value);
             }
         });
+        var changeBend = document.createElement('input');
+        changeBend.type = 'range';
+        changeBend.min = '-100';
+        changeBend.max = '100';
+        changeBend.step = '5';
+        changeBend.value = String(state.changeBend == null ? 20 : state.changeBend);
+        changeBend.className = 'nm-annotate-opacity';
+        changeBend.title = '弯曲度';
+        var changeBendValue = document.createElement('span');
+        changeBendValue.className = 'nm-annotate-opacity-value';
+        changeBendValue.textContent = changeBend.value;
+        changeBend.addEventListener('input', function () {
+            state.changeBend = Number(changeBend.value) || 0;
+            changeBendValue.textContent = changeBend.value;
+            if (state.selected && shapeKind(state.selected) === 'change-arrow') {
+                state.setChangeArrow(state.selected, 'bend', state.changeBend);
+            }
+        });
+        var changeBendWrap = document.createElement('span');
+        changeBendWrap.className = 'nm-annotate-opacity-wrap';
+        changeBendWrap.appendChild(changeBend);
+        changeBendWrap.appendChild(changeBendValue);
+        propsBar.appendChild(changeBendWrap);
+        var changeThickness = document.createElement('select');
+        changeThickness.className = 'nm-annotate-width';
+        changeThickness.title = '箭身宽度';
+        [12, 16, 20, 24, 28, 32, 40, 48, 64].forEach(function (size) {
+            var option = document.createElement('option');
+            option.value = String(size);
+            option.textContent = size + 'px';
+            if (size === (state.changeThickness || 28)) option.selected = true;
+            changeThickness.appendChild(option);
+        });
+        changeThickness.addEventListener('change', function () {
+            state.changeThickness = Number(changeThickness.value) || 28;
+            if (state.selected && shapeKind(state.selected) === 'change-arrow') {
+                state.setChangeArrow(state.selected, 'thickness', state.changeThickness);
+            }
+        });
+        propsBar.appendChild(changeThickness);
 
         var fontSize = document.createElement('select');
         fontSize.className = 'nm-annotate-width';
@@ -1327,6 +1369,8 @@
         wrapProp('interfaceProvider', '提供方对象', interfaceProvider);
         wrapProp('interfaceConsumer', '使用方对象', interfaceConsumer);
         wrapProp('interfaceSize', '接口大小', interfaceSize);
+        wrapProp('changeBend', '弯曲度', changeBendWrap);
+        wrapProp('changeThickness', '箭身宽度', changeThickness);
         wrapProp('fontSize', '文字大小', fontSize);
         wrapProp('rotation', '旋转角度', rotation);
         wrapProp('classNameSize', '类名字号', classNameSize);
@@ -1502,6 +1546,11 @@
                 });
                 return;
             }
+            if (kind === 'change-arrow') {
+                ['color', 'width', 'dash', 'rotation', 'changeBend', 'changeThickness',
+                 'fillColor', 'fillToggle', 'fillOpacity'].forEach(function (key) { showProp(key, true); });
+                return;
+            }
             if (isText) {
                 ['color', 'fontSize', 'rotation', 'text'].forEach(function (key) { showProp(key, true); });
                 return;
@@ -1532,7 +1581,7 @@
                 return;
             }
             if (kind === 'group') {
-                ['color', 'width', 'dash'].forEach(function (key) { showProp(key, true); });
+                ['color', 'width', 'dash', 'rotation'].forEach(function (key) { showProp(key, true); });
                 return;
             }
             ['color', 'width', 'dash', 'rotation'].forEach(function (key) { showProp(key, true); });
@@ -1606,6 +1655,11 @@
                 fillInterfaceSelect(interfaceConsumer, null, 'consumer');
                 interfaceSize.disabled = true;
                 interfaceSize.value = '20';
+                changeBend.disabled = true;
+                changeBend.value = String(state.changeBend == null ? 20 : state.changeBend);
+                changeBendValue.textContent = changeBend.value;
+                changeThickness.disabled = true;
+                changeThickness.value = String(state.changeThickness || 28);
                 classNameSize.value = String(state.classNameSize || 20);
                 classBodySize.value = String(state.classBodySize || 12);
                 classNameSize.disabled = true;
@@ -1677,6 +1731,23 @@
                 interfaceSize.disabled = true;
                 interfaceSize.value = '20';
             }
+            if (kind === 'change-arrow') {
+                var caMeta = state.changeArrowInfo(node);
+                state.changeBend = caMeta.bend;
+                state.changeThickness = caMeta.thickness;
+                changeBend.disabled = false;
+                changeBend.value = String(caMeta.bend);
+                changeBendValue.textContent = String(caMeta.bend);
+                changeThickness.disabled = false;
+                ensureOption(changeThickness, caMeta.thickness, caMeta.thickness + 'px');
+                changeThickness.value = String(caMeta.thickness);
+            } else {
+                changeBend.disabled = true;
+                changeBend.value = String(state.changeBend == null ? 20 : state.changeBend);
+                changeBendValue.textContent = changeBend.value;
+                changeThickness.disabled = true;
+                changeThickness.value = String(state.changeThickness || 28);
+            }
             if (kind === 'uml-interface') {
                 var ifaceMode = state.interfaceInfo(node).mode;
                 if (propRows.interfaceProvider) {
@@ -1728,7 +1799,7 @@
             width.disabled = isText;
             dash.disabled = isText;
             fontSize.disabled = !(isText || isCallout);
-            rotation.disabled = kind === 'group';
+            rotation.disabled = false;
             rotation.value = String(shapeRotation(node));
             fillToggle.checked = state.fillEnabled;
             fillColor.value = state.fillColor;
@@ -1892,6 +1963,8 @@
             lineCurve: false,
             classNameSize: 20,
             classBodySize: 12,
+            changeBend: 20,
+            changeThickness: 28,
             fontSize: 28,
             fillColor: '#ffeb3b',
             fillOpacity: 30,
@@ -2020,6 +2093,7 @@
         state.ensureShapeId = ensureShapeId;
         state.classInfo = classInfo;
         state.interfaceInfo = interfaceInfo;
+        state.changeArrowInfo = changeArrowInfo;
         editor._nmState = state;
         var selectionGroup = null;
         var selectionNameBadge = null;
@@ -2043,8 +2117,9 @@
                 var vs = viewSize();
                 var info = kind === 'callout' ? calloutInfo(node)
                     : kind === 'uml-interface' ? interfaceInfo(node) : classInfo(node);
-                var vx = kind === 'uml-interface' ? info.x - info.size - (info.mode === 'both' ? 5 : 0) : info.x;
-                var vy = kind === 'uml-interface' ? info.y - info.size - (info.mode === 'both' ? 5 : 0) : info.y;
+                var badgePad = kind === 'uml-interface' && info.mode === 'both' ? interfaceGap(info) : 0;
+                var vx = kind === 'uml-interface' ? info.x - info.size - badgePad : info.x;
+                var vy = kind === 'uml-interface' ? info.y - info.size - badgePad : info.y;
                 left = imageRect.left + vx * imageRect.width / Math.max(1, vs.w);
                 top = imageRect.top + vy * imageRect.height / Math.max(1, vs.h);
             } else {
@@ -2095,6 +2170,17 @@
                     label.setAttribute('font-size', state.fontSize);
                 }
                 redrawCallout(node);
+                return;
+            }
+            if (kind === 'change-arrow') {
+                node.setAttribute('stroke', state.color);
+                node.setAttribute('stroke-width', state.width);
+                node.setAttribute('fill', state.fillEnabled ? state.fillColor : 'none');
+                if (state.fillEnabled) node.setAttribute('fill-opacity', state.fillOpacity / 100);
+                else node.removeAttribute('fill-opacity');
+                if (state.dash) node.setAttribute('stroke-dasharray', state.width * 3 + ' ' + state.width * 2);
+                else node.removeAttribute('stroke-dasharray');
+                redrawChangeArrow(node);
                 return;
             }
             if (kind === 'uml-interface') {
@@ -2555,6 +2641,18 @@
             renderSelection();
         };
 
+        state.setChangeArrow = function (node, field, value) {
+            if (!node || shapeKind(node) !== 'change-arrow') return;
+            var info = changeArrowInfo(node);
+            if (field === 'bend') info.bend = clampValue(Number(value) || 0, -100, 100);
+            else if (field === 'thickness') info.thickness = clampValue(Number(value) || 28, 6, 160);
+            else return;
+            setChangeArrowInfo(node, info);
+            redrawChangeArrow(node);
+            if (state.history) state.history.commit();
+            renderSelection();
+        };
+
         state.setInterfaceSize = function (node, size) {
             if (!node || shapeKind(node) !== 'uml-interface') return;
             var info = interfaceInfo(node);
@@ -2697,7 +2795,7 @@
         function visualBounds(node) {
             if (shapeKind(node) === 'uml-interface') {
                 var info = interfaceInfo(node);
-                var radius = info.size + (info.mode === 'both' ? 5 : 0) + 8;
+                var radius = info.size + (info.mode === 'both' ? interfaceGap(info) : 0) + 8;
                 return {x: info.x - radius, y: info.y - radius,
                     width: radius * 2, height: radius * 2};
             }
@@ -2715,6 +2813,52 @@
             } catch (e) {
                 try { return node.getBBox(); } catch (e2) { return null; }
             }
+        }
+
+        function rotationBox(node) {
+            if (!node) return null;
+            var kind = shapeKind(node);
+            if (kind === 'callout') {
+                var c = calloutInfo(node);
+                return {x: c.x, y: c.y, width: c.w, height: c.h};
+            }
+            if (kind === 'class' || kind === 'interface') {
+                var cbox = classInfo(node);
+                return {x: cbox.x, y: cbox.y, width: cbox.w, height: cbox.h};
+            }
+            if (kind === 'uml-interface') {
+                var info = interfaceInfo(node);
+                var radius = info.size + (info.mode === 'both' ? interfaceGap(info) : 0) + 8;
+                return {x: info.x - radius, y: info.y - radius, width: radius * 2, height: radius * 2};
+            }
+            try { return visualBounds(node); } catch (e) {
+                try {
+                    var b = node.getBBox();
+                    return {x: b.x, y: b.y, width: b.width, height: b.height};
+                } catch (e2) { return null; }
+            }
+        }
+
+        function addRotationHandle(group, node) {
+            if (!group || !node) return;
+            var box = rotationBox(node);
+            if (!box || (!box.width && !box.height)) return;
+            var size = handleSize();
+            var cx = box.x + box.width / 2;
+            var topY = box.y;
+            var hy = Math.max(8 * screenScale(), topY - Math.max(18 * screenScale(), size * 1.8));
+            group.appendChild(makeSvg('line', {
+                x1: round2(cx), y1: round2(topY),
+                x2: round2(cx), y2: round2(hy),
+                stroke: '#1565c0', 'stroke-width': handleStroke(),
+                'pointer-events': 'none'
+            }));
+            group.appendChild(makeSvg('circle', {
+                cx: round2(cx), cy: round2(hy), r: round2(size * 0.9),
+                fill: '#fff', stroke: '#1565c0', 'stroke-width': handleStroke(),
+                'data-nm-rotate': '1',
+                style: 'pointer-events:all;cursor:grab;'
+            }));
         }
 
         function renderSelection() {
@@ -2805,6 +2949,7 @@
                 var gbox = visualBounds(node);
                 if (!gbox) return;
                 addBox(gbox);
+                if (state.selection.length === 1) addRotationHandle(selectionGroup, node);
                 svg.appendChild(selectionGroup);
                 if (state.updateInfo) state.updateInfo();
                 updateSelectionName();
@@ -2878,14 +3023,22 @@
                 addBoxHandle(classBox.x + classBox.w, classBox.y + classBox.h, 'se');
             } else if (kind === 'uml-interface') {
                 var iface = interfaceInfo(node);
-                var ifaceRadius = iface.size + (iface.mode === 'both' ? 5 : 0) + 8;
+                var ifaceRadius = iface.size + (iface.mode === 'both' ? interfaceGap(iface) : 0) + 8;
                 addBox({x: iface.x - ifaceRadius, y: iface.y - ifaceRadius,
                     width: ifaceRadius * 2, height: ifaceRadius * 2}, null, 'none');
+            } else if (kind === 'change-arrow') {
+                var ca = changeArrowInfo(node);
+                var cabox;
+                try { cabox = node.getBBox(); } catch (e) { cabox = null; }
+                if (cabox) addBox(cabox);
+                addBoxHandle(ca.x1, ca.y1, 'start');
+                addBoxHandle(ca.x2, ca.y2, 'end');
             } else {
                 var obox;
                 try { obox = node.getBBox(); } catch (e) { return; }
                 if (obox) addBox(obox);
             }
+            if (state.selection.length === 1) addRotationHandle(selectionGroup, node);
             svg.appendChild(selectionGroup);
             if (state.updateInfo) state.updateInfo();
             updateSelectionName();
@@ -3381,6 +3534,8 @@
                 adoptClass(copy);
             } else if (kind === 'uml-interface') {
                 adoptInterface(copy);
+            } else if (kind === 'change-arrow') {
+                adoptChangeArrow(copy);
             } else if (kind === 'polyline') {
                 var points = parsePointList(copy.getAttribute('data-nm-points') || copy.getAttribute('points'));
                 if (points.length >= 2) setPolylinePoints(copy, points);
@@ -3405,6 +3560,10 @@
                 providerRef: node.getAttribute('data-nm-provider-ref') || '',
                 consumerRef: node.getAttribute('data-nm-consumer-ref') || ''
             };
+        }
+
+        function interfaceGap(info) {
+            return Math.max(10, info.size * 0.5);
         }
 
         function setInterfaceInfo(node, info) {
@@ -3452,23 +3611,28 @@
                     }
                 }
             }
-            var outer = info.size + (info.mode === 'both' ? 5 : 0);
+            var gap = interfaceGap(info);
+            var socketRadius = info.mode === 'both' ? info.size + gap : info.size;
             var stems = [];
-            if (provider) stems.push(provider);
-            if (consumer) stems.push(consumer);
-            if (!stems.length) stems.push(null);
-            stems.forEach(function (target, index) {
+            if (provider) stems.push({target: provider, radius: info.size});
+            if (consumer) stems.push({target: consumer, radius: socketRadius});
+            if (!stems.length) stems.push({target: null, radius: socketRadius});
+            stems.forEach(function (stem, index) {
+                var target = stem.target;
                 var end;
                 if (target) {
                     var box = visualBounds(target);
                     if (!box) return;
                     end = attachmentPoint(box, center);
                 } else {
-                    end = {x: center.x + direction.x * (outer + 32),
-                        y: center.y + direction.y * (outer + 32)};
+                    end = {x: center.x + direction.x * (stem.radius + 32),
+                        y: center.y + direction.y * (stem.radius + 32)};
                 }
-                var start = {x: center.x + direction.x * outer,
-                    y: center.y + direction.y * outer};
+                var sdx = end.x - center.x;
+                var sdy = end.y - center.y;
+                var slen = Math.sqrt(sdx * sdx + sdy * sdy) || 1;
+                var start = {x: center.x + sdx / slen * stem.radius,
+                    y: center.y + sdy / slen * stem.radius};
                 var line = makeSvg('line', {
                     'data-nm-part': 'stem-' + index,
                     x1: round2(start.x), y1: round2(start.y),
@@ -3503,7 +3667,7 @@
             if (info.mode === 'provider') addCircle(info.size);
             else if (info.mode === 'consumer') addSocket(info.size);
             else {
-                addSocket(info.size + 5);
+                addSocket(socketRadius);
                 addCircle(info.size);
             }
         }
@@ -3537,6 +3701,140 @@
             if (!node.hasAttribute('data-nm-size')) node.setAttribute('data-nm-size', '20');
             if (!node.hasAttribute('data-nm-interface-mode')) node.setAttribute('data-nm-interface-mode', 'provider');
             redrawInterface(node);
+        }
+
+        function changeArrowInfo(node) {
+            return {
+                x1: numberOr(node.getAttribute('data-nm-x1'), 0),
+                y1: numberOr(node.getAttribute('data-nm-y1'), 0),
+                x2: numberOr(node.getAttribute('data-nm-x2'), 0),
+                y2: numberOr(node.getAttribute('data-nm-y2'), 0),
+                bend: clampValue(numberOr(node.getAttribute('data-nm-bend'), 0), -100, 100),
+                thickness: clampValue(numberOr(node.getAttribute('data-nm-thickness'), 28), 6, 160)
+            };
+        }
+
+        function setChangeArrowInfo(node, info) {
+            node.setAttribute('data-nm-x1', round2(info.x1));
+            node.setAttribute('data-nm-y1', round2(info.y1));
+            node.setAttribute('data-nm-x2', round2(info.x2));
+            node.setAttribute('data-nm-y2', round2(info.y2));
+            node.setAttribute('data-nm-bend', round2(info.bend || 0));
+            node.setAttribute('data-nm-thickness', round2(info.thickness || 28));
+        }
+
+        function changeArrowPath(info) {
+            var p0 = {x: info.x1, y: info.y1};
+            var p2 = {x: info.x2, y: info.y2};
+            var dx = p2.x - p0.x;
+            var dy = p2.y - p0.y;
+            var len = Math.sqrt(dx * dx + dy * dy);
+            if (len < 1) return '';
+            var nx = -dy / len;
+            var ny = dx / len;
+            var bend = clampValue(info.bend || 0, -100, 100);
+            var control = {
+                x: (p0.x + p2.x) / 2 + nx * len * bend / 100 * 0.5,
+                y: (p0.y + p2.y) / 2 + ny * len * bend / 100 * 0.5
+            };
+            function q(t) {
+                var u = 1 - t;
+                return {
+                    x: u * u * p0.x + 2 * u * t * control.x + t * t * p2.x,
+                    y: u * u * p0.y + 2 * u * t * control.y + t * t * p2.y
+                };
+            }
+            function tangent(t) {
+                var u = 1 - t;
+                var tx = 2 * u * (control.x - p0.x) + 2 * t * (p2.x - control.x);
+                var ty = 2 * u * (control.y - p0.y) + 2 * t * (p2.y - control.y);
+                var tl = Math.sqrt(tx * tx + ty * ty) || 1;
+                return {x: tx / tl, y: ty / tl};
+            }
+            var samples = 64;
+            var lengths = [0];
+            var prev = q(0);
+            for (var i = 1; i <= samples; i++) {
+                var cur = q(i / samples);
+                lengths.push(lengths[i - 1] + Math.sqrt(
+                    (cur.x - prev.x) * (cur.x - prev.x) + (cur.y - prev.y) * (cur.y - prev.y)));
+                prev = cur;
+            }
+            var total = lengths[samples];
+            if (!(total > 0)) return '';
+            var headLen = Math.min(Math.max(18, info.thickness * 1.65), total * 0.85);
+            var target = Math.max(0, total - headLen);
+            var baseIndex = 0;
+            while (baseIndex < samples && lengths[baseIndex + 1] <= target) baseIndex++;
+            var seg = lengths[baseIndex + 1] - lengths[baseIndex] || 1;
+            var tBase = (baseIndex + (target - lengths[baseIndex]) / seg) / samples;
+            tBase = clampValue(tBase, 0, 0.99);
+            var body = [];
+            var steps = 28;
+            for (var j = 0; j <= steps; j++) {
+                body.push(tBase * j / steps);
+            }
+            var half = info.thickness / 2;
+            var top = [];
+            var bottom = [];
+            body.forEach(function (t) {
+                var pt = q(t);
+                var tan = tangent(t);
+                var n = {x: -tan.y, y: tan.x};
+                top.push({x: pt.x + n.x * half, y: pt.y + n.y * half});
+                bottom.push({x: pt.x - n.x * half, y: pt.y - n.y * half});
+            });
+            var basePt = q(tBase);
+            var baseTan = tangent(tBase);
+            var baseNormal = {x: -baseTan.y, y: baseTan.x};
+            var headHalf = Math.max(info.thickness * 0.65, info.thickness * 0.95);
+            var headTop = {x: basePt.x + baseNormal.x * headHalf, y: basePt.y + baseNormal.y * headHalf};
+            var headBottom = {x: basePt.x - baseNormal.x * headHalf, y: basePt.y - baseNormal.y * headHalf};
+            var parts = [];
+            parts.push('M ' + round2(top[0].x) + ' ' + round2(top[0].y));
+            for (var a = 1; a < top.length; a++) {
+                parts.push('L ' + round2(top[a].x) + ' ' + round2(top[a].y));
+            }
+            parts.push('L ' + round2(headTop.x) + ' ' + round2(headTop.y));
+            parts.push('L ' + round2(p2.x) + ' ' + round2(p2.y));
+            parts.push('L ' + round2(headBottom.x) + ' ' + round2(headBottom.y));
+            for (var b = bottom.length - 1; b >= 0; b--) {
+                parts.push('L ' + round2(bottom[b].x) + ' ' + round2(bottom[b].y));
+            }
+            parts.push('Z');
+            return parts.join(' ');
+        }
+
+        function redrawChangeArrow(node) {
+            if (!node) return;
+            var info = changeArrowInfo(node);
+            node.setAttribute('d', changeArrowPath(info));
+            node.setAttribute('stroke-linejoin', 'round');
+            node.setAttribute('stroke-linecap', 'round');
+        }
+
+        function makeChangeArrow(p) {
+            var shape = makeSvg('path', {
+                'data-nm-kind': 'change-arrow',
+                'data-nm-shape': '1',
+                'data-nm-x1': round2(p.x), 'data-nm-y1': round2(p.y),
+                'data-nm-x2': round2(p.x), 'data-nm-y2': round2(p.y),
+                'data-nm-bend': round2(state.changeBend || 0),
+                'data-nm-thickness': round2(state.changeThickness || 28),
+                stroke: state.color, 'stroke-width': state.width,
+                fill: state.fillEnabled ? state.fillColor : '#ffffff',
+                style: 'cursor:crosshair;'
+            });
+            if (state.dash) shape.setAttribute('stroke-dasharray', state.width * 3 + ' ' + state.width * 2);
+            if (state.fillEnabled) shape.setAttribute('fill-opacity', state.fillOpacity / 100);
+            redrawChangeArrow(shape);
+            return shape;
+        }
+
+        function adoptChangeArrow(node) {
+            if (!node.hasAttribute('data-nm-kind')) node.setAttribute('data-nm-kind', 'change-arrow');
+            if (!node.hasAttribute('data-nm-thickness')) node.setAttribute('data-nm-thickness', '28');
+            redrawChangeArrow(node);
         }
 
         function adoptShape(copy) {
@@ -4157,6 +4455,18 @@
                 applyShapeRotation(node);
                 return;
             }
+            if (kind === 'change-arrow') {
+                var ca = changeArrowInfo(node);
+                ca.x1 = (ca.x1 || 0) * sx + offsetX;
+                ca.y1 = (ca.y1 || 0) * sy + offsetY;
+                ca.x2 = (ca.x2 || 0) * sx + offsetX;
+                ca.y2 = (ca.y2 || 0) * sy + offsetY;
+                ca.thickness = Math.max(6, ca.thickness * Math.min(sx, sy));
+                setChangeArrowInfo(node, ca);
+                redrawChangeArrow(node);
+                applyShapeRotation(node);
+                return;
+            }
             if (kind === 'callout') {
                 var info = calloutInfo(node);
                 info.x = (info.x || 0) * sx + offsetX;
@@ -4594,6 +4904,7 @@
                 shape.setAttribute('data-nm-end-marker', tool === 'arrow'
                     ? (state.markerEnd || 'arrow') : (state.markerEnd || ''));
             }
+            else if (tool === 'change-arrow') shape = makeChangeArrow(p);
             if (shape) {
                 shape.setAttribute('data-nm-shape', '1');
                 shape.style.cursor = state.tool === 'select' ? 'move' : 'crosshair';
@@ -4614,6 +4925,12 @@
                 shape.setAttribute('cy', (a.y + b.y) / 2);
                 shape.setAttribute('rx', Math.abs(b.x - a.x) / 2);
                 shape.setAttribute('ry', Math.abs(b.y - a.y) / 2);
+            } else if (tool === 'change-arrow') {
+                shape.setAttribute('data-nm-x1', round2(a.x));
+                shape.setAttribute('data-nm-y1', round2(a.y));
+                shape.setAttribute('data-nm-x2', round2(b.x));
+                shape.setAttribute('data-nm-y2', round2(b.y));
+                redrawChangeArrow(shape);
             } else {
                 shape.setAttribute('x2', b.x);
                 shape.setAttribute('y2', b.y);
@@ -4672,6 +4989,11 @@
             if (kind === 'uml-interface') {
                 var iface = interfaceInfo(node);
                 return {x: iface.x, y: iface.y, size: iface.size};
+            }
+            if (kind === 'change-arrow') {
+                var ca = changeArrowInfo(node);
+                return {x1: ca.x1, y1: ca.y1, x2: ca.x2, y2: ca.y2,
+                    bend: ca.bend, thickness: ca.thickness};
             }
             return {};
         }
@@ -4768,6 +5090,15 @@
                 iface.y = clampValue(orig.y + dy, 0, ifaceSize.h);
                 setInterfaceInfo(node, iface);
                 redrawInterface(node);
+            } else if (kind === 'change-arrow') {
+                var ca = changeArrowInfo(node);
+                var caSize = viewSize();
+                ca.x1 = clampValue(orig.x1 + dx, 0, caSize.w);
+                ca.y1 = clampValue(orig.y1 + dy, 0, caSize.h);
+                ca.x2 = clampValue(orig.x2 + dx, 0, caSize.w);
+                ca.y2 = clampValue(orig.y2 + dy, 0, caSize.h);
+                setChangeArrowInfo(node, ca);
+                redrawChangeArrow(node);
             }
             applyShapeRotation(node);
         }
@@ -4861,6 +5192,20 @@
                 applyShapeRotation(node);
                 return;
             }
+            if (kind === 'change-arrow') {
+                var ca = changeArrowInfo(node);
+                if (part === 'start') {
+                    ca.x1 = p.x;
+                    ca.y1 = p.y;
+                } else {
+                    ca.x2 = p.x;
+                    ca.y2 = p.y;
+                }
+                setChangeArrowInfo(node, ca);
+                redrawChangeArrow(node);
+                applyShapeRotation(node);
+                return;
+            }
             if (kind === 'line') {
                 if (part === 'start') {
                     node.setAttribute('x1', p.x);
@@ -4941,6 +5286,20 @@
         svg.addEventListener('pointerdown', function (event) {
             if (event.button !== 0) return;
             var target = event.target;
+            if (target.getAttribute && target.getAttribute('data-nm-rotate')) {
+                if (!state.selected) return;
+                event.preventDefault();
+                var rp = point(event);
+                var rbox = rotationBox(state.selected);
+                if (!rbox) return;
+                state.mode = 'rotate';
+                state.start = rp;
+                state.rotateOriginal = shapeRotation(state.selected);
+                state.rotateCenter = {x: rbox.x + rbox.width / 2, y: rbox.y + rbox.height / 2};
+                state.rotateStartAngle = Math.atan2(rp.y - state.rotateCenter.y, rp.x - state.rotateCenter.x);
+                capturePointer(event);
+                return;
+            }
             var nodePart = target.hasAttribute && target.hasAttribute('data-nm-node')
                 ? target.getAttribute('data-nm-node') : null;
             var controlPart = target.hasAttribute && target.hasAttribute('data-nm-handle')
@@ -5114,6 +5473,14 @@
         });
 
         svg.addEventListener('pointermove', function (event) {
+            if (state.mode === 'rotate' && state.selected) {
+                event.preventDefault();
+                var rp = point(event);
+                var angle = Math.atan2(rp.y - state.rotateCenter.y, rp.x - state.rotateCenter.x);
+                var delta = (angle - state.rotateStartAngle) * 180 / Math.PI;
+                state.setRotation(state.rotateOriginal + delta);
+                return;
+            }
             if (state.calloutDraft) {
                 event.preventDefault();
                 var cp = point(event);
@@ -5177,6 +5544,16 @@
                 finalizePenDrag(point(event));
                 return;
             }
+            if (state.mode === 'rotate') {
+                state.mode = null;
+                state.start = null;
+                state.rotateCenter = null;
+                state.rotateStartAngle = null;
+                state.rotateOriginal = null;
+                if (state.history) state.history.commit();
+                renderSelection();
+                return;
+            }
             if (state.mode === 'node') {
                 state.mode = null;
                 state.nodeIndex = null;
@@ -5229,6 +5606,14 @@
                 var w = parseFloat(shape.getAttribute('width') || shape.getAttribute('rx') || '0');
                 var h = parseFloat(shape.getAttribute('height') || shape.getAttribute('ry') || '0');
                 if (w < 2 || h < 2) {
+                    shape.parentNode.removeChild(shape);
+                    return;
+                }
+            }
+            if (state.tool === 'change-arrow') {
+                var ca = changeArrowInfo(shape);
+                var clen = Math.sqrt((ca.x2 - ca.x1) * (ca.x2 - ca.x1) + (ca.y2 - ca.y1) * (ca.y2 - ca.y1));
+                if (clen < 8) {
                     shape.parentNode.removeChild(shape);
                     return;
                 }
@@ -5389,7 +5774,6 @@
         state.setRotation = function (angle) {
             var value = Number(angle) || 0;
             state.selection.forEach(function (node) {
-                if (shapeKind(node) === 'group') return;
                 if (value) node.setAttribute('data-nm-rotation', String(round2(value)));
                 else node.removeAttribute('data-nm-rotation');
                 applyShapeRotation(node);
@@ -5820,7 +6204,7 @@
             var singleKey = event.key.toLowerCase();
             var toolByKey = {
                 v: 'select', o: 'ellipse', r: 'rect', l: 'line',
-                n: 'callout', t: 'text', k: 'class', i: 'interface'
+                n: 'callout', t: 'text', k: 'class', i: 'interface', a: 'change-arrow'
             };
             if (toolByKey[singleKey]) {
                 event.preventDefault();

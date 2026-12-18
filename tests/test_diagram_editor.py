@@ -109,7 +109,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     result = _run_browser(page, script, budget_ms=7000)
     assert result.get("error") is None, result
     assert result["toolbox"] is True, result
-    assert result["objectTools"] == 8, result
+    assert result["objectTools"] == 9, result
     assert result["editButtons"][:5] == ["撤销", "重做", "复制", "剪切", "粘贴"], result
     assert result["propertyControls"] >= 7, result
     assert result["shapes"] == 1, result
@@ -1545,7 +1545,20 @@ window.addEventListener('load', function () { setTimeout(function () {
         out.stems = symbol ? symbol.querySelectorAll('[data-nm-part^="stem"]').length : 0;
         out.circle = !!(symbol && symbol.querySelector('[data-nm-part="circle"]'));
         out.socket = !!(symbol && symbol.querySelector('[data-nm-part="socket"]'));
-        var stem = symbol ? symbol.querySelector('[data-nm-part="stem-0"]') : null;
+        var cnode = symbol ? symbol.querySelector('[data-nm-part="circle"]') : null;
+        var snode = symbol ? symbol.querySelector('[data-nm-part="socket"]') : null;
+        if (cnode && snode) {
+            var cbox = cnode.getBBox();
+            var sbox = snode.getBBox();
+            out.circleR = cbox.width / 2;
+            out.socketR = Math.max(sbox.width, sbox.height) / 2;
+        }
+        var symInfo = symbol ? state.interfaceInfo(symbol) : null;
+        var s0 = symbol ? symbol.querySelector('[data-nm-part="stem-0"]') : null;
+        var s1 = symbol ? symbol.querySelector('[data-nm-part="stem-1"]') : null;
+        if (symInfo && s0) out.providerStartDist = Math.hypot(+s0.getAttribute('x1') - symInfo.x, +s0.getAttribute('y1') - symInfo.y);
+        if (symInfo && s1) out.consumerStartDist = Math.hypot(+s1.getAttribute('x1') - symInfo.x, +s1.getAttribute('y1') - symInfo.y);
+        var stem = s0;
         out.stemBefore = stem ? [stem.getAttribute('x2'), stem.getAttribute('y2')] : [];
         var target = targets[0];
         var box = target.getBoundingClientRect();
@@ -1579,6 +1592,9 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["stems"] == 2, result
     assert result["circle"] is True, result
     assert result["socket"] is True, result
+    assert result["socketR"] - result["circleR"] >= 8, result
+    assert abs(result["providerStartDist"] - result["circleR"]) < 2, result
+    assert abs(result["consumerStartDist"] - result["socketR"]) < 2, result
     assert result["stemBefore"] != result["stemAfter"], result
 
 
@@ -1660,3 +1676,134 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["methods"] == "save()", result
     assert result["nameText"] == "Account", result
     assert result["attributeCount"] == 2, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_change_arrow_tool_and_curvature(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var rect = svg.getBoundingClientRect();
+      var tool = document.querySelector('.nm-annotate-tool[data-tool="change-arrow"]');
+      out.tool = !!tool;
+      tool.click();
+      function pointer(type, x, y) {
+        return new PointerEvent(type, {
+          clientX: rect.left + x, clientY: rect.top + y,
+          pointerId: 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      svg.dispatchEvent(pointer('pointerdown', 60, 110));
+      svg.dispatchEvent(pointer('pointermove', 300, 170));
+      svg.dispatchEvent(pointer('pointerup', 300, 170));
+      setTimeout(function () {
+        var node = state.selected;
+        out.kind = node ? node.getAttribute('data-nm-kind') : '';
+        out.bend = node ? node.getAttribute('data-nm-bend') : '';
+        out.thickness = node ? node.getAttribute('data-nm-thickness') : '';
+        out.rotateHandle = !!svg.querySelector('[data-nm-rotate="1"]');
+        var d0 = node ? node.getAttribute('d') : '';
+        var bend = overlay.querySelector('input[title="弯曲度"]');
+        var thickness = overlay.querySelector('select[title="箭身宽度"]');
+        out.controls = !!bend && !!thickness;
+        if (bend) {
+          bend.value = '60';
+          bend.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+        if (thickness) {
+          thickness.value = '40';
+          thickness.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+        setTimeout(function () {
+          out.bendAfter = node.getAttribute('data-nm-bend');
+          out.thicknessAfter = node.getAttribute('data-nm-thickness');
+          out.pathChanged = (node.getAttribute('d') || '') !== d0;
+          out.fill = node.getAttribute('fill');
+          document.title = JSON.stringify(out);
+        }, 250);
+      }, 300);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["tool"] is True, result
+    assert result["kind"] == "change-arrow", result
+    assert result["bend"] == "20", result
+    assert result["thickness"] == "28", result
+    assert result["rotateHandle"] is True, result
+    assert result["controls"] is True, result
+    assert result["bendAfter"] == "60", result
+    assert result["thicknessAfter"] == "40", result
+    assert result["pathChanged"] is True, result
+    assert result["fill"] == "#ffffff", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_rotation_handle_on_selected_object(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var r = svg.getBoundingClientRect();
+      document.querySelector('.nm-annotate-tool[data-tool="rect"]').click();
+      function pointer(type, x, y) {
+        return new PointerEvent(type, {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      svg.dispatchEvent(pointer('pointerdown', 80, 80));
+      svg.dispatchEvent(pointer('pointermove', 220, 170));
+      svg.dispatchEvent(pointer('pointerup', 220, 170));
+      setTimeout(function () {
+        var rect = state.selected;
+        var handle = svg.querySelector('[data-nm-rotate="1"]');
+        out.handle = !!handle;
+        var box = rect.getBoundingClientRect();
+        var cx = (box.left + box.right) / 2;
+        var cy = (box.top + box.bottom) / 2;
+        if (handle) {
+          var hb = handle.getBoundingClientRect();
+          handle.dispatchEvent(new PointerEvent('pointerdown', {
+            clientX: (hb.left + hb.right) / 2, clientY: (hb.top + hb.bottom) / 2,
+            pointerId: 2, bubbles: true, button: 0, buttons: 1
+          }));
+          svg.dispatchEvent(new PointerEvent('pointermove', {
+            clientX: cx + 120, clientY: cy, pointerId: 2, bubbles: true, buttons: 1
+          }));
+          svg.dispatchEvent(new PointerEvent('pointerup', {
+            clientX: cx + 120, clientY: cy, pointerId: 2, bubbles: true
+          }));
+        }
+        setTimeout(function () {
+          out.rotation = rect.getAttribute('data-nm-rotation');
+          out.transform = rect.getAttribute('transform') || '';
+          document.title = JSON.stringify(out);
+        }, 250);
+      }, 300);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["handle"] is True, result
+    assert result["rotation"] and abs(float(result["rotation"])) > 1, result
+    assert "rotate(" in result["transform"], result
