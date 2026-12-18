@@ -1227,15 +1227,16 @@ class NoteManagerDaemon:
                 progress(f"[{i + 1}/{len(targets)}] {Path(d).name} — {d}")
                 tiered_build(Path(d), progress=progress, force_full=force_full)
                 progress("  ✓ 工程完成")
+                # 先清 stale，再通知页面 reload：否则页面带着 build_complete
+                # 重载时仍会拿到旧的 stale 标记，注入一张重建后不该出现的横幅。
+                with self._stale_dirs_lock:
+                    self._stale_dirs.pop(str(Path(d).resolve()), None)
+                    self._stale_dirs.pop(str(d), None)
                 self._notify_change(
                     "build_complete",
                     {"directory": str(Path(d).resolve())},
                 )
             job["success"] = True
-            with self._stale_dirs_lock:
-                for d in targets:
-                    self._stale_dirs.pop(str(Path(d).resolve()), None)
-                    self._stale_dirs.pop(str(d), None)
         except Exception as e:
             logger.exception("重建任务失败")
             job["success"] = False

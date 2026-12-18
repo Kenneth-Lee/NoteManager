@@ -82,6 +82,8 @@ def test_stale_banner_injection_and_helpers():
     assert "/api/rebuild" in banner
     assert "nmr rebuild" in banner
     assert "启动时检测到源文件或渲染资源变化" in banner
+    assert "刷新页面" in banner
+    assert "尚未自动重建" in banner
     html = '<html><head></head><body class="page"><main>hi</main></body></html>'
     injected = web._inject_after_body_open(html, banner)
     assert injected.startswith('<html><head></head><body class="page">' + banner)

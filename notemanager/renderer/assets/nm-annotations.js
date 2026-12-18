@@ -281,6 +281,20 @@
         return kind === 'line' || kind === 'polyline' || kind === 'bezier';
     }
 
+    function textSource(node) {
+        var encoded = node.getAttribute && node.getAttribute('data-nm-text-json');
+        if (encoded != null) {
+            try {
+                var parsed = JSON.parse(encoded);
+                if (typeof parsed === 'string') return parsed;
+            } catch (e) {}
+        }
+        if (node.hasAttribute && node.hasAttribute('data-nm-text')) {
+            return node.getAttribute('data-nm-text') || '';
+        }
+        return node.textContent || '';
+    }
+
     function bindingTargetLabel(node) {
         var kind = shapeKind(node);
         var names = {
@@ -297,7 +311,7 @@
             var mode = node.getAttribute('data-nm-interface-mode') || 'provider';
             name = name + '（' + ({provider: '提供', consumer: '使用', both: '提供+使用'}[mode] || mode) + '）';
         } else if (kind === 'text') {
-            name = name + ' ' + String(node.textContent || '').slice(0, 20);
+            name = name + ' ' + String(textSource(node) || '').slice(0, 20);
         }
         var id = node.getAttribute('data-nm-id') || '';
         return name + (id ? ' [' + id + ']' : '');
@@ -1309,6 +1323,20 @@
             if (state.history) state.history.commit();
         });
         propsBar.appendChild(textEdit);
+        var textWidth = document.createElement('input');
+        textWidth.type = 'number';
+        textWidth.min = '20';
+        textWidth.step = '10';
+        textWidth.className = 'nm-annotate-width';
+        textWidth.title = '文本宽度（自动换行）';
+        textWidth.placeholder = '宽度';
+        textWidth.addEventListener('input', function () {
+            if (state.selected && shapeKind(state.selected) === 'text') {
+                state.setTextWidth(state.selected, textWidth.value);
+            }
+        });
+        textWidth.addEventListener('change', function () { if (state.history) state.history.commit(); });
+        propsBar.appendChild(textWidth);
 
         var fillColor = document.createElement('input');
         fillColor.type = 'color';
@@ -1381,6 +1409,7 @@
         wrapProp('classAttributes', '属性', classAttributes);
         wrapProp('classMethods', '方法', classMethods);
         wrapProp('text', '文本内容', textEdit);
+        wrapProp('textWidth', '文本宽度', textWidth);
         wrapProp('fillColor', '填充颜色', fillColor);
         wrapProp('fillToggle', '填充', fillToggleLabel);
         wrapProp('fillOpacity', '填充透明度', fillOpacityWrap);
@@ -1554,7 +1583,7 @@
                 return;
             }
             if (isText) {
-                ['color', 'fontSize', 'rotation', 'text'].forEach(function (key) { showProp(key, true); });
+                ['color', 'fontSize', 'rotation', 'text', 'textWidth'].forEach(function (key) { showProp(key, true); });
                 return;
             }
             if (isCallout) {
@@ -1642,6 +1671,8 @@
             if (!node) {
                 applyPropVisibility(null, false);
                 textEdit.value = '';
+                textWidth.disabled = true;
+                textWidth.value = '';
                 width.disabled = false;
                 dash.disabled = false;
                 markerStart.disabled = false;
@@ -1688,8 +1719,11 @@
             var isLine = kind === 'line' || kind === 'polyline' || kind === 'bezier';
             var textLabel = propRows.text ? propRows.text.querySelector('.nm-prop-label') : null;
             if (textLabel) textLabel.textContent = isClass ? '类名' : '文本内容';
-            if (isText) textEdit.value = node.textContent || '';
-            else if (isCallout) textEdit.value = node.getAttribute('data-nm-text') || '';
+            if (isText) {
+                textEdit.value = textSource(node);
+                textWidth.disabled = false;
+                textWidth.value = node.getAttribute('data-nm-w') || '';
+            } else if (isCallout) textEdit.value = node.getAttribute('data-nm-text') || '';
             else if (isClass) textEdit.value = state.classInfo(node).name || '';
             else textEdit.value = '';
             classNameSize.disabled = !isClass;
@@ -1884,7 +1918,9 @@
         snapToggle.title = '移动和绘制时吸附到 40px 网格';
         snapToggle.addEventListener('change', function () {
             state.snapGrid = snapToggle.checked;
-            setStatus(state.snapGrid ? '网格吸附已开启（40px）' : '网格吸附已关闭');
+            if (state.setStatus) {
+                state.setStatus(state.snapGrid ? '网格吸附已开启（40px）' : '网格吸附已关闭');
+            }
         });
         snapToggleLabel.appendChild(snapToggle);
         snapToggleLabel.appendChild(document.createTextNode('吸附'));
@@ -2168,6 +2204,7 @@
             if (kind === 'text') {
                 node.setAttribute('fill', state.color);
                 node.setAttribute('font-size', state.fontSize);
+                redrawText(node);
                 return;
             }
             if (kind === 'callout') {
@@ -2666,6 +2703,16 @@
             renderSelection();
         };
 
+        state.setTextWidth = function (node, value) {
+            if (!node || shapeKind(node) !== 'text') return;
+            var width = clampValue(Number(value) || 20, 20, 4000);
+            node.setAttribute('data-nm-w', round2(width));
+            redrawText(node);
+            if (state.history) state.history.commit();
+            renderSelection();
+            if (state.updateInfo) state.updateInfo();
+        };
+
         state.setChangeArrow = function (node, field, value) {
             if (!node || shapeKind(node) !== 'change-arrow') return;
             var info = changeArrowInfo(node);
@@ -2736,7 +2783,8 @@
             if (!node) return;
             var kind = shapeKind(node);
             if (kind === 'text') {
-                node.textContent = value;
+                setTextSource(node, value);
+                redrawText(node);
             } else if (kind === 'callout') {
                 var info = calloutInfo(node);
                 info.text = value;
@@ -3063,6 +3111,7 @@
                 if (!tbox || (!tbox.width && !tbox.height)) return;
                 addBox(tbox);
                 addBoxHandle(tbox.x + tbox.width, tbox.y + tbox.height, 'font');
+                addBoxHandle(tbox.x + tbox.width, tbox.y + tbox.height / 2, 'width', 'ew-resize');
             } else if (kind === 'polyline') {
                 var points = polylinePoints(node);
                 if (points.length < 2) return;
@@ -3191,6 +3240,58 @@
             else node.removeAttribute('data-nm-closed');
             node.setAttribute('data-nm-nodes', bezierNodesText(nodes));
             node.setAttribute('d', bezierPath(nodes, closed));
+        }
+
+        function setTextSource(node, value) {
+            var text = String(value == null ? '' : value);
+            node.setAttribute('data-nm-text', text);
+            node.setAttribute('data-nm-text-json', JSON.stringify(text));
+        }
+
+        function setTextNaturalWidth(node) {
+            if (!node.hasAttribute('data-nm-w')) {
+                var fontSize = Number(node.getAttribute('font-size')) || state.fontSize || 28;
+                var lines = String(textSource(node) || '').split(/\r?\n/);
+                var width = 20;
+                lines.forEach(function (line) {
+                    width = Math.max(width, textMeasure(line, fontSize) + 2);
+                });
+                node.setAttribute('data-nm-w', round2(width));
+            }
+        }
+
+        function redrawText(node) {
+            if (!node || node.nodeName.toLowerCase() !== 'text') return;
+            var text = textSource(node);
+            setTextSource(node, text);
+            if (!node.hasAttribute('data-nm-w')) setTextNaturalWidth(node);
+            var fontSize = Number(node.getAttribute('font-size')) || state.fontSize || 28;
+            var width = numberOr(node.getAttribute('data-nm-w'), 0);
+            var lines = width > 0
+                ? wrapAnnotText(text, width, fontSize)
+                : String(text || '').split(/\r?\n/);
+            if (!lines.length) lines = [''];
+            var x = numberOr(node.getAttribute('x'), 0);
+            var y = numberOr(node.getAttribute('y'), 0);
+            var lineHeight = fontSize * 1.25;
+            node.textContent = '';
+            lines.forEach(function (line, index) {
+                var tspan = makeSvg('tspan', {
+                    x: round2(x), y: round2(y + index * lineHeight)
+                });
+                tspan.textContent = line || ' ';
+                node.appendChild(tspan);
+            });
+        }
+
+        function adoptText(node) {
+            if (!node.hasAttribute('data-nm-text') && !node.hasAttribute('data-nm-text-json')) {
+                setTextSource(node, node.textContent || '');
+            } else {
+                setTextSource(node, textSource(node));
+            }
+            if (!node.hasAttribute('data-nm-w')) setTextNaturalWidth(node);
+            redrawText(node);
         }
 
         function calloutInfo(node) {
@@ -3625,6 +3726,8 @@
                 adoptInterface(copy);
             } else if (kind === 'change-arrow') {
                 adoptChangeArrow(copy);
+            } else if (kind === 'text') {
+                adoptText(copy);
             } else if (kind === 'polyline') {
                 var points = parsePointList(copy.getAttribute('data-nm-points') || copy.getAttribute('points'));
                 if (points.length >= 2) setPolylinePoints(copy, points);
@@ -4008,7 +4111,7 @@
                 textPart = target.querySelector('[data-nm-part="text"]');
                 if (textPart) fontSvg = Number(textPart.getAttribute('font-size')) || fontSvg;
             } else {
-                value = target.textContent || '';
+                value = kind === 'text' ? textSource(target) : (target.textContent || '');
                 fontSvg = Number(target.getAttribute('font-size')) || fontSvg;
             }
             var imageRect = edImg.getBoundingClientRect();
@@ -4021,7 +4124,7 @@
                 top = imageRect.top - canvasRect.top +
                     (options.point.y - fontSvg * 1.2) * scale;
                 width = 220;
-                height = fontPx * 1.5;
+                height = fontPx * 2.6;
             } else {
                 var targetRect = (kind === 'callout' && textPart ? textPart : target)
                     .getBoundingClientRect();
@@ -4030,8 +4133,7 @@
                 width = Math.max(80, targetRect.width + 20);
                 height = Math.max(fontPx * 1.5, targetRect.height + 8);
             }
-            var input = document.createElement(kind === 'callout' ? 'textarea' : 'input');
-            if (kind !== 'callout') input.type = 'text';
+            var input = document.createElement('textarea');
             input.className = 'nm-inline-text-editor';
             input.value = value;
             input.placeholder = '输入文字';
@@ -4108,13 +4210,22 @@
                         'font-size': options.size || state.fontSize,
                         'font-family': 'sans-serif', 'data-nm-shape': '1'
                     });
-                    textNode.textContent = textValue;
+                    setTextSource(textNode, textValue);
+                    setTextNaturalWidth(textNode);
+                    redrawText(textNode);
                     svg.appendChild(textNode);
                     state.shapes.push(textNode);
                     activateSelect();
                     selectShape(textNode, false);
                 } else {
-                    if (textValue.trim()) target.textContent = textValue;
+                    if (textValue.trim()) {
+                        if (kind === 'text') {
+                            setTextSource(target, textValue);
+                            redrawText(target);
+                        } else {
+                            target.textContent = textValue;
+                        }
+                    }
                     renderSelection();
                 }
                 if (state.history) state.history.commit();
@@ -4658,6 +4769,10 @@
             if (kind === 'text') {
                 node.setAttribute('x', round2((Number(node.getAttribute('x')) || 0) * sx + offsetX));
                 node.setAttribute('y', round2((Number(node.getAttribute('y')) || 0) * sy + offsetY));
+                if (node.hasAttribute('data-nm-w')) {
+                    node.setAttribute('data-nm-w', round2((Number(node.getAttribute('data-nm-w')) || 0) * sx));
+                }
+                redrawText(node);
                 applyShapeRotation(node);
                 return;
             }
@@ -5422,6 +5537,13 @@
             if (kind === 'text') {
                 var orig = state.original || {};
                 var box = orig.box || node.getBBox();
+                if (part === 'width') {
+                    var newWidth = Math.max(20, Math.min(4000, p.x - (box.x || 0)));
+                    node.setAttribute('data-nm-w', round2(newWidth));
+                    redrawText(node);
+                    applyShapeRotation(node);
+                    return;
+                }
                 var fontSize = orig.fontSize || Number(node.getAttribute('font-size')) || 28;
                 var left = box.x || 0;
                 var width = Math.max(1, box.width || 1);
@@ -5431,6 +5553,7 @@
                 var size = Math.max(8, Math.min(160, fontSize * scale));
                 var oldTop = box.y;
                 node.setAttribute('font-size', size);
+                redrawText(node);
                 var newBox = node.getBBox();
                 var y = +node.getAttribute('y') || 0;
                 node.setAttribute('y', y + (oldTop - newBox.y));

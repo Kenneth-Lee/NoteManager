@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import threading
 import time
 
 import pytest
@@ -317,3 +318,40 @@ def test_favicon_route_serves_packaged_icon(daemon):
         conn.close()
         server.shutdown()
         server.server_close()
+
+
+def test_async_rebuild_clears_stale_before_build_complete(daemon, tmp_path, monkeypatch):
+    """CLI rebuild 的 build_complete 触发页面重载时，stale 必须已经清掉，
+    否则重载后的页面仍会注入一张“需要重建”的横幅。"""
+    import notemanager.rebuild as rebuild
+
+    root = tmp_path / "project"
+    root.mkdir()
+    daemon._observers = {str(root): None}
+    daemon._stale_dirs = {str(root): "启动时检测到源文件或渲染资源变化"}
+    seen = {}
+
+    def fake_build(path, progress=None, force_full=False):
+        return {"summary": "fake"}
+
+    def fake_notify(event_type, extra=None):
+        seen["event"] = event_type
+        with daemon._stale_dirs_lock:
+            seen["stale_at_notify"] = dict(daemon._stale_dirs)
+
+    monkeypatch.setattr(rebuild, "tiered_build", fake_build)
+    monkeypatch.setattr(daemon, "_notify_change", fake_notify)
+    job = {
+        "lines": [],
+        "lock": threading.Lock(),
+        "done": threading.Event(),
+        "success": None,
+        "error": None,
+    }
+    daemon._rebuild_jobs[1] = job
+    daemon._rebuild_active_job_id = 1
+    daemon._rebuild_worker(1, {})
+    assert seen["event"] == "build_complete"
+    assert seen["stale_at_notify"] == {}
+    assert job["success"] is True
+    assert job["done"].is_set()

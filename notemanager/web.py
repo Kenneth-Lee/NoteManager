@@ -1620,22 +1620,24 @@ def _stale_banner_html(directory: str, reason: str) -> str:
 <div id="nm-stale-banner" style="position:fixed;right:16px;bottom:44px;z-index:9999;max-width:380px;
 box-sizing:border-box;padding:10px 14px;background:#fff8e1;border:1px solid #e0c36a;border-radius:6px;
 box-shadow:0 4px 14px rgba(0,0,0,0.18);color:#6b5316;font-size:13px;line-height:1.6;">
-<strong>页面可能已过期</strong>：启动时检测到变化（{reason_esc}），未自动重建。
-执行 <code>nmr rebuild</code> 或
+<strong>页面可能已过期</strong>：启动时检测到变化（{reason_esc}），尚未自动重建。
+执行 <code>nmr rebuild</code>，或点击下方按钮立即重建；如果已经重建过，直接刷新本页即可。
+<div style="margin-top:6px;">
 <button type="button" id="nm-stale-rebuild" style="margin:0 2px;padding:2px 10px;background:#f59e0b;
 color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">立即重建</button>
-<button type="button" id="nm-stale-dismiss" style="margin:0 2px;padding:2px 10px;background:transparent;
-color:#6b5316;border:1px solid #d4a017;border-radius:4px;cursor:pointer;font-size:12px;">忽略</button>
+<button type="button" id="nm-stale-refresh" style="margin:0 2px;padding:2px 10px;background:transparent;
+color:#6b5316;border:1px solid #d4a017;border-radius:4px;cursor:pointer;font-size:12px;">刷新页面</button>
+</div>
 <span id="nm-stale-note" style="display:block;color:#a33;margin-top:4px;"></span>
 </div>
 <script>(function () {{
   var banner = document.getElementById('nm-stale-banner');
   if (!banner) return;
-  var dismiss = document.getElementById('nm-stale-dismiss');
+  var refresh = document.getElementById('nm-stale-refresh');
   var rebuild = document.getElementById('nm-stale-rebuild');
   var note = document.getElementById('nm-stale-note');
-  if (dismiss) dismiss.onclick = function () {{
-    if (banner.parentNode) banner.parentNode.removeChild(banner);
+  if (refresh) refresh.onclick = function () {{
+    window.location.reload();
   }};
   if (rebuild) rebuild.onclick = function () {{
     rebuild.disabled = true;
