@@ -3271,14 +3271,13 @@
                 ? wrapAnnotText(text, width, fontSize)
                 : String(text || '').split(/\r?\n/);
             if (!lines.length) lines = [''];
-            var x = numberOr(node.getAttribute('x'), 0);
-            var y = numberOr(node.getAttribute('y'), 0);
             var lineHeight = fontSize * 1.25;
             node.textContent = '';
+            // tspan 不能写绝对的 x/y：文本的移动、字号调整、画板缩放都只改
+            // 外层 <text> 的 x/y；绝对坐标会把外层移动盖住，表现为文字拖不动、
+            // 编辑后位置跳走。只写相对 dy，让所有行继承外层坐标。
             lines.forEach(function (line, index) {
-                var tspan = makeSvg('tspan', {
-                    x: round2(x), y: round2(y + index * lineHeight)
-                });
+                var tspan = makeSvg('tspan', index ? {dy: round2(lineHeight)} : {});
                 tspan.textContent = line || ' ';
                 node.appendChild(tspan);
             });
@@ -4132,6 +4131,16 @@
                 top = targetRect.top - canvasRect.top - 3;
                 width = Math.max(80, targetRect.width + 20);
                 height = Math.max(fontPx * 1.5, targetRect.height + 8);
+            }
+            // 输入框放在 canvasBox 内；查看缩放用了 CSS zoom，屏幕坐标还要除回去，
+            // 否则缩放后输入框会被二次放大并出现在错误位置。
+            var viewZoom = state.viewScale || 1;
+            if (Math.abs(viewZoom - 1) > 0.0001) {
+                left /= viewZoom;
+                top /= viewZoom;
+                width /= viewZoom;
+                height /= viewZoom;
+                fontPx /= viewZoom;
             }
             var input = document.createElement('textarea');
             input.className = 'nm-inline-text-editor';
