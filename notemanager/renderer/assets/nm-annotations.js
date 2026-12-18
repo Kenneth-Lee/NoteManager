@@ -304,9 +304,11 @@
     }
 
     function markerKind(node, position) {
-        var explicit = node.getAttribute && node.getAttribute('data-nm-' + position + '-marker');
-        if (explicit) return explicit;
-        if (position === 'end' && node.getAttribute && node.getAttribute('marker-end')) return 'arrow';
+        var key = 'data-nm-' + position + '-marker';
+        if (node.hasAttribute && node.hasAttribute(key)) {
+            return node.getAttribute(key) || '';
+        }
+        if (node.getAttribute && node.getAttribute('marker-' + position)) return 'arrow';
         return '';
     }
 
@@ -1866,6 +1868,27 @@
             alignSelect.value = '';
         });
         editBar.appendChild(alignSelect);
+        editAction('缩小', '缩小视图（不改变画板）；Ctrl+滚轮缩放，按住中键拖动平移', function () {
+            state.zoomView(0.9);
+        });
+        editAction('放大', '放大视图（不改变画板）；Ctrl+滚轮缩放，按住中键拖动平移', function () {
+            state.zoomView(1.1);
+        });
+        editAction('适应', '视图适应窗口并重置缩放', function () {
+            state.resetView();
+        });
+        var snapToggleLabel = document.createElement('label');
+        snapToggleLabel.className = 'nm-annotate-check';
+        var snapToggle = document.createElement('input');
+        snapToggle.type = 'checkbox';
+        snapToggle.title = '移动和绘制时吸附到 40px 网格';
+        snapToggle.addEventListener('change', function () {
+            state.snapGrid = snapToggle.checked;
+            setStatus(state.snapGrid ? '网格吸附已开启（40px）' : '网格吸附已关闭');
+        });
+        snapToggleLabel.appendChild(snapToggle);
+        snapToggleLabel.appendChild(document.createTextNode('吸附'));
+        editBar.appendChild(snapToggleLabel);
 
         editAction('组合', '组合选中的对象（Ctrl/⌘+G）', function () {
             state.groupSelection();
@@ -1961,6 +1984,8 @@
             markerStart: '',
             markerEnd: '',
             lineCurve: false,
+            viewScale: 1,
+            snapGrid: false,
             classNameSize: 20,
             classBodySize: 12,
             changeBend: 20,
@@ -2841,10 +2866,23 @@
             }
         }
 
-        function addRotationHandle(group, node) {
-            if (!group || !node) return;
-            var box = rotationBox(node);
-            if (!box || (!box.width && !box.height)) return;
+        function selectionBox() {
+            if (!state.selection.length) return null;
+            var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            state.selection.forEach(function (node) {
+                var b = rotationBox(node);
+                if (!b) return;
+                minX = Math.min(minX, b.x);
+                minY = Math.min(minY, b.y);
+                maxX = Math.max(maxX, b.x + b.width);
+                maxY = Math.max(maxY, b.y + b.height);
+            });
+            if (!isFinite(minX) || !isFinite(minY)) return null;
+            return {x: minX, y: minY, width: maxX - minX, height: maxY - minY};
+        }
+
+        function addRotationHandleBox(group, box) {
+            if (!group || !box || (!box.width && !box.height)) return;
             var size = handleSize();
             var cx = box.x + box.width / 2;
             var topY = box.y;
@@ -2863,6 +2901,48 @@
             }));
         }
 
+        function rotateSelectionBy(delta) {
+            if (!state.rotateCenter || !state.selection.length) return;
+            var center = state.rotateCenter;
+            var rad = delta * Math.PI / 180;
+            var cos = Math.cos(rad);
+            var sin = Math.sin(rad);
+            state.selection.forEach(function (node) {
+                var box = rotationBox(node);
+                if (!box) return;
+                var cx = box.x + box.width / 2;
+                var cy = box.y + box.height / 2;
+                var ox = cx - center.x;
+                var oy = cy - center.y;
+                var nx = center.x + ox * cos - oy * sin;
+                var ny = center.y + ox * sin + oy * cos;
+                var g = geometry(node);
+                moveTo(node, g, nx - cx, ny - cy);
+                var next = shapeRotation(node) + delta;
+                if (Math.abs(next) < 0.01) node.removeAttribute('data-nm-rotation');
+                else node.setAttribute('data-nm-rotation', String(round2(next)));
+                applyShapeRotation(node);
+            });
+            updateBoundLines(state.selection);
+        }
+
+        function scaleSelectionBy(ratio) {
+            if (!state.multiCenter || !state.selection.length) return;
+            if (!(ratio > 0) || Math.abs(ratio - 1) < 0.0001) return;
+            var center = state.multiCenter;
+            var offsetX = center.x * (1 - ratio);
+            var offsetY = center.y * (1 - ratio);
+            state.selection.forEach(function (node) {
+                scaleNodeGeometry(node, ratio, ratio, offsetX, offsetY);
+            });
+            updateBoundLines(state.selection);
+        }
+
+        function addRotationHandle(group, node) {
+            if (!group || !node) return;
+            addRotationHandleBox(group, rotationBox(node));
+        }
+
         function renderSelection() {
             if (selectionGroup && selectionGroup.parentNode) {
                 selectionGroup.parentNode.removeChild(selectionGroup);
@@ -2872,27 +2952,32 @@
             if (state.tool !== 'select' || !state.selection.length) return;
             selectionGroup = makeSvg('g', {'data-nm-editor-only': '1'});
             if (state.selection.length > 1) {
-                var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-                state.selection.forEach(function (node) {
-                    var b;
-                    try {
-                        b = shapeKind(node) === 'group' ? visualBounds(node) : node.getBBox();
-                    } catch (e) { return; }
-                    if (!b) return;
-                    minX = Math.min(minX, b.x);
-                    minY = Math.min(minY, b.y);
-                    maxX = Math.max(maxX, b.x + b.width);
-                    maxY = Math.max(maxY, b.y + b.height);
-                });
-                if (!isFinite(minX) || !isFinite(minY)) return;
-                var pad2 = 6;
+                var mbox = selectionBox();
+                if (!mbox) return;
+                var mpad = 6;
+                var msize = handleSize();
+                var mstroke = handleStroke();
+                var bx = mbox.x - mpad, by = mbox.y - mpad;
+                var bw = Math.max(1, mbox.width + mpad * 2);
+                var bh = Math.max(1, mbox.height + mpad * 2);
                 selectionGroup.appendChild(makeSvg('rect', {
-                    x: minX - pad2, y: minY - pad2,
-                    width: Math.max(1, maxX - minX + pad2 * 2),
-                    height: Math.max(1, maxY - minY + pad2 * 2),
-                    fill: 'rgba(30,136,229,.06)', stroke: '#1565c0', 'stroke-width': 2,
-                    'stroke-dasharray': '7 4', 'pointer-events': 'none'
+                    x: bx, y: by, width: bw, height: bh,
+                    fill: 'rgba(30,136,229,.06)', stroke: '#1565c0',
+                    'stroke-width': 2, 'stroke-dasharray': '7 4', 'pointer-events': 'none'
                 }));
+                function multiHandle(hx, hy, part, cursor) {
+                    selectionGroup.appendChild(makeSvg('rect', {
+                        x: hx - msize / 2, y: hy - msize / 2,
+                        width: msize, height: msize, fill: '#fff', stroke: '#1565c0',
+                        'stroke-width': mstroke, 'data-nm-multi-resize': part,
+                        style: 'pointer-events:all;cursor:' + (cursor || 'nwse-resize') + ';'
+                    }));
+                }
+                multiHandle(bx, by, 'nw');
+                multiHandle(bx + bw, by, 'ne');
+                multiHandle(bx, by + bh, 'sw');
+                multiHandle(bx + bw, by + bh, 'se');
+                addRotationHandleBox(selectionGroup, {x: bx, y: by, width: bw, height: bh});
                 svg.appendChild(selectionGroup);
                 if (state.updateInfo) state.updateInfo();
                 return;
@@ -4608,6 +4693,48 @@
                 ') scale(' + sx + ' ' + sy + ') ' + oldTransform);
         }
 
+        function setViewScale(next) {
+            next = clampValue(Number(next) || 1, 0.25, 5);
+            var old = state.viewScale || 1;
+            var centerX = stage.scrollLeft + stage.clientWidth / 2;
+            var centerY = stage.scrollTop + stage.clientHeight / 2;
+            state.viewScale = next;
+            if (Math.abs(next - 1) < 0.001) canvasBox.style.zoom = '';
+            else canvasBox.style.zoom = String(next);
+            stage.scrollLeft = Math.max(0, centerX * next / old - stage.clientWidth / 2);
+            stage.scrollTop = Math.max(0, centerY * next / old - stage.clientHeight / 2);
+            if (state.syncControls) state.syncControls();
+        }
+
+        state.zoomView = function (factor) {
+            setViewScale((state.viewScale || 1) * (Number(factor) || 1));
+        };
+        state.resetView = function () {
+            setViewScale(1);
+        };
+
+        var viewPan = null;
+        stage.addEventListener('wheel', function (event) {
+            if (!(event.ctrlKey || event.metaKey)) return;
+            event.preventDefault();
+            state.zoomView(event.deltaY < 0 ? 1.1 : 0.9);
+        }, {passive: false});
+        stage.addEventListener('pointerdown', function (event) {
+            if (event.button !== 1) return;
+            event.preventDefault();
+            viewPan = {x: event.clientX, y: event.clientY,
+                left: stage.scrollLeft, top: stage.scrollTop};
+            try { stage.setPointerCapture(event.pointerId); } catch (e) {}
+        });
+        stage.addEventListener('pointermove', function (event) {
+            if (!viewPan) return;
+            event.preventDefault();
+            stage.scrollLeft = Math.max(0, viewPan.left - (event.clientX - viewPan.x));
+            stage.scrollTop = Math.max(0, viewPan.top - (event.clientY - viewPan.y));
+        });
+        stage.addEventListener('pointerup', function () { viewPan = null; });
+        stage.addEventListener('pointercancel', function () { viewPan = null; });
+
         state.setCanvasSize = function (width, height) {
             if (!standalone) return;
             var w = Math.round(Number(width) || 0);
@@ -4920,6 +5047,19 @@
                 x: Math.max(0, Math.min(size.w, (event.clientX - r.left) * size.w / Math.max(1, r.width))),
                 y: Math.max(0, Math.min(size.h, (event.clientY - r.top) * size.h / Math.max(1, r.height)))
             };
+        }
+
+        function snapPoint(p) {
+            var grid = 40;
+            return {
+                x: clampValue(Math.round(p.x / grid) * grid, 0, viewSize().w),
+                y: clampValue(Math.round(p.y / grid) * grid, 0, viewSize().h)
+            };
+        }
+
+        function inputPoint(event) {
+            var p = point(event);
+            return state.snapGrid ? snapPoint(p) : p;
         }
 
         function capturePointer(event) {
@@ -5349,14 +5489,17 @@
             if (event.button !== 0) return;
             var target = event.target;
             if (target.getAttribute && target.getAttribute('data-nm-rotate')) {
-                if (!state.selected) return;
+                if (!state.selection.length) return;
                 event.preventDefault();
                 var rp = point(event);
-                var rbox = rotationBox(state.selected);
+                var multiple = state.selection.length > 1;
+                var rbox = multiple ? selectionBox() : rotationBox(state.selected);
                 if (!rbox) return;
                 state.mode = 'rotate';
                 state.start = rp;
-                state.rotateOriginal = shapeRotation(state.selected);
+                state.rotateMulti = multiple;
+                state.rotateLast = 0;
+                state.rotateOriginal = multiple ? 0 : shapeRotation(state.selected);
                 state.rotateCenter = {x: rbox.x + rbox.width / 2, y: rbox.y + rbox.height / 2};
                 state.rotateStartAngle = Math.atan2(rp.y - state.rotateCenter.y, rp.x - state.rotateCenter.x);
                 capturePointer(event);
@@ -5374,6 +5517,21 @@
                 state.nodeHandle = controlPart ? String(controlPart).split(':')[1] : 'anchor';
                 state.start = point(event);
                 state.original = geometry(state.selected);
+                capturePointer(event);
+                return;
+            }
+            var multiPart = target.getAttribute && target.getAttribute('data-nm-multi-resize');
+            if (multiPart) {
+                if (state.selection.length < 2) return;
+                event.preventDefault();
+                var mp = point(event);
+                var mbox = selectionBox();
+                if (!mbox) return;
+                state.mode = 'multi-resize';
+                state.multiCenter = {x: mbox.x + mbox.width / 2, y: mbox.y + mbox.height / 2};
+                state.multiStartDist = Math.max(1, Math.hypot(mp.x - state.multiCenter.x,
+                    mp.y - state.multiCenter.y));
+                state.multiLastScale = 1;
                 capturePointer(event);
                 return;
             }
@@ -5415,7 +5573,7 @@
                         selectShape(hit, false);
                     }
                     state.mode = 'move';
-                    state.start = selectPoint;
+                    state.start = state.snapGrid ? snapPoint(selectPoint) : selectPoint;
                     state.moveOriginals = state.selection.map(function (n) {
                         return {node: n, geom: geometry(n)};
                     });
@@ -5440,7 +5598,7 @@
             if (state.tool === 'callout') {
                 event.preventDefault();
                 if (state.calloutPrompt) return;
-                var targetPoint = point(event);
+                var targetPoint = inputPoint(event);
                 var size = viewSize();
                 var cw = Math.min(280, Math.max(140, size.w * 0.32));
                 var ch = Math.min(150, Math.max(90, size.h * 0.18));
@@ -5456,7 +5614,7 @@
             }
             if (state.tool === 'line' || state.tool === 'polyline' || state.tool === 'bezier') {
                 event.preventDefault();
-                var penPoint = point(event);
+                var penPoint = inputPoint(event);
                 var penKind = state.tool === 'line'
                     ? (state.lineCurve ? 'bezier' : 'polyline') : state.tool;
                 var pen = state.pen;
@@ -5485,7 +5643,7 @@
             if (state.tool === 'text') {
                 event.preventDefault();
                 if (state.inlineText) return;
-                var tp = point(event);
+                var tp = inputPoint(event);
                 startInlineText({
                     kind: 'text',
                     point: tp,
@@ -5496,7 +5654,7 @@
             }
             if (state.tool === 'interface') {
                 event.preventDefault();
-                var ifacePoint = point(event);
+                var ifacePoint = inputPoint(event);
                 var iface = makeInterfaceNode('provider', ifacePoint.x, ifacePoint.y);
                 svg.appendChild(iface);
                 state.shapes.push(iface);
@@ -5507,7 +5665,7 @@
             }
             if (state.tool === 'class') {
                 event.preventDefault();
-                var cp = point(event);
+                var cp = inputPoint(event);
                 var size = viewSize();
                 var w = 200;
                 var h = 140;
@@ -5524,7 +5682,7 @@
             }
             event.preventDefault();
             deselect();
-            var p = point(event);
+            var p = inputPoint(event);
             var shape = newShape(state.tool, p);
             if (!shape) return;
             shape.style.pointerEvents = 'none';
@@ -5535,17 +5693,22 @@
         });
 
         svg.addEventListener('pointermove', function (event) {
-            if (state.mode === 'rotate' && state.selected) {
+            if (state.mode === 'rotate' && state.selection.length) {
                 event.preventDefault();
                 var rp = point(event);
                 var angle = Math.atan2(rp.y - state.rotateCenter.y, rp.x - state.rotateCenter.x);
                 var delta = (angle - state.rotateStartAngle) * 180 / Math.PI;
-                state.setRotation(state.rotateOriginal + delta);
+                if (state.rotateMulti) {
+                    rotateSelectionBy(delta - (state.rotateLast || 0));
+                    state.rotateLast = delta;
+                } else {
+                    state.setRotation(state.rotateOriginal + delta);
+                }
                 return;
             }
             if (state.calloutDraft) {
                 event.preventDefault();
-                var cp = point(event);
+                var cp = inputPoint(event);
                 var cinfo = calloutInfo(state.calloutDraft.group);
                 var vs = viewSize();
                 cinfo.x = clampValue(cp.x - cinfo.w / 2, 0, Math.max(0, vs.w - cinfo.w));
@@ -5562,14 +5725,14 @@
             }
             if (state.pen) {
                 event.preventDefault();
-                var penPoint = point(event);
+                var penPoint = inputPoint(event);
                 updatePenDrag(penPoint);
                 updatePenPreview(penPoint);
                 return;
             }
             if (state.mode === 'move' && state.moveOriginals.length) {
                 event.preventDefault();
-                var p = point(event);
+                var p = inputPoint(event);
                 state.moveOriginals.forEach(function (item) {
                     moveTo(item.node, item.geom, p.x - state.start.x, p.y - state.start.y);
                 });
@@ -5583,16 +5746,27 @@
                 updateMarquee(state.marqueeStart, mp);
                 return;
             }
+            if (state.mode === 'multi-resize' && state.selection.length > 1) {
+                event.preventDefault();
+                var mrp = point(event);
+                var mdist = Math.hypot(mrp.x - state.multiCenter.x, mrp.y - state.multiCenter.y);
+                var mratio = clampValue(mdist / Math.max(1, state.multiStartDist), 0.05, 20);
+                var mstep = mratio / (state.multiLastScale || 1);
+                state.multiLastScale = mratio;
+                scaleSelectionBy(mstep);
+                renderSelection();
+                return;
+            }
             if (state.mode === 'resize' && state.selected) {
                 event.preventDefault();
-                resizeTo(state.selected, point(event));
+                resizeTo(state.selected, inputPoint(event));
                 updateBoundLines([state.selected]);
                 renderSelection();
                 return;
             }
             if (!state.drawing) return;
             event.preventDefault();
-            updateShape(state.drawing, state.tool, state.start, point(event));
+            updateShape(state.drawing, state.tool, state.start, inputPoint(event));
         });
 
         svg.addEventListener('pointerup', function (event) {
@@ -5603,7 +5777,7 @@
             }
             if (state.pen) {
                 event.preventDefault();
-                finalizePenDrag(point(event));
+                finalizePenDrag(inputPoint(event));
                 return;
             }
             if (state.mode === 'rotate') {
@@ -5612,6 +5786,17 @@
                 state.rotateCenter = null;
                 state.rotateStartAngle = null;
                 state.rotateOriginal = null;
+                state.rotateMulti = false;
+                state.rotateLast = 0;
+                if (state.history) state.history.commit();
+                renderSelection();
+                return;
+            }
+            if (state.mode === 'multi-resize') {
+                state.mode = null;
+                state.multiCenter = null;
+                state.multiStartDist = null;
+                state.multiLastScale = 1;
                 if (state.history) state.history.commit();
                 renderSelection();
                 return;
@@ -5660,7 +5845,7 @@
                 return;
             }
             if (!state.drawing) return;
-            updateShape(state.drawing, state.tool, state.start, point(event));
+            updateShape(state.drawing, state.tool, state.start, inputPoint(event));
             var shape = state.drawing;
             state.drawing = null;
             state.start = null;
@@ -6149,11 +6334,60 @@
         setTimeout(function () { dialog.scrollIntoView({block: 'center'}); }, 0);
     }
 
+    function openCloseChoice() {
+        if (!editor) return;
+        var existing = document.querySelector('.nm-close-choice-overlay');
+        if (existing) {
+            var cancelExisting = existing.querySelector('.nm-close-choice-cancel');
+            if (cancelExisting) cancelExisting.focus();
+            return;
+        }
+        var overlay = document.createElement('div');
+        overlay.className = 'nm-zoom-overlay nm-close-choice-overlay';
+        overlay.innerHTML = '<div class="nm-zoom-dialog nm-close-choice-dialog" role="dialog" aria-label="有未保存的修改">' +
+            '<div class="nm-zoom-head"><h2>有未保存的修改</h2>' +
+            '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
+            '<p class="nm-export-desc">关闭前要保存这次修改吗？</p>' +
+            '<div class="nm-export-actions">' +
+            '<button type="button" class="nm-annotate-cancel nm-close-choice-cancel">取消</button>' +
+            '<button type="button" class="nm-annotate-cancel nm-close-choice-discard">放弃修改</button>' +
+            '<button type="button" class="nm-annotate-save nm-close-choice-save">保存并关闭</button>' +
+            '</div></div>';
+        document.body.appendChild(overlay);
+        var state = editor._nmState;
+        function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
+        overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
+        overlay.querySelector('.nm-close-choice-cancel').addEventListener('click', close);
+        overlay.querySelector('.nm-close-choice-discard').addEventListener('click', function () {
+            state.allowClose = true;
+            close();
+            closeEditor();
+        });
+        overlay.querySelector('.nm-close-choice-save').addEventListener('click', function () {
+            close();
+            var saveButton = editor && editor.querySelector('.nm-annotate-save');
+            if (saveButton && !saveButton.disabled) {
+                saveButton.click();
+            } else if (state && state.saveNow) {
+                state.saveNow();
+            } else if (editor) {
+                // Save is already in flight; its success handler will close.
+                setStatus('正在保存…');
+            }
+        });
+        overlay.addEventListener('mousedown', function (event) {
+            if (event.target === overlay) close();
+        });
+        var cancel = overlay.querySelector('.nm-close-choice-cancel');
+        if (cancel) cancel.focus();
+    }
+
     function closeEditor() {
         if (!editor) return true;
         var state = editor._nmState;
         if (state && state.isDirty && state.isDirty() && !state.allowClose) {
-            if (!window.confirm('有未保存的修改，确定关闭？')) return false;
+            openCloseChoice();
+            return false;
         }
         if (editor.parentNode) editor.parentNode.removeChild(editor);
         editor = null;
@@ -6163,6 +6397,13 @@
 
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && editor) {
+            var closeChoice = document.querySelector('.nm-close-choice-overlay');
+            if (closeChoice) {
+                event.preventDefault();
+                var choiceCancel = closeChoice.querySelector('.nm-close-choice-cancel');
+                if (choiceCancel) choiceCancel.click();
+                return;
+            }
             var exportOverlay = document.querySelector('.nm-annotate-export');
             if (exportOverlay) {
                 event.preventDefault();

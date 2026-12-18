@@ -373,11 +373,14 @@ window.addEventListener('load', function () { setTimeout(function () {
       svg.dispatchEvent(new PointerEvent('pointermove', pointer(40, 40)));
       svg.dispatchEvent(new PointerEvent('pointerup', pointer(40, 40)));
       setTimeout(function () {
-        window.confirm = function () { return false; };
         document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+        out.choice = !!document.querySelector('.nm-close-choice-dialog');
+        var first = document.querySelector('.nm-close-choice-cancel');
+        if (first) first.click();
         out.kept = !!document.querySelector('.nm-annotate-overlay');
-        window.confirm = function () { return true; };
         document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+        var second = document.querySelector('.nm-close-choice-discard');
+        if (second) second.click();
         setTimeout(function () {
           out.closed = !document.querySelector('.nm-annotate-overlay');
           document.title = JSON.stringify(out);
@@ -391,6 +394,7 @@ window.addEventListener('load', function () { setTimeout(function () {
 </script>"""
     result = _run_browser(page, script, budget_ms=7000)
     assert result.get("error") is None, result
+    assert result["choice"] is True, result
     assert result["kept"] is True, result
     assert result["closed"] is True, result
 
@@ -987,7 +991,17 @@ window.addEventListener('load', function () { setTimeout(function () {
                 return m.getAttribute('data-nm-marker-kind');
               }
             );
-            document.title = JSON.stringify(out);
+            start.value = '';
+            start.dispatchEvent(new Event('change', {bubbles: true}));
+            end.value = '';
+            end.dispatchEvent(new Event('change', {bubbles: true}));
+            setTimeout(function () {
+              out.clearStart = line.getAttribute('marker-start');
+              out.clearEnd = line.getAttribute('marker-end');
+              out.clearStartData = line.getAttribute('data-nm-start-marker');
+              out.clearEndData = line.getAttribute('data-nm-end-marker');
+              document.title = JSON.stringify(out);
+            }, 300);
           }, 300);
         }, 300);
       }, 250);
@@ -1009,6 +1023,10 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["startIdBefore"] != result["startIdAfter"], result
     assert "odiamond" in result["kindsAfterChange"], result
     assert result["markerAfterChange"].startswith("url(#nm-marker-start-"), result
+    assert result["clearStart"] is None, result
+    assert result["clearEnd"] is None, result
+    assert result["clearStartData"] == "", result
+    assert result["clearEndData"] == "", result
 
 
 @pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
@@ -1956,3 +1974,293 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert abs(float(result["interfaceSize"]) - 6) < 0.2, result
     assert abs(float(result["interfaceStroke"]) - 1.5) < 0.2, result
     assert abs(float(result["textFont"]) - 19.2) < 0.2, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_close_unsaved_dialog_cancel_and_discard(tmp_path):
+    root = _svg_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var r = svg.getBoundingClientRect();
+      document.querySelector('.nm-annotate-tool[data-tool="rect"]').click();
+      function ev(type, x, y) {
+        return new PointerEvent(type, {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      svg.dispatchEvent(ev('pointerdown', 40, 40));
+      svg.dispatchEvent(ev('pointermove', 100, 100));
+      svg.dispatchEvent(ev('pointerup', 100, 100));
+      setTimeout(function () {
+        document.querySelector('.nm-annotate-close').click();
+        var dialog = document.querySelector('.nm-close-choice-dialog');
+        out.dialog = !!dialog;
+        out.buttons = dialog ? Array.prototype.map.call(
+          dialog.querySelectorAll('button'),
+          function (b) { return b.textContent; }
+        ) : [];
+        if (dialog) dialog.querySelector('.nm-close-choice-cancel').click();
+        out.stillOpen = !!document.querySelector('.nm-annotate-overlay');
+        setTimeout(function () {
+          document.querySelector('.nm-annotate-close').click();
+          var dialog2 = document.querySelector('.nm-close-choice-dialog');
+          if (dialog2) dialog2.querySelector('.nm-close-choice-discard').click();
+          out.closed = !document.querySelector('.nm-annotate-overlay');
+          document.title = JSON.stringify(out);
+        }, 150);
+      }, 200);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["dialog"] is True, result
+    assert "取消" in result["buttons"] and "放弃修改" in result["buttons"] and "保存并关闭" in result["buttons"], result
+    assert result["stillOpen"] is True, result
+    assert result["closed"] is True, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_close_unsaved_dialog_save(tmp_path):
+    root = _svg_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    captured = {}
+    def api_handler(handler):
+        length = int(handler.headers.get("Content-Length", "0") or 0)
+        captured.update(json.loads(handler.rfile.read(length).decode("utf-8")))
+        body = json.dumps({"ok": True, "svg_rel_path": "pic.svg"}).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var r = svg.getBoundingClientRect();
+      document.querySelector('.nm-annotate-tool[data-tool="rect"]').click();
+      function ev(type, x, y) {
+        return new PointerEvent(type, {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      svg.dispatchEvent(ev('pointerdown', 40, 40));
+      svg.dispatchEvent(ev('pointermove', 100, 100));
+      svg.dispatchEvent(ev('pointerup', 100, 100));
+      setTimeout(function () {
+        document.querySelector('.nm-annotate-close').click();
+        var dialog = document.querySelector('.nm-close-choice-dialog');
+        out.dialog = !!dialog;
+        if (dialog) dialog.querySelector('.nm-close-choice-save').click();
+        setTimeout(function () {
+          out.closed = !document.querySelector('.nm-annotate-overlay');
+          document.title = JSON.stringify(out);
+        }, 500);
+      }, 200);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000, api_handler=api_handler)
+    assert result.get("error") is None, result
+    assert result["dialog"] is True, result
+    assert result["closed"] is True, result
+    assert captured.get("svg_rel_path") == "pic.svg", captured
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_view_zoom_and_reset_without_changing_canvas(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-annotate-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var img = overlay.querySelector('.nm-annotate-image');
+      var canvas = overlay.querySelector('.nm-annotate-canvas');
+      var buttons = Array.prototype.slice.call(
+        document.querySelectorAll('.nm-diagram-edit-toolbar button')
+      );
+      function button(text) {
+        return buttons.filter(function (b) { return b.textContent === text; })[0];
+      }
+      out.initialWidth = img.getBoundingClientRect().width;
+      out.viewBox = overlay.querySelector('.nm-annotate-svg').getAttribute('viewBox');
+      button('放大').click();
+      button('放大').click();
+      setTimeout(function () {
+        out.scale = state.viewScale;
+        out.zoomStyle = canvas.style.zoom;
+        out.zoomedWidth = img.getBoundingClientRect().width;
+        out.viewBoxAfter = overlay.querySelector('.nm-annotate-svg').getAttribute('viewBox');
+        button('适应').click();
+        setTimeout(function () {
+          out.resetScale = state.viewScale;
+          out.resetZoomStyle = canvas.style.zoom;
+          out.resetWidth = img.getBoundingClientRect().width;
+          document.title = JSON.stringify(out);
+        }, 150);
+      }, 150);
+    }, 700);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["scale"] > 1, result
+    assert result["zoomStyle"], result
+    assert result["zoomedWidth"] > result["initialWidth"], result
+    assert result["viewBox"] == result["viewBoxAfter"], result
+    assert abs(result["resetScale"] - 1) < 0.01, result
+    assert result["resetZoomStyle"] == "", result
+    assert abs(result["resetWidth"] - result["initialWidth"]) < 1, result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_grid_snapping_for_draw(tmp_path):
+    root = _svg_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var r = svg.getBoundingClientRect();
+      function ev(type, x, y, id) {
+        return new PointerEvent(type, {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: id || 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      var snap = overlay.querySelector('input[title="移动和绘制时吸附到 40px 网格"]');
+      out.snap = !!snap;
+      if (snap) snap.click();
+      document.querySelector('.nm-annotate-tool[data-tool="rect"]').click();
+      svg.dispatchEvent(ev('pointerdown', 50, 50));
+      svg.dispatchEvent(ev('pointermove', 70, 70));
+      svg.dispatchEvent(ev('pointerup', 70, 70));
+      setTimeout(function () {
+        var rect = state.selected;
+        out.drawBox = rect ? [rect.getAttribute('x'), rect.getAttribute('y'),
+          rect.getAttribute('width'), rect.getAttribute('height')] : [];
+        document.title = JSON.stringify(out);
+      }, 250);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["snap"] is True, result
+    assert result["drawBox"] == ["40", "40", "40", "40"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_multi_selection_rotation_and_scaling(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="240" '
+        'viewBox="0 0 420 240">'
+        '<rect x="40" y="40" width="80" height="60"/>'
+        '<rect x="260" y="120" width="80" height="60"/></svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      state.selectAll();
+      setTimeout(function () {
+        out.count = state.selection.length;
+        out.multiResize = svg.querySelectorAll('[data-nm-multi-resize]').length;
+        out.rotateHandle = !!svg.querySelector('[data-nm-rotate="1"]');
+        var rects = state.selection.filter(function (n) { return n.nodeName.toLowerCase() === 'rect'; });
+        var r0 = rects[0], r1 = rects[1];
+        var b0 = r0.getBoundingClientRect(), b1 = r1.getBoundingClientRect();
+        var cx = (Math.min(b0.left, b1.left) + Math.max(b0.right, b1.right)) / 2;
+        var cy = (Math.min(b0.top, b1.top) + Math.max(b0.bottom, b1.bottom)) / 2;
+        var rot = svg.querySelector('[data-nm-rotate="1"]');
+        if (rot) {
+          var rb = rot.getBoundingClientRect();
+          rot.dispatchEvent(new PointerEvent('pointerdown', {
+            clientX: (rb.left + rb.right) / 2, clientY: (rb.top + rb.bottom) / 2,
+            pointerId: 1, bubbles: true, button: 0, buttons: 1
+          }));
+          svg.dispatchEvent(new PointerEvent('pointermove', {
+            clientX: cx + 100, clientY: cy, pointerId: 1, bubbles: true, buttons: 1
+          }));
+          svg.dispatchEvent(new PointerEvent('pointerup', {
+            clientX: cx + 100, clientY: cy, pointerId: 1, bubbles: true
+          }));
+        }
+        setTimeout(function () {
+          out.rot0 = r0.getAttribute('data-nm-rotation');
+          out.rot1 = r1.getAttribute('data-nm-rotation');
+          var w0 = r0.getAttribute('width');
+          var scaleHandle = svg.querySelector('[data-nm-multi-resize="se"]');
+          if (scaleHandle) {
+            var sb = scaleHandle.getBoundingClientRect();
+            var hx = (sb.left + sb.right) / 2, hy = (sb.top + sb.bottom) / 2;
+            var vx = hx - cx, vy = hy - cy;
+            scaleHandle.dispatchEvent(new PointerEvent('pointerdown', {
+              clientX: hx, clientY: hy, pointerId: 2, bubbles: true, button: 0, buttons: 1
+            }));
+            svg.dispatchEvent(new PointerEvent('pointermove', {
+              clientX: cx + vx * 1.5, clientY: cy + vy * 1.5, pointerId: 2, bubbles: true, buttons: 1
+            }));
+            svg.dispatchEvent(new PointerEvent('pointerup', {
+              clientX: cx + vx * 1.5, clientY: cy + vy * 1.5, pointerId: 2, bubbles: true
+            }));
+          }
+          setTimeout(function () {
+            out.widthBefore = w0;
+            out.widthAfter = r0.getAttribute('width');
+            out.scaleHandle = !!scaleHandle;
+            document.title = JSON.stringify(out);
+          }, 250);
+        }, 250);
+      }, 250);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["count"] == 2, result
+    assert result["multiResize"] == 4, result
+    assert result["rotateHandle"] is True, result
+    assert abs(float(result["rot0"])) > 1 and abs(float(result["rot1"])) > 1, result
+    assert result["scaleHandle"] is True, result
+    assert float(result["widthAfter"]) > float(result["widthBefore"]), result

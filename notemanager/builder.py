@@ -2713,6 +2713,8 @@ body.nm-note-open { overflow: hidden; }
 .nm-canvas-size-status { min-height: 17px; color: #c62828; font-size: 11px; }
 .nm-class-dialog { width: min(560px, 96vw); }
 .nm-edit-choice-dialog { width: min(520px, 96vw); }
+.nm-close-choice-overlay { z-index: 1300; }
+.nm-close-choice-dialog { width: min(460px, 96vw); }
 .nm-class-fields { display: grid; gap: 8px; margin: 10px 0; }
 .nm-class-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #607d8b; }
 .nm-class-field input, .nm-class-field textarea { width: 100%; box-sizing: border-box; padding: 6px 8px;
