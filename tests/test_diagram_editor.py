@@ -1884,3 +1884,75 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["midX"] is not None and result["midY"] is not None, result
     assert result["pathChanged"] is True, result
     assert result["fill"] == "#00ff00", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_canvas_downscale_keeps_class_text_and_arrow_proportions(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="750" '
+        'viewBox="0 0 1000 750">'
+        '<g data-nm-kind="class" data-nm-x="100" data-nm-y="100" data-nm-w="200" '
+        'data-nm-h="140" data-nm-name="User" data-nm-name-size="20" '
+        'data-nm-body-size="12"></g>'
+        '<g data-nm-kind="uml-interface" data-nm-x="600" data-nm-y="200" '
+        'data-nm-size="20" data-nm-interface-mode="provider" stroke-width="5" '
+        'stroke="#e53935"></g>'
+        '<path data-nm-kind="change-arrow" data-nm-x1="100" data-nm-y1="400" '
+        'data-nm-x2="500" data-nm-y2="450" data-nm-bend="20" '
+        'data-nm-thickness="28" stroke-width="5" stroke="#e53935" '
+        'fill="#ffffff"></path>'
+        '<text x="600" y="600" font-size="64">Text</text>'
+        '</svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      state.setCanvasSize(300, 225);
+      setTimeout(function () {
+        var byKind = {};
+        state.shapes.forEach(function (node) {
+          byKind[node.getAttribute('data-nm-kind') || node.nodeName.toLowerCase()] = node;
+        });
+        var cls = byKind.class;
+        var arrow = byKind['change-arrow'];
+        var iface = byKind['uml-interface'];
+        var text = byKind.text;
+        out.classBox = cls ? [cls.getAttribute('data-nm-x'), cls.getAttribute('data-nm-y'),
+          cls.getAttribute('data-nm-w'), cls.getAttribute('data-nm-h')] : [];
+        out.classNameSize = cls ? cls.getAttribute('data-nm-name-size') : '';
+        out.classBodySize = cls ? cls.getAttribute('data-nm-body-size') : '';
+        out.classNameFont = cls && cls.querySelector('[data-nm-part="name"]')
+          ? cls.querySelector('[data-nm-part="name"]').getAttribute('font-size') : '';
+        out.arrowThickness = arrow ? arrow.getAttribute('data-nm-thickness') : '';
+        out.arrowStroke = arrow ? arrow.getAttribute('stroke-width') : '';
+        out.interfaceSize = iface ? iface.getAttribute('data-nm-size') : '';
+        out.interfaceStroke = iface ? iface.getAttribute('stroke-width') : '';
+        out.textFont = text ? text.getAttribute('font-size') : '';
+        document.title = JSON.stringify(out);
+      }, 700);
+    }, 800);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["classBox"] == ["30", "30", "60", "42"], result
+    assert abs(float(result["classNameSize"]) - 6) < 0.2, result
+    assert abs(float(result["classBodySize"]) - 3.6) < 0.2, result
+    assert abs(float(result["classNameFont"]) - 6) < 0.2, result
+    assert abs(float(result["arrowThickness"]) - 8.4) < 0.2, result
+    assert abs(float(result["arrowStroke"]) - 1.5) < 0.2, result
+    assert abs(float(result["interfaceSize"]) - 6) < 0.2, result
+    assert abs(float(result["interfaceStroke"]) - 1.5) < 0.2, result
+    assert abs(float(result["textFont"]) - 19.2) < 0.2, result

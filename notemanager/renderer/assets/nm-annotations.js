@@ -2647,7 +2647,7 @@
             if (field === 'bend') {
                 info.bend = clampValue(Number(value) || 0, -100, 100);
                 info.mid = null;
-            } else if (field === 'thickness') info.thickness = clampValue(Number(value) || 28, 6, 160);
+            } else if (field === 'thickness') info.thickness = clampValue(Number(value) || 28, 1, 160);
             else return;
             setChangeArrowInfo(node, info);
             redrawChangeArrow(node);
@@ -3112,8 +3112,8 @@
             return {
                 x: numberOr(node.getAttribute('data-nm-x'), 0),
                 y: numberOr(node.getAttribute('data-nm-y'), 0),
-                w: Math.max(60, numberOr(node.getAttribute('data-nm-w'), 200)),
-                h: Math.max(40, numberOr(node.getAttribute('data-nm-h'), 100)),
+                w: Math.max(6, numberOr(node.getAttribute('data-nm-w'), 200)),
+                h: Math.max(6, numberOr(node.getAttribute('data-nm-h'), 100)),
                 tx: numberOr(node.getAttribute('data-nm-target-x'), 0),
                 ty: numberOr(node.getAttribute('data-nm-target-y'), 0),
                 text: node.getAttribute('data-nm-text') || ''
@@ -3139,8 +3139,8 @@
         }
 
         function calloutPad(info) {
-            var b = clampValue(Math.min(info.w, info.h) * 0.10, 5, 18);
-            return b * 2 + 6;
+            var b = clampValue(Math.min(info.w, info.h) * 0.10, 1, 18);
+            return b * 2 + Math.max(1, Math.min(6, Math.min(info.w, info.h) * 0.1));
         }
 
         function redrawCallout(node, options) {
@@ -3148,8 +3148,8 @@
             var info = calloutInfo(node);
             var parts = calloutParts(node);
             if (!parts.cloud || !parts.text) return;
-            info.w = Math.max(80, info.w);
-            info.h = Math.max(50, info.h);
+            info.w = Math.max(6, info.w);
+            info.h = Math.max(6, info.h);
             var pad = calloutPad(info);
             var fontSize = parts.text ? (Number(parts.text.getAttribute('font-size')) || state.fontSize) : state.fontSize;
             var maxTextWidth = Math.max(20, info.w - pad * 2);
@@ -3291,8 +3291,8 @@
             return {
                 x: numberOr(node.getAttribute('data-nm-x'), 0),
                 y: numberOr(node.getAttribute('data-nm-y'), 0),
-                w: Math.max(120, numberOr(node.getAttribute('data-nm-w'), 200)),
-                h: Math.max(80, numberOr(node.getAttribute('data-nm-h'), 140)),
+                w: Math.max(10, numberOr(node.getAttribute('data-nm-w'), 200)),
+                h: Math.max(10, numberOr(node.getAttribute('data-nm-h'), 140)),
                 name: node.getAttribute('data-nm-name') ||
                     (kind === 'interface' ? 'Interface' : 'Class'),
                 stereotype: node.getAttribute('data-nm-stereotype') || '',
@@ -3344,20 +3344,20 @@
             var textColor = style.stroke;
             var family = 'sans-serif';
             if (node.children && node.children.length) node.textContent = '';
-            var nameFont = Math.max(8, Math.min(96, info.nameSize || 20));
-            var bodyFont = Math.max(8, Math.min(96, info.bodySize || 12));
-            var stereoFont = Math.max(9, Math.min(96, bodyFont - 2));
+            var nameFont = Math.max(1.5, Math.min(96, info.nameSize || 20));
+            var bodyFont = Math.max(1.5, Math.min(96, info.bodySize || 12));
+            var stereoFont = Math.max(1.2, Math.min(96, bodyFont - 2));
             var stereo = displayStereotype(info.stereotype);
-            var headerH = nameFont + (stereo ? stereoFont + 10 : 0) + 14;
+            var headerH = nameFont * 1.7 + (stereo ? stereoFont * 1.4 : 0);
             var lineHeight = bodyFont * 1.3;
             var attrLines = info.attributes
                 ? wrapAnnotText(info.attributes, Math.max(20, info.w - 16), bodyFont) : [];
             var methodLines = info.methods
                 ? wrapAnnotText(info.methods, Math.max(20, info.w - 16), bodyFont) : [];
-            var attrH = attrLines.length ? attrLines.length * lineHeight + 18 : 18;
-            var methodH = methodLines.length ? methodLines.length * lineHeight + 18 : 18;
+            var attrH = attrLines.length ? attrLines.length * lineHeight + bodyFont * 1.5 : bodyFont * 1.5;
+            var methodH = methodLines.length ? methodLines.length * lineHeight + bodyFont * 1.5 : bodyFont * 1.5;
             if (options.fit === true) {
-                info.h = Math.max(80, headerH + attrH + methodH);
+                info.h = Math.max(10, headerH + attrH + methodH);
                 setClassInfo(node, info);
             }
             var box = makeSvg('rect', {
@@ -3386,7 +3386,7 @@
             if (stereo) {
                 var stereoNode = makeSvg('text', {
                     'data-nm-part': 'stereotype',
-                    x: round2(info.x + info.w / 2), y: round2(info.y + stereoFont + 3),
+                    x: round2(info.x + info.w / 2), y: round2(info.y + stereoFont * 1.1),
                     'text-anchor': 'middle', fill: textColor,
                     'font-size': stereoFont, 'font-family': family, stroke: 'none'
                 });
@@ -3396,7 +3396,7 @@
             var nameNode = makeSvg('text', {
                 'data-nm-part': 'name',
                 x: round2(info.x + info.w / 2),
-                y: round2(headerBottom - 8),
+                y: round2(headerBottom - nameFont * 0.4),
                 'text-anchor': 'middle', fill: textColor,
                 'font-size': nameFont, 'font-family': family, stroke: 'none'
             });
@@ -3406,7 +3406,7 @@
                 lines.forEach(function (line, index) {
                     var el = makeSvg('text', {
                         'data-nm-part': part,
-                        x: round2(info.x + 8),
+                        x: round2(info.x + bodyFont * 0.6),
                         y: round2(top + bodyFont + index * lineHeight),
                         fill: textColor, 'font-size': bodyFont, 'font-family': family, stroke: 'none'
                     });
@@ -3414,8 +3414,8 @@
                     node.appendChild(el);
                 });
             }
-            appendLines(attrLines, headerBottom + 6, 'attribute');
-            appendLines(methodLines, splitY + 6, 'method');
+            appendLines(attrLines, headerBottom + bodyFont * 0.5, 'attribute');
+            appendLines(methodLines, splitY + bodyFont * 0.5, 'method');
         }
 
         function makeClassNode(kind, x, y, width, height) {
@@ -3559,7 +3559,7 @@
             return {
                 x: numberOr(node.getAttribute('data-nm-x'), 0),
                 y: numberOr(node.getAttribute('data-nm-y'), 0),
-                size: clampValue(numberOr(node.getAttribute('data-nm-size'), 20), 8, 100),
+                size: clampValue(numberOr(node.getAttribute('data-nm-size'), 20), 2, 100),
                 mode: mode,
                 providerRef: node.getAttribute('data-nm-provider-ref') || '',
                 consumerRef: node.getAttribute('data-nm-consumer-ref') || ''
@@ -3567,7 +3567,7 @@
         }
 
         function interfaceGap(info) {
-            return Math.max(10, info.size * 0.5);
+            return Math.max(2, info.size * 0.5);
         }
 
         function setInterfaceInfo(node, info) {
@@ -3629,8 +3629,8 @@
                     if (!box) return;
                     end = attachmentPoint(box, center);
                 } else {
-                    end = {x: center.x + direction.x * (stem.radius + 32),
-                        y: center.y + direction.y * (stem.radius + 32)};
+                    end = {x: center.x + direction.x * (stem.radius + Math.max(8, info.size * 1.5)),
+                        y: center.y + direction.y * (stem.radius + Math.max(8, info.size * 1.5))};
                 }
                 var sdx = end.x - center.x;
                 var sdy = end.y - center.y;
@@ -3809,7 +3809,7 @@
             }
             var total = lengths[samples];
             if (!(total > 0)) return '';
-            var headLen = Math.min(Math.max(18, info.thickness * 1.65), total * 0.85);
+            var headLen = Math.min(Math.max(2, info.thickness * 1.65), total * 0.85);
             var target = Math.max(0, total - headLen);
             var baseIndex = 0;
             while (baseIndex < samples && lengths[baseIndex + 1] <= target) baseIndex++;
@@ -4486,6 +4486,9 @@
                 classBox.y = (classBox.y || 0) * sy + offsetY;
                 classBox.w = (classBox.w || 0) * sx;
                 classBox.h = (classBox.h || 0) * sy;
+                var classFactor = Math.sqrt(sx * sy);
+                classBox.nameSize = (classBox.nameSize || 20) * classFactor;
+                classBox.bodySize = (classBox.bodySize || 12) * classFactor;
                 setClassInfo(node, classBox);
                 scaleSvgStyle(node, sx, sy);
                 redrawClass(node);
@@ -4496,7 +4499,8 @@
                 var iface = interfaceInfo(node);
                 iface.x = (iface.x || 0) * sx + offsetX;
                 iface.y = (iface.y || 0) * sy + offsetY;
-                iface.size = Math.max(8, iface.size * Math.min(sx, sy));
+                iface.size = Math.max(2, iface.size * Math.min(sx, sy));
+                scaleSvgStyle(node, sx, sy);
                 setInterfaceInfo(node, iface);
                 redrawInterface(node);
                 applyShapeRotation(node);
@@ -4511,7 +4515,8 @@
                 if (ca.mid) {
                     ca.mid = {x: ca.mid.x * sx + offsetX, y: ca.mid.y * sy + offsetY};
                 }
-                ca.thickness = Math.max(6, ca.thickness * Math.min(sx, sy));
+                ca.thickness = Math.max(1, ca.thickness * Math.min(sx, sy));
+                scaleSvgStyle(node, sx, sy);
                 setChangeArrowInfo(node, ca);
                 redrawChangeArrow(node);
                 applyShapeRotation(node);
