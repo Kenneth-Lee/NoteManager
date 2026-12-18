@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import os
 import json
 import urllib.parse
 from pathlib import Path
@@ -288,6 +289,40 @@ def test_temp_source_save_endpoint_updates_source(env):
     assert "接口保存" in source.read_text(encoding="utf-8")
     page = _get(server.server_address[1], url)[1].decode("utf-8")
     assert "接口保存" in page
+
+
+def test_temp_check_does_not_reload_for_renderer_change_or_same_content_touch(env):
+    d, server, tmp = env
+    source = tmp / "report" / "notes.rst"
+    url = d._render_temp_view(source)
+    key = url.rsplit("/", 1)[-1][:-len(".html")]
+    port = server.server_address[1]
+    q = urllib.parse.urlencode({"file": str(source), "key": key, "open_id": "tab-1"})
+
+    # Renderer code updated: an already open temp page must stay put (it picks
+    # up the new renderer on the next manual load).
+    d._current_temp_renderer_signature = lambda: "different-renderer"
+    r, body = _get(port, "/temp/check?" + q)
+    result = json.loads(body)
+    assert r.status == 200 and result["reload"] is False, result
+    assert result.get("renderer_stale") is True, result
+
+    # A touch that leaves the content unchanged must not reload either.
+    st = source.stat()
+    os.utime(source, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    r, body = _get(port, "/temp/check?" + q)
+    result = json.loads(body)
+    assert r.status == 200 and result["reload"] is False, result
+    meta = json.loads((d.get_temp_view_dir() / f"{key}.meta.json").read_text(encoding="utf-8"))
+    assert meta["mtime_ns"] == source.stat().st_mtime_ns, meta
+
+    # Real content changes still reload normally.
+    source.write_text(source.read_text(encoding="utf-8") + "新增内容\n", encoding="utf-8")
+    r, body = _get(port, "/temp/check?" + q)
+    result = json.loads(body)
+    assert result["reload"] is True, result
+    page = _get(port, url)[1].decode("utf-8")
+    assert "新增内容" in page
 
 
 def test_temp_cleanup_api_skips_open_and_never_touches_source(env):

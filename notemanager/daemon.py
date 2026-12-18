@@ -3021,6 +3021,7 @@ class NoteManagerDaemon:
         meta = {
             "source_path": str(source),
             "mtime_ns": source.stat().st_mtime_ns,
+            "content_sha1": hashlib.sha1(content.encode("utf-8")).hexdigest(),
             "renderer_sig": self._current_temp_renderer_signature(),
             "rendered_at": time.time(),
             "title": title,

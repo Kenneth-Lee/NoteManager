@@ -4,6 +4,7 @@ Serves a control panel, project HTML files, and SSE event stream.
 """
 
 import email.utils
+import hashlib
 import errno
 import json
 import notemanager
@@ -26,7 +27,7 @@ from notemanager import config_editor_page
 from notemanager import __version__ as NOTEMANAGER_VERSION
 from notemanager import config_store
 from notemanager.links import TEMP_CODE_EXTS as _TEMP_CODE_EXTS, signature_ok
-from notemanager.encoding import SourceDecodeError
+from notemanager.encoding import SourceDecodeError, read_source_text
 
 logger = logging.getLogger(__name__)
 
@@ -1419,12 +1420,30 @@ function nmTempClean(mode, key) {{
             return
 
         current_sig = self.daemon_ref._current_temp_renderer_signature()
-        stale = int(meta.get("mtime_ns", -1)) != current_mtime or str(meta.get("renderer_sig", "")) != current_sig
-        if stale:
+        source_changed = int(meta.get("mtime_ns", -1)) != current_mtime
+        if source_changed:
+            # A touch/rewrite with identical contents should not reload the page:
+            # editors and sync tools often bump mtime without changing the notes.
+            recorded_hash = str(meta.get("content_sha1", ""))
+            if recorded_hash:
+                try:
+                    current_content = read_source_text(source)[0]
+                    if hashlib.sha1(current_content.encode("utf-8")).hexdigest() == recorded_hash:
+                        meta["mtime_ns"] = current_mtime
+                        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+                        source_changed = False
+                except (OSError, UnicodeDecodeError, SourceDecodeError):
+                    pass
+        if source_changed:
             self.daemon_ref._render_temp_view(source, force=True)
             self._send_json({"ok": True, "reload": True, "source_path": str(source)})
             return
-        self._send_json({"ok": True, "reload": False, "mtime_ns": current_mtime})
+        # Renderer code changes are intentionally *not* a live-reload trigger:
+        # open pages should stay still. The next manual load still refreshes via
+        # _refresh_temp_view_if_stale(), but an idle page must not blink when the
+        # application is updated.
+        self._send_json({"ok": True, "reload": False, "mtime_ns": current_mtime,
+                         "renderer_stale": str(meta.get("renderer_sig", "")) != current_sig})
 
     @staticmethod
     def _within_base(target: Path, base_raw: str) -> bool:
