@@ -852,6 +852,66 @@ window.addEventListener('load', function () {
     assert result["renderScroll"] > 0, result
 
 
+def test_split_scroll_sync_stops_before_related_panel(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    body = "\n\n".join("## Section %d\n\nbody %d" % (i, i) for i in range(80))
+    (root / "a.md").write_text(
+        "# Split\n\n" + body + "\n\n[Other](b.md)\n", encoding="utf-8")
+    (root / "b.md").write_text("# B\n\n[Back](a.md)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.getElementById('nm-split-btn').click();
+    setTimeout(function () {
+      function finish() {
+        var cm = window.__nmCM;
+        var scroller = cm.getScrollerElement();
+        var render = document.getElementById('nm-panel-render');
+        cm.refresh();
+        scroller.scrollTop = scroller.scrollHeight;
+        scroller.dispatchEvent(new Event('scroll'));
+        setTimeout(function () {
+          var rel = document.getElementById('nm-related');
+          var rp = render.getBoundingClientRect();
+          var relTop = rel.getBoundingClientRect().top - rp.top + render.scrollTop;
+          var gap = parseFloat(getComputedStyle(rel).marginTop) || 0;
+          var contentMax = Math.max(0, Math.round(relTop - gap - render.clientHeight));
+          document.title = JSON.stringify({
+            panel: !!rel.querySelector('.nm-related-panel'),
+            sourceScroll: scroller.scrollTop,
+            renderScroll: render.scrollTop,
+            contentMax: contentMax,
+            fullMax: render.scrollHeight - render.clientHeight,
+            relatedTop: rel.getBoundingClientRect().top,
+            renderBottom: rp.bottom
+          });
+        }, 600);
+      }
+      var waited = 0;
+      (function waitPanel() {
+        var rel = document.getElementById('nm-related');
+        if (rel && rel.querySelector('.nm-related-panel')) { finish(); return; }
+        if (waited++ > 40) { finish(); return; }
+        setTimeout(waitPanel, 100);
+      })();
+    }, 1300);
+  }, 800);
+});
+</script>""",
+        budget_ms=12000,
+    )
+    assert result["panel"] is True, result
+    assert result["sourceScroll"] > 0, result
+    assert result["fullMax"] > result["contentMax"] + 40, result
+    assert abs(result["renderScroll"] - result["contentMax"]) <= 2, result
+    assert result["relatedTop"] >= result["renderBottom"] - 1, result
+
+
 def test_vim_tw_and_gq_wrap_chinese_by_character(tmp_path):
     source = "# GQ\n\n" + "中" * 45 + "。\n"
     ui = _make_project(tmp_path, source)

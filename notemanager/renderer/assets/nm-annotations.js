@@ -130,6 +130,33 @@
         });
     }
 
+    function findRenderedImage(rel) {
+        var nodes = document.querySelectorAll('#nm-panel-render img');
+        for (var i = 0; i < nodes.length; i++) {
+            var info = parseProjectImage(nodes[i]);
+            if (info && info.rel === rel) return nodes[i];
+        }
+        return null;
+    }
+
+    /* 从源码里的图片引用直接打开和渲染页图片“编辑”相同的入口：
+       SVG 给出内置示意图编辑/外部编辑的选择，其他图片调用外部编辑器。 */
+    function openImageEditorByRef(ref) {
+        if (project == null) return false;
+        var info;
+        try {
+            info = parseProjectUrl(new URL(String(ref || ''), window.location.href).href);
+        } catch (e) {
+            return false;
+        }
+        if (!info) return false;
+        var img = findRenderedImage(info.rel);
+        if (/\.svg$/i.test(info.rel)) openSvgEditChoice(img, info, null);
+        else openExternal(info, null);
+        return true;
+    }
+    window.nmOpenImageEditorByRef = openImageEditorByRef;
+
     function blankSvgImageSrc(svgText) {
         var doc = new DOMParser().parseFromString(String(svgText || ''), 'image/svg+xml');
         var root = doc.documentElement;

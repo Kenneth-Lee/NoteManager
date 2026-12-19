@@ -1,4 +1,4 @@
-/* One toolbar entry for the object under the cursor: table, formula, or new object. */
+/* One toolbar entry for the object under the cursor: table, formula, image, or new object. */
 (function () {
   'use strict';
 
@@ -63,6 +63,56 @@
     clickButton('nm-source-template-image');
   }
 
+  var IMAGE_REF_EXT = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|drawio)$/i;
+
+  function imagePathFromRef(raw) {
+    var path = String(raw || '').trim().replace(/^<|>$/g, '');
+    if (!path || /^(?:data|blob):/i.test(path)) return '';
+    if (!IMAGE_REF_EXT.test(path.replace(/[?#].*$/, ''))) return '';
+    return path;
+  }
+
+  function imageRefsInLine(line, ch) {
+    var refs = [];
+    var md = /!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)(?:\{[^}]*\})?/g;
+    var html = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/gi;
+    var m;
+    while ((m = md.exec(line))) {
+      var p = imagePathFromRef(m[1] || m[2]);
+      if (p) refs.push({path: p, start: m.index, end: m.index + m[0].length});
+    }
+    while ((m = html.exec(line))) {
+      var p2 = imagePathFromRef(m[1] || m[2] || m[3]);
+      if (p2) refs.push({path: p2, start: m.index, end: m.index + m[0].length});
+    }
+    for (var i = 0; i < refs.length; i++) {
+      if (ch >= refs[i].start && ch <= refs[i].end) return refs[i].path;
+    }
+    return refs.length === 1 ? refs[0].path : '';
+  }
+
+  function rstImageRef(cm, lineNo) {
+    var directive = /^\s*\.\.\s+(?:image|figure)::\s*(.+?)\s*$/;
+    var line = cm.getLine(lineNo) || '';
+    var m = line.match(directive);
+    if (m) return imagePathFromRef(m[1]);
+    if (line.trim() && /^\S/.test(line)) return '';
+    for (var i = lineNo - 1; i >= 0 && i >= lineNo - 12; i--) {
+      var text = cm.getLine(i) || '';
+      var dm = text.match(directive);
+      if (dm) return imagePathFromRef(dm[1]);
+      if (text.trim() && /^\S/.test(text)) return '';
+    }
+    return '';
+  }
+
+  function findImageAtCursor(cfg, cm) {
+    var ext = String(cfg.source_ext || '').toLowerCase();
+    var cur = cm.getCursor();
+    if (ext === '.rst') return rstImageRef(cm, cur.line);
+    return imageRefsInLine(cm.getLine(cur.line) || '', cur.ch);
+  }
+
   function showCreateChooser() {
     var overlay = document.createElement('div');
     overlay.className = 'nm-note-overlay';
@@ -70,7 +120,7 @@
       '<div class="nm-note-dialog" role="dialog" aria-label="新建对象">' +
         '<div class="nm-note-head"><h2>新建对象</h2>' +
           '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
-        '<p class="nm-import-hint">光标处没有识别到可编辑的表格、公式或 Mermaid 图，请选择新建类型。</p>' +
+        '<p class="nm-import-hint">光标处没有识别到可编辑的表格、公式、Mermaid 图或图片，请选择新建类型。</p>' +
         '<div class="nm-object-create-choices">' +
           '<button type="button" class="nm-object-create" data-object="table">' +
             '<strong>新建表格</strong><span>两行两列，可增删行列</span></button>' +
@@ -128,7 +178,13 @@
       clickButton('nm-source-mermaid');
       return;
     }
-    setStatus('识别光标处的表格或公式…');
+    var image = findImageAtCursor(cfg, cm);
+    if (image && typeof window.nmOpenImageEditorByRef === 'function' &&
+        window.nmOpenImageEditorByRef(image)) {
+      setStatus('');
+      return;
+    }
+    setStatus('识别光标处的图片、表格或公式…');
     tableExists(cfg, cm).then(function (isTable) {
       if (isTable) {
         setStatus('');
@@ -216,7 +272,7 @@
     button.type = 'button';
     button.id = 'nm-source-object';
     button.className = 'nm-source-secondary nm-icon-btn';
-    button.title = '编辑/插入对象：自动识别光标处的 Mermaid/表格/公式';
+    button.title = '编辑/插入对象：自动识别光标处的 Mermaid/表格/公式/图片';
     button.setAttribute('aria-label', '编辑或插入对象');
     if (window.NmIcons) window.NmIcons.set(button, 'object', '编辑或插入对象', button.title);
     anchor.insertAdjacentElement('afterend', button);

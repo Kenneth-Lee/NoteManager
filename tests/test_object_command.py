@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 
 def test_object_png_creates_image_object(tmp_path):
@@ -110,3 +111,123 @@ window.addEventListener('load', function () { setTimeout(function () {
     r = _run_browser(page, script, budget_ms=6000)
     assert r.get("error") is None, r
     assert r["invalid"] is True and "不认识" in r["message"], r
+
+
+def _image_project(tmp_path, source, ext=".md", image_name="pic.svg", image_bytes=None):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from notemanager.builder import full_build
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / ("a" + ext)).write_text(source, encoding="utf-8")
+    if image_bytes is None:
+        image_bytes = (b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+                       b'<rect width="10" height="10"/></svg>')
+    (root / image_name).write_bytes(image_bytes)
+    full_build(root)
+    return root / ".NoteManager" / "html"
+
+
+def test_object_command_detects_markdown_image(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    ui = _image_project(tmp_path, "# Obj\n\n![图](pic.svg)\n")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      cm.setCursor({line: 2, ch: 5});
+      document.getElementById('nm-source-object').click();
+      setTimeout(function () {
+        out.choice = !!document.querySelector('.nm-edit-choice-dialog');
+        out.createChooser = !!document.querySelector('.nm-object-create');
+        document.title = JSON.stringify(out);
+      }, 500);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, budget_ms=7000)
+    assert r.get("error") is None, r
+    assert r["choice"] is True and r["createChooser"] is False, r
+
+
+def test_object_command_detects_rst_image_option_line(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    source = "Obj\n===\n\n.. image:: pic.svg\n   :width: 100px\n"
+    ui = _image_project(tmp_path, source, ext=".rst")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      cm.setCursor({line: 4, ch: 5});
+      document.getElementById('nm-source-object').click();
+      setTimeout(function () {
+        out.choice = !!document.querySelector('.nm-edit-choice-dialog');
+        out.createChooser = !!document.querySelector('.nm-object-create');
+        document.title = JSON.stringify(out);
+      }, 500);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, budget_ms=7000)
+    assert r.get("error") is None, r
+    assert r["choice"] is True and r["createChooser"] is False, r
+
+
+def test_object_command_detects_png_image_and_opens_editor(tmp_path):
+    import base64
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=")
+    ui = _image_project(tmp_path, "# Obj\n\n![图](pic.png)\n", image_name="pic.png", image_bytes=png)
+    page = ui / "a.html"
+    opened = {}
+    def api(handler):
+        if handler.path == "/api/open_asset":
+            raw = handler.rfile.read(int(handler.headers.get("Content-Length", "0")) or 0) or b"{}"
+            opened.update(json.loads(raw))
+            data = json.dumps({"ok": True, "editor": "test-editor"}).encode("utf-8")
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/json; charset=utf-8")
+            handler.send_header("Content-Length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+        else:
+            handler.send_response(404)
+            handler.end_headers()
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      cm.setCursor({line: 2, ch: 5});
+      document.getElementById('nm-source-object').click();
+      setTimeout(function () {
+        out.createChooser = !!document.querySelector('.nm-object-create');
+        document.title = JSON.stringify(out);
+      }, 600);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, budget_ms=7000, api_handler=api)
+    assert r.get("error") is None, r
+    assert opened.get("path") == "pic.png", opened
+    assert r["createChooser"] is False, r

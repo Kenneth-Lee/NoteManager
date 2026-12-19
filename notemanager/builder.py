@@ -4396,6 +4396,21 @@ window.nmRevealSidebarDir = function(id) {
             var el = sourceScroller();
             if (el) el.scrollTop = Math.max(0, value);
         }
+        /* 渲染面板最后还有文档关系（#nm-related）等附加区；源码末尾没有对应内容。
+           跨模式对齐时以笔记正文末端为渲染侧终点，避免 G 跳到源码末尾就把
+           文档关系也滚进视口。 */
+        function renderMaxScroll() {
+            if (!renderPanel) return 0;
+            var full = Math.max(0, renderPanel.scrollHeight - renderPanel.clientHeight);
+            var related = document.getElementById('nm-related');
+            if (!related || related.hidden || !(related.offsetHeight || related.offsetWidth)) return full;
+            if (!panelVisible(renderPanel)) return full;
+            var top = related.getBoundingClientRect().top - renderPanel.getBoundingClientRect().top +
+                renderPanel.scrollTop;
+            if (!(top > 0)) return full;
+            var gap = parseFloat(window.getComputedStyle(related).marginTop) || 0;
+            return Math.max(0, Math.min(full, Math.round(top - gap - renderPanel.clientHeight)));
+        }
         function buildSyncAnchors() {
             syncAnchorsDirty = false;
             syncAnchors = [];
@@ -4429,7 +4444,7 @@ window.nmRevealSidebarDir = function(id) {
                 (srcScroller ? srcScroller.scrollHeight : sourcePanel.scrollHeight) -
                 (srcScroller ? srcScroller.clientHeight : sourcePanel.clientHeight)
             );
-            var maxDst = Math.max(0, renderPanel.scrollHeight - renderPanel.clientHeight);
+            var maxDst = renderMaxScroll();
             pts.push({ src: maxSrc, dst: maxDst });
             pts.sort(function (a, b) { return a.src - b.src; });
             var out = [];
@@ -4539,7 +4554,7 @@ window.nmRevealSidebarDir = function(id) {
         function renderScrollForLine(line) {
             var cm = window.__nmCM;
             if (!cm || !renderPanel) return 0;
-            var maxDst = Math.max(0, renderPanel.scrollHeight - renderPanel.clientHeight);
+            var maxDst = renderMaxScroll();
             var map = getHeadingMap();
             var keys = Object.keys(map);
             if (!keys.length || !sourcePanel) return Math.round(relativePos(sourceScroller()) * maxDst);
@@ -4568,8 +4583,8 @@ window.nmRevealSidebarDir = function(id) {
             if (!cm || !renderPanel) return 1;
             var map = getHeadingMap();
             if (Object.keys(map).length) return renderLineAtTop();
-            var maxDst = Math.max(0, renderPanel.scrollHeight - renderPanel.clientHeight);
-            var ratio = maxDst > 0 ? renderPanel.scrollTop / maxDst : 0;
+            var maxDst = renderMaxScroll();
+            var ratio = maxDst > 0 ? Math.min(1, renderPanel.scrollTop / maxDst) : 0;
             return 1 + Math.round(ratio * Math.max(0, cm.lineCount() - 1));
         }
         /* 统一的位置主控：把某一侧对齐到“源码行号”。对齐期间锁定实时滚动同步
