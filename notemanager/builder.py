@@ -3046,7 +3046,7 @@ window.nmRevealSidebarDir = function(id) {
         label: '标签',
         index: '索引',
         dtag: '标记',
-        grep: '渲染块',
+        grep: '全文',
         dgrep: '目录全文',
         fname: '文件名',
         fn: '文件/目录',
@@ -3138,11 +3138,90 @@ window.nmRevealSidebarDir = function(id) {
 
     /* Command palette and sidebar share this search, so dgrep scope/filtering
        and API/offline fallback cannot drift apart again. */
+    var paletteGrep = {jobId: null, token: 0};
+    function stopPaletteGrep() {
+        paletteGrep.token++;
+        if (paletteGrep.jobId == null) return;
+        try {
+            fetch('/api/grep_cancel', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({job_id: paletteGrep.jobId})}).catch(function() {});
+        } catch (e) {}
+        paletteGrep.jobId = null;
+    }
+
+    function fulltextPaletteFallback(query, limit) {
+        return resolveIndexSearch(query).then(function(results) {
+            return (results || []).slice(0, limit);
+        }).catch(function() { return []; });
+    }
+
+    function fulltextSearchDocs(query, limit) {
+        var parsed = parseQuery(query);
+        if (!(parsed.type === 'grep' || parsed.type === 'dgrep')) return null;
+        var project = (window.NM_PROFILE || {}).project_num;
+        if (project == null) return fulltextPaletteFallback(query, limit);
+        stopPaletteGrep();
+        var myToken = ++paletteGrep.token;
+        var scope = parsed.type === 'dgrep' ? currentSearchDir() : '';
+        return new Promise(function(resolve) {
+            fetch('/api/grep_start', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({project: project, query: parsed.query, filters: [],
+                    type: parsed.type, scope: scope})})
+                .then(function(r) { return r.json(); })
+                .then(function(d) {
+                    if (!d.ok) throw new Error(d.error || 'grep_start failed');
+                    if (myToken !== paletteGrep.token) {
+                        try { fetch('/api/grep_cancel', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({job_id: d.job_id})}).catch(function() {}); } catch (e) {}
+                        resolve([]);
+                        return;
+                    }
+                    paletteGrep.jobId = d.job_id;
+                    var since = 0;
+                    var all = [];
+                    function poll() {
+                        fetch('/api/grep_status', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({job_id: paletteGrep.jobId, since: since})})
+                            .then(function(r) { return r.json(); })
+                            .then(function(st) {
+                                if (!st.ok) throw new Error(st.error || 'grep_status failed');
+                                if (myToken !== paletteGrep.token) { resolve([]); return; }
+                                since = st.total_results || since;
+                                all = all.concat(st.results || []);
+                                if (st.done || all.length >= limit) {
+                                    if (!st.done) {
+                                        try { fetch('/api/grep_cancel', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                            body: JSON.stringify({job_id: paletteGrep.jobId})}).catch(function() {}); } catch (e) {}
+                                    }
+                                    paletteGrep.jobId = null;
+                                    resolve(all.slice(0, limit));
+                                    return;
+                                }
+                                setTimeout(poll, 120);
+                            })
+                            .catch(function() {
+                                if (myToken !== paletteGrep.token) { resolve([]); return; }
+                                if (all.length) { resolve(all.slice(0, limit)); return; }
+                                fulltextPaletteFallback(query, limit).then(resolve);
+                            });
+                    }
+                    poll();
+                })
+                .catch(function() {
+                    if (myToken !== paletteGrep.token) { resolve([]); return; }
+                    fulltextPaletteFallback(query, limit).then(resolve);
+                });
+        });
+    }
+
     window.nmSearchDocs = function(query, limit) {
         var q = String(query || '').trim();
         if (!q) return Promise.resolve([]);
         var max = parseInt(limit, 10);
         if (!(max > 0)) max = 8;
+        var parsed = parseQuery(q);
+        if (parsed.type === 'grep' || parsed.type === 'dgrep') return fulltextSearchDocs(q, max);
+        stopPaletteGrep();
         return apiSearch(q, max).then(function(results) {
             if (results !== null) return (results || []).slice(0, max);
             return loadIndex().then(function() {
@@ -3307,10 +3386,9 @@ window.nmRevealSidebarDir = function(id) {
             }
             var href = docHref(doc.path);
             href = upsertQParam(href, query);
-            if (doc.type === 'grep' && doc.source_path && doc.line_start) {
-                var sp = encodeURIComponent(String(doc.source_path));
+            if ((doc.type === 'grep' || doc.type === 'dgrep') && doc.line_start) {
                 var lsep = href.indexOf('?') >= 0 ? '&' : '?';
-                href = href + lsep + 'src=' + sp + '&line=' + encodeURIComponent(String(doc.line_start));
+                href = href + lsep + 'highlight=' + encodeURIComponent(String(doc.line_start));
             }
             var dp = escAttr(doc.path || '');
             html += '<a class="nm-result-item" data-doc-path="' + dp + '" href="' + escAttr(href) + '">' +
@@ -3322,6 +3400,92 @@ window.nmRevealSidebarDir = function(id) {
         return html;
     }
 
+    var MODE_LABELS = {
+        chapter: '章节标题', label: '文档标签', index: '索引词', dtag: '文档标签',
+        fname: '文件名', fn: '文件/目录', dgrep: '当前目录全文'
+    };
+    var modeLine = null;
+    function updateSearchMode(parsed, extra) {
+        if (!modeLine) {
+            modeLine = document.createElement('div');
+            modeLine.className = 'nm-search-mode';
+            modeLine.id = 'nm-search-mode';
+            var box = searchInput.closest ? searchInput.closest('.nm-search-box') : searchInput.parentNode;
+            if (box && box.parentNode) box.parentNode.insertBefore(modeLine, box.nextSibling);
+        }
+        var text;
+        if (!parsed || !parsed.query) text = '';
+        else if (parsed.type === 'grep') text = '全文搜索（正则）：扫描工程里所有笔记的源文件' + (extra ? ' · ' + extra : '');
+        else if (parsed.type === 'dgrep') text = '当前目录全文搜索（正则）：扫描当前目录下的笔记源文件' + (extra ? ' · ' + extra : '');
+        else if (parsed.type) text = '映射搜索：只在' + (MODE_LABELS[parsed.type] || parsed.type) + '里找；要搜正文用 grep:' + parsed.query;
+        else text = '映射搜索：只在标题、章节、索引词、标签、文件名里找——不是全文';
+        modeLine.textContent = text;
+    }
+
+    var grepState = {jobId: null, since: 0, token: 0};
+    function stopGrepJob() {
+        grepState.token++;
+        if (grepState.jobId == null) return;
+        try {
+            fetch('/api/grep_cancel', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({job_id: grepState.jobId})}).catch(function() {});
+        } catch (e) {}
+        grepState.jobId = null;
+    }
+
+    function runFulltext(q, pattern, searchType) {
+        var project = (window.NM_PROFILE || {}).project_num;
+        var myToken = ++grepState.token;
+        grepState.since = 0;
+        sidebarResults._grepResults = [];
+        if (sidebarResults) sidebarResults.innerHTML = '<div class="nm-no-results">全文搜索中…</div>';
+        setSidebarView('results', true);
+        if (project == null) {
+            fallbackIndexFromFulltext(q, false, myToken);
+            return;
+        }
+        var scope = searchType === 'dgrep' ? currentSearchDir() : '';
+        fetch('/api/grep_start', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({project: project, query: pattern, filters: [], type: searchType, scope: scope})})
+            .then(function(r) { return r.json(); })
+            .then(function(d) {
+                if (!d.ok) throw new Error(d.error || 'grep_start failed');
+                if (myToken !== grepState.token) return;
+                grepState.jobId = d.job_id;
+                poll();
+            })
+            .catch(function() {
+                if (myToken !== grepState.token) return;
+                fallbackIndexFromFulltext(q, false, myToken);
+            });
+        function poll() {
+            if (myToken !== grepState.token || grepState.jobId == null) return;
+            fetch('/api/grep_status', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({job_id: grepState.jobId, since: grepState.since})})
+                .then(function(r) { return r.json(); })
+                .then(function(d) {
+                    if (!d.ok) throw new Error(d.error || 'grep_status failed');
+                    if (myToken !== grepState.token) return;
+                    grepState.since = d.total_results || 0;
+                    var rs = sidebarResults._grepResults.concat(d.results || []);
+                    sidebarResults._grepResults = rs;
+                    var tip = d.done ? (d.truncated ? '命中太多，只显示前 ' + rs.length + ' 条' : '') : ('已扫描 ' + (d.scanned || 0) + '/' + (d.total || 0) + ' 个文件');
+                    updateSearchMode({type: searchType, query: pattern}, tip);
+                    if (d.error && !rs.length) {
+                        sidebarResults.innerHTML = '<div class="nm-no-results">' + escapeHtml(d.error) + '</div>';
+                        return;
+                    }
+                    sidebarResults.innerHTML = renderResults((searchType + ':' + pattern), rs) +
+                        (tip ? '<div class="nm-grep-progress">' + escapeHtml(tip) + '</div>' : '');
+                    if (!d.done) setTimeout(poll, 220);
+                })
+                .catch(function() {
+                    if (myToken !== grepState.token) return;
+                    fallbackIndexFromFulltext(q, false, myToken);
+                });
+        }
+    }
+
     function renderSearchResults(q, results, openFirst) {
         if (openFirst && results.length === 1) {
             // Avoid auto-navigation to prevent "q=..." reload loops.
@@ -3330,25 +3494,47 @@ window.nmRevealSidebarDir = function(id) {
             return;
         }
         var html = renderResults(q, results);
+        var parsedNow = parseQuery(q);
+        if (!parsedNow.type && parsedNow.query && results.length < 3) {
+            html += '<button type="button" class="nm-fulltext-suggest" data-nm-query="' +
+                escAttr(parsedNow.query) + '">在全文中搜索 “' + escapeHtml(parsedNow.query) + '”</button>';
+        }
         if (sidebarResults) sidebarResults.innerHTML = html;
         setSidebarView('results', true);
         restoreSearchScrollAndSelection(q);
     }
 
+    function resolveIndexSearch(q) {
+        return apiSearch(q).then(function(results) {
+            if (results !== null) return results;
+            return loadIndex().then(function() { return regexSearch(q); });
+        });
+    }
+
+    function fallbackIndexFromFulltext(q, openFirst, token) {
+        return resolveIndexSearch(q).then(function(results) {
+            if (token !== grepState.token) return;
+            updateSearchMode(parseQuery(q), '索引回退（daemon 不可用）');
+            renderSearchResults(q, results, openFirst);
+        }).catch(showIndexLoadError);
+    }
+
     function showSearchResults(query, openFirst) {
         var q = String(query || '').trim();
+        var parsed = parseQuery(q);
+        if (parsed.type === 'grep' || parsed.type === 'dgrep') {
+            ++searchSeq;
+            stopGrepJob();
+            runFulltext(q, parsed.query, parsed.type);
+            return Promise.resolve(true);
+        }
         var seq = ++searchSeq;
-        return apiSearch(q).then(function(results) {
+        stopGrepJob();
+        updateSearchMode(parsed);
+        return resolveIndexSearch(q).then(function(results) {
             if (seq !== searchSeq) return false;
-            if (results !== null) {
-                renderSearchResults(q, results, openFirst);
-                return true;
-            }
-            return loadIndex().then(function() {
-                if (seq !== searchSeq) return false;
-                renderSearchResults(q, regexSearch(q), openFirst);
-                return true;
-            });
+            renderSearchResults(q, results, openFirst);
+            return true;
         }).catch(function(err) {
             showIndexLoadError(err);
             return false;
@@ -3356,6 +3542,8 @@ window.nmRevealSidebarDir = function(id) {
     }
 
     function hideSearchResults() {
+        stopGrepJob();
+        updateSearchMode(null);
         setSidebarView('toc');
     }
 
@@ -3444,6 +3632,16 @@ window.nmRevealSidebarDir = function(id) {
         } else if (window.nmOpenCommandPalette) {
             window.nmOpenCommandPalette();
         }
+    });
+
+    document.addEventListener('click', function (event) {
+        var btn = event.target && event.target.closest ? event.target.closest('.nm-fulltext-suggest') : null;
+        if (!btn) return;
+        event.preventDefault();
+        var q = btn.getAttribute('data-nm-query') || '';
+        searchInput.value = 'grep:' + q;
+        showSearchResults(searchInput.value, false);
+        try { searchInput.focus(); } catch (e) {}
     });
 
     searchInput.addEventListener('input', function() {

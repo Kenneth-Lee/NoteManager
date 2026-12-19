@@ -51,7 +51,7 @@ from notemanager.renderer.rst_renderer import render_rst
 from notemanager.renderer.md_renderer import render_md
 from notemanager.renderer.txt_renderer import render_txt
 from notemanager.renderer.template import wrap_html
-from notemanager.scanner import INCLUDE_EXTENSIONS, SKIP_DIRS
+from notemanager.scanner import SKIP_DIRS
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +452,9 @@ def _pid_exists(pid: int) -> bool:
         return True
     except (OSError, ProcessLookupError):
         return False
+
+
+_GREP_MAX_HITS = 5000
 
 
 def _need_rebuild_on_startup(directory: str | Path) -> bool:
@@ -1042,9 +1045,14 @@ class NoteManagerDaemon:
         html_dir = project_root / ".NoteManager" / "html"
         rgx = self._build_regex(job["pattern"])
         filters = job.get("filters") or []
+        search_type = job.get("type") or "grep"
+        scope = str(job.get("scope") or "").replace("\\", "/").strip("/")
+        if scope:
+            scope += "/"
         allowed_html: set[str] | None = None
         try:
             if filters:
+                # 映射条件先缩小到命中的文档，再在这些文档的源文件里做全文扫描。
                 idx_file = html_dir / "_index" / "search_index.json"
                 data = json.loads(idx_file.read_text(encoding="utf-8")) if idx_file.is_file() else {}
                 docs = data.get("documents") or []
@@ -1079,7 +1087,9 @@ class NoteManagerDaemon:
                     continue
                 if any(part in SKIP_DIRS for part in rel.parts):
                     continue
-                if p.suffix.lower() not in INCLUDE_EXTENSIONS:
+                if p.suffix.lower() not in _TEMP_NOTE_EXTS:
+                    continue
+                if scope and not rel.as_posix().startswith(scope):
                     continue
                 html_rel = str(rel.with_suffix(".html").as_posix())
                 if allowed_html is not None and html_rel not in allowed_html:
@@ -1093,33 +1103,45 @@ class NoteManagerDaemon:
                         job["done"] = True
                         return
                 try:
-                    text = fp.read_text(encoding="utf-8")
-                except (OSError, UnicodeDecodeError):
+                    text = read_source_text(fp)[0]
+                except Exception:
                     with job["lock"]:
                         job["scanned"] = i
                     continue
-                m = rgx.search(text)
-                if m:
-                    line = text.count("\n", 0, m.start()) + 1
-                    s = max(0, m.start() - 60)
-                    e = min(len(text), m.end() + 100)
-                    sn = re.sub(r"\s+", " ", text[s:e]).strip()
-                    rel = fp.relative_to(project_root)
-                    html_path = rel.with_suffix(".html").as_posix()
+                rel = fp.relative_to(project_root)
+                html_path = rel.with_suffix(".html").as_posix()
+                truncated = False
+                # 每一条命中行都是一条结果，便于定位源码中的角色、指令和注释；
+                # 结果用 highlight= 链到渲染页对应源码行。
+                for lineno, ltext in enumerate(text.split("\n"), 1):
+                    if not rgx.search(ltext):
+                        continue
+                    sn = re.sub(r"\s+", " ", ltext).strip()
+                    if len(sn) > 200:
+                        mpos = rgx.search(sn)
+                        s = max(0, mpos.start() - 90) if mpos else 0
+                        sn = ("…" if s else "") + sn[s:s + 200]
                     entry = {
-                        "type": "grep",
-                        "title": rel.stem,
+                        "type": search_type,
+                        "title": f"{rel.stem}:{lineno}",
                         "path": html_path,
                         "text": rel.as_posix(),
                         "snippet": sn,
                         "source_path": rel.as_posix(),
-                        "line_start": line,
+                        "line_start": lineno,
                     }
                     with job["lock"]:
-                        if len(job["results"]) < 500:
+                        if len(job["results"]) < _GREP_MAX_HITS:
                             job["results"].append(entry)
+                        else:
+                            truncated = True
+                            break
                 with job["lock"]:
                     job["scanned"] = i
+                    if truncated:
+                        job["truncated"] = True
+                if truncated:
+                    break
             with job["lock"]:
                 job["done"] = True
         except Exception as e:
@@ -1127,7 +1149,10 @@ class NoteManagerDaemon:
                 job["error"] = str(e)
                 job["done"] = True
 
-    def start_grep_search(self, project_idx: int, query: str, filters: list[dict] | None = None) -> dict:
+    def start_grep_search(
+        self, project_idx: int, query: str, filters: list[dict] | None = None,
+        scope: str = "", search_type: str = "grep",
+    ) -> dict:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
@@ -1135,6 +1160,8 @@ class NoteManagerDaemon:
         pattern = (query or "").strip()
         if not pattern:
             return {"ok": False, "error": "缺少 grep 查询"}
+        if search_type not in ("grep", "dgrep"):
+            search_type = "grep"
         with self._grep_job_lock:
             for jid in [k for k, v in self._grep_jobs.items() if v.get("done")]:
                 self._grep_jobs.pop(jid, None)
@@ -1144,12 +1171,15 @@ class NoteManagerDaemon:
                 "project_root": str(Path(dirs[project_idx]).resolve()),
                 "pattern": pattern,
                 "filters": filters or [],
+                "scope": scope or "",
+                "type": search_type,
                 "results": [],
                 "scanned": 0,
                 "total": 0,
                 "done": False,
                 "cancelled": False,
                 "error": None,
+                "truncated": False,
                 "lock": threading.Lock(),
             }
         t = threading.Thread(target=self._grep_worker, args=(job_id,), daemon=True)
@@ -1172,6 +1202,7 @@ class NoteManagerDaemon:
                 "total": job["total"],
                 "done": bool(job["done"]),
                 "error": job["error"],
+                "truncated": bool(job.get("truncated")),
             }
 
     def cancel_grep_search(self, job_id: int) -> dict:

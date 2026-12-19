@@ -419,6 +419,12 @@ body.nm-sidebar-resizing {{ cursor: col-resize; user-select: none; }}
 .nm-sidebar-search input {{ flex: 1 1 auto; width: auto; min-width: 0; padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px;
                             font-size: 13px; box-sizing: border-box; }}
 .nm-sidebar-search input:focus {{ outline: none; border-color: #0066cc; }}
+.nm-search-mode {{ font-size: 11px; color: #78909c; line-height: 1.4; padding: 2px 2px 4px; }}
+.nm-search-mode:empty {{ display: none; }}
+.nm-fulltext-suggest {{ display: block; width: 100%; margin: 8px 0 0; padding: 6px 8px; font-size: 12px; text-align: left;
+    border: 1px dashed #90a4ae; background: #fafafa; color: #0066cc; border-radius: 4px; cursor: pointer; }}
+.nm-fulltext-suggest:hover {{ background: #eef3f6; }}
+.nm-grep-progress {{ font-size: 11px; color: #78909c; padding: 6px 4px; }}
 .nm-search-help {{ flex: 0 0 auto; background: none; border: none; color: #999; cursor: pointer; font-size: 15px;
                     padding: 0 4px; line-height: 1; }}
 .nm-search-help:hover {{ color: #0066cc; }}

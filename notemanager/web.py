@@ -873,7 +873,11 @@ class WebHandler(BaseHTTPRequestHandler):
             filters = data.get("filters")
             if not isinstance(filters, list):
                 filters = []
-            resp = self.daemon_ref.start_grep_search(pj, query, filters)
+            scope = str(data.get("scope", "") or "")
+            search_type = str(data.get("type", "grep") or "grep")
+            resp = self.daemon_ref.start_grep_search(
+                pj, query, filters, scope=scope, search_type=search_type
+            )
         elif path == "/api/grep_status":
             try:
                 jid = int(data.get("job_id", -1))

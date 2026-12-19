@@ -15,7 +15,7 @@
     var LEGACY_VIEW_PREFIX = 'nm-views:';
     var TYPE_LABELS = {
         chapter: '章节', label: '标签', index: '索引', dtag: '标记',
-        grep: '正文', dgrep: '目录正文', fname: '文件名', fn: '文件/目录', dir: '目录'
+        grep: '全文', dgrep: '目录全文', fname: '文件名', fn: '文件/目录', dir: '目录'
     };
 
     var views = loadViews();
@@ -184,10 +184,15 @@
             return out;
         }
         (docs || []).forEach(function (doc) {
+            var target = doc.path || '';
+            if ((doc.type === 'grep' || doc.type === 'dgrep') && doc.line_start) {
+                target += (target.indexOf('?') >= 0 ? '&' : '?') + 'highlight=' +
+                    encodeURIComponent(String(doc.line_start));
+            }
             out.push({
                 kind: 'doc', title: doc.title || doc.path,
                 detail: (TYPE_LABELS[doc.type] || doc.type) + ' · ' + (doc.path || ''),
-                path: doc.path
+                path: target
             });
         });
         views.forEach(function (view) {
