@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import threading
 import time
 import datetime
@@ -1031,6 +1032,38 @@ def _convert_drawio_images(body: str, source: str) -> str:
     return re.sub(r"<p>(<div class=\"nm-drawio\"[\s\S]*?</div></div>)</p>", r"\1", body)
 
 
+_REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.0)
+
+
+def _replace_html(tmp_path: Path, html_path: Path, full_html: str) -> None:
+    """把刚写好的临时页替换到目标位置。
+
+    Windows 上目标文件被别的进程短暂打开（浏览器取页、杀毒/索引扫描、资源管理器
+    预览）时 ``os.replace`` 会抛 ``PermissionError``（WinError 5）；原来这会直接中断
+    整个重建。先短暂重试；如果对方是“允许写、不允许删”的读者（本机 Web 服务发页
+    时就是这样），原子替换始终会失败，就退回原地重写这一页——宁可这一页不是原子
+    的，也别让整工程重建白做。仍写不进（只读、被独占写）再给出可读的提示。
+    """
+    for delay in _REPLACE_RETRY_DELAYS:
+        try:
+            os.replace(tmp_path, html_path)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    try:
+        os.replace(tmp_path, html_path)
+        return
+    except PermissionError as exc:
+        try:
+            with open(html_path, "w", encoding="utf-8") as f:
+                f.write(full_html)
+        except OSError:
+            raise PermissionError(
+                f"无法写入页面 {html_path}：文件被其他程序占用或没有写入权限"
+                "（请关闭正在查看/编辑该页面的程序后重试）"
+            ) from exc
+
+
 def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
                 ref_candidates=None, label_titles=None, ref_targets=None,
                 keyword_fallback=True, page_flavor="project", grep_search=None,
@@ -1099,10 +1132,14 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
         project_id=_project_id(html_dir.parent.parent),
         project_name=Path(html_dir.parent.parent).name,
     )
-    tmp_path = html_path.with_name(html_path.name + ".tmp")
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{html_path.name}.", suffix=".tmp", dir=str(html_path.parent),
+    )
+    tmp_path = Path(tmp_name)
     try:
-        tmp_path.write_text(full_html, encoding="utf-8")
-        os.replace(tmp_path, html_path)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(full_html)
+        _replace_html(tmp_path, html_path, full_html)
     finally:
         try:
             tmp_path.unlink(missing_ok=True)

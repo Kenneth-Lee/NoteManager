@@ -1272,8 +1272,7 @@ class NoteManagerDaemon:
             logger.exception("重建任务失败")
             job["success"] = False
             job["error"] = str(e)
-            with job["lock"]:
-                job["lines"].append(f"错误: {e}")
+            # 错误只走 job["error"]：CLI 会在结束时单独打印；这里再塞进进度行会重复一遍。
         finally:
             job["done"].set()
             with self._rebuild_job_lock:
