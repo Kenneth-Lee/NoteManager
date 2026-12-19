@@ -5242,10 +5242,15 @@
         }
 
         function finishLoad() {
+            var wasDirty = !!(state.isDirty && state.isDirty());
             var box = naturalBox(edImg, svg);
             if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', '0 0 ' + box.w + ' ' + box.h);
             svg.setAttribute('preserveAspectRatio', 'none');
             ensureStandaloneSvgSize();
+            /* viewBox/preserveAspectRatio 是图片加载后的视口初始化，不是用户修改；
+               它们如果落在历史基线之后，会让“没改也提示保存”。只在用户尚未改动时
+               重设基线。 */
+            if (!wasDirty && state.history) state.history.reset();
         }
         if (edImg.complete) finishLoad();
         else edImg.addEventListener('load', finishLoad, {once: true});

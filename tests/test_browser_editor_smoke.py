@@ -3566,6 +3566,50 @@ window.addEventListener('load', function () {
     assert "API-ONLY" in result["text"], result
 
 
+def test_command_line_lifts_when_pointer_is_over_a_link(tmp_path):
+    ui = _make_project(tmp_path, "# Cmd\n\nbody\n")
+    result = _run_browser(
+        ui / "a.html",
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    var link = document.createElement('a');
+    link.href = '#hover-target';
+    link.textContent = 'hover target';
+    link.style.position = 'fixed';
+    link.style.left = '20px';
+    link.style.top = '20px';
+    document.body.appendChild(link);
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: ':', code: 'Semicolon', bubbles: true, cancelable: true
+    }));
+    var box = document.querySelector('.nm-cmd-line');
+    out.open = !!(box && !box.hidden);
+    out.normalGap = box ? Math.round(window.innerHeight - box.getBoundingClientRect().bottom) : null;
+    link.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+    setTimeout(function () {
+      out.liftedClass = box.classList.contains('nm-cmd-line-lift');
+      out.liftedGap = Math.round(window.innerHeight - box.getBoundingClientRect().bottom);
+      document.body.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+      setTimeout(function () {
+        out.afterClass = box.classList.contains('nm-cmd-line-lift');
+        out.afterGap = Math.round(window.innerHeight - box.getBoundingClientRect().bottom);
+        document.title = JSON.stringify(out);
+      }, 250);
+    }, 250);
+  }, 800);
+});
+</script>""",
+    )
+    assert result.get("error") is None, result
+    assert result["open"] is True, result
+    assert result["liftedClass"] is True, result
+    assert result["normalGap"] <= 20, result
+    assert result["liftedGap"] >= 50, result
+    assert result["afterClass"] is False, result
+
+
 def test_relations_use_index_api_when_available(tmp_path):
     ui = _make_project(tmp_path, "# A\n\n正文\n")
     page = ui / "a.html"

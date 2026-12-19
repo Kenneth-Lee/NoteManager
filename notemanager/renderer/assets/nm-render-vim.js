@@ -24,6 +24,28 @@
   var cmdlineInput = null;
   var cmdlineMsg = null;
   var cmdlineMsgTimer = null;
+  var cmdlineHoverLink = false;
+
+  function hoveringLink() {
+    try {
+      var nodes = document.querySelectorAll(':hover');
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].closest && nodes[i].closest('a[href]')) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function refreshCmdlineLift() {
+    if (!cmdlineBox) return;
+    cmdlineBox.classList.toggle('nm-cmd-line-lift', !!cmdlineHoverLink);
+  }
+
+  document.addEventListener('mouseover', function (event) {
+    var target = event.target;
+    cmdlineHoverLink = !!(target && target.closest && target.closest('a[href]'));
+    refreshCmdlineLift();
+  });
 
   function closeCmdline() {
     if (!cmdlineBox) return;
@@ -123,6 +145,8 @@
     }
     cmdlineMsg.textContent = '';
     cmdlineBox.hidden = false;
+    cmdlineHoverLink = hoveringLink();
+    refreshCmdlineLift();
     cmdlineInput.value = '';
     cmdlineInput.focus();
   }

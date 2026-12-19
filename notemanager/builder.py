@@ -2413,6 +2413,7 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
                font-family: 'SFMono-Regular', Consolas, monospace; font-size: 13px;
                box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .nm-cmd-line[hidden] { display: none; }
+.nm-cmd-line.nm-cmd-line-lift { bottom: 64px; }
 .nm-cmd-line .nm-cmd-label { color: #88b6d6; font-weight: 600; }
 .nm-cmd-line .nm-cmd-input { border: none; background: transparent; color: #e8e8e8;
                              outline: none; font: inherit; width: min(46vw, 420px); padding: 0; }
