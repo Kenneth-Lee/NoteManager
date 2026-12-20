@@ -5,10 +5,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 import notemanager.builder as B
 
 
 def test_copy_file_atomic_keeps_old_file_when_target_is_locked(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "_IS_WINDOWS", True)
     src = tmp_path / "src.js"
     dst = tmp_path / "dst.js"
     src.write_text("new content", encoding="utf-8")
@@ -53,6 +56,7 @@ def test_copy_static_assets_syncs_in_place_and_removes_stale_files(tmp_path, mon
 
 
 def test_static_copy_keeps_going_when_one_asset_is_locked(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "_IS_WINDOWS", True)
     static = tmp_path / "_static"
     B._copy_static_assets(static)
     target = static / "mermaid.min.js"
@@ -72,3 +76,23 @@ def test_static_copy_keeps_going_when_one_asset_is_locked(tmp_path, monkeypatch)
     assert target.read_text(encoding="utf-8") == "old"
     assert (static / "nm-annotations.js").is_file(), "一个资源被占用不应中断其余资源同步"
     assert not [p for p in static.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_posix_asset_errors_are_not_swallowed(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "_IS_WINDOWS", False)
+    src = tmp_path / "src.js"
+    dst = tmp_path / "dst.js"
+    src.write_text("new content", encoding="utf-8")
+    dst.write_text("old", encoding="utf-8")
+    real_replace = os.replace
+
+    def deny_replace(src_path, dst_path):
+        if Path(dst_path) == dst:
+            raise PermissionError(13, "拒绝访问", str(dst_path))
+        return real_replace(src_path, dst_path)
+
+    monkeypatch.setattr(B.os, "replace", deny_replace)
+    with pytest.raises(PermissionError):
+        B._copy_file_atomic(src, dst)
+    assert dst.read_text(encoding="utf-8") == "old"
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]

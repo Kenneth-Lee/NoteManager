@@ -33,6 +33,7 @@ def _no_temp_files(root: Path) -> bool:
 
 
 def test_full_build_retries_when_page_is_briefly_locked(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "_IS_WINDOWS", True)
     root = _project(tmp_path)
     real_replace = os.replace
     attempts = {"n": 0}
@@ -55,6 +56,7 @@ def test_full_build_retries_when_page_is_briefly_locked(tmp_path, monkeypatch):
 
 def test_page_falls_back_to_in_place_when_replace_is_always_denied(tmp_path, monkeypatch):
     """Web 服务发页时文件打开着但允许写：os.replace 一直失败，原地重写仍能成功。"""
+    monkeypatch.setattr(B, "_IS_WINDOWS", True)
     root = _project(tmp_path, "旧内容")
     B.full_build(root)
     page = _page(root)
@@ -108,6 +110,7 @@ def test_other_platforms_replace_once_without_retry_or_fallback(tmp_path, monkey
 
 
 def test_page_write_reports_locked_file_and_keeps_old_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "_IS_WINDOWS", True)
     root = _project(tmp_path, "旧内容")
     B.full_build(root)
     page = _page(root)

@@ -1043,6 +1043,37 @@ _IS_WINDOWS = os.name == "nt"
 _REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.0)
 
 
+def _read_umask() -> int:
+    try:
+        mask = os.umask(0)
+        os.umask(mask)
+        return mask
+    except OSError:
+        return 0o022
+
+
+# 新建的生成文件在 POSIX 上应与普通 open()/write_text() 一样遵守 umask。
+# mkstemp() 固定创建 0600，替换到目标后会让浏览器页面、静态资源和图片变成
+# 只有属主可读；替换前按目标/源文件权限恢复。
+_DEFAULT_OUTPUT_MODE = 0o666 & ~_read_umask()
+
+
+def _set_atomic_mode(tmp_path: Path, reference: Path) -> None:
+    """Give an atomic-write temp file the target/source file mode.
+
+    If the reference does not exist yet (first build), use the process default
+    mode that a normal new file would have received.
+    """
+    try:
+        mode = reference.stat().st_mode & 0o7777
+    except OSError:
+        mode = _DEFAULT_OUTPUT_MODE
+    try:
+        os.chmod(tmp_path, mode)
+    except OSError:
+        pass
+
+
 def _replace_html(tmp_path: Path, html_path: Path, full_html: str) -> None:
     """把刚写好的临时页替换到目标位置。
 
@@ -1154,6 +1185,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(full_html)
+        _set_atomic_mode(tmp_path, html_path)
         _replace_html(tmp_path, html_path, full_html)
     finally:
         try:
@@ -1575,11 +1607,8 @@ def _replace_asset(tmp_path: Path, dst_path: Path) -> bool:
     这个文件，半截内容会直接报 JS 语法错误。返回是否替换成功。
     """
     if not _IS_WINDOWS:
-        try:
-            os.replace(tmp_path, dst_path)
-            return True
-        except OSError:
-            return False
+        os.replace(tmp_path, dst_path)
+        return True
     for delay in _REPLACE_RETRY_DELAYS:
         try:
             os.replace(tmp_path, dst_path)
@@ -1604,6 +1633,8 @@ def _write_static_text(path: Path, text: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         logger.warning("无法创建静态资源目录 %s: %s", path.parent, exc)
+        if not _IS_WINDOWS:
+            raise
         return
     try:
         fd, tmp_name = tempfile.mkstemp(
@@ -1611,15 +1642,20 @@ def _write_static_text(path: Path, text: str) -> None:
         )
     except OSError as exc:
         logger.warning("无法创建静态资源临时文件 %s: %s", path, exc)
+        if not _IS_WINDOWS:
+            raise
         return
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
+        _set_atomic_mode(tmp_path, path)
         if not _replace_asset(tmp_path, path):
             logger.warning("写入静态资源失败（文件被占用，保留旧文件）: %s", path)
     except OSError as exc:
         logger.warning("写入静态资源失败: %s: %s", path, exc)
+        if not _IS_WINDOWS:
+            raise
     finally:
         try:
             tmp_path.unlink(missing_ok=True)
@@ -1633,7 +1669,8 @@ def _copy_file_atomic(src: Path, dst: Path) -> bool:
     try:
         sst = src.stat()
         dst_st = dst.stat()
-        if sst.st_size == dst_st.st_size and sst.st_mtime_ns == dst_st.st_mtime_ns:
+        if (sst.st_size == dst_st.st_size and sst.st_mtime_ns == dst_st.st_mtime_ns and
+                (sst.st_mode & 0o7777) == (dst_st.st_mode & 0o7777)):
             return False
     except OSError:
         pass
@@ -1641,6 +1678,8 @@ def _copy_file_atomic(src: Path, dst: Path) -> bool:
         dst.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         logger.warning("无法创建静态资源目录 %s: %s", dst.parent, exc)
+        if not _IS_WINDOWS:
+            raise
         return False
     try:
         fd, tmp_name = tempfile.mkstemp(
@@ -1648,6 +1687,8 @@ def _copy_file_atomic(src: Path, dst: Path) -> bool:
         )
     except OSError as exc:
         logger.warning("无法创建静态资源临时文件 %s: %s", dst, exc)
+        if not _IS_WINDOWS:
+            raise
         return False
     tmp_path = Path(tmp_name)
     try:
@@ -1658,12 +1699,15 @@ def _copy_file_atomic(src: Path, dst: Path) -> bool:
             os.utime(tmp_path, ns=(st.st_atime_ns, st.st_mtime_ns))
         except OSError:
             pass
+        _set_atomic_mode(tmp_path, src)
         if not _replace_asset(tmp_path, dst):
             logger.warning("复制静态资源失败（文件被占用，保留旧文件）: %s", dst)
             return False
         return True
     except OSError as exc:
         logger.warning("复制静态资源失败: %s -> %s: %s", src, dst, exc)
+        if not _IS_WINDOWS:
+            raise
         return False
     finally:
         try:

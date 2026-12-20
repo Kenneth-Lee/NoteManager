@@ -33,7 +33,7 @@ from notemanager.protocol import (
     send_command,
     use_unix_socket,
 )
-from notemanager.builder import full_build
+from notemanager.builder import full_build, _set_atomic_mode
 from notemanager.encoding import read_source_text, SourceDecodeError
 from notemanager.scan_manifest import (
     MANIFEST_VERSION,
@@ -520,6 +520,7 @@ def _write_source_atomic(path: Path, content: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(content)
+        _set_atomic_mode(tmp, path)
         os.replace(tmp, path)
     finally:
         try:
@@ -4499,6 +4500,7 @@ class NoteManagerDaemon:
             )
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
                 handle.write(text)
+            _set_atomic_mode(Path(tmp_name), asset_abs)
             os.replace(tmp_name, asset_abs)
             tmp_name = None
         except OSError as e:
