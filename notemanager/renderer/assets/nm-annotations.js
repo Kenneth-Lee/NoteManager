@@ -8,9 +8,25 @@
     // 才有 project_num，可写操作由 info.rel 和 canWrite 单独门禁。
     var project = (p.flavor === 'project' && p.project_num != null) ? p.project_num : null;
     var editor = null;
+    var pendingAfterClose = null;
 
     function iconHtml(name) {
         return window.NmIcons ? window.NmIcons.html(name) : '';
+    }
+
+    function readShowIdBadgePreference() {
+        try {
+            var stored = window.localStorage.getItem('nm_show_id_badge');
+            return stored === null ? true : stored !== '0';
+        } catch (e) {
+            return true;
+        }
+    }
+
+    function saveShowIdBadgePreference(show) {
+        try {
+            window.localStorage.setItem('nm_show_id_badge', show ? '1' : '0');
+        } catch (e) {}
     }
 
     function makeSvg(tag, attrs) {
@@ -84,6 +100,10 @@
             });
     }
     function openSvgEditChoice(img, info, status) {
+        if (editor) {
+            closeEditor(function () { openSvgEditChoice(img, info, status); });
+            return;
+        }
         var overlay = document.createElement('div');
         overlay.className = 'nm-zoom-overlay nm-edit-choice-overlay';
         overlay.innerHTML = '<div class="nm-zoom-dialog nm-edit-choice-dialog" role="dialog" aria-label="编辑 SVG">' +
@@ -95,19 +115,35 @@
             '<button type="button" class="nm-annotate-save nm-edit-internal">内置示意图编辑</button>' +
             '</div></div>';
         document.body.appendChild(overlay);
+        var externalBtn = overlay.querySelector('.nm-edit-external');
+        var internalBtn = overlay.querySelector('.nm-edit-internal');
         function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
         overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
         overlay.addEventListener('mousedown', function (event) {
             if (event.target === overlay) close();
         });
-        overlay.querySelector('.nm-edit-external').addEventListener('click', function () {
+        overlay.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                close();
+                return;
+            }
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            var active = document.activeElement;
+            var target = active && overlay.contains(active) && active.tagName === 'BUTTON' &&
+                !active.disabled ? active : internalBtn;
+            target.click();
+        });
+        externalBtn.addEventListener('click', function () {
             close();
             openExternal(info, status);
         });
-        overlay.querySelector('.nm-edit-internal').addEventListener('click', function () {
+        internalBtn.addEventListener('click', function () {
             close();
             openSvgFileEditor(img, info);
         });
+        internalBtn.focus();
     }
 
     function addEditButton(actions, img, info) {
@@ -151,8 +187,16 @@
         }
         if (!info) return false;
         var img = findRenderedImage(info.rel);
-        if (/\.svg$/i.test(info.rel)) openSvgEditChoice(img, info, null);
-        else openExternal(info, null);
+        function proceed() {
+            if (/\.svg$/i.test(info.rel)) openSvgEditChoice(img, info, null);
+            else openExternal(info, null);
+        }
+        if (editor && editor._nmState && editor._nmState.isDirty &&
+            editor._nmState.isDirty() && !editor._nmState.allowClose) {
+            closeEditor(proceed);
+            return true;
+        }
+        proceed();
         return true;
     }
     window.nmOpenImageEditorByRef = openImageEditorByRef;
@@ -322,7 +366,7 @@
         return node.textContent || '';
     }
 
-    function bindingTargetLabel(node) {
+    function bindingTargetLabel(node, withId) {
         var kind = shapeKind(node);
         var names = {
             rect: '框', ellipse: '圈', line: '线', arrow: '箭头', polyline: '折线',
@@ -341,6 +385,7 @@
             name = name + ' ' + String(textSource(node) || '').slice(0, 20);
         }
         var id = node.getAttribute('data-nm-id') || '';
+        if (withId === false) return name;
         return name + (id ? ' [' + id + ']' : '');
     }
 
@@ -1053,6 +1098,35 @@
             return row;
         }
 
+        var idInput = document.createElement('input');
+        idInput.type = 'text';
+        idInput.className = 'nm-annotate-width';
+        idInput.title = '对象 ID（修改后所有引用它的对象会同步更新）';
+        idInput.placeholder = '对象 ID';
+        idInput.addEventListener('change', function () {
+            if (!state.selected) return;
+            if (!state.renameShapeId || !state.renameShapeId(state.selected, idInput.value)) {
+                idInput.value = state.selected ? (state.selected.getAttribute('data-nm-id') || '') : '';
+            }
+        });
+        propsBar.appendChild(idInput);
+        wrapProp('id', '对象 ID', idInput);
+        var showIdLabel = document.createElement('label');
+        showIdLabel.className = 'nm-annotate-check';
+        var showIdToggle = document.createElement('input');
+        showIdToggle.type = 'checkbox';
+        showIdToggle.title = '选中对象上方是否显示 ID';
+        showIdToggle.checked = state.showIdBadge !== false;
+        showIdToggle.addEventListener('change', function () {
+            state.showIdBadge = showIdToggle.checked;
+            saveShowIdBadgePreference(state.showIdBadge);
+            if (state.refreshSelectionBadge) state.refreshSelectionBadge();
+        });
+        showIdLabel.appendChild(showIdToggle);
+        showIdLabel.appendChild(document.createTextNode('显示 ID'));
+        propsBar.appendChild(showIdLabel);
+        wrapProp('showId', '上方 ID 标注', showIdLabel);
+
         var color = document.createElement('input');
         color.type = 'color';
         color.value = '#e53935';
@@ -1605,6 +1679,8 @@
                 });
                 return;
             }
+            showProp('id', true);
+            showProp('showId', true);
             var isText = kind === 'text';
             var isCallout = kind === 'callout';
             var isClass = kind === 'class' || kind === 'interface';
@@ -1712,6 +1788,10 @@
             var node = state.selected;
             if (!node) {
                 applyPropVisibility(null, false);
+                idInput.disabled = true;
+                idInput.value = '';
+                showIdToggle.disabled = true;
+                showIdToggle.checked = state.showIdBadge !== false;
                 textEdit.value = '';
                 textWidth.disabled = true;
                 textWidth.value = '';
@@ -1757,6 +1837,10 @@
             var kind = shapeKind(node);
             var multiple = state.selection.length > 1;
             applyPropVisibility(multiple ? null : kind, multiple);
+            idInput.disabled = multiple;
+            idInput.value = state.ensureShapeId ? state.ensureShapeId(node) : (node.getAttribute('data-nm-id') || '');
+            showIdToggle.disabled = multiple;
+            showIdToggle.checked = state.showIdBadge !== false;
             var isText = kind === 'text';
             var isCallout = kind === 'callout';
             var isClass = kind === 'class' || kind === 'interface';
@@ -2019,7 +2103,12 @@
     }
 
     function openEditor(img, info, originalOverlay) {
-        if (editor && !closeEditor()) return;
+        if (editor) {
+            // 已有编辑器（例如从源码里再打开另一张图）：先走未保存确认，确认
+            // 关闭后再继续打开，不能把旧会话直接丢掉。
+            closeEditor(function () { openEditor(img, info, originalOverlay); });
+            return;
+        }
         var standalone = info && info.mode === 'svg';
         var initialSvg = standalone ? String(info.initialSvg || '') : '';
         var editorTitle = standalone ? '示意图编辑' : '图片标注';
@@ -2070,6 +2159,7 @@
             lineCurve: false,
             viewScale: 1,
             snapGrid: false,
+            showIdBadge: readShowIdBadgePreference(),
             classNameSize: 20,
             classBodySize: 12,
             changeBend: 20,
@@ -2241,11 +2331,12 @@
                 left = box.left;
                 top = box.top;
             }
-            selectionNameBadge.textContent = bindingTargetLabel(node);
+            selectionNameBadge.textContent = bindingTargetLabel(node, state.showIdBadge !== false);
             selectionNameBadge.style.display = 'block';
             selectionNameBadge.style.left = Math.max(4, left) + 'px';
             selectionNameBadge.style.top = Math.max(4, top - 24) + 'px';
         }
+        state.refreshSelectionBadge = updateSelectionName;
 
         function applyStyleTo(node) {
             var kind = shapeKind(node);
@@ -3791,10 +3882,56 @@
 
         function ensureShapeId(node) {
             if (!node.getAttribute('data-nm-id')) {
-                node.setAttribute('data-nm-id', 'nm-shape-' + (++shapeSeq));
+                var id;
+                do {
+                    id = 'nm-shape-' + (++shapeSeq);
+                } while (svg.querySelector('[data-nm-id="' + id + '"]'));
+                node.setAttribute('data-nm-id', id);
             }
             return node.getAttribute('data-nm-id');
         }
+
+        function renameShapeId(node, rawId) {
+            if (!node) return false;
+            var oldId = node.getAttribute('data-nm-id') || '';
+            var newId = String(rawId == null ? '' : rawId).trim();
+            if (!newId) {
+                setStatus('对象 ID 不能为空');
+                return false;
+            }
+            if (newId === oldId) return true;
+            if (!/^[A-Za-z0-9_.:\-\u4e00-\u9fff]+$/.test(newId)) {
+                setStatus('对象 ID 只能包含字母、数字、汉字、下划线、点、冒号、连字符');
+                return false;
+            }
+            var duplicate = false;
+            Array.prototype.forEach.call(svg.querySelectorAll('[data-nm-id]'), function (el) {
+                if (el !== node && el.getAttribute('data-nm-id') === newId) duplicate = true;
+            });
+            if (duplicate) {
+                setStatus('对象 ID 已存在：' + newId);
+                return false;
+            }
+            node.setAttribute('data-nm-id', newId);
+            // 对象间引用都记在 data-nm-*-ref 里；改名后一起改，避免关联断掉。
+            var refAttrs = [
+                'data-nm-start-ref', 'data-nm-end-ref', 'data-nm-target-ref',
+                'data-nm-provider-ref', 'data-nm-consumer-ref'
+            ];
+            Array.prototype.forEach.call(svg.querySelectorAll('*'), function (el) {
+                if (!oldId) return;
+                refAttrs.forEach(function (attr) {
+                    if (el.getAttribute(attr) === oldId) el.setAttribute(attr, newId);
+                });
+            });
+            renderSelection();
+            if (state.syncControls) state.syncControls();
+            updateBoundLines(state.shapes);
+            if (state.history) state.history.commit();
+            setStatus('对象 ID 已修改：' + newId);
+            return true;
+        }
+        state.renameShapeId = renameShapeId;
 
         function prepareShape(copy) {
             if (!isEditableSvgElement(copy)) return false;
@@ -6573,8 +6710,12 @@
         document.body.appendChild(overlay);
         var state = editor._nmState;
         function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
-        overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
-        overlay.querySelector('.nm-close-choice-cancel').addEventListener('click', close);
+        function cancel() {
+            pendingAfterClose = null;
+            close();
+        }
+        overlay.querySelector('.nm-zoom-close').addEventListener('click', cancel);
+        overlay.querySelector('.nm-close-choice-cancel').addEventListener('click', cancel);
         overlay.querySelector('.nm-close-choice-discard').addEventListener('click', function () {
             state.allowClose = true;
             close();
@@ -6593,24 +6734,66 @@
             }
         });
         overlay.addEventListener('mousedown', function (event) {
-            if (event.target === overlay) close();
+            if (event.target === overlay) cancel();
         });
-        var cancel = overlay.querySelector('.nm-close-choice-cancel');
-        if (cancel) cancel.focus();
+        var cancelButton = overlay.querySelector('.nm-close-choice-cancel');
+        if (cancelButton) cancelButton.focus();
     }
 
-    function closeEditor() {
-        if (!editor) return true;
+    function closeEditor(afterClosed) {
+        if (!editor) {
+            if (afterClosed) afterClosed();
+            return true;
+        }
         var state = editor._nmState;
         if (state && state.isDirty && state.isDirty() && !state.allowClose) {
+            pendingAfterClose = afterClosed || null;
             openCloseChoice();
             return false;
         }
         if (editor.parentNode) editor.parentNode.removeChild(editor);
         editor = null;
         document.body.classList.remove('nm-note-open');
+        var after = afterClosed || pendingAfterClose;
+        pendingAfterClose = null;
+        if (after) after();
         return true;
     }
+
+    window.addEventListener('beforeunload', function (event) {
+        if (!editor) return;
+        var state = editor._nmState;
+        if (state && state.isDirty && state.isDirty() && !state.allowClose) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    });
+
+    // 编辑器是盖在页面上的浮层，覆盖不到所有会离开当前页面的入口（分屏里的
+    // 链接、侧栏页面、命令面板等）。普通链接这里先给“保存/放弃/取消”，
+    // 其余整页跳转由 beforeunload 兜底；关闭浏览器标签也走后者。
+    document.addEventListener('click', function (event) {
+        if (!editor) return;
+        var state = editor._nmState;
+        if (!state || !state.isDirty || !state.isDirty() || state.allowClose) return;
+        if (event.defaultPrevented || event.button !== 0) return;
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        var link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+        if (!link || link.closest('.nm-annotate-overlay')) return;
+        var rawHref = link.getAttribute('href') || '';
+        if (!rawHref || rawHref.charAt(0) === '#') return;
+        if (link.target === '_blank' || link.hasAttribute('download')) return;
+        var url;
+        try {
+            url = new URL(link.href, window.location.href);
+        } catch (e) {
+            return;
+        }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeEditor(function () { window.location.href = url.href; });
+    }, true);
 
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && editor) {

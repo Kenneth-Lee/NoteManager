@@ -2750,3 +2750,178 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["unclosed"] is None, result
     assert result["unclosedTag"] == "polyline", result
     assert result["unclosedFill"] == "none", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_svg_editor_object_id_edit_updates_refs_and_hides_badge(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200">'
+        '<rect data-nm-id="box-a" x="30" y="30" width="80" height="50"/>'
+        '<rect data-nm-id="box-b" x="250" y="30" width="80" height="50"/>'
+        '<line data-nm-id="ln-1" data-nm-start-ref="box-a" data-nm-end-ref="box-b" '
+        'x1="110" y1="55" x2="250" y2="55" stroke="#000"/></svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text("# A\n\n![](pic.svg)\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      var rectA = svg.querySelector('rect[data-nm-id="box-a"]');
+      var line = svg.querySelector('line[data-nm-id="ln-1"]');
+      var b = rectA.getBoundingClientRect();
+      rectA.dispatchEvent(new PointerEvent('pointerdown', {
+        clientX: (b.left + b.right) / 2, clientY: (b.top + b.bottom) / 2,
+        pointerId: 1, bubbles: true, button: 0, buttons: 1
+      }));
+      svg.dispatchEvent(new PointerEvent('pointerup', {
+        clientX: (b.left + b.right) / 2, clientY: (b.top + b.bottom) / 2,
+        pointerId: 1, bubbles: true
+      }));
+      var input = overlay.querySelector('[data-nm-prop="id"] input');
+      out.idVisible = !!input && input.parentElement.style.display !== 'none';
+      out.before = rectA.getAttribute('data-nm-id');
+      input.value = 'renamed-a';
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+      out.after = rectA.getAttribute('data-nm-id');
+      out.startRef = line.getAttribute('data-nm-start-ref');
+      out.endRef = line.getAttribute('data-nm-end-ref');
+      out.undoEnabled = !!state.undoButton && !state.undoButton.disabled;
+      input.value = 'box-b';
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+      out.dupId = rectA.getAttribute('data-nm-id');
+      out.dupInput = input.value;
+      var badge = overlay.querySelector('.nm-selection-name');
+      out.badgeWithId = badge ? badge.textContent : '';
+      var toggle = overlay.querySelector('[data-nm-prop="showId"] input');
+      if (toggle) toggle.click();
+      out.badgeWithoutId = badge ? badge.textContent : '';
+      document.title = JSON.stringify(out);
+    }, 900);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=9000)
+    assert result.get("error") is None, result
+    assert result["idVisible"] is True, result
+    assert result["before"] == "box-a", result
+    assert result["after"] == "renamed-a", result
+    assert result["startRef"] == "renamed-a", result
+    assert result["endRef"] == "box-b", result
+    assert result["undoEnabled"] is True, result
+    assert result["dupId"] == "renamed-a", result
+    assert result["dupInput"] == "renamed-a", result
+    assert "renamed-a" in result["badgeWithId"], result
+    assert "renamed-a" not in result["badgeWithoutId"], result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_svg_edit_choice_defaults_to_internal_and_enter_opens_it(tmp_path):
+    root = _svg_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-image-edit-btn').click();
+    setTimeout(function () {
+      var active = document.activeElement;
+      out.focused = !!(active && active.classList && active.classList.contains('nm-edit-internal'));
+      if (active) active.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', bubbles: true, cancelable: true
+      }));
+      setTimeout(function () {
+        var overlay = document.querySelector('.nm-annotate-overlay');
+        out.choiceClosed = !document.querySelector('.nm-edit-choice-dialog');
+        out.editorOpen = !!overlay;
+        out.title = overlay && overlay.querySelector('h2') ? overlay.querySelector('h2').textContent : '';
+        document.title = JSON.stringify(out);
+      }, 900);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=9000)
+    assert result.get("error") is None, result
+    assert result["focused"] is True, result
+    assert result["choiceClosed"] is True, result
+    assert result["editorOpen"] is True, result
+    assert result["title"] == "示意图编辑", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_unsaved_editor_guards_link_beforeunload_and_second_open(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "pic.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+        '<rect x="10" y="10" width="50" height="30"/></svg>',
+        encoding="utf-8",
+    )
+    (root / "a.md").write_text(
+        "# A\n\n[另一篇](b.md)\n\n![](pic.svg)\n", encoding="utf-8"
+    )
+    (root / "b.md").write_text("# B\n\n正文\n", encoding="utf-8")
+    full_build(root)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-svg-file-edit-btn').click();
+    setTimeout(function () {
+      var overlay = document.querySelector('.nm-annotate-overlay');
+      var state = overlay._nmState;
+      var svg = overlay.querySelector('.nm-annotate-svg');
+      state.setTool('rect');
+      var r = svg.getBoundingClientRect();
+      function ev(type, x, y) {
+        return new PointerEvent(type, {
+          clientX: r.left + x, clientY: r.top + y,
+          pointerId: 1, bubbles: true, button: 0, buttons: 1
+        });
+      }
+      svg.dispatchEvent(ev('pointerdown', 20, 20));
+      svg.dispatchEvent(ev('pointermove', 60, 60));
+      svg.dispatchEvent(ev('pointerup', 60, 60));
+      setTimeout(function () {
+        var before = new Event('beforeunload', {cancelable: true});
+        window.dispatchEvent(before);
+        out.beforeunloadPrevented = before.defaultPrevented;
+        var link = document.querySelector('#nm-panel-render a[href]');
+        out.linkFound = !!link;
+        if (link) link.dispatchEvent(new MouseEvent('click', {
+          bubbles: true, cancelable: true, button: 0
+        }));
+        out.linkPrompt = !!document.querySelector('.nm-close-choice-dialog');
+        var cancel = document.querySelector('.nm-close-choice-cancel');
+        if (cancel) cancel.click();
+        window.nmOpenImageEditorByRef('pic.svg');
+        out.secondOpenPrompt = !!document.querySelector('.nm-close-choice-dialog');
+        var cancel2 = document.querySelector('.nm-close-choice-cancel');
+        if (cancel2) cancel2.click();
+        out.editorKept = !!document.querySelector('.nm-annotate-overlay');
+        out.noChoice = !document.querySelector('.nm-edit-choice-dialog');
+        document.title = JSON.stringify(out);
+      }, 300);
+    }, 900);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=9000)
+    assert result.get("error") is None, result
+    assert result["beforeunloadPrevented"] is True, result
+    assert result["linkFound"] is True, result
+    assert result["linkPrompt"] is True, result
+    assert result["secondOpenPrompt"] is True, result
+    assert result["editorKept"] is True, result
+    assert result["noChoice"] is True, result
