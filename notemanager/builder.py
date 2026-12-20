@@ -135,7 +135,7 @@ def _add_output_conflict_warnings(files, rendered: dict) -> None:
     """Warn when two source formats would overwrite the same HTML path."""
     groups: dict[str, list] = {}
     for fi in files:
-        html_rel = str(page_rel_path(fi.rel_path))
+        html_rel = page_rel_path(fi.rel_path).as_posix()
         groups.setdefault(html_rel, []).append(fi.rel_path)
     for html_rel, sources in groups.items():
         if len(sources) < 2:
@@ -269,7 +269,7 @@ def full_build(
     dtags_extracted = extract_dtags_from_sources(files)
     ref_target_documents = [
         {
-            "path": str(page_rel_path(fi.rel_path)),
+            "path": page_rel_path(fi.rel_path).as_posix(),
             "source_path": str(fi.rel_path),
             "body": rendered[fi.rel_path].get("body", ""),
         }
@@ -400,7 +400,7 @@ def _make_grep_search(files, project_root):
                 text = read_source_text(project_root / f.rel_path)[0]
             except Exception:
                 continue
-            sources.append((str(page_rel_path(f.rel_path)), str(f.rel_path), text))
+            sources.append((page_rel_path(f.rel_path).as_posix(), str(f.rel_path), text))
         state["sources"] = sources
         return sources
 
@@ -577,7 +577,7 @@ def _update_pages(
         else:
             body = ""
         ref_target_documents.append({
-            "path": str(page_rel_path(f.rel_path)),
+            "path": page_rel_path(f.rel_path).as_posix(),
             "source_path": str(f.rel_path),
             "body": body,
         })
@@ -892,7 +892,13 @@ def _rebuild_globals(
     _write_status(
         nm_dir, len(files), len(ref_labels), index_count, _unique_dtag_count(dtags_per_doc),
     )
-    write_project_state(project_root, files)
+    # 这里只重写了全局产物，页面/静态资源并没有按当前代码全部重建：沿用上次整工程
+    # 构建记下的运行时指纹，别让“资源变了要整工程重建”的信号被这次刷新抹掉。
+    previous = read_project_state(project_root) or {}
+    write_project_state(
+        project_root, files,
+        runtime_fp=str(previous.get("runtime_fingerprint") or ""),
+    )
 
 
 @_stamps_build_seq
@@ -1087,7 +1093,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
 
     diag = rendered.get("review")
     body = resolve_references(
-        rendered["body"], str(html_rel), ref_labels, ref_candidates,
+        rendered["body"], html_rel.as_posix(), ref_labels, ref_candidates,
         label_titles, ref_targets, keyword_fallback, diag,
         grep_search=grep_search,
     )
@@ -1122,7 +1128,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
     full_html = wrap_html(
         body,
         rendered["title"],
-        str(html_rel),
+        html_rel.as_posix(),
         build_seq=build_seq if build_seq is not None else _page_build_seq(),
         toc=rendered.get("toc", ""),
         source=rendered.get("source", ""),
@@ -1156,7 +1162,7 @@ def _write_html(html_dir, fi, rendered, ref_labels, ui_plugin: UiPluginBundle,
 
     return {
         "title": rendered["title"],
-        "path": str(html_rel),
+        "path": html_rel.as_posix(),
         "source_path": str(fi.rel_path),
         "body": body,
     }
@@ -1225,7 +1231,7 @@ def _build_dtag_index(all_dtags: dict) -> dict:
     """Build a mapping of tag -> list of HTML paths."""
     index = {}
     for rel_path, tags in all_dtags.items():
-        html_path = str(page_rel_path(rel_path))
+        html_path = page_rel_path(rel_path).as_posix()
         for tag in tags:
             index.setdefault(tag, []).append(html_path)
     return index
@@ -1248,7 +1254,7 @@ def _collect_ref_targets_from_search_index(index_dir: Path):
         if kind not in targets:
             continue
         title = str(doc.get("title") or "").strip()
-        path = str(doc.get("path") or "").strip()
+        path = str(doc.get("path") or "").replace("\\", "/").strip()
         key = " ".join(title.split()).casefold()
         if not key or not path:
             continue
@@ -1278,7 +1284,7 @@ def _collect_ref_targets_from_html(
         except OSError:
             continue
         documents.append({
-            "path": str(page_rel_path(fi.rel_path)),
+            "path": page_rel_path(fi.rel_path).as_posix(),
             "source_path": str(fi.rel_path),
             "body": body,
         })
@@ -1300,11 +1306,11 @@ def _ref_targets_changed(old, new) -> bool:
             return True
         for key in old_bucket.keys() & new_bucket.keys():
             old_values = sorted(
-                (item.get("title", ""), item.get("path", ""))
+                (item.get("title", ""), str(item.get("path", "")).replace("\\", "/"))
                 for item in old_bucket[key]
             )
             new_values = sorted(
-                (item.get("title", ""), item.get("path", ""))
+                (item.get("title", ""), str(item.get("path", "")).replace("\\", "/"))
                 for item in new_bucket[key]
             )
             if old_values != new_values:
@@ -1982,11 +1988,14 @@ def _unique_dtag_count(dtags_per_doc: dict[str, list[str]]) -> int:
     return len(seen)
 
 
-def write_project_state(project_root: str | Path, files=None) -> dict:
+def write_project_state(project_root: str | Path, files=None, *, runtime_fp: str | None = None) -> dict:
     """Write ``.NoteManager/build_state.json``（分级重建的输入）并返回它。
 
     内容：每篇笔记的 [mtime_ns, size]、运行时指纹、忽略规则摘要、引擎版本。比 scan_manifest
     单独放一份：manifest 是冷启动摘要，这份是“上一次构建到底产出了哪些页面”的依据。
+
+    ``runtime_fp`` 默认取当前进程的运行时指纹（整工程重建用）；只刷新全局产物的
+    增量路径传上次构建的指纹，保持“页面/静态资源是旧代码生成的”这一事实。
     """
     import json as _json
 
@@ -1999,7 +2008,7 @@ def write_project_state(project_root: str | Path, files=None) -> dict:
     state = {
         "version": 1,
         "built_at": datetime.datetime.now().isoformat(),
-        "runtime_fingerprint": runtime_fingerprint(),
+        "runtime_fingerprint": runtime_fp if runtime_fp is not None else runtime_fingerprint(),
         "ignore_digest": payload.get("ignore_digest", ""),
         "file_count": payload["file_count"],
         "files": payload.get("files", {}),
@@ -3335,7 +3344,7 @@ window.nmRevealSidebarDir = function(id) {
         var seen = {};
         var out = [];
         for (var i = 0; i < docs.length; i++) {
-            var path = String((docs[i] && docs[i].path) || '').split('#')[0];
+            var path = String((docs[i] && docs[i].path) || '').split('#')[0].replace(/\\\\/g, '/');
             var slash = path.lastIndexOf('/');
             var dir = slash >= 0 ? path.slice(0, slash) : '';
             while (dir) {
@@ -3430,7 +3439,8 @@ window.nmRevealSidebarDir = function(id) {
             } catch(e) {
                 snippet = escapeHtml(snippet);
             }
-            var href = docHref(doc.path);
+            // 旧版 Windows 产物里的 path 是反斜杠；链接统一按 URL 用 '/'。
+            var href = docHref(String(doc.path || '').replace(/\\\\/g, '/'));
             href = upsertQParam(href, query);
             if ((doc.type === 'grep' || doc.type === 'dgrep') && doc.line_start) {
                 var lsep = href.indexOf('?') >= 0 ? '&' : '?';

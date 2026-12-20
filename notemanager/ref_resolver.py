@@ -44,7 +44,7 @@ def extract_labels(
         except (OSError, SourceDecodeError):
             continue
 
-        html_rel = str(page_rel_path(fi.rel_path))
+        html_rel = page_rel_path(fi.rel_path).as_posix()
         for match in LABEL_PATTERN.finditer(content):
             label = match.group(1).strip()
             if label in labels:
@@ -143,7 +143,7 @@ def collect_ref_targets(
         kind: {} for kind in _REF_TARGET_KINDS
     }
     for doc in documents:
-        html_path = str(doc.get("path") or "")
+        html_path = str(doc.get("path") or "").replace("\\", "/")
         if not html_path:
             continue
         body = str(doc.get("body") or "")
@@ -189,19 +189,19 @@ def collect_ref_targets(
                 _add_ref_target(targets, "dtag", tag.strip(), target)
 
     for source_path, terms in (rst_index_dirs or {}).items():
-        html_path = str(page_rel_path(source_path))
+        html_path = page_rel_path(source_path).as_posix()
         for term in terms:
             _add_ref_target(targets, "index", str(term), html_path)
     for source_path, terms in (rst_title_index_roles or {}).items():
-        html_path = str(page_rel_path(source_path))
+        html_path = page_rel_path(source_path).as_posix()
         for term in terms:
             _add_ref_target(targets, "index", str(term), html_path)
     for source_path, tags in (dtags_per_doc or {}).items():
-        html_path = str(page_rel_path(source_path))
+        html_path = page_rel_path(source_path).as_posix()
         for tag in tags:
             _add_ref_target(targets, "dtag", str(tag), html_path)
     for doc in documents:
-        html_path = str(doc.get("path") or "")
+        html_path = str(doc.get("path") or "").replace("\\", "/")
         if not html_path:
             continue
         stem = Path(str(doc.get("source_path") or html_path)).stem
@@ -591,12 +591,13 @@ def _relative_path(from_path: str, to_path: str) -> str:
         Relative path, e.g. "../futex.html"
     """
     to_path, sep, fragment = to_path.partition("#")
-    from_dir = Path(from_path).parent
+    from_dir = Path(from_path.replace("\\", "/")).parent
+    to_path = to_path.replace("\\", "/")
     to = Path(to_path)
 
     try:
         rel = to.relative_to(from_dir)
-        return str(rel) + (("#" + fragment) if sep else "")
+        return rel.as_posix() + (("#" + fragment) if sep else "")
     except ValueError:
         pass
 

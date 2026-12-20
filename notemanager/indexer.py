@@ -66,7 +66,7 @@ def parse_search_query(query: str) -> tuple[str | None, str]:
     """解析 ``chapter:`` / ``grep:`` 等前缀，返回 (类型或 None, 核心查询串)。"""
     raw = query.strip()
     m = re.match(
-        r"^(chapter|label|index|dtag|grep|fname|fn):\s*(.*)$",
+        r"^(chapter|label|index|dtag|grep|dgrep|fname|fn):\s*(.*)$",
         raw,
         re.IGNORECASE,
     )
@@ -75,6 +75,10 @@ def parse_search_query(query: str) -> tuple[str | None, str]:
         typ = m.group(1).lower()
         if typ == "fname":
             typ = "fn"
+        elif typ == "dgrep":
+            # 终端侧没有“当前目录”上下文：和 Web 的 dgrep 一样按 grep 语义
+            # 搜全文，范围取整个工程。
+            typ = "grep"
         return typ, core
     return None, raw
 
@@ -225,7 +229,10 @@ def build_entries(
     main_anchor_by_path: dict[str, str] = {}
 
     for doc in documents:
-        path = doc["path"]
+        # HTML 相对路径在索引/导出里一律用 POSIX 分隔符：Windows 上 str(Path)
+        # 会带反斜杠，既进不了 SQLite 的 html_to_src（posix 键）查找，也会让
+        # 离线/导出的浏览器搜索派生不出目录（它们按 '/' 切路径）。
+        path = str(doc["path"]).replace("\\", "/")
         body = doc["body"]
         if 'id="nm-panel-render"' in body:
             body = extract_render_panel_inner_html(body)
@@ -242,6 +249,7 @@ def build_entries(
     # Add label entries
     if ref_labels:
         for label, target_path in ref_labels.items():
+            target_path = str(target_path).replace("\\", "/")
             entries.append({
                 "type": "label",
                 "title": label,
@@ -253,7 +261,7 @@ def build_entries(
     # Add .. index:: directive entries
     if rst_index_directives:
         for path, terms in rst_index_directives.items():
-            html_path = str(page_rel_path(path))
+            html_path = page_rel_path(path).as_posix()
             for term in terms:
                 entries.append({
                     "type": "index",
@@ -272,7 +280,7 @@ def build_entries(
             if e.get("type") == "index"
         }
         for path, terms in rst_title_index_roles.items():
-            html_path = str(page_rel_path(path))
+            html_path = page_rel_path(path).as_posix()
             main_anchor = main_anchor_by_path.get(html_path, "")
             target = f"{html_path}#{main_anchor}" if main_anchor else html_path
             for term in terms:
@@ -291,7 +299,7 @@ def build_entries(
     if dtags_per_doc:
         seen = set()
         for rel_path, tags in dtags_per_doc.items():
-            html_path = str(page_rel_path(rel_path))
+            html_path = page_rel_path(rel_path).as_posix()
             main_anchor = main_anchor_by_path.get(html_path, "")
             target = f"{html_path}#{main_anchor}" if main_anchor else html_path
             for tag in tags:
@@ -305,6 +313,8 @@ def build_entries(
                         "text": tag,
                         "snippet": f"文档标签: {tag}",
                     })
+    for entry in entries:
+        entry["path"] = str(entry.get("path") or "").replace("\\", "/")
     return entries
 
 

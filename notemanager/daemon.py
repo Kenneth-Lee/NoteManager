@@ -475,8 +475,12 @@ def _need_rebuild_on_startup(directory: str | Path) -> bool:
         return True
 
     saved = read_scan_manifest(nm_dir)
-    if saved is not None and int(saved.get("version", -1)) == MANIFEST_VERSION:
-        if saved.get("runtime_fingerprint") != runtime_fingerprint():
+    if saved is not None:
+        # 运行时指纹和 manifest 版本无关：旧版本 manifest（例如 version=2）也要拿来
+        # 判断渲染器/模板/资源是否变过，否则升级后启动会误报“未检测到变更”，
+        # 页面继续加载旧代码生成的 _static/*.js。
+        saved_fp = saved.get("runtime_fingerprint")
+        if saved_fp and saved_fp != runtime_fingerprint():
             return True
 
     # A directory mtime only changes when entries are added/removed.  Editing

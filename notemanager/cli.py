@@ -815,6 +815,11 @@ def cmd_search(args):
     use_color = _stdout_supports_color()
 
     for item in results:
+        if item.get("type") == "dir":
+            dir_path = _resolve_dir_from_result(project_dir, item)
+            if dir_path is not None:
+                print(f"{dir_path.resolve()}: {item.get('text', '')}")
+            continue
         src = _resolve_source_from_result(project_dir, item.get("path", ""))
         if src is None:
             continue
@@ -868,20 +873,25 @@ def _resolve_project_dir(args) -> str:
 
 
 def _resolve_source_from_result(project_dir: Path, result_path: str) -> Path | None:
-    html_rel = result_path.split("#", 1)[0]
-    if not html_rel.endswith(".html"):
+    html_rel = result_path.split("#", 1)[0].replace("\\", "/")
+    if not html_rel.lower().endswith(".html"):
         return None
-    base_rel = Path(html_rel).with_suffix("")
-    rst = (project_dir / base_rel).with_suffix(".rst")
-    md = (project_dir / base_rel).with_suffix(".md")
-    txt = (project_dir / base_rel).with_suffix(".txt")
-    if rst.is_file():
-        return rst
-    if md.is_file():
-        return md
-    if txt.is_file():
-        return txt
+    # 只去掉末尾 .html，再依次试 .rst/.md/.txt：文件名本身带点（easytxt.vim.rst）
+    # 时 Path.with_suffix() 会把 .vim 当后缀替换掉，结果找不到源文件。
+    base_rel = html_rel[:-len(".html")]
+    for ext in (".rst", ".md", ".txt"):
+        candidate = project_dir / (base_rel + ext)
+        if candidate.is_file():
+            return candidate
     return None
+
+
+def _resolve_dir_from_result(project_dir: Path, result: dict) -> Path | None:
+    """``fn:`` 的目录结果是 ``index.html#nm-dir=<dir>``；解析回目录路径。"""
+    text = str(result.get("text") or "").strip().rstrip("/")
+    if not text:
+        return None
+    return project_dir / Path(text)
 
 
 def cmd_searche(args):
@@ -922,6 +932,10 @@ def cmd_searche(args):
         return
 
     chosen = shown[idx]
+    if chosen.get("type") == "dir":
+        dir_path = _resolve_dir_from_result(project_dir, chosen)
+        print(f"目录: {dir_path.resolve() if dir_path is not None else chosen.get('path', '')}")
+        return
     target = _resolve_source_from_result(project_dir, chosen.get("path", ""))
     if target is None:
         print("该结果无法映射到源文件")

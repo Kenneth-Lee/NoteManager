@@ -202,6 +202,15 @@ def _norm_key(value: str) -> str:
     return " ".join(str(value or "").split()).casefold()
 
 
+def _norm_html_path(value: str) -> str:
+    """HTML 相对路径统一成 POSIX 分隔符后再查 ``html_to_src``。
+
+    旧版本在 Windows 生成的 search_index.json / ref_labels.json 里是反斜杠；
+    表里的文件和目标路径一直是 posix，不归一化就会整批对不上而被跳过。
+    """
+    return str(value or "").replace("\\", "/")
+
+
 def _html_to_source(files: list[FileInfo]) -> dict[str, str]:
     return {f.rel_path.with_suffix(".html").as_posix(): f.rel_path.as_posix() for f in files}
 
@@ -372,7 +381,7 @@ class ProjectIndex:
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
-            path = str(entry.get("path") or "")
+            path = _norm_html_path(entry.get("path") or "")
             html = path.split("#", 1)[0]
             rel = html_to_src.get(html)
             if rel is None:
@@ -397,7 +406,7 @@ class ProjectIndex:
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("type") != "chapter":
                 continue
-            path = str(entry.get("path") or "")
+            path = _norm_html_path(entry.get("path") or "")
             html, _, anchor = path.partition("#")
             rel = html_to_src.get(html)
             if rel is None or not anchor:
@@ -422,7 +431,7 @@ class ProjectIndex:
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("type") != "dtag":
                 continue
-            path = str(entry.get("path") or "")
+            path = _norm_html_path(entry.get("path") or "")
             rel = html_to_src.get(path.split("#", 1)[0])
             tag = str(entry.get("title") or "").strip()
             if rel is None or not tag:
@@ -442,7 +451,7 @@ class ProjectIndex:
         titles = label_titles or {}
         inserted = 0
         for label, target in labels.items():
-            html, _, anchor = str(target or "").partition("#")
+            html, _, anchor = _norm_html_path(target or "").partition("#")
             rel = html_to_src.get(html)
             if rel is None or not anchor:
                 continue
@@ -458,7 +467,7 @@ class ProjectIndex:
         for kind, bucket in targets.items():
             for key_norm, items in bucket.items():
                 for item in items:
-                    html_path = str(item.get("path") or "")
+                    html_path = _norm_html_path(item.get("path") or "")
                     rel = html_to_src.get(html_path.split("#", 1)[0])
                     if rel is None:
                         continue
