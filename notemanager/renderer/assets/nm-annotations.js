@@ -6782,6 +6782,9 @@
         if (!link || link.closest('.nm-annotate-overlay')) return;
         var rawHref = link.getAttribute('href') || '';
         if (!rawHref || rawHref.charAt(0) === '#') return;
+        if (rawHref.slice(0, 4).toLowerCase() === 'nmr:') return;
+        if (link.hasAttribute('data-nm-ref-candidates') ||
+            link.hasAttribute('data-nm-keyword-ref')) return;
         if (link.target === '_blank' || link.hasAttribute('download')) return;
         var url;
         try {
