@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -1566,27 +1567,171 @@ def _copy_ui_plugin_assets(static_dir: Path, ui_plugin: UiPluginBundle) -> None:
             logger.warning("复制自定义 CSS 失败: %s: %s", css, exc)
 
 
+def _replace_asset(tmp_path: Path, dst_path: Path) -> bool:
+    """把静态资源临时文件换到目标位置。
+
+    Windows 上目标被浏览器 / HTTP 服务短暂打开时 ``os.replace`` 会失败。重试后
+    仍失败就放弃这次替换（保留旧文件），绝不原地截断重写——浏览器可能正解析
+    这个文件，半截内容会直接报 JS 语法错误。返回是否替换成功。
+    """
+    if not _IS_WINDOWS:
+        try:
+            os.replace(tmp_path, dst_path)
+            return True
+        except OSError:
+            return False
+    for delay in _REPLACE_RETRY_DELAYS:
+        try:
+            os.replace(tmp_path, dst_path)
+            return True
+        except PermissionError:
+            time.sleep(delay)
+    try:
+        os.replace(tmp_path, dst_path)
+        return True
+    except OSError:
+        return False
+
+
+def _write_static_text(path: Path, text: str) -> None:
+    """Atomic write for generated CSS/JS; skip when the content did not change."""
+    try:
+        if path.is_file() and path.read_text(encoding="utf-8") == text:
+            return
+    except (OSError, UnicodeDecodeError):
+        pass
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("无法创建静态资源目录 %s: %s", path.parent, exc)
+        return
+    try:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent),
+        )
+    except OSError as exc:
+        logger.warning("无法创建静态资源临时文件 %s: %s", path, exc)
+        return
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        if not _replace_asset(tmp_path, path):
+            logger.warning("写入静态资源失败（文件被占用，保留旧文件）: %s", path)
+    except OSError as exc:
+        logger.warning("写入静态资源失败: %s: %s", path, exc)
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _copy_file_atomic(src: Path, dst: Path) -> bool:
+    """Copy one static/project asset via temp + replace. Never truncates dst."""
+    sst = None
+    try:
+        sst = src.stat()
+        dst_st = dst.stat()
+        if sst.st_size == dst_st.st_size and sst.st_mtime_ns == dst_st.st_mtime_ns:
+            return False
+    except OSError:
+        pass
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("无法创建静态资源目录 %s: %s", dst.parent, exc)
+        return False
+    try:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{dst.name}.", suffix=".tmp", dir=str(dst.parent),
+        )
+    except OSError as exc:
+        logger.warning("无法创建静态资源临时文件 %s: %s", dst, exc)
+        return False
+    tmp_path = Path(tmp_name)
+    try:
+        with open(src, "rb") as sf, os.fdopen(fd, "wb") as df:
+            shutil.copyfileobj(sf, df, length=1024 * 1024)
+        try:
+            st = sst or src.stat()
+            os.utime(tmp_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
+        if not _replace_asset(tmp_path, dst):
+            logger.warning("复制静态资源失败（文件被占用，保留旧文件）: %s", dst)
+            return False
+        return True
+    except OSError as exc:
+        logger.warning("复制静态资源失败: %s -> %s: %s", src, dst, exc)
+        return False
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _sync_asset_dir(src_dir: Path, dest_dir: Path) -> None:
+    """Incrementally sync a bundled asset directory without deleting it first.
+
+    旧实现每次 ``rmtree`` 后再 copytree：Windows 上某个文件正被浏览器读取时
+    rmtree 会半途失败，静态目录就停在一半新一半旧的状态。这里逐文件原子替换，
+    只删除源目录里已经不存在的文件；被占用的旧文件保留，下次构建再清理。
+    """
+    wanted: set[str] = set()
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("无法创建静态资源目录 %s: %s", dest_dir, exc)
+        return
+    for src in sorted(src_dir.rglob("*")):
+        rel = src.relative_to(src_dir)
+        dst = dest_dir / rel
+        if src.is_dir():
+            try:
+                dst.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                logger.warning("无法创建静态资源目录 %s: %s", dst, exc)
+            wanted.add(rel.as_posix())
+        elif src.is_file():
+            _copy_file_atomic(src, dst)
+            wanted.add(rel.as_posix())
+    for dst in sorted(dest_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+        if dst.relative_to(dest_dir).as_posix() in wanted:
+            continue
+        try:
+            if dst.is_dir():
+                dst.rmdir()
+            else:
+                dst.unlink()
+        except OSError:
+            pass
+
+
 def _copy_static_assets(static_dir):
-    """Copy CSS and JS assets to the static directory."""
-    (static_dir / "notemanager.css").write_text(_DEFAULT_CSS, encoding="utf-8")
-    (static_dir / "notemanager.js").write_text(_DEFAULT_JS, encoding="utf-8")
+    """Write generated CSS/JS and incrementally sync bundled static assets."""
+    static_dir = Path(static_dir)
+    try:
+        static_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("无法创建静态资源目录 %s: %s", static_dir, exc)
+        return
+    _write_static_text(static_dir / "notemanager.css", _DEFAULT_CSS)
+    _write_static_text(static_dir / "notemanager.js", _DEFAULT_JS)
 
     # Copy bundled third-party assets (KaTeX, Mermaid, Highlight.js)
     _ASSETS_SRC = Path(__file__).parent / "renderer" / "assets"
     if _ASSETS_SRC.is_dir():
-        import shutil
-        for item in _ASSETS_SRC.iterdir():
+        for item in sorted(_ASSETS_SRC.iterdir()):
             # Do not overwrite the generated sidebar JS/CSS from _DEFAULT_JS/_DEFAULT_CSS.
             # renderer/assets/notemanager.js is a legacy copy.
             if item.is_file() and item.name in {"notemanager.js", "notemanager.css"}:
                 continue
             if item.is_file():
-                shutil.copy2(item, static_dir / item.name)
+                _copy_file_atomic(item, static_dir / item.name)
             elif item.is_dir():
-                dest = static_dir / item.name
-                if dest.exists():
-                    shutil.rmtree(dest)
-                shutil.copytree(item, dest)
+                _sync_asset_dir(item, static_dir / item.name)
 
 
 # File extensions to copy as project assets
@@ -1653,7 +1798,6 @@ def _is_reserved_runtime_static(rel: Path) -> bool:
 
 def _copy_project_assets(project_root, html_dir):
     """Copy non-document assets (images, etc.) to the html output directory."""
-    import shutil
     root = Path(project_root).resolve()
     rules = load_ignore_rules(root)
     for path in root.rglob("*"):
@@ -1670,14 +1814,11 @@ def _copy_project_assets(project_root, html_dir):
             if _is_reserved_runtime_static(rel):
                 continue
             dest = html_dir / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, dest)
+            _copy_file_atomic(path, dest)
 
 
 def sync_project_asset(project_root, path, *, deleted: bool = False) -> bool:
     """把一个资源文件同步到 html 目录（或删除对应副本）。返回是否有改动。"""
-    import shutil
-
     root = Path(project_root).resolve()
     html_dir = root / ".NoteManager" / "html"
     if not html_dir.is_dir():
@@ -1696,10 +1837,7 @@ def sync_project_asset(project_root, path, *, deleted: bool = False) -> bool:
                 return True
             return False
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.is_file() and dest.stat().st_mtime >= Path(path).stat().st_mtime and dest.stat().st_size == Path(path).stat().st_size:
-            return False
-        shutil.copy2(path, dest)
-        return True
+        return _copy_file_atomic(Path(path), dest)
     except OSError:
         return False
 
