@@ -1356,6 +1356,42 @@ window.addEventListener('load', function () { setTimeout(function () {
 
 
 @pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
+def test_png_edit_button_offers_annotation_and_external(tmp_path):
+    root = _annotation_project(tmp_path)
+    page = root / ".NoteManager" / "html" / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-image-edit-btn').click();
+    setTimeout(function () {
+      var choice = document.querySelector('.nm-edit-choice-dialog');
+      out.choice = !!choice;
+      out.title = choice ? choice.querySelector('h2').textContent : '';
+      out.annotate = !!document.querySelector('.nm-edit-annotate');
+      out.external = !!document.querySelector('.nm-edit-external');
+      out.internal = !!document.querySelector('.nm-edit-internal');
+      var annotate = document.querySelector('.nm-edit-annotate');
+      if (annotate) annotate.click();
+      setTimeout(function () {
+        var overlay = document.querySelector('.nm-annotate-overlay');
+        out.editor = overlay ? overlay.querySelector('h2').textContent : '';
+        document.title = JSON.stringify(out);
+      }, 900);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e), stack: e.stack}); }
+}, 900); });
+</script>"""
+    result = _run_browser(page, script, budget_ms=8000)
+    assert result.get("error") is None, result
+    assert result["choice"] is True, result
+    assert result["title"] == "编辑图片", result
+    assert result["annotate"] is True and result["external"] is True, result
+    assert result["internal"] is False, result
+    assert result["editor"] == "图片标注", result
+
+
+@pytest.mark.skipif(CHROMIUM is None, reason="Chromium is not installed")
 def test_svg_edit_button_offers_internal_editor(tmp_path):
     root = _svg_project(tmp_path)
     page = root / ".NoteManager" / "html" / "a.html"

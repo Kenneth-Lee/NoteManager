@@ -145,6 +145,9 @@ window.addEventListener('load', function () { setTimeout(function () {
       document.getElementById('nm-source-object').click();
       setTimeout(function () {
         out.choice = !!document.querySelector('.nm-edit-choice-dialog');
+        out.annotate = !!document.querySelector('.nm-edit-annotate');
+        out.internal = !!document.querySelector('.nm-edit-internal');
+        out.external = !!document.querySelector('.nm-edit-external');
         out.createChooser = !!document.querySelector('.nm-object-create');
         document.title = JSON.stringify(out);
       }, 500);
@@ -155,6 +158,7 @@ window.addEventListener('load', function () { setTimeout(function () {
     r = _run_browser(page, script, budget_ms=7000)
     assert r.get("error") is None, r
     assert r["choice"] is True and r["createChooser"] is False, r
+    assert r["annotate"] is True and r["internal"] is True and r["external"] is True, r
 
 
 def test_object_command_detects_rst_image_option_line(tmp_path):
@@ -220,9 +224,16 @@ window.addEventListener('load', function () { setTimeout(function () {
       cm.setCursor({line: 2, ch: 5});
       document.getElementById('nm-source-object').click();
       setTimeout(function () {
-        out.createChooser = !!document.querySelector('.nm-object-create');
-        document.title = JSON.stringify(out);
-      }, 600);
+        out.choice = !!document.querySelector('.nm-edit-choice-dialog');
+        out.annotate = !!document.querySelector('.nm-edit-annotate');
+        out.internal = !!document.querySelector('.nm-edit-internal');
+        var ext = document.querySelector('.nm-edit-external');
+        if (ext) ext.click();
+        setTimeout(function () {
+          out.createChooser = !!document.querySelector('.nm-object-create');
+          document.title = JSON.stringify(out);
+        }, 500);
+      }, 500);
     }, 300);
   } catch (e) { document.title = JSON.stringify({error: String(e)}); }
 }, 900); });
@@ -230,4 +241,157 @@ window.addEventListener('load', function () { setTimeout(function () {
     r = _run_browser(page, script, budget_ms=7000, api_handler=api)
     assert r.get("error") is None, r
     assert opened.get("path") == "pic.png", opened
+    assert r["choice"] is True, r
+    assert r["annotate"] is True and r["internal"] is False, r
     assert r["createChooser"] is False, r
+
+
+def test_png_edit_choice_can_open_annotation_editor(tmp_path):
+    import base64
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=")
+    ui = _image_project(tmp_path, "# Obj\n\n![图](pic.png)\n", image_name="pic.png", image_bytes=png)
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      cm.setCursor({line: 2, ch: 5});
+      document.getElementById('nm-source-object').click();
+      setTimeout(function () {
+        var annotate = document.querySelector('.nm-edit-annotate');
+        out.choice = !!document.querySelector('.nm-edit-choice-dialog');
+        if (annotate) annotate.click();
+        setTimeout(function () {
+          var overlay = document.querySelector('.nm-annotate-overlay');
+          out.title = overlay && overlay.querySelector('h2') ? overlay.querySelector('h2').textContent : '';
+          out.choiceClosed = !document.querySelector('.nm-edit-choice-dialog');
+          document.title = JSON.stringify(out);
+        }, 900);
+      }, 400);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, budget_ms=8000)
+    assert r.get("error") is None, r
+    assert r["choice"] is True, r
+    assert r["choiceClosed"] is True, r
+    assert r["title"] == "图片标注", r
+
+
+def test_object_annotate_mode_skips_choice(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    ui = _image_project(tmp_path, "# Obj\n\n![图](pic.svg)\n")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      cm.setCursor({line: 2, ch: 5});
+      out.result = window.nmObjectCommand('svg annotate');
+      setTimeout(function () {
+        var overlay = document.querySelector('.nm-annotate-overlay');
+        out.choice = !!document.querySelector('.nm-edit-choice-dialog');
+        out.title = overlay && overlay.querySelector('h2') ? overlay.querySelector('h2').textContent : '';
+        document.title = JSON.stringify(out);
+      }, 900);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, budget_ms=8000)
+    assert r.get("error") is None, r
+    assert r["choice"] is False, r
+    assert r["title"] == "图片标注", r
+
+
+def test_object_external_mode_skips_choice(tmp_path):
+    import base64
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=")
+    ui = _image_project(tmp_path, "# Obj\n\n![图](pic.png)\n", image_name="pic.png", image_bytes=png)
+    page = ui / "a.html"
+    opened = {}
+
+    def api(handler):
+        if handler.path == "/api/open_asset":
+            raw = handler.rfile.read(int(handler.headers.get("Content-Length", "0")) or 0) or b"{}"
+            opened.update(json.loads(raw))
+            data = json.dumps({"ok": True, "editor": "test-editor"}).encode("utf-8")
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/json; charset=utf-8")
+            handler.send_header("Content-Length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+        else:
+            handler.send_response(404)
+            handler.end_headers()
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      cm.setCursor({line: 2, ch: 5});
+      window.nmObjectCommand('external');
+      setTimeout(function () {
+        document.title = JSON.stringify({
+          choice: !!document.querySelector('.nm-edit-choice-dialog'),
+          editor: !!document.querySelector('.nm-annotate-overlay')
+        });
+      }, 500);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, budget_ms=7000, api_handler=api)
+    assert r.get("error") is None, r
+    assert opened.get("path") == "pic.png", opened
+    assert r["choice"] is False and r["editor"] is False, r
+
+
+def test_object_internal_mode_skips_choice(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+    ui = _image_project(tmp_path, "# Obj\n\n![图](pic.svg)\n")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var cm = window.__nmCM;
+      cm.setCursor({line: 2, ch: 5});
+      out.result = window.nmObjectCommand('internal');
+      setTimeout(function () {
+        var overlay = document.querySelector('.nm-annotate-overlay');
+        out.choice = !!document.querySelector('.nm-edit-choice-dialog');
+        out.title = overlay && overlay.querySelector('h2') ? overlay.querySelector('h2').textContent : '';
+        document.title = JSON.stringify(out);
+      }, 900);
+    }, 300);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, budget_ms=8000)
+    assert r.get("error") is None, r
+    assert r["choice"] is False, r
+    assert r["title"] == "示意图编辑", r

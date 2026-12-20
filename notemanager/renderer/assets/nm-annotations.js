@@ -99,24 +99,92 @@
                 }
             });
     }
-    function openSvgEditChoice(img, info, status) {
+    function isDrawioImage(info) {
+        return /\.drawio$/i.test(String((info && info.rel) || ''));
+    }
+
+    var IMAGE_EDIT_MODES = {
+        annotate: 'annotate', annotation: 'annotate', mark: 'annotate', markup: 'annotate',
+        external: 'external', ext: 'external',
+        internal: 'internal', diagram: 'internal', builtin: 'internal'
+    };
+
+    function normalizeImageEditMode(value) {
+        var raw = String(value || '').trim().toLowerCase();
+        return raw ? (IMAGE_EDIT_MODES[raw] || '') : '';
+    }
+
+    function imageEditModeAllowed(info, mode) {
+        var rel = String((info && info.rel) || '');
+        if (mode === 'internal') return /\.svg$/i.test(rel);
+        if (mode === 'annotate') return !isDrawioImage(info);
+        return mode === 'external';
+    }
+
+    function annotationOverlayFor(img) {
+        if (!img || !img.closest) return null;
+        var wrap = img.closest('.nm-annotated-media');
+        return wrap ? wrap.querySelector('.nm-annotation-layer') : null;
+    }
+
+    function openImageAnnotation(img, info) {
+        var background = img;
+        if (!background) {
+            background = new Image();
+            background.src = info.url;
+        }
+        openEditor(background, info, annotationOverlayFor(img));
+    }
+
+    function openImageEditMode(img, info, mode, status) {
+        mode = normalizeImageEditMode(mode);
+        if (!mode || !imageEditModeAllowed(info, mode)) return false;
+        if (mode === 'annotate') {
+            openImageAnnotation(img, info);
+            return true;
+        }
+        if (mode === 'internal') {
+            openSvgFileEditor(img, info);
+            return true;
+        }
+        openExternal(info, status);
+        return true;
+    }
+
+    function openImageEditChoice(img, info, status) {
         if (editor) {
-            closeEditor(function () { openSvgEditChoice(img, info, status); });
+            closeEditor(function () { openImageEditChoice(img, info, status); });
             return;
+        }
+        var rel = String((info && info.rel) || '');
+        var isSvg = /\.svg$/i.test(rel);
+        var canAnnotate = !isDrawioImage(info);
+        var title = isSvg ? '编辑 SVG' : '编辑图片';
+        var desc = isSvg
+            ? '这个 SVG 可以用内置示意图编辑器、添加图片标注，或用外部编辑器编辑。'
+            : (canAnnotate ? '这个图片可以添加图片标注，或用外部编辑器编辑。'
+                           : '这个 draw.io 图请用外部编辑器编辑。');
+        var buttons = '';
+        if (canAnnotate) {
+            buttons += '<button type="button" class="nm-annotate-cancel nm-edit-annotate">图片标注</button>';
+        }
+        buttons += '<button type="button" class="' + (isSvg ? 'nm-annotate-cancel' : 'nm-annotate-save') +
+            ' nm-edit-external">外部编辑</button>';
+        if (isSvg) {
+            buttons += '<button type="button" class="nm-annotate-save nm-edit-internal">内置示意图编辑</button>';
         }
         var overlay = document.createElement('div');
         overlay.className = 'nm-zoom-overlay nm-edit-choice-overlay';
-        overlay.innerHTML = '<div class="nm-zoom-dialog nm-edit-choice-dialog" role="dialog" aria-label="编辑 SVG">' +
-            '<div class="nm-zoom-head"><h2>编辑 SVG</h2>' +
+        overlay.innerHTML = '<div class="nm-zoom-dialog nm-edit-choice-dialog" role="dialog" aria-label="' + title + '">' +
+            '<div class="nm-zoom-head"><h2>' + title + '</h2>' +
             '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
-            '<p class="nm-export-desc">这个 SVG 可以用内置简单示意图编辑器，或用外部编辑器编辑。</p>' +
-            '<div class="nm-export-actions">' +
-            '<button type="button" class="nm-annotate-cancel nm-edit-external">外部编辑</button>' +
-            '<button type="button" class="nm-annotate-save nm-edit-internal">内置示意图编辑</button>' +
-            '</div></div>';
+            '<p class="nm-export-desc">' + desc + '</p>' +
+            '<div class="nm-export-actions">' + buttons + '</div></div>';
         document.body.appendChild(overlay);
+        var annotateBtn = overlay.querySelector('.nm-edit-annotate');
         var externalBtn = overlay.querySelector('.nm-edit-external');
         var internalBtn = overlay.querySelector('.nm-edit-internal');
+        var defaultBtn = isSvg && internalBtn ? internalBtn : externalBtn;
         function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
         overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
         overlay.addEventListener('mousedown', function (event) {
@@ -132,18 +200,22 @@
             event.preventDefault();
             var active = document.activeElement;
             var target = active && overlay.contains(active) && active.tagName === 'BUTTON' &&
-                !active.disabled ? active : internalBtn;
+                !active.disabled ? active : defaultBtn;
             target.click();
+        });
+        if (annotateBtn) annotateBtn.addEventListener('click', function () {
+            close();
+            openImageAnnotation(img, info);
         });
         externalBtn.addEventListener('click', function () {
             close();
             openExternal(info, status);
         });
-        internalBtn.addEventListener('click', function () {
+        if (internalBtn) internalBtn.addEventListener('click', function () {
             close();
             openSvgFileEditor(img, info);
         });
-        internalBtn.focus();
+        if (defaultBtn) defaultBtn.focus();
     }
 
     function addEditButton(actions, img, info) {
@@ -151,7 +223,7 @@
         edit.type = 'button';
         edit.className = 'nm-annotate-btn nm-image-edit-btn';
         edit.textContent = '编辑';
-        edit.title = '编辑文件；SVG 可选择内置示意图编辑器或外部编辑器';
+        edit.title = '编辑文件；可添加图片标注，SVG 还可选择示意图编辑器或外部编辑器';
         edit.style.display = (info.rel || info.tempAsset) ? '' : 'none';
         actions.appendChild(edit);
         var status = document.createElement('span');
@@ -161,7 +233,7 @@
         edit.addEventListener('click', function (event) {
             event.preventDefault();
             event.stopPropagation();
-            if (info.rel && /\.svg$/i.test(info.rel)) openSvgEditChoice(img, info, status);
+            if (info.rel && !isDrawioImage(info)) openImageEditChoice(img, info, status);
             else openExternal(info, status);
         });
     }
@@ -175,9 +247,9 @@
         return null;
     }
 
-    /* 从源码里的图片引用直接打开和渲染页图片“编辑”相同的入口：
-       SVG 给出内置示意图编辑/外部编辑的选择，其他图片调用外部编辑器。 */
-    function openImageEditorByRef(ref) {
+    /* 从源码里的图片引用打开图片编辑：默认弹选择框；指定 mode 时直接进入
+       对应的标注/内置示意图/外部编辑入口。 */
+    function openImageEditorByRef(ref, mode) {
         if (project == null) return false;
         var info;
         try {
@@ -186,13 +258,16 @@
             return false;
         }
         if (!info) return false;
+        var requestedMode = normalizeImageEditMode(mode);
+        if (mode && !requestedMode) return false;
+        if (requestedMode && !imageEditModeAllowed(info, requestedMode)) return false;
         var img = findRenderedImage(info.rel);
         function proceed() {
-            if (/\.svg$/i.test(info.rel)) openSvgEditChoice(img, info, null);
-            else openExternal(info, null);
+            if (requestedMode) openImageEditMode(img, info, requestedMode, null);
+            else if (isDrawioImage(info)) openExternal(info, null);
+            else openImageEditChoice(img, info, null);
         }
-        if (editor && editor._nmState && editor._nmState.isDirty &&
-            editor._nmState.isDirty() && !editor._nmState.allowClose) {
+        if (editor) {
             closeEditor(proceed);
             return true;
         }

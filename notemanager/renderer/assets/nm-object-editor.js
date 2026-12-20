@@ -216,6 +216,71 @@
     drawio: 'drawio',
   };
 
+  var IMAGE_EDIT_MODE_ALIASES = {
+    annotate: 'annotate', annotation: 'annotate', mark: 'annotate', markup: 'annotate',
+    external: 'external', ext: 'external',
+    internal: 'internal', diagram: 'internal', builtin: 'internal',
+  };
+
+  function imageEditMode(value) {
+    return IMAGE_EDIT_MODE_ALIASES[String(value || '').toLowerCase()] || '';
+  }
+
+  function isImageKind(kind) {
+    return kind === 'image' || kind === 'png' || kind === 'jpg' ||
+      kind === 'svg' || kind === 'drawio';
+  }
+
+  function imageKindMatches(kind, ref) {
+    if (kind === 'image') return true;
+    var path = String(ref || '').replace(/[?#].*$/, '').toLowerCase();
+    if (kind === 'jpg') return /\.(?:jpe?g)$/.test(path);
+    if (kind === 'png') return /\.png$/.test(path);
+    if (kind === 'svg') return /\.svg$/.test(path);
+    if (kind === 'drawio') return /\.drawio$/.test(path);
+    return false;
+  }
+
+  function runImageEditMode(mode, kind) {
+    var cfg = readConfig();
+    var cm = window.__nmCM;
+    if (!cfg || !cm) {
+      var unavailable = '对象编辑器仅在可写的源文件页签可用';
+      setStatus(unavailable, true);
+      return {message: unavailable, error: true};
+    }
+    var image = findImageAtCursor(cfg, cm);
+    if (!image) {
+      var missingImage = '当前光标处没有图片引用，不能使用 :object ' + mode;
+      setStatus(missingImage, true);
+      return {message: missingImage, error: true};
+    }
+    if (kind && !imageKindMatches(kind, image)) {
+      var mismatch = '当前图片不是 ' + kind + '：' + image;
+      setStatus(mismatch, true);
+      return {message: mismatch, error: true};
+    }
+    var path = String(image).replace(/[?#].*$/, '').toLowerCase();
+    if (mode === 'internal' && !/\.svg$/.test(path)) {
+      var notSvg = 'internal 只适用于 SVG 图片';
+      setStatus(notSvg, true);
+      return {message: notSvg, error: true};
+    }
+    if (mode === 'annotate' && /\.drawio$/.test(path)) {
+      var noAnnotate = 'drawio 图不支持图片标注，请使用外部编辑';
+      setStatus(noAnnotate, true);
+      return {message: noAnnotate, error: true};
+    }
+    if (typeof window.nmOpenImageEditorByRef !== 'function' ||
+        !window.nmOpenImageEditorByRef(image, mode)) {
+      var failed = '无法按 ' + mode + ' 打开当前图片：' + image;
+      setStatus(failed, true);
+      return {message: failed, error: true};
+    }
+    setStatus('');
+    return null;
+  }
+
   function runObjectCommand(arg) {
     var raw = String(arg == null ? '' : arg).trim().toLowerCase();
     if (!raw) {
@@ -223,19 +288,44 @@
       return null;
     }
     var parts = raw.split(/\s+/);
-    if (parts.length > 1) {
-      var msg = 'object 只能指定一个类型，例如 :object png';
-      setStatus(msg, true);
-      return {message: msg, error: true};
+    if (parts.length > 2) {
+      var tooMany = 'object 最多指定类型和编辑方式，例如 :object svg annotate';
+      setStatus(tooMany, true);
+      return {message: tooMany, error: true};
     }
     var requested = parts[0].replace(/^\./, '');
-    var kind = OBJECT_KIND_ALIASES[requested];
-    if (!kind) {
-      var err = '不认识的 object 类型: ' + requested +
-        '（可选 tab / math / mermaid / png / jpg / svg / drawio）';
-      setStatus(err, true);
-      return {message: err, error: true};
+    var mode = imageEditMode(requested);
+    var kind = null;
+    if (mode) {
+      if (parts.length > 1) {
+        var extra = 'object ' + requested + ' 后面不能再跟参数';
+        setStatus(extra, true);
+        return {message: extra, error: true};
+      }
+    } else {
+      kind = OBJECT_KIND_ALIASES[requested];
+      if (!kind) {
+        var err = '不认识的 object 类型或编辑方式: ' + requested +
+          '（类型 tab / math / mermaid / image / png / jpg / svg / drawio；图片编辑方式 annotate / external / internal）';
+        setStatus(err, true);
+        return {message: err, error: true};
+      }
+      if (parts.length === 2) {
+        mode = imageEditMode(parts[1]);
+        if (!mode) {
+          var badMode = '不认识的 object 子命令: ' + parts[1] +
+            '（可选 annotate / external / internal）';
+          setStatus(badMode, true);
+          return {message: badMode, error: true};
+        }
+        if (!isImageKind(kind)) {
+          var nonImage = '编辑方式只适用于图片对象: ' + requested;
+          setStatus(nonImage, true);
+          return {message: nonImage, error: true};
+        }
+      }
     }
+    if (mode) return runImageEditMode(mode, kind);
     if (kind === 'image') {
       openImageObjectDialog();
       return null;
@@ -272,7 +362,7 @@
     button.type = 'button';
     button.id = 'nm-source-object';
     button.className = 'nm-source-secondary nm-icon-btn';
-    button.title = '编辑/插入对象：自动识别光标处的 Mermaid/表格/公式/图片';
+    button.title = '编辑/插入对象：自动识别光标处的 Mermaid/表格/公式/图片；图片可选标注，SVG 还可内置示意图编辑';
     button.setAttribute('aria-label', '编辑或插入对象');
     if (window.NmIcons) window.NmIcons.set(button, 'object', '编辑或插入对象', button.title);
     anchor.insertAdjacentElement('afterend', button);
