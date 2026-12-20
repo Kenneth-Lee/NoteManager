@@ -78,6 +78,35 @@ def test_page_falls_back_to_in_place_when_replace_is_always_denied(tmp_path, mon
     assert _no_temp_files(root)
 
 
+def test_other_platforms_replace_once_without_retry_or_fallback(tmp_path, monkeypatch):
+    root = _project(tmp_path, "旧内容")
+    B.full_build(root)
+    page = _page(root)
+    src = root / "a.rst"
+    src.write_text("A\n=\n\n新内容\n", encoding="utf-8")
+    real_replace = os.replace
+    calls = {"replace": 0, "sleep": 0}
+
+    def deny_replace(src_path, dst):
+        if Path(dst) == page:
+            calls["replace"] += 1
+            raise PermissionError(13, "拒绝访问", str(dst))
+        return real_replace(src_path, dst)
+
+    def count_sleep(_seconds):
+        calls["sleep"] += 1
+
+    monkeypatch.setattr(B, "_IS_WINDOWS", False)
+    monkeypatch.setattr(B.os, "replace", deny_replace)
+    monkeypatch.setattr(B.time, "sleep", count_sleep)
+
+    with pytest.raises(PermissionError):
+        B.update_file(root, src, refresh_static_assets=False)
+
+    assert calls == {"replace": 1, "sleep": 0}, "非 Windows 平台不应重试或原地回退"
+    assert "旧内容" in page.read_text(encoding="utf-8")
+
+
 def test_page_write_reports_locked_file_and_keeps_old_page(tmp_path, monkeypatch):
     root = _project(tmp_path, "旧内容")
     B.full_build(root)

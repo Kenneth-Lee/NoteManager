@@ -1032,18 +1032,26 @@ def _convert_drawio_images(body: str, source: str) -> str:
     return re.sub(r"<p>(<div class=\"nm-drawio\"[\s\S]*?</div></div>)</p>", r"\1", body)
 
 
+_IS_WINDOWS = os.name == "nt"
 _REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.0)
 
 
 def _replace_html(tmp_path: Path, html_path: Path, full_html: str) -> None:
     """把刚写好的临时页替换到目标位置。
 
-    Windows 上目标文件被别的进程短暂打开（浏览器取页、杀毒/索引扫描、资源管理器
-    预览）时 ``os.replace`` 会抛 ``PermissionError``（WinError 5）；原来这会直接中断
-    整个重建。先短暂重试；如果对方是“允许写、不允许删”的读者（本机 Web 服务发页
-    时就是这样），原子替换始终会失败，就退回原地重写这一页——宁可这一页不是原子
-    的，也别让整工程重建白做。仍写不进（只读、被独占写）再给出可读的提示。
+    只有 Windows 需要特殊处理：目标文件被别的进程短暂打开（浏览器取页、杀毒/索引
+    扫描、资源管理器预览）时 ``os.replace`` 会抛 ``PermissionError``（WinError 5），
+    原来这会直接中断整个重建。先短暂重试；如果对方是“允许写、不允许删”的读者
+    （本机 Web 服务发页时就是这样），原子替换始终会失败，就退回原地重写这一页——
+    宁可这一页不是原子的，也别让整工程重建白做。仍写不进（只读、被独占写）再给出
+    可读的提示。
+
+    其他平台的文件替换本来就是原子的、不存在“被打开就删不掉”，所以只做一次
+    ``os.replace``，不重试也不原地回退。
     """
+    if not _IS_WINDOWS:
+        os.replace(tmp_path, html_path)
+        return
     for delay in _REPLACE_RETRY_DELAYS:
         try:
             os.replace(tmp_path, html_path)
