@@ -539,68 +539,24 @@ def _to_fold(value: str) -> str:
     return unicodedata.normalize("NFKC", str(value or "")).casefold()
 
 
-def _to_fuzzy_score(query: str, text: str) -> int | None:
-    q = _to_fold(query)
-    t = _to_fold(text)
-    if not q or not t:
-        return None
-    if q == t:
-        return 100000
-    qi = 0
-    last = -2
-    start = -1
-    run = 0
-    score = 0
-    for i, ch in enumerate(t):
-        if ch != q[qi]:
-            continue
-        if start < 0:
-            start = i
-        if i == last + 1:
-            run += 1
-            score += 8 + min(run, 5)
-        else:
-            run = 1
-            score += 2
-        if i == 0 or t[i - 1] in "/_-.":
-            score += 6
-        last = i
-        qi += 1
-        if qi == len(q):
-            break
-    if qi != len(q):
-        return None
-    return score - start - max(0, len(t) - len(q)) // 2
-
-
 def _to_name_match_key(query: str, name: str):
     q = _to_fold(query)
     n = _to_fold(name)
-    if not q or not n:
+    if not q or not n or q not in n:
         return None
     if q == n:
         return (2, 0, -len(name), name)
-    score = _to_fuzzy_score(query, name)
-    if score is None:
-        return None
-    return (1, score, -len(name), name)
+    return (1, -n.find(q), -len(name), name)
 
 
-def _to_entry_match_key(query: str, rel: str):
-    """Match only the file/directory name, never the full parent path."""
+def _to_path_match_key(query: str, rel: str):
+    """Match a case-insensitive contiguous substring of the relative path."""
     q = _to_fold(query)
-    if not q:
+    p = _to_fold(rel)
+    if not q or not p or q not in p:
         return None
-    name = PurePosixPath(rel).name
-    stem = PurePosixPath(rel).stem
-    if q == _to_fold(name) or q == _to_fold(stem):
-        return (2, 0, -len(name), -len(rel), rel)
-    score = _to_fuzzy_score(query, name)
-    if score is None:
-        score = _to_fuzzy_score(query, stem)
-    if score is None:
-        return None
-    return (1, score, -len(name), -len(rel), rel)
+    name = _to_fold(PurePosixPath(rel).name)
+    return (2 if q in name else 1, -p.find(q), -len(rel), rel)
 
 
 def _to_project_candidate(index: int, directory: str, detail: str = "") -> dict:
@@ -670,27 +626,13 @@ def _to_path_candidates(root: Path, index: int) -> list[dict]:
     return out
 
 
-def _to_fuzzy_path_matches(root: Path, index: int, query: str) -> list[dict]:
-    """Fuzzy-match the final name; a path prefix only narrows the directory."""
+def _to_path_matches(root: Path, index: int, query: str) -> list[dict]:
     query = str(query or "").replace("\\", "/").strip("/")
-    prefix = ""
-    name_query = query
-    if "/" in query:
-        dir_query, name_query = query.rsplit("/", 1)
-        dir_query = dir_query.strip("/")
-        if dir_query:
-            status, payload = _to_exact_path_result(root, index, dir_query)
-            if status != "hit" or payload.get("kind") != "dir":
-                return []
-            prefix = payload["path"]
-    if not name_query or "/" in name_query:
+    if not query:
         return []
     scored = []
     for candidate in _to_path_candidates(root, index):
-        rel = candidate["path"]
-        if prefix and not rel.startswith(prefix + "/"):
-            continue
-        key = _to_entry_match_key(name_query, rel)
+        key = _to_path_match_key(query, candidate["path"])
         if key is not None:
             scored.append((key, candidate))
     scored.sort(key=lambda item: item[0], reverse=True)
@@ -698,17 +640,15 @@ def _to_fuzzy_path_matches(root: Path, index: int, query: str) -> list[dict]:
 
 
 def _to_sort_path_candidates(query: str, candidates: list[dict]) -> list[dict]:
-    name_query = str(query or "").replace("\\", "/").strip("/")
-    if "/" in name_query:
-        name_query = name_query.rsplit("/", 1)[1]
+    query = str(query or "").replace("\\", "/").strip("/")
     return sorted(
         candidates,
-        key=lambda c: _to_entry_match_key(name_query, c["path"]) or (0, 0, 0, 0, ""),
+        key=lambda c: _to_path_match_key(query, c["path"]) or (0, 0, 0, ""),
         reverse=True,
     )
 
 
-def _to_fuzzy_project_matches(dirs: list[str], query: str) -> list[int]:
+def _to_project_matches(dirs: list[str], query: str) -> list[int]:
     scored = []
     for index, directory in enumerate(dirs):
         name = Path(directory).name
@@ -3043,10 +2983,11 @@ class NoteManagerDaemon:
     def resolve_to(self, target: str) -> dict:
         """Resolve the colon command ``:to`` target to a WebUI URL.
 
-        Exact project/path resolution wins. If nothing matches exactly, fuzzy
-        matching is attempted within the selected/default project. A unique
-        match returns a URL; multiple matches return ``candidates`` so the WebUI
-        can show a picker instead of silently choosing one.
+        Exact project/path resolution wins. If nothing matches exactly, a
+        case-insensitive contiguous substring search is attempted over entry
+        paths within the selected/default project. A unique match returns a URL;
+        multiple matches return ``candidates`` so the WebUI can show a picker
+        instead of silently choosing one.
         """
         target = str(target or "").strip()
         if target == "$$":
@@ -3062,7 +3003,7 @@ class NoteManagerDaemon:
 
         idx: int | None = None
         rel = ""
-        fuzzy_projects: list[int] | None = None
+        matched_projects: list[int] | None = None
         if target.startswith("$"):
             rest = target[1:]
             if rest.startswith("#"):
@@ -3083,18 +3024,18 @@ class NoteManagerDaemon:
                     idx = exact[0]
                     rel = path
                 else:
-                    fuzzy_projects = _to_fuzzy_project_matches(dirs, name)
-                    if not fuzzy_projects:
+                    matched_projects = _to_project_matches(dirs, name)
+                    if not matched_projects:
                         return fail(f"未找到工程: {name}")
-                    if len(fuzzy_projects) == 1:
-                        idx = fuzzy_projects[0]
+                    if len(matched_projects) == 1:
+                        idx = matched_projects[0]
                         rel = path
-                        fuzzy_projects = None
+                        matched_projects = None
                     else:
                         rel = path
                         if not rel.strip("/"):
                             candidates = [
-                                _to_project_candidate(i, dirs[i]) for i in fuzzy_projects
+                                _to_project_candidate(i, dirs[i]) for i in matched_projects
                             ]
                             return _to_choice_response(candidates, target)
         else:
@@ -3108,11 +3049,11 @@ class NoteManagerDaemon:
 
         rel = str(rel or "").replace("\\", "/").strip("/")
 
-        if fuzzy_projects:
-            # Multiple projects matched the fuzzy project name. Prefer an exact
-            # path in any of them; otherwise combine fuzzy path matches.
+        if matched_projects:
+            # Multiple projects matched the project-name substring. Prefer an
+            # exact path in any of them; otherwise combine path substring matches.
             exact_candidates: list[dict] = []
-            for i in fuzzy_projects:
+            for i in matched_projects:
                 root_i = Path(dirs[i]).resolve()
                 status, payload = _to_exact_path_result(root_i, i, rel)
                 if status == "error":
@@ -3123,13 +3064,13 @@ class NoteManagerDaemon:
                     exact_candidates.extend(payload)
             if exact_candidates:
                 return _to_choice_response(exact_candidates, target)
-            fuzzy_candidates: list[dict] = []
-            for i in fuzzy_projects:
+            path_candidates: list[dict] = []
+            for i in matched_projects:
                 root_i = Path(dirs[i]).resolve()
-                fuzzy_candidates.extend(_to_fuzzy_path_matches(root_i, i, rel))
-            if not fuzzy_candidates:
+                path_candidates.extend(_to_path_matches(root_i, i, rel))
+            if not path_candidates:
                 return fail(f"未找到目标: {target or rel}")
-            return _to_choice_response(_to_sort_path_candidates(rel, fuzzy_candidates), target)
+            return _to_choice_response(_to_sort_path_candidates(rel, path_candidates), target)
 
         if idx is None or idx < 0 or idx >= len(dirs):
             return fail("没有可用的默认工程")
@@ -3145,10 +3086,10 @@ class NoteManagerDaemon:
         if status == "candidates":
             return _to_choice_response(payload, target)
 
-        fuzzy_candidates = _to_fuzzy_path_matches(root, idx, rel)
-        if not fuzzy_candidates:
+        path_candidates = _to_path_matches(root, idx, rel)
+        if not path_candidates:
             return fail(f"未找到目标: {target or rel}")
-        return _to_choice_response(fuzzy_candidates, target)
+        return _to_choice_response(path_candidates, target)
 
     def handle_temp(self, cmd: dict) -> dict:
         op = str(cmd.get("op") or "list").strip().lower()

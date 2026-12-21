@@ -510,7 +510,7 @@
     name: 'to',
     aliases: [],
     args: true,
-    usage: '切换操作对象：:to、:to $$、:to $工程名/路径、:to $#编号/路径、:to 路径；精确优先，未命中则模糊查找',
+    usage: '切换操作对象：:to、:to $$、:to $工程名/路径、:to $#编号/路径、:to 路径；精确优先，未命中则按路径包含查找',
     run: function (args) {
       var target = String(args || '').trim();
       if (target === '$$') {

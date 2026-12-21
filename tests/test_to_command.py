@@ -65,18 +65,26 @@ def test_to_api_returns_url(tmp_path):
         server.server_close()
 
 
-def test_to_fuzzy_fallback_matches_only_names(tmp_path):
+def test_to_fuzzy_fallback_matches_contiguous_path_substring(tmp_path):
     d = _daemon(tmp_path)
     assert d.resolve_to("dir")["url"] == "/p/0/#nm-dir=dir"
-    assert d.resolve_to("nt")["url"] == "/p/0/dir/note.html"
-    assert d.resolve_to("su")["url"] == "/p/0/#nm-dir=dir%2Fsub"
-    assert d.resolve_to("dir/nt")["url"] == "/p/0/dir/note.html"
+    assert d.resolve_to("ote")["url"] == "/p/0/dir/note.html"
+    assert d.resolve_to("ub")["url"] == "/p/0/#nm-dir=dir%2Fsub"
+    assert d.resolve_to("r/not")["url"] == "/p/0/dir/note.html"
     assert d.resolve_to("dr/nt")["ok"] is False
     assert d.resolve_to("missing")["ok"] is False
 
     root = Path(next(iter(d._observers)))
     (root / "dir" / "note.rst").write_text("SecretProseOnly\n====\n", encoding="utf-8")
     assert d.resolve_to("SecretProse")["ok"] is False, "to 不应搜正文"
+    (root / "dir" / "vfio-mdev.rst").write_text("Other\n=====\n", encoding="utf-8")
+    assert d.resolve_to("vim")["ok"] is False, "子序列不算匹配"
+    (root / "dir" / "vim").mkdir()
+    (root / "dir" / "vim" / "lsp.rst").write_text("LSP\n===\n", encoding="utf-8")
+    data = d.resolve_to("vim")
+    assert data["ok"] is True and [c["path"] for c in data["candidates"]] == [
+        "dir/vim", "dir/vim/lsp.rst",
+    ], data
 
 
 def test_to_fuzzy_ambiguity_returns_candidates(tmp_path):
