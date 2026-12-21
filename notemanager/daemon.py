@@ -51,9 +51,7 @@ from notemanager.renderer.rst_renderer import render_rst
 from notemanager.renderer.md_renderer import render_md
 from notemanager.renderer.txt_renderer import render_txt
 from notemanager.renderer.template import wrap_html
-from notemanager.scanner import (
-    SKIP_DIRS, is_ignored_path, load_ignore_rules, scan_directory,
-)
+from notemanager.scanner import SKIP_DIRS, is_ignored_path, load_ignore_rules
 from notemanager.page_paths import page_rel_path
 
 logger = logging.getLogger(__name__)
@@ -588,27 +586,21 @@ def _to_name_match_key(query: str, name: str):
     return (1, score, -len(name), name)
 
 
-def _to_path_match_key(query: str, rel: str):
+def _to_entry_match_key(query: str, rel: str):
+    """Match only the file/directory name, never the full parent path."""
     q = _to_fold(query)
-    p = _to_fold(rel)
-    if not q or not p:
-        return None
-    if q == p:
-        return (4, 0, 0, -len(rel), rel)
-    path_score = _to_fuzzy_score(query, rel)
-    if path_score is None:
+    if not q:
         return None
     name = PurePosixPath(rel).name
     stem = PurePosixPath(rel).stem
     if q == _to_fold(name) or q == _to_fold(stem):
-        return (3, 0, 0, -len(rel), rel)
-    if "/" not in q:
-        name_score = _to_fuzzy_score(query, name)
-        if name_score is None:
-            name_score = _to_fuzzy_score(query, stem)
-        if name_score is not None:
-            return (2, name_score, path_score, -len(rel), rel)
-    return (1, path_score, 0, -len(rel), rel)
+        return (2, 0, -len(name), -len(rel), rel)
+    score = _to_fuzzy_score(query, name)
+    if score is None:
+        score = _to_fuzzy_score(query, stem)
+    if score is None:
+        return None
+    return (1, score, -len(name), -len(rel), rel)
 
 
 def _to_project_candidate(index: int, directory: str, detail: str = "") -> dict:
@@ -653,16 +645,10 @@ def _to_dir_candidate(index: int, root: Path, rel: str) -> dict:
 
 
 def _to_path_candidates(root: Path, index: int) -> list[dict]:
-    """Enumerable ``:to`` targets in one project: notes and content directories."""
+    """Enumerate note files and directories by name (never note body/index)."""
     rules = load_ignore_rules(root)
     out: list[dict] = []
-    try:
-        notes = scan_directory(root)
-    except OSError:
-        notes = []
-    for fi in notes:
-        out.append(_to_note_candidate(index, root, fi.rel_path.as_posix()))
-    for dirpath, dirnames, _files in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root):
         parent = Path(dirpath)
         kept: list[str] = []
         for name in sorted(dirnames):
@@ -674,13 +660,37 @@ def _to_path_candidates(root: Path, index: int) -> list[dict]:
             kept.append(name)
             out.append(_to_dir_candidate(index, root, path.relative_to(root).as_posix()))
         dirnames[:] = kept
+        for name in sorted(filenames):
+            path = parent / name
+            if path.suffix.lower() not in (".md", ".rst", ".txt"):
+                continue
+            if is_ignored_path(root, path, is_dir=False, rules=rules):
+                continue
+            out.append(_to_note_candidate(index, root, path.relative_to(root).as_posix()))
     return out
 
 
 def _to_fuzzy_path_matches(root: Path, index: int, query: str) -> list[dict]:
+    """Fuzzy-match the final name; a path prefix only narrows the directory."""
+    query = str(query or "").replace("\\", "/").strip("/")
+    prefix = ""
+    name_query = query
+    if "/" in query:
+        dir_query, name_query = query.rsplit("/", 1)
+        dir_query = dir_query.strip("/")
+        if dir_query:
+            status, payload = _to_exact_path_result(root, index, dir_query)
+            if status != "hit" or payload.get("kind") != "dir":
+                return []
+            prefix = payload["path"]
+    if not name_query or "/" in name_query:
+        return []
     scored = []
     for candidate in _to_path_candidates(root, index):
-        key = _to_path_match_key(query, candidate["path"])
+        rel = candidate["path"]
+        if prefix and not rel.startswith(prefix + "/"):
+            continue
+        key = _to_entry_match_key(name_query, rel)
         if key is not None:
             scored.append((key, candidate))
     scored.sort(key=lambda item: item[0], reverse=True)
@@ -688,9 +698,12 @@ def _to_fuzzy_path_matches(root: Path, index: int, query: str) -> list[dict]:
 
 
 def _to_sort_path_candidates(query: str, candidates: list[dict]) -> list[dict]:
+    name_query = str(query or "").replace("\\", "/").strip("/")
+    if "/" in name_query:
+        name_query = name_query.rsplit("/", 1)[1]
     return sorted(
         candidates,
-        key=lambda c: _to_path_match_key(query, c["path"]) or (0, 0, 0, 0, ""),
+        key=lambda c: _to_entry_match_key(name_query, c["path"]) or (0, 0, 0, 0, ""),
         reverse=True,
     )
 

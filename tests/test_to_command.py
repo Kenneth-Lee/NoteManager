@@ -65,12 +65,18 @@ def test_to_api_returns_url(tmp_path):
         server.server_close()
 
 
-def test_to_fuzzy_fallback_is_used_only_after_exact_miss(tmp_path):
+def test_to_fuzzy_fallback_matches_only_names(tmp_path):
     d = _daemon(tmp_path)
     assert d.resolve_to("dir")["url"] == "/p/0/#nm-dir=dir"
-    assert d.resolve_to("dr/nt")["url"] == "/p/0/dir/note.html"
-    assert d.resolve_to("di/su")["url"] == "/p/0/#nm-dir=dir%2Fsub"
+    assert d.resolve_to("nt")["url"] == "/p/0/dir/note.html"
+    assert d.resolve_to("su")["url"] == "/p/0/#nm-dir=dir%2Fsub"
+    assert d.resolve_to("dir/nt")["url"] == "/p/0/dir/note.html"
+    assert d.resolve_to("dr/nt")["ok"] is False
     assert d.resolve_to("missing")["ok"] is False
+
+    root = Path(next(iter(d._observers)))
+    (root / "dir" / "note.rst").write_text("SecretProseOnly\n====\n", encoding="utf-8")
+    assert d.resolve_to("SecretProse")["ok"] is False, "to 不应搜正文"
 
 
 def test_to_fuzzy_ambiguity_returns_candidates(tmp_path):
