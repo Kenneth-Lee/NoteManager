@@ -389,11 +389,128 @@
     },
   });
 
+  var toPickerOverlay = null;
+  var toPickerPreviousFocus = null;
+
+  function closeToPicker(restoreFocus) {
+    if (!toPickerOverlay) return;
+    if (toPickerOverlay.parentNode) toPickerOverlay.parentNode.removeChild(toPickerOverlay);
+    toPickerOverlay = null;
+    if (restoreFocus && toPickerPreviousFocus && toPickerPreviousFocus.focus) {
+      try { toPickerPreviousFocus.focus(); } catch (e) {}
+    }
+    toPickerPreviousFocus = null;
+  }
+
+  function openToPicker(candidates, info) {
+    if (!document.body || !candidates || !candidates.length) return;
+    closeToPicker(false);
+    toPickerPreviousFocus = document.activeElement;
+    var overlay = document.createElement('div');
+    overlay.className = 'nm-to-picker';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-label', '选择切换目标');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(20,20,30,.42);' +
+      'display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;' +
+      'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
+    var dialog = document.createElement('div');
+    dialog.className = 'nm-to-picker-dialog';
+    dialog.style.cssText = 'width:min(720px,calc(100vw - 32px));max-height:72vh;background:#fff;color:#263238;' +
+      'border-radius:10px;box-shadow:0 10px 38px rgba(0,0,0,.28);display:flex;flex-direction:column;overflow:hidden;';
+    var head = document.createElement('div');
+    head.style.cssText = 'padding:12px 16px;border-bottom:1px solid #e5e9ed;font-size:14px;font-weight:600;';
+    head.textContent = '选择操作对象';
+    var sub = document.createElement('div');
+    sub.style.cssText = 'padding:7px 16px;background:#f7f9fa;border-bottom:1px solid #e5e9ed;color:#607d8b;font-size:11px;';
+    sub.textContent = ':to ' + String(info && info.target || '') +
+      (info && info.count ? ' · 共 ' + info.count + ' 个匹配' : '');
+    var list = document.createElement('div');
+    list.className = 'nm-to-picker-list';
+    list.style.cssText = 'overflow-y:auto;padding:4px 0;';
+    var hint = document.createElement('div');
+    hint.style.cssText = 'border-top:1px solid #eee;padding:7px 16px;color:#90a4ae;font-size:11px;';
+    hint.textContent = info && info.truncated
+      ? '只显示前 ' + candidates.length + ' 项，请继续输入更精确的路径'
+      : '↑↓ / j k 选择 · Enter 打开 · Esc 取消';
+    dialog.appendChild(head);
+    dialog.appendChild(sub);
+    dialog.appendChild(list);
+    dialog.appendChild(hint);
+    overlay.appendChild(dialog);
+    document.body.appendChild(overlay);
+    toPickerOverlay = overlay;
+
+    var selected = 0;
+    var buttons = [];
+    function select(index) {
+      if (!buttons.length) return;
+      selected = Math.max(0, Math.min(buttons.length - 1, index));
+      for (var i = 0; i < buttons.length; i++) {
+        var active = i === selected;
+        buttons[i].className = 'nm-to-picker-item' + (active ? ' selected' : '');
+        buttons[i].style.background = active ? '#e8f0fe' : 'transparent';
+        buttons[i].style.outline = 'none';
+      }
+      try { buttons[selected].focus(); } catch (e) {}
+      try { buttons[selected].scrollIntoView({block: 'nearest'}); } catch (e) {}
+    }
+    function choose(candidate) {
+      closeToPicker(true);
+      if (candidate && candidate.url) window.location.href = candidate.url;
+    }
+    candidates.forEach(function (candidate, index) {
+      var item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'nm-to-picker-item';
+      item.style.cssText = 'display:block;width:100%;border:0;background:transparent;text-align:left;' +
+        'padding:8px 16px;cursor:pointer;color:#263238;font:inherit;';
+      var title = document.createElement('div');
+      title.className = 'nm-to-picker-title';
+      title.style.cssText = 'font-size:13px;overflow-wrap:anywhere;';
+      title.textContent = candidate.title || candidate.path || candidate.project_name || candidate.url || '';
+      var detail = document.createElement('div');
+      detail.className = 'nm-to-picker-detail';
+      detail.style.cssText = 'font-size:11px;color:#78909c;margin-top:2px;overflow-wrap:anywhere;';
+      detail.textContent = candidate.detail || '';
+      item.appendChild(title);
+      item.appendChild(detail);
+      item.addEventListener('mouseenter', function () { select(index); });
+      item.addEventListener('click', function () { choose(candidate); });
+      list.appendChild(item);
+      buttons.push(item);
+    });
+    overlay.addEventListener('mousedown', function (event) {
+      if (event.target === overlay) closeToPicker(true);
+    });
+    overlay.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation(); closeToPicker(true); return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'j') {
+        event.preventDefault(); event.stopPropagation(); select(selected + 1); return;
+      }
+      if (event.key === 'ArrowUp' || event.key === 'k') {
+        event.preventDefault(); event.stopPropagation(); select(selected - 1); return;
+      }
+      if (event.key === 'Home') {
+        event.preventDefault(); event.stopPropagation(); select(0); return;
+      }
+      if (event.key === 'End') {
+        event.preventDefault(); event.stopPropagation(); select(buttons.length - 1); return;
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault(); event.stopPropagation();
+        if (buttons[selected]) choose(candidates[selected]);
+      }
+    });
+    select(0);
+  }
+
   define({
     name: 'to',
     aliases: [],
     args: true,
-    usage: '切换操作对象：:to、:to $$、:to $工程名/路径、:to $#编号/路径、:to 路径',
+    usage: '切换操作对象：:to、:to $$、:to $工程名/路径、:to $#编号/路径、:to 路径；精确优先，未命中则模糊查找',
     run: function (args) {
       var target = String(args || '').trim();
       if (target === '$$') {
@@ -409,7 +526,19 @@
           window.alert('无法切换: ' + ((d && d.error) || '未知错误'));
           return;
         }
-        window.location.href = d.url;
+        if (d.candidates && d.candidates.length) {
+          openToPicker(d.candidates, {
+            target: target,
+            count: d.candidate_count || d.candidates.length,
+            truncated: !!d.truncated,
+          });
+          return;
+        }
+        if (d.url) {
+          window.location.href = d.url;
+          return;
+        }
+        window.alert('无法切换: 未知错误');
       }).catch(function (e) {
         window.alert('无法切换: ' + (e && e.message ? e.message : e));
       });

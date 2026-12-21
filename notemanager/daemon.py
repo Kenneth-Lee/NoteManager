@@ -51,7 +51,10 @@ from notemanager.renderer.rst_renderer import render_rst
 from notemanager.renderer.md_renderer import render_md
 from notemanager.renderer.txt_renderer import render_txt
 from notemanager.renderer.template import wrap_html
-from notemanager.scanner import SKIP_DIRS
+from notemanager.scanner import (
+    SKIP_DIRS, is_ignored_path, load_ignore_rules, scan_directory,
+)
+from notemanager.page_paths import page_rel_path
 
 logger = logging.getLogger(__name__)
 
@@ -529,6 +532,218 @@ def _write_source_atomic(path: Path, content: str) -> None:
             pass
         except OSError:
             pass
+
+
+_TO_CHOICE_LIMIT = 40
+
+
+def _to_fold(value: str) -> str:
+    return unicodedata.normalize("NFKC", str(value or "")).casefold()
+
+
+def _to_fuzzy_score(query: str, text: str) -> int | None:
+    q = _to_fold(query)
+    t = _to_fold(text)
+    if not q or not t:
+        return None
+    if q == t:
+        return 100000
+    qi = 0
+    last = -2
+    start = -1
+    run = 0
+    score = 0
+    for i, ch in enumerate(t):
+        if ch != q[qi]:
+            continue
+        if start < 0:
+            start = i
+        if i == last + 1:
+            run += 1
+            score += 8 + min(run, 5)
+        else:
+            run = 1
+            score += 2
+        if i == 0 or t[i - 1] in "/_-.":
+            score += 6
+        last = i
+        qi += 1
+        if qi == len(q):
+            break
+    if qi != len(q):
+        return None
+    return score - start - max(0, len(t) - len(q)) // 2
+
+
+def _to_name_match_key(query: str, name: str):
+    q = _to_fold(query)
+    n = _to_fold(name)
+    if not q or not n:
+        return None
+    if q == n:
+        return (2, 0, -len(name), name)
+    score = _to_fuzzy_score(query, name)
+    if score is None:
+        return None
+    return (1, score, -len(name), name)
+
+
+def _to_path_match_key(query: str, rel: str):
+    q = _to_fold(query)
+    p = _to_fold(rel)
+    if not q or not p:
+        return None
+    if q == p:
+        return (4, 0, 0, -len(rel), rel)
+    path_score = _to_fuzzy_score(query, rel)
+    if path_score is None:
+        return None
+    name = PurePosixPath(rel).name
+    stem = PurePosixPath(rel).stem
+    if q == _to_fold(name) or q == _to_fold(stem):
+        return (3, 0, 0, -len(rel), rel)
+    if "/" not in q:
+        name_score = _to_fuzzy_score(query, name)
+        if name_score is None:
+            name_score = _to_fuzzy_score(query, stem)
+        if name_score is not None:
+            return (2, name_score, path_score, -len(rel), rel)
+    return (1, path_score, 0, -len(rel), rel)
+
+
+def _to_project_candidate(index: int, directory: str, detail: str = "") -> dict:
+    root = Path(directory)
+    name = root.name
+    return {
+        "kind": "project",
+        "project": index,
+        "project_name": name,
+        "path": "",
+        "title": name,
+        "detail": detail or f"工程 #{index}",
+        "url": f"/p/{index}/",
+    }
+
+
+def _to_note_candidate(index: int, root: Path, rel: str) -> dict:
+    rel = Path(rel).as_posix()
+    html_rel = page_rel_path(rel).as_posix()
+    return {
+        "kind": "note",
+        "project": index,
+        "project_name": root.name,
+        "path": rel,
+        "title": rel,
+        "detail": f"#{index} {root.name} · 笔记",
+        "url": f"/p/{index}/" + quote(html_rel, safe="/"),
+    }
+
+
+def _to_dir_candidate(index: int, root: Path, rel: str) -> dict:
+    rel = Path(rel).as_posix()
+    return {
+        "kind": "dir",
+        "project": index,
+        "project_name": root.name,
+        "path": rel,
+        "title": rel + "/",
+        "detail": f"#{index} {root.name} · 目录",
+        "url": f"/p/{index}/#nm-dir={quote(rel, safe='')}",
+    }
+
+
+def _to_path_candidates(root: Path, index: int) -> list[dict]:
+    """Enumerable ``:to`` targets in one project: notes and content directories."""
+    rules = load_ignore_rules(root)
+    out: list[dict] = []
+    try:
+        notes = scan_directory(root)
+    except OSError:
+        notes = []
+    for fi in notes:
+        out.append(_to_note_candidate(index, root, fi.rel_path.as_posix()))
+    for dirpath, dirnames, _files in os.walk(root):
+        parent = Path(dirpath)
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            if name in SKIP_DIRS:
+                continue
+            path = parent / name
+            if is_ignored_path(root, path, is_dir=True, rules=rules):
+                continue
+            kept.append(name)
+            out.append(_to_dir_candidate(index, root, path.relative_to(root).as_posix()))
+        dirnames[:] = kept
+    return out
+
+
+def _to_fuzzy_path_matches(root: Path, index: int, query: str) -> list[dict]:
+    scored = []
+    for candidate in _to_path_candidates(root, index):
+        key = _to_path_match_key(query, candidate["path"])
+        if key is not None:
+            scored.append((key, candidate))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [candidate for _, candidate in scored]
+
+
+def _to_sort_path_candidates(query: str, candidates: list[dict]) -> list[dict]:
+    return sorted(
+        candidates,
+        key=lambda c: _to_path_match_key(query, c["path"]) or (0, 0, 0, 0, ""),
+        reverse=True,
+    )
+
+
+def _to_fuzzy_project_matches(dirs: list[str], query: str) -> list[int]:
+    scored = []
+    for index, directory in enumerate(dirs):
+        name = Path(directory).name
+        key = _to_name_match_key(query, name)
+        if key is not None:
+            scored.append((key, index))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [index for _, index in scored]
+
+
+def _to_exact_path_result(root: Path, index: int, rel: str):
+    """Resolve an exact directory/note path before fuzzy fallback."""
+    raw_rel = Path(rel)
+    if raw_rel.is_absolute() or any(part == ".." for part in raw_rel.parts):
+        return ("error", "路径不能超出工程目录")
+    candidate = (root / raw_rel).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return ("error", "路径不能超出工程目录")
+    candidates = [candidate]
+    if candidate.suffix.lower() not in (".md", ".rst", ".txt"):
+        candidates = [candidate.with_name(candidate.name + ext) for ext in (".md", ".rst", ".txt")]
+    existing = [c for c in candidates if c.is_file()]
+    if candidate.is_dir():
+        return ("hit", _to_dir_candidate(index, root, candidate.relative_to(root).as_posix()))
+    if len(existing) > 1:
+        return ("candidates", [
+            _to_note_candidate(index, root, c.relative_to(root).as_posix())
+            for c in existing
+        ])
+    if not existing:
+        return ("miss", None)
+    return ("hit", _to_note_candidate(index, root, existing[0].relative_to(root).as_posix()))
+
+
+def _to_choice_response(candidates: list[dict], target: str) -> dict:
+    if len(candidates) == 1:
+        return {"ok": True, "url": candidates[0]["url"]}
+    total = len(candidates)
+    shown = candidates[:_TO_CHOICE_LIMIT]
+    return {
+        "ok": True,
+        "target": target,
+        "candidates": shown,
+        "candidate_count": total,
+        "truncated": total > len(shown),
+    }
 
 
 class NoteManagerDaemon:
@@ -2815,18 +3030,26 @@ class NoteManagerDaemon:
     def resolve_to(self, target: str) -> dict:
         """Resolve the colon command ``:to`` target to a WebUI URL.
 
-        All targets navigate in the current tab.  ``$name`` is a project name,
-        ``$#N`` a project index, and no prefix uses the default project.
-        """ 
+        Exact project/path resolution wins. If nothing matches exactly, fuzzy
+        matching is attempted within the selected/default project. A unique
+        match returns a URL; multiple matches return ``candidates`` so the WebUI
+        can show a picker instead of silently choosing one.
+        """
         target = str(target or "").strip()
         if target == "$$":
             return {"ok": True, "url": "/"}
+
+        def fail(message: str) -> dict:
+            return {"ok": False, "error": message}
+
         with self._lock:
             dirs = list(self._observers.keys())
         if not dirs:
-            return {"ok": False, "error": "没有监控中的工程"}
+            return fail("没有监控中的工程")
+
         idx: int | None = None
-        rel = target
+        rel = ""
+        fuzzy_projects: list[int] | None = None
         if target.startswith("$"):
             rest = target[1:]
             if rest.startswith("#"):
@@ -2834,57 +3057,85 @@ class NoteManagerDaemon:
                 try:
                     idx = int(num)
                 except ValueError:
-                    return {"ok": False, "error": f"无效的工程编号: {num}"}
+                    return fail(f"无效的工程编号: {num}")
                 if idx < 0 or idx >= len(dirs):
-                    return {"ok": False, "error": f"工程编号不存在: {idx}"}
+                    return fail(f"工程编号不存在: {idx}")
                 rel = path if sep else ""
             else:
                 name, sep, path = rest.partition("/")
                 if not name:
-                    return {"ok": False, "error": "缺少工程名"}
-                matches = [i for i, d in enumerate(dirs) if Path(d).name == name]
-                if not matches:
-                    return {"ok": False, "error": f"未找到工程: {name}"}
-                idx = matches[0]
-                rel = path if sep else ""
+                    return fail("缺少工程名")
+                exact = [i for i, d in enumerate(dirs) if Path(d).name == name]
+                if exact:
+                    idx = exact[0]
+                    rel = path
+                else:
+                    fuzzy_projects = _to_fuzzy_project_matches(dirs, name)
+                    if not fuzzy_projects:
+                        return fail(f"未找到工程: {name}")
+                    if len(fuzzy_projects) == 1:
+                        idx = fuzzy_projects[0]
+                        rel = path
+                        fuzzy_projects = None
+                    else:
+                        rel = path
+                        if not rel.strip("/"):
+                            candidates = [
+                                _to_project_candidate(i, dirs[i]) for i in fuzzy_projects
+                            ]
+                            return _to_choice_response(candidates, target)
         else:
             try:
                 idx = self._resolve_project_index(None, dirs)
             except Exception:
                 idx = 0
             if idx is None or idx < 0 or idx >= len(dirs):
-                return {"ok": False, "error": "没有可用的默认工程"}
-        if target and not target.startswith("$") and not target.startswith("$$"):
+                return fail("没有可用的默认工程")
             rel = target
-        root = Path(dirs[idx]).resolve()
+
         rel = str(rel or "").replace("\\", "/").strip("/")
+
+        if fuzzy_projects:
+            # Multiple projects matched the fuzzy project name. Prefer an exact
+            # path in any of them; otherwise combine fuzzy path matches.
+            exact_candidates: list[dict] = []
+            for i in fuzzy_projects:
+                root_i = Path(dirs[i]).resolve()
+                status, payload = _to_exact_path_result(root_i, i, rel)
+                if status == "error":
+                    return fail(str(payload))
+                if status == "hit":
+                    exact_candidates.append(payload)
+                elif status == "candidates":
+                    exact_candidates.extend(payload)
+            if exact_candidates:
+                return _to_choice_response(exact_candidates, target)
+            fuzzy_candidates: list[dict] = []
+            for i in fuzzy_projects:
+                root_i = Path(dirs[i]).resolve()
+                fuzzy_candidates.extend(_to_fuzzy_path_matches(root_i, i, rel))
+            if not fuzzy_candidates:
+                return fail(f"未找到目标: {target or rel}")
+            return _to_choice_response(_to_sort_path_candidates(rel, fuzzy_candidates), target)
+
+        if idx is None or idx < 0 or idx >= len(dirs):
+            return fail("没有可用的默认工程")
+        root = Path(dirs[idx]).resolve()
         if not rel or rel == ".":
             return {"ok": True, "url": f"/p/{idx}/"}
-        raw_rel = Path(rel)
-        if raw_rel.is_absolute() or any(part == ".." for part in raw_rel.parts):
-            return {"ok": False, "error": "路径不能超出工程目录"}
-        candidate = (root / raw_rel).resolve()
-        try:
-            candidate.relative_to(root)
-        except ValueError:
-            return {"ok": False, "error": "路径不能超出工程目录"}
-        candidates = [candidate]
-        if candidate.suffix.lower() not in (".md", ".rst", ".txt"):
-            candidates = [candidate.with_name(candidate.name + ext) for ext in (".md", ".rst", ".txt")]
-        existing = [c for c in candidates if c.is_file()]
-        if candidate.is_dir():
-            url = f"/p/{idx}/#nm-dir={quote(rel, safe='')}"
-            return {"ok": True, "url": url}
-        if len(existing) > 1:
-            return {"ok": False, "error": "文件名省略扩展名时存在多个候选: " +
-                    "、".join(c.name for c in existing)}
-        if not existing:
-            return {"ok": False, "error": f"未找到目标: {target or rel}"}
-        source = existing[0]
-        source_rel = source.relative_to(root)
-        from notemanager.page_paths import page_rel_path
-        html_rel = page_rel_path(source_rel)
-        return {"ok": True, "url": f"/p/{idx}/" + quote(html_rel.as_posix(), safe="/")}
+
+        status, payload = _to_exact_path_result(root, idx, rel)
+        if status == "error":
+            return fail(str(payload))
+        if status == "hit":
+            return {"ok": True, "url": payload["url"]}
+        if status == "candidates":
+            return _to_choice_response(payload, target)
+
+        fuzzy_candidates = _to_fuzzy_path_matches(root, idx, rel)
+        if not fuzzy_candidates:
+            return fail(f"未找到目标: {target or rel}")
+        return _to_choice_response(fuzzy_candidates, target)
 
     def handle_temp(self, cmd: dict) -> dict:
         op = str(cmd.get("op") or "list").strip().lower()
