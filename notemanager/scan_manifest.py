@@ -15,17 +15,19 @@ logger = logging.getLogger(__name__)
 
 MANIFEST_VERSION = 3   # v3 起 manifest 带逐文件摘要（分级重建用）
 SCAN_MANIFEST_NAME = "scan_manifest.json"
+RUNTIME_FINGERPRINT_SCHEMA = 2
 
 
-def runtime_fingerprint() -> str:
-    """Fingerprint the renderer/runtime code so a daemon restart after a code
-    change invalidates the startup short-circuit.
+def _compute_runtime_fingerprint() -> str:
+    """Fingerprint the renderer/runtime code as loaded by this process.
 
     Third-party bundles (mermaid, KaTeX, CodeMirror, fonts) are intentionally
     excluded; they do not change during normal development and are large.
     """
     root = Path(__file__).resolve().parent
     h = hashlib.sha256()
+    h.update(f"runtime-fingerprint-v{RUNTIME_FINGERPRINT_SCHEMA}".encode("utf-8"))
+    h.update(b"\0")
     paths: list[Path] = []
     # Only modules that can affect generated HTML/index/static output should
     # invalidate every project.  Changing daemon/CLI code should not force a
@@ -60,6 +62,22 @@ def runtime_fingerprint() -> str:
         h.update(b"\0")
         h.update(hashlib.sha256(data).digest())
     return h.hexdigest()
+
+
+# Captured once, at import time.  A long-running daemon may keep old renderer
+# modules in memory while the source files on disk have already changed; reading
+# those files during a later build would stamp the *new* code fingerprint onto
+# pages rendered with the *old* code, making the next restart skip the rebuild.
+_RUNTIME_FINGERPRINT = _compute_runtime_fingerprint()
+
+
+def runtime_fingerprint() -> str:
+    """Return the runtime fingerprint captured when this process imported code.
+
+    Third-party bundles (mermaid, KaTeX, CodeMirror, fonts) are intentionally
+    excluded; they do not change during normal development and are large.
+    """
+    return _RUNTIME_FINGERPRINT
 
 
 def build_manifest_payload(project_root: Path, files: list[FileInfo]) -> dict:

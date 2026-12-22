@@ -133,3 +133,12 @@ def test_full_build_records_current_runtime_fingerprint(tmp_path: Path):
     root = _project(tmp_path)
     assert read_project_state(root)["runtime_fingerprint"] == runtime_fingerprint()
     assert _need_rebuild_on_startup(root) is False
+
+
+def test_runtime_fingerprint_is_captured_at_import(monkeypatch):
+    from notemanager import scan_manifest
+
+    before = runtime_fingerprint()
+    monkeypatch.setattr(scan_manifest, "_compute_runtime_fingerprint", lambda: "changed-runtime")
+    assert runtime_fingerprint() == before
+    assert scan_manifest._RUNTIME_FINGERPRINT == before
