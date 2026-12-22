@@ -83,3 +83,23 @@ def test_toctree_entries_survive_note_conversion(tmp_path):
     assert "- a" in r.text or "- A 文档" in r.text     # glob 条目还在（标题或文件名）
     assert "- sub" in r.text                          # 目录条目还在（显示目录名）
     assert "未能在工程索引里定位" not in r.text
+
+
+def test_toctree_uses_role_wrapped_first_heading_as_title(tmp_path):
+    root = _project(tmp_path)
+    (root / "pi.rst").write_text(
+        ":Authors: Kenneth\n"
+        ":Status: Draft\n\n"
+        ":index:`pi`\n"
+        "***********\n\n"
+        "正文\n\n"
+        "交互模式命令\n"
+        "============\n",
+        encoding="utf-8",
+    )
+    (root / "README.rst").write_text(
+        "入口\n====\n\n.. toctree::\n\n   pi\n", encoding="utf-8"
+    )
+    body = _render(root / "README.rst", "README.rst")
+    assert 'href="pi.html">pi</a>' in body, body
+    assert "交互模式命令" not in body, body

@@ -17,6 +17,7 @@ NOTE_SUFFIXES = (".rst", ".md")                 # toctree 条目能指向的笔�
 
 _MD_HEADING_RE = re.compile(r"^#\s+(.+?)\s*#*\s*$")
 _ROLE_INLINE_RE = re.compile(r":\w+:`([^`]*)`")
+_FIELD_LINE_RE = re.compile(r"^:[^:\n]+:(?:\s|$)")
 _ADORN_CHARS = "=-~^*\"'`#<>+:."
 
 
@@ -35,7 +36,9 @@ def _source_title(path: Path) -> str:
     lines = text.splitlines()
     for i, line in enumerate(lines[:-1]):
         stripped = line.strip()
-        if not stripped or stripped.startswith(("..", ":")) or line[:1] in (" ", "\t"):
+        if not stripped or stripped.startswith("..") or _FIELD_LINE_RE.match(stripped):
+            continue
+        if line[:1] in (" ", "\t"):
             continue
         under = lines[i + 1].strip()
         if len(under) >= 2 and len(set(under)) == 1 and under[0] in _ADORN_CHARS:
