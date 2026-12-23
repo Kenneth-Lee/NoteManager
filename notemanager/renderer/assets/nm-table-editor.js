@@ -132,7 +132,7 @@
     }
 
     function readInputs() {
-      table.querySelectorAll('input[data-r]').forEach(function (input) {
+      table.querySelectorAll('textarea[data-r], input[data-r]').forEach(function (input) {
         var r = parseInt(input.getAttribute('data-r'), 10);
         var c = parseInt(input.getAttribute('data-c'), 10);
         if (model.rows[r] && model.rows[r][c] !== undefined) {
@@ -150,6 +150,15 @@
       var row = [];
       for (var i = 0; i < cols; i++) row.push('');
       return row;
+    }
+
+    var MAX_CELL_HEIGHT = 180;
+    function autoSizeCell(area) {
+      if (!area) return;
+      area.style.height = 'auto';
+      var needed = area.scrollHeight || 28;
+      area.style.height = Math.min(Math.max(needed, 28), MAX_CELL_HEIGHT) + 'px';
+      area.style.overflowY = needed > MAX_CELL_HEIGHT ? 'auto' : 'hidden';
     }
 
     function render() {
@@ -183,13 +192,19 @@
         var cls = model.header && r === 0 ? ' class="nm-table-header-row"' : '';
         html += '<tr' + cls + '><td class="nm-table-gutter">' + (r + 1) + '</td>';
         row.forEach(function (value, c) {
-          html += '<td><input type="text" data-r="' + r + '" data-c="' + c +
-            '" value="' + escapeAttr(value) + '"></td>';
+          html += '<td><textarea rows="1" data-r="' + r + '" data-c="' + c +
+            '"></textarea></td>';
         });
         html += '<td class="nm-table-row-actions"><button type="button" class="nm-table-del" data-del-row="' +
           r + '" title="删除这一行">' + iconHtml('close') + '</button></td></tr>';
       });
       table.innerHTML = html;
+      table.querySelectorAll('textarea[data-r]').forEach(function (area) {
+        var r = parseInt(area.getAttribute('data-r'), 10);
+        var c = parseInt(area.getAttribute('data-c'), 10);
+        area.value = model.rows[r] && model.rows[r][c] != null ? String(model.rows[r][c]) : '';
+        autoSizeCell(area);
+      });
       headerCb.checked = model.header;
       overlay.querySelectorAll('select[data-align-c]').forEach(function (sel) {
         var c = parseInt(sel.getAttribute('data-align-c'), 10);
@@ -229,6 +244,11 @@
         }
         render();
       });
+    });
+
+    table.addEventListener('input', function (event) {
+      var target = event.target;
+      if (target && target.matches && target.matches('textarea[data-r]')) autoSizeCell(target);
     });
 
     table.addEventListener('click', function (event) {
@@ -307,7 +327,7 @@
     });
 
     render();
-    var first = table.querySelector('input[data-r]');
+    var first = table.querySelector('textarea[data-r], input[data-r]');
     if (first) first.focus();
   }
 

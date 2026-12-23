@@ -1,5 +1,6 @@
 import pytest
 
+from notemanager.renderer.md_renderer import render_md
 from notemanager.renderer.rst_renderer import render_rst
 from notemanager.table_editor import TableError, parse_table, serialize_table
 
@@ -131,3 +132,33 @@ def test_misaligned_grid_table_can_be_recovered_for_editing():
     text = serialize_table(table)
     result = render_rst(text)
     assert "Malformed table" not in "\n".join(result["warnings"])
+
+
+def test_markdown_multiline_cell_roundtrips_with_br():
+    source = (
+        "| A | B |\n"
+        "| --- | --- |\n"
+        "| 第一行<br>第二行 | x |\n"
+    )
+    table = parse_table(source, 2, ".md")
+    assert table["rows"] == [["A", "B"], ["第一行\n第二行", "x"]]
+    text = serialize_table(table)
+    assert "| 第一行<br>第二行 | x |" in text
+    assert parse_table(text, 2, ".md")["rows"] == table["rows"]
+    body = render_md(text)["body"]
+    assert "第一行<br>第二行" in body
+
+
+def test_rst_grid_multiline_cells_render_line_breaks_and_roundtrip():
+    rows = [["列 1", "列 2"], ["第一行\n第二行", "x\ny"], ["", "z"]]
+    text = serialize_table({
+        "format": "rst-grid",
+        "header": True,
+        "align": ["default", "default"],
+        "rows": rows,
+    })
+    result = render_rst(text)
+    assert "Malformed table" not in "\n".join(result["warnings"])
+    assert "line-block" in result["body"]
+    assert "第一行" in result["body"] and "第二行" in result["body"]
+    assert parse_table(text, 2, ".rst")["rows"] == rows

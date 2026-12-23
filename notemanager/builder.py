@@ -2757,13 +2757,19 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
                    border-radius: 4px; padding: 8px; }
 .nm-table-edit-grid { border-collapse: collapse; width: 100%; }
 .nm-table-edit-grid td { border: 1px solid #dfe7eb; padding: 3px; vertical-align: middle; }
-.nm-table-edit-grid, .nm-table-edit-grid input, .nm-table-edit-grid select {
+.nm-table-edit-grid, .nm-table-edit-grid input, .nm-table-edit-grid select,
+.nm-table-edit-grid textarea {
     font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace; }
-.nm-table-edit-grid input[type=text] { width: 100%; min-width: 110px; box-sizing: border-box;
+.nm-table-edit-grid input[type=text], .nm-table-edit-grid textarea {
+                                       width: 100%; min-width: 110px; box-sizing: border-box;
                                        border: 0; padding: 5px 6px; background: transparent;
                                        font-family: inherit; font-size: 13px; }
-.nm-table-edit-grid input[type=text]:focus { outline: 2px solid #90caf9; background: #fff; }
-.nm-table-edit-grid .nm-table-header-row input { font-weight: 600; background: #f5f9ff; }
+.nm-table-edit-grid textarea { display: block; line-height: 1.45; resize: vertical;
+                               overflow-y: hidden; }
+.nm-table-edit-grid input[type=text]:focus, .nm-table-edit-grid textarea:focus {
+                                       outline: 2px solid #90caf9; background: #fff; }
+.nm-table-edit-grid .nm-table-header-row input, .nm-table-edit-grid .nm-table-header-row textarea {
+                                       font-weight: 600; background: #f5f9ff; }
 .nm-table-edit-grid .nm-table-gutter { width: 30px; text-align: right; color: #aaa;
                                        font-size: 11px; padding-right: 5px; }
 .nm-table-edit-grid .nm-table-row-actions, .nm-table-edit-grid .nm-table-col-actions td:not(.nm-table-gutter) {

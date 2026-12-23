@@ -3740,6 +3740,95 @@ window.addEventListener('load', function () {
     assert result["afterShells"] == 1, result
 
 
+def test_table_editor_cells_are_multiline_textareas(tmp_path):
+    """表格编辑器用可自动增高的 textarea 编辑单元格，回车换行能保存。
+
+    Markdown 表格里换行序列化成 <br>；长内容自动增高到可见，不再被单行
+    input 截断。"""
+    ui = _make_project(
+        tmp_path,
+        "# T\n\n| A | B |\n| --- | --- |\n| 第一行<br>第二行 | x |\n",
+        ext=".md",
+    )
+    page = ui / "a.html"
+
+    def api_handler(handler):
+        from notemanager.table_editor import parse_table, serialize_table
+        length = int(handler.headers.get("Content-Length", "0"))
+        raw = handler.rfile.read(length).decode("utf-8") if length else "{}"
+        data = json.loads(raw or "{}")
+        try:
+            if handler.path == "/api/table_parse":
+                resp = {"ok": True, "table": parse_table(
+                    str(data.get("content", "")),
+                    int(data.get("line", 0)),
+                    str(data.get("ext", "")),
+                )}
+            elif handler.path == "/api/table_serialize":
+                resp = {"ok": True, "text": serialize_table(data)}
+            else:
+                resp = {"ok": False, "error": "unexpected path"}
+        except Exception as exc:
+            resp = {"ok": False, "error": str(exc)}
+        payload = json.dumps(resp, ensure_ascii=False).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(payload)))
+        handler.end_headers()
+        handler.wfile.write(payload)
+
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        var cm = window.__nmCM;
+        cm.setCursor({line: 4, ch: 2});
+        document.getElementById('nm-source-table').click();
+      } catch (e) { out.error = String(e); document.title = JSON.stringify(out); return; }
+      setTimeout(function () {
+        try {
+          var areas = document.querySelectorAll('.nm-table-edit-grid textarea[data-r]');
+          out.textareas = areas.length;
+          out.singleInputs = document.querySelectorAll('.nm-table-edit-grid input[data-r]').length;
+          out.beforeValue = areas.length >= 3 ? areas[2].value : '';
+          out.hasNewline = out.beforeValue.indexOf(String.fromCharCode(10)) >= 0;
+          if (areas.length >= 3) {
+            areas[2].value = '长'.repeat(160);
+            areas[2].dispatchEvent(new Event('input', {bubbles: true}));
+            out.grew = parseInt(areas[2].style.height, 10) > 28;
+            areas[2].value = '改成长内容第一行' + String.fromCharCode(10) + '改成长内容第二行';
+            areas[2].dispatchEvent(new Event('input', {bubbles: true}));
+          }
+          document.getElementById('nm-table-apply').click();
+          setTimeout(function () {
+            var src = window.__nmCM ? window.__nmCM.getValue() : '';
+            out.source = src;
+            out.keptBreak = src.indexOf('改成长内容第一行<br>改成长内容第二行') >= 0;
+            document.title = JSON.stringify(out);
+          }, 700);
+        } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+      }, 500);
+    }, 400);
+  }, 900);
+});
+</script>""",
+        api_handler=api_handler,
+        budget_ms=9000,
+    )
+    assert result.get("error") is None, result
+    assert result["textareas"] == 4, result
+    assert result["singleInputs"] == 0, result
+    assert "\n" in result["beforeValue"], result
+    assert result["hasNewline"] is True, result
+    assert result["grew"] is True, result
+    assert result["keptBreak"] is True, result
+
+
 def test_window_title_starts_with_client_id(tmp_path):
     ui = _make_project(tmp_path, "# 标题甲\n\n正文\n")
     page = ui / "a.html"

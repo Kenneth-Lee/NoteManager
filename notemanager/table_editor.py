@@ -14,6 +14,7 @@ from typing import Iterable
 _ALIGN_RE = re.compile(r"^:?-{3,}:?$")
 _GRID_BORDER_RE = re.compile(r"^\+(?:[-=]+\+)+$")
 _MD_SPLIT_RE = re.compile(r"(?<!\\)\|")
+_MD_BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _SIMPLE_BORDER_RE = re.compile(r"^(?:=+ +)+=+$")
 
 
@@ -35,7 +36,10 @@ def _md_cells(line: str) -> list[str]:
         text = text[1:]
     if text.endswith("|") and not text.endswith("\\|"):
         text = text[:-1]
-    return [part.strip().replace("\\|", "|") for part in _MD_SPLIT_RE.split(text)]
+    return [
+        _MD_BR_RE.sub("\n", part.strip().replace("\\|", "|"))
+        for part in _MD_SPLIT_RE.split(text)
+    ]
 
 
 def _md_delimiter(line: str) -> list[str] | None:
@@ -185,10 +189,39 @@ def _grid_parse(lines: list[str], cursor: int) -> dict:
     before_sep: list[list[str]] = []
     after_sep: list[list[str]] = []
     seen_header_sep = False
+    current_cells: list[list[str]] = []
+
+    def flush_row() -> None:
+        if not current_cells:
+            return
+        row: list[str] = []
+        for column in range(width):
+            cell_lines = [cells[column] for cells in current_cells]
+            # Cells with fewer physical lines than their neighbours are padded
+            # with blank lines by the serializer; drop that padding so the
+            # parsed cell keeps its original newline structure.
+            while cell_lines and cell_lines[-1] == "":
+                cell_lines.pop()
+            # Multi-line cells are serialized as a reST line block (each line
+            # prefixed with "|") so docutils renders an actual line break
+            # instead of joining the physical lines into one paragraph.
+            if (len(cell_lines) >= 2 and
+                    all(line == "|" or line.startswith("| ") for line in cell_lines)):
+                row.append("\n".join(
+                    line[2:] if line.startswith("| ") else "" for line in cell_lines
+                ))
+            else:
+                row.append("\n".join(cell_lines))
+        if seen_header_sep:
+            after_sep.append(row)
+        else:
+            before_sep.append(row)
+        current_cells.clear()
 
     for raw in lines[start + 1:end + 1]:
         line = raw.strip()
         if _grid_is_border(line):
+            flush_row()
             if _grid_border_with_equals(line):
                 seen_header_sep = True
             continue
@@ -205,10 +238,8 @@ def _grid_parse(lines: list[str], cursor: int) -> dict:
             cells = [cell.strip() for cell in stripped[1:-1].split("|")]
             if len(cells) != width:
                 raise TableError("暂不支持合并单元格或跨列单元格")
-        if seen_header_sep:
-            after_sep.append(cells)
-        else:
-            before_sep.append(cells)
+        current_cells.append(cells)
+    flush_row()
 
     if seen_header_sep:
         header_lines = before_sep
@@ -375,19 +406,27 @@ def _grid_cells_by_display(line: str, boundaries: list[int]) -> list[str] | None
     ]
 
 
+def _cell_lines(value) -> list[str]:
+    return str(value).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
 def _widths(rows: Iterable[Iterable[str]], columns: int) -> list[int]:
     widths = [3] * columns
     for row in rows:
         for i, value in enumerate(row):
             if i < columns:
-                widths[i] = max(widths[i], _display_width(str(value)))
+                for line in _cell_lines(value):
+                    widths[i] = max(widths[i], _display_width(line))
     return widths
 
 
 def _normalize_rows(rows, columns: int) -> list[list[str]]:
     out = []
     for row in rows:
-        values = [str(v).replace("\n", " ") for v in (row or [])]
+        values = [
+            str(v).replace("\r\n", "\n").replace("\r", "\n")
+            for v in (row or [])
+        ]
         values = (values + [""] * columns)[:columns]
         out.append(values)
     return out
@@ -407,17 +446,10 @@ def serialize_table(data: dict) -> str:
     if fmt == "markdown":
         if not header:
             raise TableError("Markdown 表格必须有表头")
-        widths = _widths(rows, columns)
-        def md_row(row, head=False):
-            vals = []
-            for i, value in enumerate(row):
-                value = str(value).replace("|", "\\|")
-                widths[i] = max(widths[i], len(value))
-                vals.append(value)
-            return "| " + " | ".join(vals) + " |"
-        # Recompute widths after escaping, then format.
-        escaped = [[str(v).replace("|", "\\|") for v in row] for row in rows]
-        widths = _widths(escaped, columns)
+        def md_cell(value) -> str:
+            text = str(value).replace("\r\n", "\n").replace("\r", "\n")
+            return text.replace("|", "\\|").replace("\n", "<br>")
+        escaped = [[md_cell(v) for v in row] for row in rows]
         lines = ["| " + " | ".join(escaped[0]) + " |"]
         specs = []
         for a in align:
@@ -432,17 +464,37 @@ def serialize_table(data: dict) -> str:
 
     if fmt != "rst-grid":
         raise TableError("不支持的表格格式")
-    widths = _widths(rows, columns)
+    def grid_cell_lines(value) -> list[str]:
+        cell_lines = _cell_lines(value)
+        if len(cell_lines) > 1:
+            return ["| " + line if line else "|" for line in cell_lines]
+        return cell_lines
+    encoded = [[grid_cell_lines(v) for v in row] for row in rows]
+    widths = [3] * columns
+    for row in encoded:
+        for i, text_lines in enumerate(row):
+            for line in text_lines:
+                widths[i] = max(widths[i], _display_width(line))
     def border(ch="-"): return "+" + "+".join(ch * (w + 2) for w in widths) + "+"
-    def row_line(row): return "|" + "|".join(" " + _pad_display(v, widths[i]) + " " for i, v in enumerate(row)) + "|"
+    def row_lines(row) -> list[str]:
+        cell_lines = [grid_cell_lines(v) for v in row]
+        height = max(len(parts) for parts in cell_lines)
+        result = []
+        for line_index in range(height):
+            parts = []
+            for i, text_lines in enumerate(cell_lines):
+                value = text_lines[line_index] if line_index < len(text_lines) else ""
+                parts.append(" " + _pad_display(value, widths[i]) + " ")
+            result.append("|" + "|".join(parts) + "|")
+        return result
     out = [border()]
     if header:
-        out.append(row_line(rows[0]))
+        out.extend(row_lines(rows[0]))
         out.append(border("="))
         body = rows[1:]
     else:
         body = rows
     for row in body:
-        out.append(row_line(row))
+        out.extend(row_lines(row))
         out.append(border())
     return "\n".join(out) + "\n"
