@@ -36,6 +36,7 @@
 * [SVG 编辑器需求分析](svg编辑器需求分析.md)
 * [SVG 示意图编辑器设计](svg编辑器设计.md)
 * [表格图形编辑器](table-editor.md)
+* [表格编辑器统一模型与格式适配设计](table-editor-redesign.md)
 * [数学公式编辑器](math-editor.md)
 * [Mermaid 编辑器](mermaid-editor.md)
 * [新笔记模板](note-templates.md)
