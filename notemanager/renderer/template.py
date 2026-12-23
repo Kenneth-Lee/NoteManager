@@ -1120,6 +1120,9 @@ function nmEnhanceCodeblocks(panel) {{
 }}
 function nmEnhanceRenderPanel(panel) {{
     try {{ nmEnhanceCodeblocks(panel); }} catch (e) {{}}
+    if(typeof window.nmEnhanceTables === 'function') {{
+        try {{ window.nmEnhanceTables(panel); }} catch (e) {{}}
+    }}
     if(typeof mermaid !== 'undefined' && typeof nmRenderMermaidNodes === 'function') {{
         try {{ nmRenderMermaidNodes(panel); }} catch (e) {{}}
     }}

@@ -190,15 +190,24 @@
   });
 })();
 
-/* Keep wide tables readable without stretching small tables across the page. */
+/* Keep wide tables readable without stretching small tables across the page.
+   分屏保存后渲染面板会被局部替换，必须能对替换后的内容重跑（见模板里的
+   nmEnhanceRenderPanel），否则表格样式依赖的 .nm-table-shell 包装会丢失。 */
 (function () {
   'use strict';
-  document.querySelectorAll('.nm-tab-panel table').forEach(function (table) {
-    if (table.closest('.nm-table-shell')) return;
-    if (table.classList.contains('nm-table-edit-grid')) return;
-    var shell = document.createElement('div');
-    shell.className = 'nm-table-shell';
-    table.parentNode.insertBefore(shell, table);
-    shell.appendChild(table);
-  });
+  function nmEnhanceTables(root) {
+    var scope = root || document;
+    if (!scope.querySelectorAll) return;
+    scope.querySelectorAll('table').forEach(function (table) {
+      if (!table.closest('.nm-tab-panel')) return;
+      if (table.closest('.nm-table-shell')) return;
+      if (table.classList.contains('nm-table-edit-grid')) return;
+      var shell = document.createElement('div');
+      shell.className = 'nm-table-shell';
+      table.parentNode.insertBefore(shell, table);
+      shell.appendChild(table);
+    });
+  }
+  window.nmEnhanceTables = nmEnhanceTables;
+  nmEnhanceTables(document);
 })();

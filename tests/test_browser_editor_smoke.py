@@ -3677,6 +3677,69 @@ window.addEventListener('load', function () {
     )
     assert result.get("before") is True, result
     assert result.get("after") is True, result
+
+
+def test_render_panel_refresh_keeps_table_border_styles(tmp_path):
+    """分屏保存局部刷新渲染面板后，表格仍要包在 .nm-table-shell 里。
+
+    表格样式全部挂在 .nm-table-shell 下；以前只在首次加载时包一次，局部刷新
+    替换 innerHTML 后外壳丢失，表格就变成没有分隔线的裸表。"""
+    ui = _make_project(
+        tmp_path,
+        "# 表格\n\n| 模型 | 倍率 |\n| --- | --- |\n| 模型甲 | 1x |\n",
+        ext=".md",
+    )
+    page = ui / "a.html"
+    original = page.read_text(encoding="utf-8")
+
+    def serve(path, n):
+        if not path.endswith("/a.html") or n < 2:
+            return None
+        return original.replace("模型甲", "模型乙")
+
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var out = {};
+    var rp = document.getElementById('nm-panel-render');
+    function probe() {
+      var table = rp.querySelector('table');
+      var th = rp.querySelector('table th');
+      return {
+        wrapped: !!(table && table.closest('.nm-table-shell')),
+        shells: rp.querySelectorAll('.nm-table-shell').length,
+        border: th ? getComputedStyle(th).borderBottomStyle : ''
+      };
+    }
+    var before = probe();
+    out.beforeWrapped = before.wrapped;
+    out.beforeBorder = before.border;
+    window.__nmRefreshRenderPanel().then(function () {
+      setTimeout(function () {
+        var after = probe();
+        out.afterWrapped = after.wrapped;
+        out.afterBorder = after.border;
+        out.afterShells = after.shells;
+        out.refreshed = rp.textContent.indexOf('模型乙') >= 0;
+        document.title = JSON.stringify(out);
+      }, 100);
+    });
+  }, 1200);
+});
+</script>""",
+        serve_mutator=serve,
+        budget_ms=9000,
+    )
+    assert result["beforeWrapped"] is True, result
+    assert result["beforeBorder"] == "solid", result
+    assert result["refreshed"] is True, result
+    assert result["afterWrapped"] is True, result
+    assert result["afterBorder"] == "solid", result
+    assert result["afterShells"] == 1, result
+
+
 def test_window_title_starts_with_client_id(tmp_path):
     ui = _make_project(tmp_path, "# 标题甲\n\n正文\n")
     page = ui / "a.html"
