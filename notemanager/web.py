@@ -22,7 +22,15 @@ import threading
 import time
 
 from notemanager.web_client_js import CLIENT_BOOTSTRAP_JS
-from notemanager.table_editor import TableError, parse_table, serialize_table
+from notemanager.table_editor import (
+    TableError,
+    TableNotFound,
+    TableUnsupported,
+    TableWriteError,
+    parse_table_document,
+    serialize_table,
+    serialize_table_document,
+)
 from notemanager import config_editor_page
 from notemanager import __version__ as NOTEMANAGER_VERSION
 from notemanager import config_store
@@ -616,22 +624,34 @@ class WebHandler(BaseHTTPRequestHandler):
             return
         elif path == "/api/table_parse":
             try:
-                result = parse_table(
+                result = parse_table_document(
                     str(data.get("content", "")),
                     int(data.get("line", 0)),
                     str(data.get("ext", "")),
                 )
+            except TableUnsupported as e:
+                resp = {
+                    "ok": False,
+                    "status": "unsupported",
+                    "error": str(e),
+                    "location": getattr(e, "location", None),
+                }
+            except TableNotFound as e:
+                resp = {"ok": False, "status": "not_found", "error": str(e)}
             except (TableError, TypeError, ValueError) as e:
-                resp = {"ok": False, "error": str(e)}
+                resp = {"ok": False, "status": "error", "error": str(e)}
             else:
-                resp = {"ok": True, "table": result}
+                resp = {"ok": True, **result}
         elif path == "/api/table_serialize":
+            payload = data.get("document") if isinstance(data, dict) and isinstance(data.get("document"), dict) else data
             try:
-                text = serialize_table(data)
+                result = serialize_table_document(payload)
+            except TableWriteError as e:
+                resp = {"ok": False, "error": str(e), "issues": e.issues}
             except (TableError, TypeError, ValueError) as e:
                 resp = {"ok": False, "error": str(e)}
             else:
-                resp = {"ok": True, "text": text}
+                resp = {"ok": True, **result}
         elif path == "/api/write_file":
             # Vim 的 :w {file}：写编辑器缓冲区到任意文件（路径由 daemon 解析，~ 展开、相对工程根）
             try:

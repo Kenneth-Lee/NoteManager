@@ -3740,32 +3740,43 @@ window.addEventListener('load', function () {
     assert result["afterShells"] == 1, result
 
 
-def test_table_editor_cells_are_multiline_textareas(tmp_path):
-    """表格编辑器用可自动增高的 textarea 编辑单元格，回车换行能保存。
-
-    Markdown 表格里换行序列化成 <br>；长内容自动增高到可见，不再被单行
-    input 截断。"""
-    ui = _make_project(
-        tmp_path,
-        "# T\n\n| A | B |\n| --- | --- |\n| 第一行<br>第二行 | x |\n",
-        ext=".md",
-    )
-    page = ui / "a.html"
-
+def _table_api_handler():
+    """Serve the real table_parse/table_serialize implementation in browser tests."""
     def api_handler(handler):
-        from notemanager.table_editor import parse_table, serialize_table
+        from notemanager.table_editor import (
+            TableError,
+            TableNotFound,
+            TableUnsupported,
+            TableWriteError,
+            parse_table_document,
+            serialize_table_document,
+        )
         length = int(handler.headers.get("Content-Length", "0"))
         raw = handler.rfile.read(length).decode("utf-8") if length else "{}"
         data = json.loads(raw or "{}")
         try:
             if handler.path == "/api/table_parse":
-                resp = {"ok": True, "table": parse_table(
-                    str(data.get("content", "")),
-                    int(data.get("line", 0)),
-                    str(data.get("ext", "")),
-                )}
+                try:
+                    result = parse_table_document(
+                        str(data.get("content", "")),
+                        int(data.get("line", 0)),
+                        str(data.get("ext", "")),
+                    )
+                    resp = {"ok": True, **result}
+                except TableUnsupported as exc:
+                    resp = {"ok": False, "status": "unsupported", "error": str(exc)}
+                except TableNotFound as exc:
+                    resp = {"ok": False, "status": "not_found", "error": str(exc)}
+                except (TableError, TypeError, ValueError) as exc:
+                    resp = {"ok": False, "status": "error", "error": str(exc)}
             elif handler.path == "/api/table_serialize":
-                resp = {"ok": True, "text": serialize_table(data)}
+                payload = data.get("document") if isinstance(data, dict) and isinstance(data.get("document"), dict) else data
+                try:
+                    resp = {"ok": True, **serialize_table_document(payload)}
+                except TableWriteError as exc:
+                    resp = {"ok": False, "error": str(exc), "issues": exc.issues}
+                except (TableError, TypeError, ValueError) as exc:
+                    resp = {"ok": False, "error": str(exc)}
             else:
                 resp = {"ok": False, "error": "unexpected path"}
         except Exception as exc:
@@ -3776,7 +3787,17 @@ def test_table_editor_cells_are_multiline_textareas(tmp_path):
         handler.send_header("Content-Length", str(len(payload)))
         handler.end_headers()
         handler.wfile.write(payload)
+    return api_handler
 
+
+def test_table_editor_rich_markdown_preserves_cell_newlines(tmp_path):
+    """Tiptap/ProseMirror 表格编辑器加载 Markdown 多行格子并写回 <br>。"""
+    ui = _make_project(
+        tmp_path,
+        "# T\n\n| A | B |\n| --- | --- |\n| 第一行<br>第二行 | x |\n",
+        ext=".md",
+    )
+    page = ui / "a.html"
     result = _run_browser(
         page,
         """<script>
@@ -3792,23 +3813,30 @@ window.addEventListener('load', function () {
       } catch (e) { out.error = String(e); document.title = JSON.stringify(out); return; }
       setTimeout(function () {
         try {
-          var areas = document.querySelectorAll('.nm-table-edit-grid textarea[data-r]');
-          out.textareas = areas.length;
-          out.singleInputs = document.querySelectorAll('.nm-table-edit-grid input[data-r]').length;
-          out.beforeValue = areas.length >= 3 ? areas[2].value : '';
-          out.hasNewline = out.beforeValue.indexOf(String.fromCharCode(10)) >= 0;
-          if (areas.length >= 3) {
-            areas[2].value = '长'.repeat(160);
-            areas[2].dispatchEvent(new Event('input', {bubbles: true}));
-            out.grew = parseInt(areas[2].style.height, 10) > 28;
-            areas[2].value = '改成长内容第一行' + String.fromCharCode(10) + '改成长内容第二行';
-            areas[2].dispatchEvent(new Event('input', {bubbles: true}));
+          var root = document.querySelector('.nm-table-rich-content');
+          out.hasEditor = !!root && !!root.querySelector('table');
+          var cells = root ? Array.from(root.querySelectorAll('th, td')) : [];
+          out.cells = cells.length;
+          var multi = cells.find(function (c) { return c.textContent.indexOf('第一行') >= 0; });
+          out.multiParagraphs = multi ? multi.querySelectorAll('p').length : 0;
+          var controller = window.__nmTableController;
+          var textPos = null;
+          if (controller) {
+            controller._editor.state.doc.descendants(function (node, pos) {
+              if (textPos === null && node.isText && node.text.indexOf('第一行') >= 0) textPos = pos;
+            });
+            if (textPos !== null) {
+              controller._editor.chain().focus()
+                .setTextSelection(textPos + 3)
+                .insertContent('X')
+                .run();
+            }
           }
+          out.foundText = textPos !== null;
           document.getElementById('nm-table-apply').click();
           setTimeout(function () {
-            var src = window.__nmCM ? window.__nmCM.getValue() : '';
-            out.source = src;
-            out.keptBreak = src.indexOf('改成长内容第一行<br>改成长内容第二行') >= 0;
+            out.source = window.__nmCM ? window.__nmCM.getValue() : '';
+            out.keptBreak = out.source.indexOf('第一行X<br>第二行') >= 0;
             document.title = JSON.stringify(out);
           }, 700);
         } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
@@ -3817,16 +3845,125 @@ window.addEventListener('load', function () {
   }, 900);
 });
 </script>""",
-        api_handler=api_handler,
+        api_handler=_table_api_handler(),
         budget_ms=9000,
     )
     assert result.get("error") is None, result
-    assert result["textareas"] == 4, result
-    assert result["singleInputs"] == 0, result
-    assert "\n" in result["beforeValue"], result
-    assert result["hasNewline"] is True, result
-    assert result["grew"] is True, result
+    assert result["hasEditor"] is True, result
+    assert result["cells"] == 4, result
+    assert result["multiParagraphs"] == 2, result
+    assert result["foundText"] is True, result
     assert result["keptBreak"] is True, result
+
+
+def test_table_editor_merges_cells_in_rst_grid(tmp_path):
+    """reST grid 表格在图形编辑器里合并单元格后，写回带跨列的 grid table。"""
+    ui = _make_project(
+        tmp_path,
+        "Title\n=====\n\n+---+---+\n| A | B |\n+===+===+\n| 1 | 2 |\n+---+---+\n",
+        ext=".rst",
+    )
+    page = ui / "a.html"
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        var cm = window.__nmCM;
+        cm.setCursor({line: 6, ch: 2});
+        document.getElementById('nm-source-table').click();
+      } catch (e) { out.error = String(e); document.title = JSON.stringify(out); return; }
+      setTimeout(function () {
+        try {
+          var controller = window.__nmTableController;
+          var bodyPos = null;
+          if (controller) {
+            controller._editor.state.doc.descendants(function (node, pos) {
+              if (bodyPos === null && node.isText && node.text === '1') bodyPos = pos;
+            });
+            if (bodyPos !== null) {
+              controller._editor.chain().focus().setTextSelection(bodyPos).run();
+            }
+          }
+          out.foundBody = bodyPos !== null;
+          var btn = document.querySelector('[data-table-act="merge"]');
+          out.hasMerge = !!btn && btn.style.display !== 'none';
+          if (btn) btn.click();
+          setTimeout(function () {
+            try {
+              var afterDoc = controller.getDocument();
+              var mergedCell = afterDoc.cells.find(function (c) { return c.row === 1 && c.col === 0; });
+              out.mergedSpan = mergedCell ? mergedCell.col_span : 0;
+            } catch (e) { out.docError = String(e); }
+            document.getElementById('nm-table-apply').click();
+            setTimeout(function () {
+              var src = window.__nmCM ? window.__nmCM.getValue() : '';
+              out.source = src;
+              out.formatChanged = src.indexOf('+=====') >= 0;
+              document.title = JSON.stringify(out);
+            }, 700);
+          }, 200);
+        } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+      }, 500);
+    }, 400);
+  }, 900);
+});
+</script>""",
+        api_handler=_table_api_handler(),
+        budget_ms=9000,
+    )
+    assert result.get("error") is None, result
+    assert result["foundBody"] is True, result
+    assert result["hasMerge"] is True, result
+    assert result["mergedSpan"] == 2, result
+    assert result["formatChanged"] is True, result
+
+
+def test_table_editor_unsupported_table_falls_back_to_source(tmp_path):
+    """list-table 等暂不支持的表格不插入新表，留在源码编辑并提示。"""
+    source = (
+        "Title\n=====\n\n.. list-table:: 示例\n"
+        "   :header-rows: 1\n\n   * - A\n     - B\n   * - 1\n     - 2\n"
+    )
+    ui = _make_project(tmp_path, source, ext=".rst")
+    page = ui / "a.html"
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        var cm = window.__nmCM;
+        out.before = cm.getValue();
+        cm.setCursor({line: 5, ch: 3});
+        document.getElementById('nm-source-table').click();
+        setTimeout(function () {
+          out.overlay = !!document.querySelector('.nm-table-overlay');
+          out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
+          out.after = window.__nmCM.getValue();
+          out.same = out.before === out.after;
+          document.title = JSON.stringify(out);
+        }, 500);
+      } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+    }, 400);
+  }, 900);
+});
+</script>""",
+        api_handler=_table_api_handler(),
+        budget_ms=9000,
+    )
+    assert result.get("error") is None, result
+    assert result["overlay"] is False, result
+    assert result["same"] is True, result
+    assert "list-table" in result["status"], result
+    assert "暂不支持" in result["status"], result
 
 
 def test_window_title_starts_with_client_id(tmp_path):

@@ -185,6 +185,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<script src="{prefix}_static/nm-command-core.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-source-view.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-editor.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/nm-table-rich.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-table-editor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-math-editor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-mermaid-editor.js?v={asset_version}"></script>\n'

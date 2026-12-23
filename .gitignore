@@ -14,3 +14,4 @@ installer/stage/
 installer/cache/
 installer/out/
 .codegraph/
+frontend/table-editor/node_modules/

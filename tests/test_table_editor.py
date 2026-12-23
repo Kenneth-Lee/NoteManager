@@ -162,3 +162,100 @@ def test_rst_grid_multiline_cells_render_line_breaks_and_roundtrip():
     assert "line-block" in result["body"]
     assert "第一行" in result["body"] and "第二行" in result["body"]
     assert parse_table(text, 2, ".rst")["rows"] == rows
+
+
+def test_table_document_marks_markdown_capabilities_and_multiline():
+    from notemanager.table_editor import parse_table_document
+
+    source = "| A | B |\n| --- | --- |\n| 第一行<br>第二行 | x |\n"
+    result = parse_table_document(source, 2, ".md")
+    doc = result["document"]
+    assert doc["format"] == "markdown"
+    assert doc["n_rows"] == 2 and doc["n_cols"] == 2
+    assert doc["header_rows"] == 1
+    assert result["capabilities"]["spans"] is False
+    assert result["capabilities"]["alignment"] is True
+    cell = next(c for c in doc["cells"] if c["row"] == 1 and c["col"] == 0)
+    assert cell["kind"] == "inline"
+    assert cell["text"] == "第一行\n第二行"
+
+
+def test_rst_grid_document_preserves_spans_and_roundtrips():
+    from notemanager.table_editor import parse_table_document, serialize_table_document
+
+    source = (
+        "+---+---+---+\n"
+        "| A | B | C |\n"
+        "+===+===+===+\n"
+        "| D | E | F |\n"
+        "|   +---+---+\n"
+        "|   | G     |\n"
+        "+---+---+---+\n"
+    )
+    result = parse_table_document(source, 3, ".rst")
+    doc = result["document"]
+    assert doc["format"] == "rst-grid"
+    assert doc["header_rows"] == 1
+    by_pos = {(c["row"], c["col"]): c for c in doc["cells"]}
+    assert by_pos[(1, 0)]["row_span"] == 2
+    assert by_pos[(2, 1)]["col_span"] == 2
+    written = serialize_table_document(doc)
+    assert written["format_changed"] is False
+    again = parse_table_document(written["text"], 3, ".rst")["document"]
+    coords = lambda d: [(c["row"], c["col"], c["row_span"], c["col_span"], c["text"]) for c in d["cells"]]
+    assert coords(again) == coords(doc)
+    rendered = render_rst(written["text"])
+    assert "Malformed table" not in "\n".join(rendered["warnings"])
+
+
+def test_rst_directive_table_is_reported_as_unsupported_fallback():
+    from notemanager.table_editor import TableUnsupported, parse_table_document
+
+    source = (
+        "Title\n"
+        "=====\n\n"
+        ".. list-table:: 示例\n"
+        "   :header-rows: 1\n\n"
+        "   * - A\n"
+        "     - B\n"
+        "   * - 1\n"
+        "     - 2\n"
+    )
+    with pytest.raises(TableUnsupported) as excinfo:
+        parse_table_document(source, 5, ".rst")
+    assert "list-table" in str(excinfo.value)
+
+
+def test_rst_block_cell_is_readonly_preserved_and_written_back():
+    from notemanager.table_editor import parse_table_document, serialize_table_document
+
+    source = (
+        "+---------------+-----------+\n"
+        "| first para    | **bold**  |\n"
+        "|               | second    |\n"
+        "| second para   |           |\n"
+        "+===============+===========+\n"
+        "| x             | y         |\n"
+        "+---------------+-----------+\n"
+    )
+    result = parse_table_document(source, 2, ".rst")
+    doc = result["document"]
+    block = next(c for c in doc["cells"] if c["kind"] == "blocks")
+    assert block["blocks"] == ["first para", "second para"]
+    assert any(i["code"] == "cell_blocks_readonly" for i in result["issues"])
+    written = serialize_table_document(doc)["text"]
+    assert "first para" in written and "second para" in written
+    assert parse_table_document(written, 2, ".rst")["document"]["cells"][0]["kind"] == "blocks"
+
+
+def test_simple_table_document_reports_normalization():
+    from notemanager.table_editor import parse_table_document, serialize_table_document
+
+    source = "=== ===\n A   B\n=== ===\n 1   2\n=== ===\n"
+    result = parse_table_document(source, 2, ".rst")
+    assert result["document"]["format"] == "rst-simple"
+    assert result["capabilities"]["normalize_on_write"] is True
+    assert any(i["code"] == "normalize_format" for i in result["issues"])
+    written = serialize_table_document(result["document"])
+    assert written["format_changed"] is True
+    assert written["text"].startswith("+-----+-----+")

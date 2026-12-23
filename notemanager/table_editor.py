@@ -1,12 +1,15 @@
-"""Parse and serialize simple Markdown/reST tables for the source editor.
+"""Parse and serialize Markdown/reST tables as a document table model.
 
-The editor model is deliberately small: a header flag, a list of rows and
-column alignments.  Cells are stored as raw inline source text; this module
-does not interpret Markdown/reST markup.
+The model is a coordinate-addressed document table (``TableDoc``) that keeps
+raw inline/block source text, optional row/column spans, table header rows and
+per-column alignment.  Markdown pipe tables and reST grid/simple tables are
+format adapters on top of that model; the editor never touches source syntax
+directly.
 """
 
 from __future__ import annotations
 
+import io
 import re
 import unicodedata
 from typing import Iterable
@@ -16,15 +19,71 @@ _GRID_BORDER_RE = re.compile(r"^\+(?:[-=]+\+)+$")
 _MD_SPLIT_RE = re.compile(r"(?<!\\)\|")
 _MD_BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _SIMPLE_BORDER_RE = re.compile(r"^(?:=+ +)+=+$")
+_RST_TABLE_DIRECTIVE_RE = re.compile(r"^(\s*)\.\.\s+(list-table|csv-table|table)::")
+_RST_TABLE_DIRECTIVE_NAMES = {"list-table", "csv-table", "table"}
 
 
 class TableError(ValueError):
-    """The cursor is not in a supported table, or the table is malformed."""
+    """A table operation failed."""
+
+
+class TableNotFound(TableError):
+    """The cursor is not inside a recognised table block."""
+
+
+class TableUnsupported(TableError):
+    """A table was found, but this version cannot edit it graphically."""
+
+    def __init__(self, message: str, location: dict | None = None):
+        super().__init__(message)
+        self.location = location
+
+
+class TableWriteError(TableError):
+    """A document cannot be represented by the target source format."""
+
+    def __init__(self, message: str, issues: list[dict] | None = None):
+        super().__init__(message)
+        self.issues = issues or []
 
 
 def _lines(content: str) -> list[str]:
     return str(content or "").replace("\r\n", "\n").replace("\r", "\n").splitlines()
 
+
+def _issue(level: str, code: str, message: str, **extra) -> dict:
+    out = {"level": level, "code": code, "message": message}
+    out.update(extra)
+    return out
+
+
+def _capabilities(format_name: str, *, normalize_on_write: bool = False) -> dict:
+    if format_name == "markdown":
+        return {
+            "spans": False,
+            "multiline": True,
+            "blocks": False,
+            "caption": False,
+            "column_width": False,
+            "alignment": True,
+            "fallback_required": False,
+            "normalize_on_write": normalize_on_write,
+        }
+    return {
+        "spans": True,
+        "multiline": True,
+        "blocks": True,
+        "caption": False,
+        "column_width": False,
+        "alignment": False,
+        "fallback_required": False,
+        "normalize_on_write": normalize_on_write,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Markdown pipe tables
+# ---------------------------------------------------------------------------
 
 def _md_has_pipe(line: str) -> bool:
     return "|" in line
@@ -72,7 +131,6 @@ def _md_block(lines: list[str], cursor: int) -> tuple[int, int] | None:
         end = start + 2
         while end < n and _md_has_pipe(lines[end]) and not _md_delimiter(lines[end]):
             end += 1
-        # Trailing lines without pipes mark the end of the table.
         final = end - 1
         if start <= cursor <= final:
             return start, final
@@ -80,11 +138,7 @@ def _md_block(lines: list[str], cursor: int) -> tuple[int, int] | None:
 
 
 def _md_loose_block(lines: list[str], cursor: int) -> tuple[int, int] | None:
-    """Find a pipe block even when the delimiter row is missing.
-
-    Standard Markdown requires a delimiter row; the editor accepts a loose
-    block as a migration aid and writes a proper table when applied.
-    """
+    """Find a pipe block even when the delimiter row is missing."""
     n = len(lines)
     if not (0 <= cursor < n):
         return None
@@ -104,14 +158,71 @@ def _md_loose_block(lines: list[str], cursor: int) -> tuple[int, int] | None:
     return start, end
 
 
-def _parse_markdown(lines: list[str], cursor: int) -> dict:
+def _md_html_table_at(lines: list[str], cursor: int) -> tuple[int, int] | None:
+    start = None
+    for i, line in enumerate(lines):
+        low = line.lower()
+        if start is None and "<table" in low:
+            start = i
+        if start is not None and "</table>" in low:
+            if start <= cursor <= i:
+                return start, i
+            start = None
+    return None
+
+
+def _matrix_to_document(rows: list[list[str]], *, format_name: str,
+                        start: int, end: int, original: str,
+                        header_rows: int = 1,
+                        align: list[str] | None = None) -> dict:
+    n_cols = max((len(r) for r in rows), default=0)
+    if n_cols <= 0:
+        raise TableError("表格没有内容")
+    cols = align if align is not None else ["default"] * n_cols
+    cols = (list(cols) + ["default"] * n_cols)[:n_cols]
+    cells = []
+    for r, row in enumerate(rows):
+        for c in range(n_cols):
+            value = row[c] if c < len(row) else ""
+            cells.append({
+                "row": r, "col": c,
+                "row_span": 1, "col_span": 1,
+                "kind": "inline",
+                "text": str(value),
+            })
+    return {
+        "format": format_name,
+        "source": {
+            "start_line": start,
+            "end_line": end,
+            "indent": 0,
+            "original": original,
+        },
+        "n_rows": len(rows),
+        "n_cols": n_cols,
+        "header_rows": header_rows,
+        "columns": [{"align": a, "width": None} for a in cols],
+        "cells": cells,
+        "caption": None,
+        "issues": [],
+    }
+
+
+def _parse_markdown_document(lines: list[str], cursor: int) -> tuple[dict, dict, list[dict]]:
+    html_range = _md_html_table_at(lines, cursor)
+    if html_range:
+        start, end = html_range
+        raise TableUnsupported(
+            f"光标处的 HTML 表格暂不支持图形编辑（第 {start + 1}-{end + 1} 行）",
+            location={"start_line": start, "end_line": end},
+        )
     block = _md_block(lines, cursor)
     loose = False
     if not block:
         block = _md_loose_block(lines, cursor)
         loose = block is not None
     if not block:
-        raise TableError("光标不在 Markdown 管道表格内")
+        raise TableNotFound("光标不在 Markdown 管道表格内")
     start, end = block
     if loose:
         header = _md_cells(lines[start])
@@ -136,17 +247,27 @@ def _parse_markdown(lines: list[str], cursor: int) -> dict:
             if len(cells) != len(header):
                 raise TableError("Markdown 表格各行列数不一致")
             rows.append(cells)
-    if not rows:
-        raise TableError("Markdown 表格没有内容")
-    return {
-        "start_line": start,
-        "end_line": end,
-        "format": "markdown",
-        "header": True,
-        "align": align,
-        "rows": rows,
-    }
+    doc = _matrix_to_document(
+        rows,
+        format_name="markdown",
+        start=start,
+        end=end,
+        original="\n".join(lines[start:end + 1]),
+        header_rows=1,
+        align=align,
+    )
+    issues = []
+    if loose:
+        message = "缺少分隔行的 Markdown 管道表格将补全为标准表格"
+        issues.append(_issue("info", "normalize_format", message))
+        doc["issues"] = list(issues)
+    caps = _capabilities("markdown", normalize_on_write=loose)
+    return doc, caps, issues
 
+
+# ---------------------------------------------------------------------------
+# reST grid / simple tables
+# ---------------------------------------------------------------------------
 
 def _grid_is_border(line: str) -> bool:
     return bool(_GRID_BORDER_RE.match(line.strip()))
@@ -156,110 +277,31 @@ def _grid_border_with_equals(line: str) -> bool:
     return _grid_is_border(line) and "=" in line
 
 
+def _grid_partial_border(line: str) -> bool:
+    text = line.strip()
+    if not text or "+" not in text:
+        return False
+    return all(ch in "+-=| " for ch in text)
+
+
+def _grid_table_line(line: str) -> bool:
+    text = line.strip()
+    if not text:
+        return False
+    return _grid_is_border(text) or text.startswith("|") or _grid_partial_border(text)
+
+
 def _grid_block(lines: list[str], cursor: int) -> tuple[int, int] | None:
     n = len(lines)
     for start in range(n):
         if not _grid_is_border(lines[start]):
             continue
         end = start
-        # A table is a sequence of border/row lines.  A border followed by a
-        # non-row line is the final border.
-        while end + 1 < n:
-            nxt = lines[end + 1]
-            if _grid_is_border(nxt) or nxt.strip().startswith("|"):
-                end += 1
-                continue
-            break
+        while end + 1 < n and _grid_table_line(lines[end + 1]):
+            end += 1
         if start <= cursor <= end:
             return start, end
     return None
-
-
-def _grid_parse(lines: list[str], cursor: int) -> dict:
-    block = _grid_block(lines, cursor)
-    if not block:
-        raise TableError("光标不在 reST grid table 内")
-    start, end = block
-    first = lines[start].strip()
-    boundaries = [i for i, ch in enumerate(first) if ch == "+"]
-    if len(boundaries) < 2:
-        raise TableError("reST 表格边框不完整")
-    width = len(boundaries) - 1
-    align = ["default"] * width
-    before_sep: list[list[str]] = []
-    after_sep: list[list[str]] = []
-    seen_header_sep = False
-    current_cells: list[list[str]] = []
-
-    def flush_row() -> None:
-        if not current_cells:
-            return
-        row: list[str] = []
-        for column in range(width):
-            cell_lines = [cells[column] for cells in current_cells]
-            # Cells with fewer physical lines than their neighbours are padded
-            # with blank lines by the serializer; drop that padding so the
-            # parsed cell keeps its original newline structure.
-            while cell_lines and cell_lines[-1] == "":
-                cell_lines.pop()
-            # Multi-line cells are serialized as a reST line block (each line
-            # prefixed with "|") so docutils renders an actual line break
-            # instead of joining the physical lines into one paragraph.
-            if (len(cell_lines) >= 2 and
-                    all(line == "|" or line.startswith("| ") for line in cell_lines)):
-                row.append("\n".join(
-                    line[2:] if line.startswith("| ") else "" for line in cell_lines
-                ))
-            else:
-                row.append("\n".join(cell_lines))
-        if seen_header_sep:
-            after_sep.append(row)
-        else:
-            before_sep.append(row)
-        current_cells.clear()
-
-    for raw in lines[start + 1:end + 1]:
-        line = raw.strip()
-        if _grid_is_border(line):
-            flush_row()
-            if _grid_border_with_equals(line):
-                seen_header_sep = True
-            continue
-        if not line.startswith("|") or not line.endswith("|"):
-            raise TableError("reST grid table 行格式不正确")
-        cells = _grid_cells_by_display(line, boundaries)
-        if cells is None:
-            # A user may have edited a grid table by hand and moved the
-            # vertical bars.  Still recover the cells so the table editor
-            # can rewrite the table into a valid, aligned shape.
-            stripped = line.strip()
-            if not stripped.startswith("|") or not stripped.endswith("|"):
-                raise TableError("reST grid table 行格式不正确")
-            cells = [cell.strip() for cell in stripped[1:-1].split("|")]
-            if len(cells) != width:
-                raise TableError("暂不支持合并单元格或跨列单元格")
-        current_cells.append(cells)
-    flush_row()
-
-    if seen_header_sep:
-        header_lines = before_sep
-        body_lines = after_sep
-    else:
-        header_lines = []
-        body_lines = before_sep
-    if len(header_lines) > 1:
-        raise TableError("暂不支持多行表头")
-    rows = header_lines + body_lines
-    if not rows:
-        raise TableError("reST 表格没有内容")
-    return {
-        "start_line": start,
-        "end_line": end,
-        "format": "rst-grid",
-        "header": bool(header_lines),
-        "align": align,
-        "rows": rows,
-    }
 
 
 def _simple_spans(line: str) -> list[tuple[int, int]] | None:
@@ -273,8 +315,6 @@ def _simple_spans(line: str) -> list[tuple[int, int]] | None:
 
 
 def _simple_block(lines: list[str], cursor: int) -> tuple[int, int] | None:
-    # Simple tables are separated from surrounding prose by blank lines in
-    # normal reST.  Use the first and last border in that paragraph.
     n = len(lines)
     if not (0 <= cursor < n):
         return None
@@ -290,65 +330,270 @@ def _simple_block(lines: list[str], cursor: int) -> tuple[int, int] | None:
     return borders[0], borders[-1]
 
 
-def _simple_parse(lines: list[str], cursor: int) -> dict:
-    block = _simple_block(lines, cursor)
-    if not block:
-        raise TableError("光标不在 reST simple table 内")
-    start, end = block
-    spans = _simple_spans(lines[start])
-    if not spans:
-        raise TableError("无法确定 simple table 列宽")
-    borders = [i for i in range(start, end + 1) if _simple_spans(lines[i])]
-    if not borders:
-        raise TableError("simple table 边框缺失")
-    # With three borders the middle one separates header and body.  With two
-    # borders the table has no header.
-    header = len(borders) >= 3
-    body_start = borders[1] + 1 if header else start + 1
-    body_end = borders[-1] - 1
-    row_lines = [lines[i] for i in range(body_start, body_end + 1)
-                 if _simple_spans(lines[i]) is None]
-    if header:
-        header_lines = [lines[i] for i in range(start + 1, borders[1])
-                        if _simple_spans(lines[i]) is None]
-        if len(header_lines) != 1:
-            raise TableError("暂不支持多行 simple table 表头")
-        header_cells = _simple_split(header_lines[0], spans)
-    else:
-        header_cells = None
-    rows: list[list[str]] = []
-    for line in row_lines:
-        if not line.strip():
+def _rst_directive_table_at(lines: list[str], cursor: int) -> tuple[str, int, int] | None:
+    for i, line in enumerate(lines):
+        m = _RST_TABLE_DIRECTIVE_RE.match(line)
+        if not m:
             continue
-        rows.append(_simple_split(line, spans))
-    if header_cells:
-        rows.insert(0, header_cells)
-    if not rows:
-        raise TableError("simple table 没有内容")
-    return {
-        "start_line": start,
-        "end_line": end,
-        "format": "rst-grid",
-        "header": bool(header_cells),
-        "align": ["default"] * len(spans),
-        "rows": rows,
+        base_indent = len(m.group(1))
+        last = i
+        j = i + 1
+        while j < len(lines):
+            raw = lines[j]
+            if not raw.strip():
+                j += 1
+                continue
+            indent = len(raw) - len(raw.lstrip(" "))
+            if indent <= base_indent:
+                break
+            last = j
+            j += 1
+        if i <= cursor <= last:
+            return m.group(2), i, last
+    return None
+
+
+def _docutils_grid_document(block_text: str, *, format_name: str,
+                            start: int, end: int, indent: int,
+                            original: str) -> dict:
+    from docutils import nodes
+    from docutils.core import publish_doctree
+    from notemanager.renderer import rst_renderer as R
+
+    R._ensure_roles_registered()
+    processed, _ = R._strip_unsupported_roles(block_text)
+    settings = {
+        "report_level": 5,
+        "halt_level": 6,
+        "file_insertion_enabled": False,
+        "raw_enabled": True,
+        "syntax_highlight": "short",
+        "warning_stream": io.StringIO(),
     }
+    document = publish_doctree(processed, source_path="<table>", settings_overrides=settings)
+    table = next(document.findall(nodes.table), None)
+    if table is None:
+        raise TableError("无法解析 reST 表格")
+
+    def raw_node(node: nodes.Node) -> str:
+        raw = getattr(node, "rawsource", "")
+        if raw:
+            return str(raw).strip("\n")
+        if isinstance(node, nodes.Text):
+            return str(node)
+        if isinstance(node, nodes.line_block):
+            return "\n".join(raw_node(c) or c.astext() for c in node.children)
+        if isinstance(node, nodes.paragraph):
+            return "".join(raw_node(c) for c in node.children) or node.astext()
+        if isinstance(node, nodes.Element) and node.children:
+            return "".join(raw_node(c) for c in node.children) or node.astext()
+        return node.astext()
+
+    def cell_from_entry(entry: nodes.entry, row: int, col: int) -> dict:
+        row_span = int(entry.get("morerows") or 0) + 1
+        col_span = int(entry.get("morecols") or 0) + 1
+        children = [c for c in entry.children if not isinstance(c, nodes.label)]
+        if not children:
+            kind, text, blocks = "inline", "", None
+        elif len(children) == 1 and isinstance(children[0], nodes.paragraph):
+            kind, text, blocks = "inline", raw_node(children[0]), None
+        elif len(children) == 1 and isinstance(children[0], nodes.line_block):
+            lines = [raw_node(line) or line.astext() for line in children[0].children]
+            kind, text, blocks = "inline", "\n".join(lines), None
+        else:
+            blocks = [raw_node(c) for c in children]
+            kind = "blocks"
+            text = "\n\n".join(blocks)
+            if not blocks:
+                kind, text, blocks = "inline", "", None
+        cell = {
+            "row": row, "col": col,
+            "row_span": row_span, "col_span": col_span,
+            "kind": kind,
+            "text": text,
+        }
+        if blocks is not None:
+            cell["blocks"] = blocks
+        return cell
+
+    parts = [c for tg in table.findall(nodes.tgroup) for c in tg.children]
+    row_entries: list[tuple[nodes.Element, bool]] = []
+    for part in parts:
+        if isinstance(part, nodes.thead):
+            for row in part.children:
+                if isinstance(row, nodes.row):
+                    row_entries.append((row, True))
+        elif isinstance(part, nodes.tbody):
+            for row in part.children:
+                if isinstance(row, nodes.row):
+                    row_entries.append((row, False))
+    if not row_entries:
+        raise TableError("reST 表格没有内容")
+    header_rows = 0
+    for _, is_head in row_entries:
+        if is_head:
+            header_rows += 1
+        else:
+            break
+    tg = next(table.findall(nodes.tgroup), None)
+    n_cols = int(tg.get("cols") or 0) if tg is not None else 0
+    n_rows = len(row_entries)
+    occupied: set[tuple[int, int]] = set()
+    cells: list[dict] = []
+    for r, (row, _is_head) in enumerate(row_entries):
+        c = 0
+        entries = [e for e in row.children if isinstance(e, nodes.entry)]
+        for entry in entries:
+            while (r, c) in occupied:
+                c += 1
+            cell = cell_from_entry(entry, r, c)
+            cells.append(cell)
+            for rr in range(r, min(n_rows, r + cell["row_span"])):
+                for cc in range(c, c + cell["col_span"]):
+                    occupied.add((rr, cc))
+            c += cell["col_span"]
+    # Fill any holes left by an unusual table shape.
+    for r in range(n_rows):
+        for c in range(max(n_cols, max((x["col"] + x["col_span"] for x in cells), default=0))):
+            if (r, c) not in occupied:
+                cells.append({
+                    "row": r, "col": c, "row_span": 1, "col_span": 1,
+                    "kind": "inline", "text": "",
+                })
+                occupied.add((r, c))
+    if not n_cols:
+        n_cols = max((x["col"] + x["col_span"] for x in cells), default=0)
+    cells.sort(key=lambda x: (x["row"], x["col"]))
+    doc = {
+        "format": format_name,
+        "source": {
+            "start_line": start,
+            "end_line": end,
+            "indent": indent,
+            "original": original,
+        },
+        "n_rows": n_rows,
+        "n_cols": n_cols,
+        "header_rows": header_rows,
+        "columns": [{"align": "default", "width": None} for _ in range(n_cols)],
+        "cells": cells,
+        "caption": None,
+        "issues": [],
+    }
+    return doc
 
 
-def _simple_split(line: str, spans: list[tuple[int, int]]) -> list[str]:
-    target = spans[-1][1]
-    missing = target - _display_width(line)
-    if missing > 0:
-        line += " " * missing
-    indexes = [_char_index_at_display(line, start) for start, _ in spans]
-    indexes.append(_char_index_at_display(line, spans[-1][1]))
-    if any(index is None for index in indexes):
-        raise TableError("simple table 中的中文/全角单元格无法对齐")
-    return [line[indexes[i]:indexes[i + 1]].strip() for i in range(len(spans))]
+def _legacy_grid_rows(lines: list[str], start: int, end: int) -> list[list[str]]:
+    """Recover a misaligned no-span grid table (kept for hand-edited files)."""
+    first = lines[start].strip()
+    boundaries = [i for i, ch in enumerate(first) if ch == "+"]
+    if len(boundaries) < 2:
+        raise TableError("reST 表格边框不完整")
+    width = len(boundaries) - 1
+    before: list[list[str]] = []
+    after: list[list[str]] = []
+    seen_header = False
+    current: list[list[str]] = []
+
+    def flush() -> None:
+        if not current:
+            return
+        row = []
+        for column in range(width):
+            cell_lines = [cells[column] for cells in current]
+            while cell_lines and cell_lines[-1] == "":
+                cell_lines.pop()
+            if (len(cell_lines) >= 2 and
+                    all(line == "|" or line.startswith("| ") for line in cell_lines)):
+                row.append("\n".join(line[2:] if line.startswith("| ") else "" for line in cell_lines))
+            else:
+                row.append("\n".join(cell_lines))
+        (after if seen_header else before).append(row)
+        current.clear()
+
+    for raw in lines[start + 1:end + 1]:
+        line = raw.strip()
+        if _grid_is_border(line):
+            flush()
+            if _grid_border_with_equals(line):
+                seen_header = True
+            continue
+        if not line.startswith("|") or not line.endswith("|"):
+            raise TableError("reST grid table 行格式不正确")
+        cells = _grid_cells_by_display(line, boundaries)
+        if cells is None:
+            cells = [cell.strip() for cell in line[1:-1].split("|")]
+            if len(cells) != width:
+                raise TableError("暂不支持合并单元格或跨列单元格")
+        current.append(cells)
+    flush()
+    rows = (before if seen_header else []) + (after if seen_header else before)
+    if not rows:
+        raise TableError("reST 表格没有内容")
+    return rows
 
 
-def parse_table(content: str, line: int, ext: str) -> dict:
-    """Parse the table containing ``line`` from editor content."""
+def _parse_rst_document(lines: list[str], cursor: int) -> tuple[dict, dict, list[dict]]:
+    directive = _rst_directive_table_at(lines, cursor)
+    if directive:
+        name, start, end = directive
+        raise TableUnsupported(
+            f".. {name}:: 指令表格暂不支持图形编辑（第 {start + 1}-{end + 1} 行），已保留源码编辑",
+            location={"start_line": start, "end_line": end},
+        )
+    block = _grid_block(lines, cursor)
+    kind = "rst-grid"
+    if not block:
+        block = _simple_block(lines, cursor)
+        kind = "rst-simple"
+    if not block:
+        raise TableNotFound("光标不在 reST 表格内")
+    start, end = block
+    raw_lines = lines[start:end + 1]
+    non_empty = [ln for ln in raw_lines if ln.strip()]
+    indent = min((len(ln) - len(ln.lstrip(" ")) for ln in non_empty), default=0)
+    block_text = "\n".join(ln[indent:] if ln.strip() else "" for ln in raw_lines)
+    original = "\n".join(raw_lines)
+    try:
+        doc = _docutils_grid_document(
+            block_text,
+            format_name=kind,
+            start=start,
+            end=end,
+            indent=indent,
+            original=original,
+        )
+    except TableError:
+        if kind == "rst-grid":
+            rows = _legacy_grid_rows(lines, start, end)
+            doc = _matrix_to_document(
+                rows,
+                format_name=kind,
+                start=start,
+                end=end,
+                original=original,
+                header_rows=1 if any(_grid_border_with_equals(ln) for ln in raw_lines) else 0,
+            )
+            doc["source"]["indent"] = indent
+        else:
+            raise TableError("无法解析 reST simple table")
+    issues: list[dict] = []
+    caps = _capabilities(kind, normalize_on_write=(kind == "rst-simple"))
+    if kind == "rst-simple":
+        issues.append(_issue("info", "normalize_format", "reST simple table 应用后将写成 grid table"))
+    has_blocks = any(c["kind"] != "inline" for c in doc["cells"])
+    if has_blocks:
+        issues.append(_issue("info", "cell_blocks_readonly", "部分单元格包含块级内容，保持原文只读"))
+    doc["issues"] = list(issues)
+    return doc, caps, issues
+
+
+# ---------------------------------------------------------------------------
+# Public parse helpers
+# ---------------------------------------------------------------------------
+
+def parse_table_document(content: str, line: int, ext: str) -> dict:
+    """Parse the table containing ``line`` into the document table model."""
     lines = _lines(content)
     if not lines:
         raise TableError("源文件为空")
@@ -360,14 +605,45 @@ def parse_table(content: str, line: int, ext: str) -> dict:
         raise TableError("光标行号超出文件范围")
     suffix = (ext or "").lower()
     if suffix in (".md", ".markdown", ".mdown"):
-        return _parse_markdown(lines, cursor)
-    if suffix in (".rst", ".txt"):
-        try:
-            return _grid_parse(lines, cursor)
-        except TableError:
-            return _simple_parse(lines, cursor)
-    raise TableError("仅支持 .md/.rst 表格")
+        doc, caps, issues = _parse_markdown_document(lines, cursor)
+    elif suffix in (".rst", ".txt"):
+        doc, caps, issues = _parse_rst_document(lines, cursor)
+    else:
+        raise TableError("仅支持 .md/.rst 表格")
+    return {"status": "ok", "document": doc, "capabilities": caps, "issues": issues}
 
+
+def parse_table(content: str, line: int, ext: str) -> dict:
+    """Legacy flat parser used by older callers/tests."""
+    result = parse_table_document(content, line, ext)
+    doc = result["document"]
+    fmt = doc["format"]
+    if fmt == "markdown":
+        legacy_format = "markdown"
+    elif fmt in ("rst-grid", "rst-simple"):
+        legacy_format = "rst-grid"
+    else:
+        raise TableError("不支持的表格格式")
+    if any(c.get("row_span", 1) > 1 or c.get("col_span", 1) > 1 for c in doc["cells"]):
+        raise TableError("表格包含合并单元格，旧接口不支持，请使用表格编辑器")
+    if any(c.get("kind", "inline") != "inline" for c in doc["cells"]):
+        raise TableError("表格包含块级单元格，旧接口不支持，请使用表格编辑器")
+    rows = [["" for _ in range(doc["n_cols"])] for _ in range(doc["n_rows"])]
+    for cell in doc["cells"]:
+        rows[cell["row"]][cell["col"]] = cell.get("text", "")
+    return {
+        "start_line": doc["source"]["start_line"],
+        "end_line": doc["source"]["end_line"],
+        "format": legacy_format,
+        "header": bool(doc.get("header_rows")),
+        "align": [c.get("align", "default") for c in doc.get("columns", [])],
+        "rows": rows,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Serialization
+# ---------------------------------------------------------------------------
 
 def _display_width(text: str) -> int:
     """Terminal/monospace display width, counting CJK as double width."""
@@ -410,16 +686,6 @@ def _cell_lines(value) -> list[str]:
     return str(value).replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
-def _widths(rows: Iterable[Iterable[str]], columns: int) -> list[int]:
-    widths = [3] * columns
-    for row in rows:
-        for i, value in enumerate(row):
-            if i < columns:
-                for line in _cell_lines(value):
-                    widths[i] = max(widths[i], _display_width(line))
-    return widths
-
-
 def _normalize_rows(rows, columns: int) -> list[list[str]]:
     out = []
     for row in rows:
@@ -432,69 +698,351 @@ def _normalize_rows(rows, columns: int) -> list[list[str]]:
     return out
 
 
-def serialize_table(data: dict) -> str:
-    """Serialize a model into standard Markdown or reST grid source."""
+def _document_from_legacy(data: dict) -> dict:
     fmt = str(data.get("format") or "").lower()
-    rows = _normalize_rows(data.get("rows") or [], max(1, len((data.get("rows") or [[]])[0])))
+    if fmt == "markdown":
+        doc_format = "markdown"
+    elif fmt in ("rst-grid", "rst-simple"):
+        doc_format = "rst-grid"
+    else:
+        raise TableError("不支持的表格格式")
+    raw_rows = data.get("rows") or []
+    columns = max(1, len(raw_rows[0]) if raw_rows else 1)
+    rows = _normalize_rows(raw_rows, columns)
     if not rows:
         raise TableError("表格没有内容")
-    columns = len(rows[0])
     align = list(data.get("align") or [])
     align = (align + ["default"] * columns)[:columns]
-    header = bool(data.get("header", True))
+    return {
+        "format": doc_format,
+        "source": {"start_line": 0, "end_line": 0, "indent": 0, "original": ""},
+        "n_rows": len(rows),
+        "n_cols": columns,
+        "header_rows": 1 if data.get("header", True) else 0,
+        "caption": None,
+        "columns": [{"align": a, "width": None} for a in align],
+        "cells": [
+            {
+                "row": r, "col": c, "row_span": 1, "col_span": 1,
+                "kind": "inline", "text": str(row[c]),
+            }
+            for r, row in enumerate(rows)
+            for c in range(columns)
+        ],
+        "issues": [],
+    }
 
-    if fmt == "markdown":
-        if not header:
-            raise TableError("Markdown 表格必须有表头")
-        def md_cell(value) -> str:
-            text = str(value).replace("\r\n", "\n").replace("\r", "\n")
-            return text.replace("|", "\\|").replace("\n", "<br>")
-        escaped = [[md_cell(v) for v in row] for row in rows]
-        lines = ["| " + " | ".join(escaped[0]) + " |"]
-        specs = []
-        for a in align:
-            if a == "left": specs.append(":" + "-" * 3)
-            elif a == "right": specs.append("-" * 3 + ":")
-            elif a == "center": specs.append(":" + "-" * 3 + ":")
-            else: specs.append("-" * 3)
-        lines.append("| " + " | ".join(specs) + " |")
-        for row in escaped[1:]:
-            lines.append("| " + " | ".join(row) + " |")
-        return "\n".join(lines) + "\n"
 
-    if fmt != "rst-grid":
+def _normalize_document(data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise TableError("表格数据格式不正确")
+    if "document" in data and isinstance(data["document"], dict):
+        data = data["document"]
+    if "rows" in data and "cells" not in data:
+        return _document_from_legacy(data)
+    fmt = str(data.get("format") or "").lower()
+    if fmt not in ("markdown", "rst-grid", "rst-simple"):
         raise TableError("不支持的表格格式")
-    def grid_cell_lines(value) -> list[str]:
-        cell_lines = _cell_lines(value)
-        if len(cell_lines) > 1:
-            return ["| " + line if line else "|" for line in cell_lines]
-        return cell_lines
-    encoded = [[grid_cell_lines(v) for v in row] for row in rows]
-    widths = [3] * columns
-    for row in encoded:
-        for i, text_lines in enumerate(row):
-            for line in text_lines:
-                widths[i] = max(widths[i], _display_width(line))
-    def border(ch="-"): return "+" + "+".join(ch * (w + 2) for w in widths) + "+"
-    def row_lines(row) -> list[str]:
-        cell_lines = [grid_cell_lines(v) for v in row]
-        height = max(len(parts) for parts in cell_lines)
-        result = []
-        for line_index in range(height):
-            parts = []
-            for i, text_lines in enumerate(cell_lines):
-                value = text_lines[line_index] if line_index < len(text_lines) else ""
-                parts.append(" " + _pad_display(value, widths[i]) + " ")
-            result.append("|" + "|".join(parts) + "|")
-        return result
-    out = [border()]
-    if header:
-        out.extend(row_lines(rows[0]))
-        out.append(border("="))
-        body = rows[1:]
-    else:
-        body = rows
-    for row in body:
-        out.extend(row_lines(row))
-        out.append(border())
+    try:
+        n_rows = int(data.get("n_rows") or 0)
+        n_cols = int(data.get("n_cols") or 0)
+    except (TypeError, ValueError):
+        raise TableError("表格行列数无效")
+    if n_rows <= 0 or n_cols <= 0:
+        raise TableError("表格没有内容")
+    header_rows = int(data.get("header_rows") or 0)
+    if header_rows < 0:
+        header_rows = 0
+    columns = []
+    raw_cols = data.get("columns") or []
+    for c in range(n_cols):
+        raw = raw_cols[c] if c < len(raw_cols) and isinstance(raw_cols[c], dict) else {}
+        columns.append({
+            "align": raw.get("align", "default"),
+            "width": raw.get("width"),
+        })
+    cells = []
+    for raw in data.get("cells") or []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            r = int(raw.get("row"))
+            c = int(raw.get("col"))
+        except (TypeError, ValueError):
+            continue
+        if r < 0 or c < 0 or r >= n_rows or c >= n_cols:
+            continue
+        rs = max(1, int(raw.get("row_span") or 1))
+        cs = max(1, int(raw.get("col_span") or 1))
+        kind = raw.get("kind") or "inline"
+        if kind not in ("inline", "blocks", "raw"):
+            kind = "inline"
+        cell = {
+            "row": r, "col": c,
+            "row_span": rs, "col_span": cs,
+            "kind": kind,
+            "text": str(raw.get("text") or ""),
+        }
+        if kind == "blocks":
+            blocks = raw.get("blocks")
+            if isinstance(blocks, list):
+                cell["blocks"] = [str(b) for b in blocks]
+        if raw.get("raw") is not None:
+            cell["raw"] = str(raw.get("raw"))
+        cells.append(cell)
+    if not cells:
+        raise TableError("表格没有内容")
+    return {
+        "format": fmt,
+        "source": data.get("source") if isinstance(data.get("source"), dict) else {},
+        "n_rows": n_rows,
+        "n_cols": n_cols,
+        "header_rows": header_rows,
+        "caption": data.get("caption"),
+        "columns": columns,
+        "cells": cells,
+        "issues": list(data.get("issues") or []),
+    }
+
+
+def _serialize_markdown(doc: dict) -> str:
+    issues = []
+    for cell in doc["cells"]:
+        if cell.get("row_span", 1) > 1 or cell.get("col_span", 1) > 1:
+            issues.append(_issue(
+                "error", "span_unsupported",
+                "Markdown 管道表格不支持合并单元格",
+                row=cell["row"], col=cell["col"],
+            ))
+        if cell.get("kind", "inline") != "inline":
+            issues.append(_issue(
+                "error", "blocks_unsupported",
+                "Markdown 管道表格不支持块级单元格",
+                row=cell["row"], col=cell["col"],
+            ))
+    if doc.get("header_rows") != 1:
+        issues.append(_issue("error", "header_required", "Markdown 表格必须有且只有一行表头"))
+    if doc.get("caption"):
+        issues.append(_issue("error", "caption_unsupported", "Markdown 管道表格不支持表题"))
+    if issues:
+        raise TableWriteError("Markdown 管道表格无法表达当前表格结构", issues)
+    matrix = [["" for _ in range(doc["n_cols"])] for _ in range(doc["n_rows"])]
+    for cell in doc["cells"]:
+        matrix[cell["row"]][cell["col"]] = cell.get("text", "")
+
+    def md_cell(value) -> str:
+        text = str(value).replace("\r\n", "\n").replace("\r", "\n")
+        return text.replace("|", "\\|").replace("\n", "<br>")
+
+    escaped = [[md_cell(v) for v in row] for row in matrix]
+    lines = ["| " + " | ".join(escaped[0]) + " |"]
+    specs = []
+    for col in doc["columns"]:
+        a = col.get("align", "default")
+        if a == "left":
+            specs.append(":" + "-" * 3)
+        elif a == "right":
+            specs.append("-" * 3 + ":")
+        elif a == "center":
+            specs.append(":" + "-" * 3 + ":")
+        else:
+            specs.append("-" * 3)
+    lines.append("| " + " | ".join(specs) + " |")
+    for row in escaped[1:]:
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def _grid_source_lines(cell: dict) -> list[str]:
+    kind = cell.get("kind", "inline")
+    if kind == "blocks":
+        blocks = cell.get("blocks")
+        if not isinstance(blocks, list) or not blocks:
+            blocks = [cell.get("text", "")]
+        lines: list[str] = []
+        for block in blocks:
+            if lines:
+                lines.append("")
+            lines.extend(_cell_lines(block))
+        return lines or [""]
+    if kind == "raw":
+        return _cell_lines(cell.get("raw", cell.get("text", "")))
+    text = str(cell.get("text", "")).replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    if len(lines) > 1:
+        return ["| " + line if line else "|" for line in lines]
+    return lines or [""]
+
+
+def _serialize_rst_grid(doc: dict) -> str:
+    n_rows, n_cols = doc["n_rows"], doc["n_cols"]
+    occupancy: dict[tuple[int, int], dict] = {}
+    for cell in doc["cells"]:
+        r, c = cell["row"], cell["col"]
+        rs, cs = cell.get("row_span", 1), cell.get("col_span", 1)
+        for rr in range(r, min(n_rows, r + rs)):
+            for cc in range(c, min(n_cols, c + cs)):
+                if (rr, cc) in occupancy and occupancy[(rr, cc)] is not cell:
+                    raise TableWriteError(
+                        "合并单元格范围重叠",
+                        [_issue("error", "span_overlap", "合并单元格范围重叠", row=r, col=c)],
+                    )
+                occupancy[(rr, cc)] = cell
+    cells_by_anchor: dict[tuple[int, int], dict] = {}
+    for cell in doc["cells"]:
+        cells_by_anchor[(cell["row"], cell["col"])] = cell
+    # Fill holes with empty cells so the grid remains rectangular.
+    for r in range(n_rows):
+        for c in range(n_cols):
+            if (r, c) not in occupancy:
+                cell = {
+                    "row": r, "col": c, "row_span": 1, "col_span": 1,
+                    "kind": "inline", "text": "",
+                }
+                occupancy[(r, c)] = cell
+                cells_by_anchor[(r, c)] = cell
+                doc["cells"].append(cell)
+
+    encoded: dict[int, list[str]] = {}
+    for cell in doc["cells"]:
+        encoded[id(cell)] = _grid_source_lines(cell)
+
+    widths = [3] * n_cols
+    # Single-column cells determine their own column width.
+    for cell in doc["cells"]:
+        if cell.get("col_span", 1) == 1:
+            c = cell["col"]
+            for line in encoded[id(cell)]:
+                widths[c] = max(widths[c], _display_width(line))
+    # Grow the last spanned column enough for wide multi-column cells.
+    for cell in sorted(doc["cells"], key=lambda x: (x.get("col_span", 1), x["row"], x["col"])):
+        cs = cell.get("col_span", 1)
+        if cs <= 1:
+            continue
+        c = cell["col"]
+        need = max((_display_width(line) for line in encoded[id(cell)]), default=0)
+        available = sum(widths[c:c + cs]) + 3 * cs - 3
+        if need > available:
+            widths[c + cs - 1] += need - available
+
+    xs = [0]
+    for w in widths:
+        xs.append(xs[-1] + w + 2)
+
+    def border(ch: str = "-") -> str:
+        return "+" + "+".join(ch * (w + 2) for w in widths) + "+"
+
+    row_heights = [1] * n_rows
+    for cell in doc["cells"]:
+        if cell.get("row_span", 1) == 1:
+            r = cell["row"]
+            row_heights[r] = max(row_heights[r], len(encoded[id(cell)]))
+    # A row-spanning cell's lines are placed in its anchor row; grow that row
+    # so the content is not clipped. Remaining spanned rows keep blank lines.
+    for cell in doc["cells"]:
+        if cell.get("row_span", 1) > 1:
+            r = cell["row"]
+            row_heights[r] = max(row_heights[r], len(encoded[id(cell)]))
+
+    def cell_interior(cell: dict, line_index: int) -> str:
+        lines = encoded[id(cell)]
+        text = lines[line_index] if line_index < len(lines) else ""
+        cs = cell["col_span"]
+        text_width = sum(widths[cell["col"]:cell["col"] + cs]) + 3 * (cs - 1)
+        return " " + _pad_display(text, text_width) + " "
+
+    def content_line(r: int, line_index: int) -> str:
+        parts = ["|"]
+        c = 0
+        while c < n_cols:
+            cell = occupancy[(r, c)]
+            anchor = (cell["row"], cell["col"])
+            if anchor != (r, c) and cell["row"] == r:
+                # Covered by a colspan starting earlier; should have been skipped.
+                c += 1
+                continue
+            if cell["row"] == r:
+                parts.append(cell_interior(cell, line_index))
+            else:
+                parts.append(cell_interior(cell, 10 ** 9))
+            parts.append("|")
+            c += max(1, cell.get("col_span", 1))
+        return "".join(parts)
+
+    def crosses_boundary(r: int, c: int) -> bool:
+        if r + 1 >= n_rows:
+            return False
+        cell = occupancy.get((r + 1, c))
+        return bool(cell and cell["row"] <= r < cell["row"] + cell.get("row_span", 1) - 1)
+
+    def internal_span_boundary(r: int, j: int) -> bool:
+        if r + 1 >= n_rows or j <= 0 or j >= n_cols:
+            return False
+        cell = occupancy.get((r + 1, j - 1))
+        if not cell:
+            return False
+        return bool(
+            cell["row"] <= r < cell["row"] + cell.get("row_span", 1) - 1
+            and cell["col"] < j < cell["col"] + cell.get("col_span", 1)
+        )
+
+    def between_border(r: int, ch: str = "-") -> str | None:
+        crossing = [crosses_boundary(r, c) for c in range(n_cols)]
+        if not any(crossing):
+            return border(ch)
+        if all(crossing):
+            # No new logical row starts here; a border line would be empty.
+            return None
+        chars = []
+        for j in range(n_cols + 1):
+            left_border = j > 0 and not crossing[j - 1]
+            right_border = j < n_cols and not crossing[j]
+            if left_border or right_border:
+                chars.append("+")
+            elif j == 0 or j == n_cols:
+                chars.append("|")
+            elif internal_span_boundary(r, j):
+                chars.append(" ")
+            else:
+                chars.append("|")
+        out = [chars[0]]
+        for c in range(n_cols):
+            if crossing[c]:
+                out.append(" " * (widths[c] + 2))
+            else:
+                out.append(ch * (widths[c] + 2))
+            out.append(chars[c + 1])
+        return "".join(out)
+
+    out: list[str] = [border()]
+    for r in range(n_rows):
+        for i in range(row_heights[r]):
+            out.append(content_line(r, i))
+        if r + 1 < n_rows:
+            ch = "=" if r + 1 == doc.get("header_rows", 0) else "-"
+            b = between_border(r, ch)
+            if b:
+                out.append(b)
+    out.append(border())
     return "\n".join(out) + "\n"
+
+
+def serialize_table_document(data: dict) -> dict:
+    """Serialize a document table model into source text."""
+    doc = _normalize_document(data)
+    fmt = doc["format"]
+    issues = list(doc.get("issues") or [])
+    if fmt == "markdown":
+        text = _serialize_markdown(doc)
+        format_changed = False
+    elif fmt in ("rst-grid", "rst-simple"):
+        text = _serialize_rst_grid(doc)
+        format_changed = fmt == "rst-simple"
+    else:
+        raise TableError("不支持的表格格式")
+    return {"text": text, "issues": issues, "format_changed": format_changed}
+
+
+def serialize_table(data: dict) -> str:
+    """Legacy serializer accepting the flat model or a TableDoc wrapper."""
+    return serialize_table_document(data)["text"]

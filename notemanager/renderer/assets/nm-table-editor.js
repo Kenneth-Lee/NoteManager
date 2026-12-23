@@ -1,4 +1,6 @@
-/* Graphical editor for Markdown pipe tables and reST grid/simple tables. */
+/* Document-table editor glue: source range + format conversion API.
+   The actual table interaction is provided by the bundled Tiptap/ProseMirror
+   component in nm-table-rich.js (window.NmTableRich). */
 (function () {
   'use strict';
 
@@ -28,11 +30,14 @@
     return fetch(path, {
       method: 'POST',
       headers: {'Content-Type': 'application/json; charset=utf-8'},
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload || {})
     }).then(function (response) {
       return response.json().then(function (data) {
         if (!response.ok || !data.ok) {
-          throw new Error((data && data.error) || ('HTTP ' + response.status));
+          var error = new Error((data && data.error) || ('HTTP ' + response.status));
+          error.status = data && data.status ? data.status : (response.ok ? 'error' : 'http');
+          error.data = data;
+          throw error;
         }
         return data;
       });
@@ -56,6 +61,47 @@
     btn.addEventListener('click', openEditor);
   }
 
+  function isMarkdown(cfg) {
+    var ext = String(cfg && cfg.source_ext || '').toLowerCase();
+    return ext === '.md' || ext === '.markdown' || ext === '.mdown';
+  }
+
+  function blankDocument(markdown, insertLine) {
+    var format = markdown ? 'markdown' : 'rst-grid';
+    var columns = [
+      {align: 'default', width: null},
+      {align: 'default', width: null}
+    ];
+    var rows = [['列 1', '列 2'], ['', '']];
+    var cells = [];
+    rows.forEach(function (row, r) {
+      row.forEach(function (text, c) {
+        cells.push({
+          row: r, col: c, row_span: 1, col_span: 1,
+          kind: 'inline', text: text
+        });
+      });
+    });
+    return {
+      format: format,
+      source: {start_line: insertLine, end_line: insertLine, indent: 0, original: ''},
+      n_rows: 2, n_cols: 2, header_rows: 1,
+      columns: columns, cells: cells, caption: null, issues: []
+    };
+  }
+
+  function blankCapabilities(markdown) {
+    return markdown ? {
+      spans: false, multiline: true, blocks: false, caption: false,
+      column_width: false, alignment: true, fallback_required: false,
+      normalize_on_write: false
+    } : {
+      spans: true, multiline: true, blocks: true, caption: false,
+      column_width: false, alignment: false, fallback_required: false,
+      normalize_on_write: false
+    };
+  }
+
   function openEditor() {
     var cfg = readConfig();
     var cm = window.__nmCM;
@@ -63,6 +109,8 @@
       setStatus('表格编辑器仅在可写的源文件页签可用', true);
       return;
     }
+    var insertLine = Math.max(0, Math.min(cm.getCursor().line, cm.lineCount() - 1));
+    var md = isMarkdown(cfg);
     setStatus('读取表格…');
     api('/api/table_parse', {
       content: cm.getValue(),
@@ -70,50 +118,78 @@
       ext: cfg.source_ext || ''
     }).then(function (data) {
       setStatus('');
-      showDialog(cm, data.table, false);
+      showDialog(cm, data.document, data.capabilities || blankCapabilities(md), false, data.issues || []);
     }).catch(function (err) {
       var message = err.message || String(err);
-      if (message.indexOf('光标不在') >= 0 || message.indexOf('行号超出') >= 0 ||
+      if (err.status === 'unsupported') {
+        setStatus(message, true);
+        return;
+      }
+      if (err.status === 'not_found' ||
+          message.indexOf('光标不在') >= 0 || message.indexOf('行号超出') >= 0 ||
           message.indexOf('超出文件范围') >= 0 || message.indexOf('源文件为空') >= 0) {
         setStatus('');
-        var ext = String(cfg.source_ext || '').toLowerCase();
-        var isMd = ext === '.md' || ext === '.markdown' || ext === '.mdown';
-        var format = isMd ? 'markdown' : 'rst-grid';
-        showDialog(cm, {
-          format: format,
-          header: true,
-          align: ['default', 'default'],
-          rows: [['列 1', '列 2'], ['', '']]
-        }, true);
+        showDialog(cm, blankDocument(md, insertLine), blankCapabilities(md), true, []);
         return;
       }
       setStatus(message, true);
     });
   }
 
-  function showDialog(cm, block, insertOnly) {
-    var model = {
-      format: block.format,
-      header: !!block.header,
-      align: (block.align || []).slice(),
-      rows: (block.rows || []).map(function (row) { return row.slice(); })
-    };
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function showIssues(el, issues) {
+    if (!el) return;
+    var list = Array.isArray(issues) ? issues : [];
+    if (!list.length) {
+      el.textContent = '';
+      el.style.color = '';
+      return;
+    }
+    el.textContent = list.map(function (item) {
+      return (item.level === 'error' ? '错误: ' : (item.level === 'warn' ? '警告: ' : '提示: ')) +
+        (item.message || '');
+    }).join('；');
+    el.style.color = list.some(function (i) { return i.level === 'error'; }) ? '#f88' : '';
+  }
+
+  function showDialog(cm, documentModel, capabilities, insertOnly, issues) {
+    if (!window.NmTableRich || typeof window.NmTableRich.mount !== 'function') {
+      setStatus('表格编辑器组件未加载（缺少 nm-table-rich.js）', true);
+      return;
+    }
+    var baseModel = clone(documentModel || {});
+    var caps = Object.assign({}, capabilities || {});
     var insertLine = Math.max(0, Math.min(cm.getCursor().line, cm.lineCount() - 1));
     var overlay = document.createElement('div');
     overlay.className = 'nm-note-overlay nm-table-overlay';
+    var alignButtons = caps.alignment ? (
+      '<span class="nm-table-align-group">' +
+        '<button type="button" data-table-align="left" title="当前列左对齐">左</button>' +
+        '<button type="button" data-table-align="center" title="当前列居中">中</button>' +
+        '<button type="button" data-table-align="right" title="当前列右对齐">右</button>' +
+      '</span>'
+    ) : '';
     overlay.innerHTML =
       '<div class="nm-note-dialog nm-table-dialog" role="dialog" aria-label="编辑表格">' +
         '<div class="nm-note-head"><h2>编辑表格</h2>' +
           '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
         '<div class="nm-table-toolbar">' +
           '<label><input type="checkbox" id="nm-table-header"> 第一行作为表头</label>' +
-          '<button type="button" data-table-act="add-row" title="添加行" aria-label="添加行">' + iconHtml('row-add') + '</button>' +
-          '<button type="button" data-table-act="add-col" title="添加列" aria-label="添加列">' + iconHtml('col-add') + '</button>' +
-          '<button type="button" data-table-act="del-row" title="删除末行" aria-label="删除末行">' + iconHtml('row-del') + '</button>' +
-          '<button type="button" data-table-act="del-col" title="删除末列" aria-label="删除末列">' + iconHtml('col-del') + '</button>' +
+          '<button type="button" data-table-act="add-row" title="在下方添加行" aria-label="添加行">' + iconHtml('row-add') + '</button>' +
+          '<button type="button" data-table-act="add-col" title="在右侧添加列" aria-label="添加列">' + iconHtml('col-add') + '</button>' +
+          '<button type="button" data-table-act="del-row" title="删除当前行" aria-label="删除当前行">' + iconHtml('row-del') + '</button>' +
+          '<button type="button" data-table-act="del-col" title="删除当前列" aria-label="删除当前列">' + iconHtml('col-del') + '</button>' +
+          '<button type="button" data-table-act="merge" title="合并当前单元格与右侧或下方单元格（可拖选多个单元格）">合并</button>' +
+          '<button type="button" data-table-act="split" title="拆分当前合并单元格">拆分</button>' +
+          alignButtons +
+          '<button type="button" data-table-act="undo" title="撤销">撤销</button>' +
+          '<button type="button" data-table-act="redo" title="重做">重做</button>' +
           '<span id="nm-table-status"></span>' +
         '</div>' +
-        '<div class="nm-table-scroll"><table class="nm-table-edit-grid"></table></div>' +
+        '<div class="nm-table-rich-wrap"></div>' +
         '<div class="nm-note-actions">' +
           '<button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button>' +
           '<button type="button" class="nm-note-primary" id="nm-table-apply" title="应用到源文件" aria-label="应用到源文件">' + iconHtml('check') + '</button>' +
@@ -122,160 +198,75 @@
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');
 
-    var table = overlay.querySelector('.nm-table-edit-grid');
+    var editorHost = overlay.querySelector('.nm-table-rich-wrap');
     var headerCb = overlay.querySelector('#nm-table-header');
     var status = overlay.querySelector('#nm-table-status');
+    var controller = null;
+    try {
+      controller = window.NmTableRich.mount(editorHost, {model: baseModel, capabilities: caps});
+    } catch (err) {
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      document.body.classList.remove('nm-note-open');
+      setStatus('初始化表格编辑器失败: ' + (err && err.message ? err.message : String(err)), true);
+      return;
+    }
+    window.__nmTableController = controller;
 
-    headerCb.checked = model.header;
-    if (model.format !== 'markdown') {
-      headerCb.title = 'reST 表格可以没有表头';
+    var markdown = baseModel.format === 'markdown';
+    headerCb.checked = controller.firstRowIsHeader();
+    if (markdown) {
+      headerCb.checked = true;
+      headerCb.disabled = true;
+      headerCb.title = 'Markdown 管道表格必须有表头';
+    } else {
+      headerCb.title = '控制第一行是否为表头';
+    }
+    showIssues(status, issues);
+    if (!caps.spans) {
+      var mergeBtn = overlay.querySelector('[data-table-act="merge"]');
+      var splitBtn = overlay.querySelector('[data-table-act="split"]');
+      if (mergeBtn) mergeBtn.style.display = 'none';
+      if (splitBtn) splitBtn.style.display = 'none';
     }
 
-    function readInputs() {
-      table.querySelectorAll('textarea[data-r], input[data-r]').forEach(function (input) {
-        var r = parseInt(input.getAttribute('data-r'), 10);
-        var c = parseInt(input.getAttribute('data-c'), 10);
-        if (model.rows[r] && model.rows[r][c] !== undefined) {
-          model.rows[r][c] = input.value;
-        }
-      });
-      table.querySelectorAll('select[data-align-c]').forEach(function (sel) {
-        var c = parseInt(sel.getAttribute('data-align-c'), 10);
-        if (model.align[c] !== undefined) model.align[c] = sel.value;
-      });
-      model.header = !!headerCb.checked;
-    }
-
-    function blankRow(cols) {
-      var row = [];
-      for (var i = 0; i < cols; i++) row.push('');
-      return row;
-    }
-
-    var MAX_CELL_HEIGHT = 180;
-    function autoSizeCell(area) {
-      if (!area) return;
-      area.style.height = 'auto';
-      var needed = area.scrollHeight || 28;
-      area.style.height = Math.min(Math.max(needed, 28), MAX_CELL_HEIGHT) + 'px';
-      area.style.overflowY = needed > MAX_CELL_HEIGHT ? 'auto' : 'hidden';
-    }
-
-    function render() {
-      var cols = Math.max(1, model.rows[0] ? model.rows[0].length : model.align.length);
-      model.rows.forEach(function (row) {
-        while (row.length < cols) row.push('');
-        row.length = cols;
-      });
-      while (model.align.length < cols) model.align.push('default');
-      model.align.length = cols;
-
-      var html = '<tr class="nm-table-col-actions"><td class="nm-table-gutter"></td>';
-      for (var c = 0; c < cols; c++) {
-        html += '<td><button type="button" class="nm-table-del" data-del-col="' + c +
-          '" title="删除这一列">' + iconHtml('close') + '</button></td>';
+    function close() {
+      if (window.__nmTableController === controller) window.__nmTableController = null;
+      if (controller) {
+        try { controller.destroy(); } catch (e) {}
+        controller = null;
       }
-      html += '</tr>';
-      if (model.format === 'markdown') {
-        html += '<tr class="nm-table-align-row"><td class="nm-table-gutter"></td>';
-        for (var ac = 0; ac < cols; ac++) {
-          html += '<td><select data-align-c="' + ac + '">' +
-            '<option value="default">默认</option>' +
-            '<option value="left">左对齐</option>' +
-            '<option value="center">居中</option>' +
-            '<option value="right">右对齐</option>' +
-            '</select></td>';
-        }
-        html += '</tr>';
-      }
-      model.rows.forEach(function (row, r) {
-        var cls = model.header && r === 0 ? ' class="nm-table-header-row"' : '';
-        html += '<tr' + cls + '><td class="nm-table-gutter">' + (r + 1) + '</td>';
-        row.forEach(function (value, c) {
-          html += '<td><textarea rows="1" data-r="' + r + '" data-c="' + c +
-            '"></textarea></td>';
-        });
-        html += '<td class="nm-table-row-actions"><button type="button" class="nm-table-del" data-del-row="' +
-          r + '" title="删除这一行">' + iconHtml('close') + '</button></td></tr>';
-      });
-      table.innerHTML = html;
-      table.querySelectorAll('textarea[data-r]').forEach(function (area) {
-        var r = parseInt(area.getAttribute('data-r'), 10);
-        var c = parseInt(area.getAttribute('data-c'), 10);
-        area.value = model.rows[r] && model.rows[r][c] != null ? String(model.rows[r][c]) : '';
-        autoSizeCell(area);
-      });
-      headerCb.checked = model.header;
-      overlay.querySelectorAll('select[data-align-c]').forEach(function (sel) {
-        var c = parseInt(sel.getAttribute('data-align-c'), 10);
-        sel.value = model.align[c] || 'default';
-      });
-    }
-
-    function escapeAttr(value) {
-      return String(value == null ? '' : value)
-        .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-        .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      document.body.classList.remove('nm-note-open');
     }
 
     headerCb.addEventListener('change', function () {
-      readInputs();
-      render();
+      if (markdown) { headerCb.checked = true; return; }
+      controller.setHeaderRow(!!headerCb.checked);
+      headerCb.checked = controller.firstRowIsHeader();
     });
 
     overlay.querySelectorAll('[data-table-act]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        readInputs();
         var act = btn.getAttribute('data-table-act');
-        if (act === 'add-row') {
-          var cols = Math.max(1, model.rows[0] ? model.rows[0].length : 1);
-          model.rows.push(blankRow(cols));
-        } else if (act === 'add-col') {
-          model.rows.forEach(function (row) { row.push(''); });
-          model.align.push('default');
-        } else if (act === 'del-row') {
-          if (model.rows.length > 1) model.rows.pop();
-        } else if (act === 'del-col') {
-          var width = model.rows[0] ? model.rows[0].length : 1;
-          if (width > 1) {
-            model.rows.forEach(function (row) { row.pop(); });
-            model.align.pop();
-          }
-        }
-        render();
+        if (act === 'add-row') controller.addRowBelow();
+        else if (act === 'add-col') controller.addColumnRight();
+        else if (act === 'del-row') controller.deleteRow();
+        else if (act === 'del-col') controller.deleteColumn();
+        else if (act === 'merge') controller.mergeCells();
+        else if (act === 'split') controller.splitCell();
+        else if (act === 'undo') controller.undo();
+        else if (act === 'redo') controller.redo();
+        controller.focus();
       });
     });
-
-    table.addEventListener('input', function (event) {
-      var target = event.target;
-      if (target && target.matches && target.matches('textarea[data-r]')) autoSizeCell(target);
-    });
-
-    table.addEventListener('click', function (event) {
-      var button = event.target.closest && event.target.closest('[data-del-row], [data-del-col]');
-      if (!button) return;
-      readInputs();
-      if (button.hasAttribute('data-del-row')) {
-        var row = parseInt(button.getAttribute('data-del-row'), 10);
-        if (model.rows.length > 1 && row >= 0 && row < model.rows.length) {
-          model.rows.splice(row, 1);
-          render();
+    overlay.querySelectorAll('[data-table-align]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (controller.setAlign(btn.getAttribute('data-table-align'))) {
+          showIssues(status, []);
         }
-      } else {
-        var col = parseInt(button.getAttribute('data-del-col'), 10);
-        var width = model.rows[0] ? model.rows[0].length : 1;
-        if (width > 1 && col >= 0 && col < width) {
-          model.rows.forEach(function (r) { r.splice(col, 1); });
-          model.align.splice(col, 1);
-          render();
-        }
-      }
+        controller.focus();
+      });
     });
-
-    function close() {
-      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-      document.body.classList.remove('nm-note-open');
-    }
 
     overlay.querySelector('.nm-note-close').addEventListener('click', close);
     overlay.querySelector('.nm-note-cancel').addEventListener('click', close);
@@ -287,38 +278,53 @@
     });
 
     function applyTable() {
-      readInputs();
-      status.textContent = '生成源码…';
-      status.style.color = '';
-      return api('/api/table_serialize', {
-        format: model.format,
-        header: model.header,
-        align: model.align,
-        rows: model.rows
-      }).then(function (data) {
-        var startLine = insertOnly ? insertLine : block.start_line;
-        var start = {line: startLine, ch: 0};
+      var model = controller.getDocument();
+      var source = model.source || baseModel.source || {};
+      var sourceStart = insertOnly ? insertLine : Number(source.start_line || 0);
+      var sourceEnd = insertOnly ? insertLine : Number(source.end_line || sourceStart);
+      if (!insertOnly && source.original) {
+        var current = cm.getRange(
+          {line: sourceStart, ch: 0},
+          {line: sourceEnd, ch: cm.getLine(sourceEnd).length}
+        ).replace(/\r\n/g, '\n');
+        if (current !== String(source.original).replace(/\r\n/g, '\n')) {
+          showIssues(status, [{level: 'error', message: '源文件中的表格已变化，请关闭后重新打开表格编辑器'}]);
+          return;
+        }
+      }
+      showIssues(status, [{level: 'info', message: '生成源码…'}]);
+      return api('/api/table_serialize', model).then(function (data) {
+        var start = {line: sourceStart, ch: 0};
         var end;
         if (insertOnly) {
-          end = {line: startLine, ch: 0};
+          end = {line: sourceStart, ch: 0};
         } else {
-          var endLine = block.end_line + 1;
+          var endLine = sourceEnd + 1;
           end = endLine < cm.lineCount()
             ? {line: endLine, ch: 0}
-            : {line: block.end_line, ch: cm.getLine(block.end_line).length};
+            : {line: sourceEnd, ch: cm.getLine(sourceEnd).length};
         }
         cm.replaceRange(data.text, start, end);
         var lines = data.text.replace(/\n$/, '').split('\n');
-        block.start_line = startLine;
-        block.end_line = startLine + Math.max(0, lines.length - 1);
+        baseModel.source = Object.assign({}, source, {
+          start_line: sourceStart,
+          end_line: sourceStart + Math.max(0, lines.length - 1),
+          original: lines.join('\n')
+        });
         insertOnly = false;
-        cm.setCursor({line: startLine, ch: 0});
+        cm.setCursor({line: sourceStart, ch: 0});
         close();
         cm.focus();
-        setStatus('表格已应用到源文件；请继续编辑文本，完成后保存退出');
+        var note = data.format_changed ? '（已规范化为 reST grid table）' : '';
+        var extraIssues = Array.isArray(data.issues) ? data.issues : [];
+        if (extraIssues.length) {
+          note += '；' + extraIssues.map(function (i) { return i.message || ''; }).join('；');
+        }
+        setStatus('表格已应用到源文件' + note + '；请继续编辑文本，完成后保存退出', false);
       }).catch(function (err) {
-        status.textContent = err.message || String(err);
-        status.style.color = '#f88';
+        var issues = err && err.data && Array.isArray(err.data.issues) ? err.data.issues : [];
+        if (issues.length) showIssues(status, issues);
+        else showIssues(status, [{level: 'error', message: err.message || String(err)}]);
       });
     }
 
@@ -326,9 +332,7 @@
       applyTable();
     });
 
-    render();
-    var first = table.querySelector('textarea[data-r], input[data-r]');
-    if (first) first.focus();
+    controller.focus();
   }
 
   document.addEventListener('DOMContentLoaded', ensureButton);

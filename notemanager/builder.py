@@ -1798,6 +1798,7 @@ _RUNTIME_STATIC_TOP_LEVEL = {
     "nm-external-editor.js",
     "nm-annotations.js",
     "nm-refs.js",
+    "nm-table-rich.js",
     "nm-table-editor.js",
     "nm-math-editor.js",
     "nm-mermaid-editor.js",
@@ -2022,6 +2023,7 @@ def _ensure_overview_assets(html_dir) -> None:
         or "nm-annotate-overlay" not in annotations_js
         or "nm-ref-choice-list" not in refs_js
         or "nm-source-table" not in table_editor_js
+        or "NmTableRich" not in table_editor_js
         or "nm-source-math" not in math_editor_js
         or "nm-source-object" not in object_editor_js
         or "nm-source-mermaid" not in mermaid_editor_js
@@ -2778,6 +2780,22 @@ pre.nm-plaintext { white-space: pre-wrap; overflow-wrap: anywhere; background: #
                 font-size: 15px; line-height: 1; padding: 1px 4px; border-radius: 3px; }
 .nm-table-del:hover { background: #ffebee; }
 .nm-table-align-row select { width: 100%; font-size: 11px; padding: 2px; }
+.nm-table-rich-wrap { overflow: auto; max-height: 60vh; border: 1px solid #e0e6e9;
+                      border-radius: 4px; padding: 8px; background: #fff; }
+.nm-table-rich-content { outline: none; }
+.nm-table-rich-content table { border-collapse: collapse; width: 100%; table-layout: auto; }
+.nm-table-rich-content th, .nm-table-rich-content td {
+    border: 1px solid #dfe7eb; padding: 4px 6px; vertical-align: top; min-width: 70px;
+    position: relative; }
+.nm-table-rich-content th { background: #f5f9ff; font-weight: 600; }
+.nm-table-rich-content p { margin: 0; white-space: pre-wrap; line-height: 1.45; }
+.nm-table-rich-content td[data-nm-readonly="true"], .nm-table-rich-content th[data-nm-readonly="true"] {
+    background: #f7f8fa; color: #607d8b; }
+.nm-table-rich-content .selectedCell:after {
+    content: ""; position: absolute; inset: 0; background: rgba(66, 133, 244, .14);
+    pointer-events: none; }
+.nm-table-rich-content .nm-table-selected-cell { outline: 2px solid #90caf9; }
+.nm-table-toolbar .nm-table-align-group { display: inline-flex; gap: 2px; }
 
 /* Reading state and "since last visit" */
 .nm-reading-controls { display: flex; align-items: center; gap: 6px; }

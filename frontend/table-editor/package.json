@@ -1,0 +1,21 @@
+{
+  "name": "notemanager-table-editor",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Rich document-table editor bundle for NoteManager",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@tiptap/core": "3.35.3",
+    "@tiptap/extension-document": "3.35.3",
+    "@tiptap/extension-paragraph": "3.35.3",
+    "@tiptap/extension-table": "3.35.3",
+    "@tiptap/extension-text": "3.35.3",
+    "@tiptap/pm": "3.35.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
