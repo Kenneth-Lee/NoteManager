@@ -3966,6 +3966,182 @@ window.addEventListener('load', function () {
     assert "暂不支持" in result["status"], result
 
 
+def test_table_editor_delete_limits_and_markdown_header_guard(tmp_path):
+    """Markdown 表头不可删除；最后一行/最后一列继续删除时被拦住并提示。"""
+    ui = _make_project(
+        tmp_path,
+        "# T\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+        ext=".md",
+    )
+    page = ui / "a.html"
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        var cm = window.__nmCM;
+        cm.setCursor({line: 4, ch: 2});
+        document.getElementById('nm-source-table').click();
+      } catch (e) { out.error = String(e); document.title = JSON.stringify(out); return; }
+      setTimeout(function () {
+        try {
+          var controller = window.__nmTableController;
+          var headerCb = document.getElementById('nm-table-header');
+          var status = document.getElementById('nm-table-status');
+          out.headerDisabled = headerCb.disabled && headerCb.checked;
+          function selectText(txt) {
+            var pos = null;
+            controller._editor.state.doc.descendants(function (node, p) {
+              if (pos === null && node.isText && node.text === txt) pos = p;
+            });
+            if (pos !== null) controller._editor.chain().focus().setTextSelection(pos).run();
+          }
+          function snap() {
+            var doc = controller.getDocument();
+            return {rows: doc.n_rows, cols: doc.n_cols, header: doc.header_rows};
+          }
+          var delRow = document.querySelector('[data-table-act="del-row"]');
+          var delCol = document.querySelector('[data-table-act="del-col"]');
+          var addRow = document.querySelector('[data-table-act="add-row"]');
+          var addCol = document.querySelector('[data-table-act="add-col"]');
+          selectText('A');
+          delRow.click();
+          out.afterHeaderDelete = snap();
+          out.headerDeleteStatus = status.textContent;
+          selectText('1');
+          delRow.click();
+          out.afterBodyDelete = snap();
+          delRow.click();
+          out.afterLastRowDelete = snap();
+          out.lastRowStatus = status.textContent;
+          addRow.click();
+          out.afterAddRow = snap();
+          selectText('A');
+          delCol.click();
+          out.afterFirstColDelete = snap();
+          delCol.click();
+          out.afterLastColDelete = snap();
+          out.lastColStatus = status.textContent;
+          addCol.click();
+          out.afterAddCol = snap();
+          document.title = JSON.stringify(out);
+        } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+      }, 500);
+    }, 400);
+  }, 900);
+});
+</script>""",
+        api_handler=_table_api_handler(),
+        budget_ms=9000,
+    )
+    assert result.get("error") is None, result
+    assert result["headerDisabled"] is True, result
+    assert result["afterHeaderDelete"] == {"rows": 2, "cols": 2, "header": 1}, result
+    assert "不能删除表头行" in result["headerDeleteStatus"], result
+    assert result["afterBodyDelete"] == {"rows": 1, "cols": 2, "header": 1}, result
+    assert result["afterLastRowDelete"] == {"rows": 1, "cols": 2, "header": 1}, result
+    assert "至少保留一行" in result["lastRowStatus"], result
+    assert result["afterAddRow"]["rows"] == 2, result
+    assert result["afterFirstColDelete"] == {"rows": 2, "cols": 1, "header": 1}, result
+    assert result["afterLastColDelete"] == {"rows": 2, "cols": 1, "header": 1}, result
+    assert "至少保留一列" in result["lastColStatus"], result
+    assert result["afterAddCol"]["cols"] == 2, result
+
+
+def test_table_editor_toggle_rst_header_and_readonly_blocks(tmp_path):
+    """reST 表头可切换；块级单元格只读、拒绝输入事件，写回仍保留原文。"""
+    source = (
+        "Title\n=====\n\n"
+        "+---------------+-----------+\n"
+        "| first para    | **bold**  |\n"
+        "|               | second    |\n"
+        "| second para   |           |\n"
+        "+===============+===========+\n"
+        "| x             | y         |\n"
+        "+---------------+-----------+\n"
+    )
+    ui = _make_project(tmp_path, source, ext=".rst")
+    page = ui / "a.html"
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    document.querySelector('.nm-tab[data-tab="source"]').click();
+    setTimeout(function () {
+      var out = {};
+      try {
+        var cm = window.__nmCM;
+        cm.setCursor({line: 4, ch: 2});
+        document.getElementById('nm-source-table').click();
+      } catch (e) { out.error = String(e); document.title = JSON.stringify(out); return; }
+      setTimeout(function () {
+        try {
+          var controller = window.__nmTableController;
+          var ro = document.querySelectorAll('.nm-table-rich-content [data-nm-readonly="true"]');
+          out.readonlyCount = ro.length;
+          out.blockText = ro.length ? ro[0].textContent : '';
+          if (ro.length) {
+            var p = ro[0].querySelector('p') || ro[0];
+            var before = new Event('beforeinput', {bubbles: true, cancelable: true});
+            Object.defineProperty(before, 'inputType', {value: 'insertText'});
+            p.dispatchEvent(before);
+            out.blockedBeforeInput = before.defaultPrevented;
+            var key = new KeyboardEvent('keydown', {key: 'a', bubbles: true, cancelable: true});
+            p.dispatchEvent(key);
+            out.blockedKey = key.defaultPrevented;
+            var paste = new Event('paste', {bubbles: true, cancelable: true});
+            p.dispatchEvent(paste);
+            out.blockedPaste = paste.defaultPrevented;
+          }
+          var headerCb = document.getElementById('nm-table-header');
+          out.headerBefore = controller.getDocument().header_rows;
+          headerCb.checked = false;
+          headerCb.dispatchEvent(new Event('change', {bubbles: true}));
+          out.headerOff = controller.getDocument().header_rows;
+          headerCb.checked = true;
+          headerCb.dispatchEvent(new Event('change', {bubbles: true}));
+          out.headerOn = controller.getDocument().header_rows;
+          headerCb.checked = false;
+          headerCb.dispatchEvent(new Event('change', {bubbles: true}));
+          out.headerFinal = controller.getDocument().header_rows;
+          out.checkedAfter = headerCb.checked;
+          document.getElementById('nm-table-apply').click();
+          setTimeout(function () {
+            var src = window.__nmCM ? window.__nmCM.getValue() : '';
+            out.source = src;
+            out.noHeaderBorder = src.indexOf('+===+') < 0;
+            out.keptBlocks = src.indexOf('first para') >= 0 && src.indexOf('second para') >= 0;
+            document.title = JSON.stringify(out);
+          }, 700);
+        } catch (e) { out.error = String(e); document.title = JSON.stringify(out); }
+      }, 500);
+    }, 400);
+  }, 900);
+});
+</script>""",
+        api_handler=_table_api_handler(),
+        budget_ms=9000,
+    )
+    assert result.get("error") is None, result
+    assert result["readonlyCount"] == 1, result
+    assert "first para" in result["blockText"] and "second para" in result["blockText"], result
+    assert result["blockedBeforeInput"] is True, result
+    assert result["blockedKey"] is True, result
+    assert result["blockedPaste"] is True, result
+    assert result["headerBefore"] == 1, result
+    assert result["headerOff"] == 0, result
+    assert result["headerOn"] == 1, result
+    assert result["headerFinal"] == 0, result
+    assert result["checkedAfter"] is False, result
+    assert result["noHeaderBorder"] is True, result
+    assert result["keptBlocks"] is True, result
+
+
 def test_window_title_starts_with_client_id(tmp_path):
     ui = _make_project(tmp_path, "# 标题甲\n\n正文\n")
     page = ui / "a.html"

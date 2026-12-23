@@ -350,6 +350,27 @@ function setCurrentColumnAlign(editor, value) {
   }
 }
 
+function tableDimensions(editor) {
+  let info = null
+  editor.state.doc.descendants((node) => {
+    if (info === null && node.type.name === 'table') {
+      const map = TableMap.get(node)
+      info = { rows: map.height, cols: map.width }
+      return false
+    }
+    return true
+  })
+  return info || { rows: 0, cols: 0 }
+}
+
+function currentRowIndex(editor) {
+  try {
+    return selectedRect(editor.state).top
+  } catch (e) {
+    return -1
+  }
+}
+
 function ensureMergeSelection(editor) {
   const state = editor.state
   if (state.selection instanceof CellSelection) return true
@@ -456,12 +477,33 @@ function mount(container, options) {
       try { editor.destroy() } catch (e) {}
       container.innerHTML = ''
     },
-    addRowAbove() { try { editor.chain().focus().addRowBefore().run() } catch (e) {} },
-    addRowBelow() { try { editor.chain().focus().addRowAfter().run() } catch (e) {} },
-    deleteRow() { try { editor.chain().focus().deleteRow().run() } catch (e) {} },
-    addColumnLeft() { try { editor.chain().focus().addColumnBefore().run() } catch (e) {} },
-    addColumnRight() { try { editor.chain().focus().addColumnAfter().run() } catch (e) {} },
-    deleteColumn() { try { editor.chain().focus().deleteColumn().run() } catch (e) {} },
+    addRowAbove() { try { return !!editor.chain().focus().addRowBefore().run() } catch (e) { return false } },
+    addRowBelow() { try { return !!editor.chain().focus().addRowAfter().run() } catch (e) { return false } },
+    deleteRow() {
+      const dim = tableDimensions(editor)
+      if (dim.rows <= 1) return { ok: false, reason: 'last_row', message: '表格至少保留一行' }
+      if (model.format === 'markdown' && currentRowIndex(editor) <= 0) {
+        return { ok: false, reason: 'header_row', message: 'Markdown 表格不能删除表头行' }
+      }
+      try {
+        const ok = !!editor.chain().focus().deleteRow().run()
+        return ok ? { ok: true } : { ok: false, message: '删除行失败' }
+      } catch (e) {
+        return { ok: false, message: '删除行失败' }
+      }
+    },
+    addColumnLeft() { try { return !!editor.chain().focus().addColumnBefore().run() } catch (e) { return false } },
+    addColumnRight() { try { return !!editor.chain().focus().addColumnAfter().run() } catch (e) { return false } },
+    deleteColumn() {
+      const dim = tableDimensions(editor)
+      if (dim.cols <= 1) return { ok: false, reason: 'last_col', message: '表格至少保留一列' }
+      try {
+        const ok = !!editor.chain().focus().deleteColumn().run()
+        return ok ? { ok: true } : { ok: false, message: '删除列失败' }
+      } catch (e) {
+        return { ok: false, message: '删除列失败' }
+      }
+    },
     mergeCells() {
       if (!capabilities.spans) return false
       if (!ensureMergeSelection(editor)) return false

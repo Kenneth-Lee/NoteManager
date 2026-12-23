@@ -395,3 +395,41 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r.get("error") is None, r
     assert r["choice"] is False, r
     assert r["title"] == "示意图编辑", r
+
+
+
+def test_object_command_reports_unsupported_table_status(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _make_project, _run_browser, _table_api_handler
+
+    source = (
+        "Title\n=====\n\n.. list-table:: 示例\n"
+        "   :header-rows: 1\n\n   * - A\n     - B\n   * - 1\n     - 2\n"
+    )
+    ui = _make_project(tmp_path, source, ext=".rst")
+    page = ui / "a.html"
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  document.querySelector('.nm-tab[data-tab="source"]').click();
+  setTimeout(function () {
+    var out = {};
+    try {
+      var cm = window.__nmCM;
+      cm.setCursor({line: 5, ch: 3});
+      document.getElementById('nm-source-object').click();
+      setTimeout(function () {
+        out.status = (document.getElementById('nm-source-status') || {}).textContent || '';
+        out.chooser = !!document.querySelector('.nm-object-create');
+        out.tableOverlay = !!document.querySelector('.nm-table-overlay');
+        document.title = JSON.stringify(out);
+      }, 500);
+    } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+  }, 400);
+}, 900); });
+</script>"""
+    r = _run_browser(page, script, api_handler=_table_api_handler(), budget_ms=8000)
+    assert r.get("error") is None, r
+    assert r["chooser"] is False, r
+    assert r["tableOverlay"] is False, r
+    assert "list-table" in r["status"] and "暂不支持" in r["status"], r

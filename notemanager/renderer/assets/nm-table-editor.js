@@ -248,14 +248,20 @@
     overlay.querySelectorAll('[data-table-act]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var act = btn.getAttribute('data-table-act');
+        var result = null;
         if (act === 'add-row') controller.addRowBelow();
         else if (act === 'add-col') controller.addColumnRight();
-        else if (act === 'del-row') controller.deleteRow();
-        else if (act === 'del-col') controller.deleteColumn();
-        else if (act === 'merge') controller.mergeCells();
-        else if (act === 'split') controller.splitCell();
+        else if (act === 'del-row') result = controller.deleteRow();
+        else if (act === 'del-col') result = controller.deleteColumn();
+        else if (act === 'merge') result = controller.mergeCells();
+        else if (act === 'split') result = controller.splitCell();
         else if (act === 'undo') controller.undo();
         else if (act === 'redo') controller.redo();
+        if (result && result.ok === false && result.message) {
+          showIssues(status, [{level: 'info', message: result.message}]);
+        } else if (result && result.ok === true) {
+          showIssues(status, []);
+        }
         controller.focus();
       });
     });

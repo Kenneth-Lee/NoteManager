@@ -33,7 +33,7 @@
     button.click();
   }
 
-  function tableExists(cfg, cm) {
+  function tableStatus(cfg, cm) {
     return fetch('/api/table_parse', {
       method: 'POST',
       headers: {'Content-Type': 'application/json; charset=utf-8'},
@@ -45,9 +45,13 @@
     }).then(function (response) {
       return response.json();
     }).then(function (data) {
-      return !!(data && data.ok);
+      if (data && data.ok) return {status: 'ok', message: ''};
+      return {
+        status: (data && data.status) || 'not_found',
+        message: (data && data.error) || ''
+      };
     }).catch(function () {
-      return false;
+      return {status: 'not_found', message: ''};
     });
   }
 
@@ -185,10 +189,14 @@
       return;
     }
     setStatus('识别光标处的图片、表格或公式…');
-    tableExists(cfg, cm).then(function (isTable) {
-      if (isTable) {
+    tableStatus(cfg, cm).then(function (table) {
+      if (table.status === 'ok') {
         setStatus('');
         clickButton('nm-source-table');
+        return;
+      }
+      if (table.status === 'unsupported') {
+        setStatus(table.message || '当前表格暂不支持图形编辑，请继续在源码中编辑', true);
         return;
       }
       var formula = window.nmMathEditor &&
