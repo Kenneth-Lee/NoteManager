@@ -3,7 +3,11 @@
 Each browser tab keeps a stable client id in ``window.name``.  The id survives
 same-tab navigation/reload but is not shared with tabs opened from the page,
 which is what the daemon uses to distinguish the main page from secondary
-pages.
+pages.  Background tabs drop their SSE stream (per-host connection limit); they
+announce that to the daemon (``/api/client_sleep`` before dropping,
+``/api/client_gone`` on pagehide) so the daemon can tell "tab in background"
+from "tab closed" and queue commands addressed to them by id instead of opening
+a second tab with the same id.
 """
 
 CLIENT_BOOTSTRAP_JS = r"""
@@ -178,15 +182,49 @@ CLIENT_BOOTSTRAP_JS = r"""
             }).catch(function () {});
         } catch (e) {}
     };
+    /* 页面转入后台 / 关闭时告诉 daemon。daemon 只看得到 SSE 连接，分不清“标签页在后台”和
+       “标签页已关闭”：--new tmp / --id tmp 曾因为 tmp 在后台（不持有 SSE）而被当成页面不存在，
+       另开一个同样叫 tmp 的标签页。转入后台前先登记，daemon 就把发给它的事件排队，回前台重连时
+       下发；关闭（pagehide 且不进 bfcache）时撤销登记。 */
+    var nmAsleep = false;
+    window.NMSleep = function () {
+        nmAsleep = true;
+        try {
+            fetch('/api/client_sleep', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({client_id: window.NM_CLIENT_ID, path: window.location.pathname}),
+                keepalive: true
+            }).catch(function () {});
+        } catch (e) {}
+    };
+    window.NMGone = function () {
+        /* 只在登记过后台时才需要撤销：在线页面关闭时 daemon 看到连接断开就够了 */
+        if (!nmAsleep) return;
+        nmAsleep = false;
+        try {
+            fetch('/api/client_gone', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({client_id: window.NM_CLIENT_ID}),
+                keepalive: true
+            }).catch(function () {});
+        } catch (e) {}
+    };
     window.addEventListener('focus', window.NMPingActive);
     /* 浏览器对同一主机只给有限条连接（Firefox 6 条），每页一条 SSE 会把它们占满：开到第六七个
        标签页后新页面就一直“正在传输数据”。后台标签页不持有 SSE（断开 = 页面离线，daemon 的主页面
-       选举本来就能处理），回到前台再连；重连时若工程在后台期间重建过，就整页刷新补上。 */
+       选举本来就能处理），回到前台再连；重连时若工程在后台期间重建过，就整页刷新补上。
+       断开前先发后台信标（NMSleep），让 daemon 知道页面还在。 */
     var nmStreamOpenedAt = 0, nmPageLoadedAt = Date.now(), nmHideTimer = null;
     document.addEventListener('visibilitychange', function () {
         if (document.hidden) {
             if (nmHideTimer) clearTimeout(nmHideTimer);
-            nmHideTimer = setTimeout(function () { closeEventStream(); nmHideTimer = null; }, 300);
+            nmHideTimer = setTimeout(function () {
+                window.NMSleep();
+                closeEventStream();
+                nmHideTimer = null;
+            }, 300);
             return;
         }
         if (nmHideTimer) { clearTimeout(nmHideTimer); nmHideTimer = null; }
@@ -272,6 +310,8 @@ CLIENT_BOOTSTRAP_JS = r"""
 
     function openEventStream() {
         nmStreamOpenedAt = Date.now();
+        /* 重连即回到在线状态：daemon 在登记时撤销后台记录并下发排队事件 */
+        nmAsleep = false;
         closeEventStream();
         try {
             es = new EventSource(
@@ -304,13 +344,19 @@ CLIENT_BOOTSTRAP_JS = r"""
     // An SSE stream never ends by itself.  If it is not closed here, the
     // browser keeps it in the per-host connection pool; after a few page
     // navigations the pool is full and the next page waits tens of seconds.
-    window.addEventListener('pagehide', closeEventStream);
+    window.addEventListener('pagehide', function (e) {
+        closeEventStream();
+        /* 不进 bfcache 的离开（关闭标签页，或后台页面自己导航）：撤销后台登记，否则 daemon 会
+           一直以为它还在后台、把发给它的事件排队给一个不存在的页面。 */
+        if (!(e && e.persisted)) window.NMGone();
+    });
     window.addEventListener('pageshow', function (e) {
         if (e.persisted && !es) openEventStream();
     });
 
     /* 在后台标签页里打开的页面（如中键/新标签页打开引用）：一开始就是 hidden，不会有 visibilitychange，
-       所以这里就不连；回到前台再连 */
+       所以这里就不连，并直接登记为后台页面（这样 --new ID / --id ID 也能找到它）；回到前台再连 */
     if (!document.hidden) openEventStream();
+    else window.NMSleep();
 })();
 """

@@ -356,12 +356,16 @@ class WebHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
         info = self.daemon_ref.register_web_client(self.wfile, client_id, path)
+        # 后台期间排队的 cli_view / cli_search：init 之后立即下发，页面一回前台就跳转
+        pending = info.pop("pending", None) or []
         try:
             # Send initial state (includes the assigned client id and main role).
             status = self.daemon_ref.get_status()
             data = dict(status.get("data", {}))
             data.update(info)
             self._sse_send("init", data)
+            for event_type, payload in pending:
+                self._sse_send(event_type, payload)
 
             # SSE is one-way; read the request stream in a helper thread so a
             # browser tab close/navigation is noticed immediately instead of
@@ -584,6 +588,14 @@ class WebHandler(BaseHTTPRequestHandler):
             resp = self.daemon_ref.handle_default(data)
         elif path == "/api/client_active":
             resp = self.daemon_ref.touch_web_client(str(data.get("client_id", "")))
+        elif path == "/api/client_sleep":
+            # 页面转入后台、断开 SSE 前：登记为后台页面（--new/--id 指向它时排队而不是另开同 id 页）
+            resp = self.daemon_ref.sleep_web_client(
+                str(data.get("client_id", "")), str(data.get("path", ""))
+            )
+        elif path == "/api/client_gone":
+            # 页面关闭（pagehide 不进 bfcache）：撤销后台登记与排队事件
+            resp = self.daemon_ref.gone_web_client(str(data.get("client_id", "")))
         elif path == "/api/temp_template_image":
             resp = self.daemon_ref.create_temp_template_image(
                 str(data.get("temp_key", "")),

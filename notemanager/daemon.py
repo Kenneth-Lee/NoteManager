@@ -106,6 +106,9 @@ def _svg_asset_error(text: str) -> str | None:
 # A main page that disconnects (navigation/reload) keeps its role for a short
 # grace period so a normal page transition does not hand the role to another tab.
 WEB_MAIN_GRACE_SECONDS = 3.0
+# 后台页面登记（页面转入后台、SSE 断开前发来的信标）的保留上限：浏览器崩溃/强杀拿不到 pagehide
+# 时兜底，超过这个时长的登记不再当成“页面还在后台”，--new ID 可以重新开一个同 id 的页面。
+WEB_SLEEP_MAX_SECONDS = 7 * 24 * 3600
 _WEB_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
 
@@ -764,6 +767,12 @@ class NoteManagerDaemon:
         self._web_state_path = HOME_NM_DIR / "web_state.json"
         self._main_id: str | None = None
         self._main_disconnected_since: float | None = None
+        # 转入后台的页面（标签页还在，只是不持有 SSE）及其排队中的事件：后台标签页会主动断开
+        # SSE（见 web_client_js.py），daemon 仅凭连接表分不清“在后台”和“已关闭”，--new tmp /
+        # --id tmp 曾因此误判页面不存在而另开一个同 id 的标签页。现在页面转入后台前先登记，
+        # 指向它的事件先排队，页面回前台重连时在 init 之后下发。
+        self._web_sleeping: dict[str, dict] = {}
+        self._web_pending: dict[str, list[tuple[str, dict]]] = {}
         self._load_web_state()
         self._stale_dirs: dict[str, str] = {}
         self._stale_dirs_lock = threading.Lock()
@@ -791,22 +800,36 @@ class NoteManagerDaemon:
 
     def _load_web_state(self) -> None:
         main_id = None
+        sleeping: dict[str, dict] = {}
         try:
             raw = self._web_state_path.read_text(encoding="utf-8")
             data = json.loads(raw)
             candidate = str(data.get("main_client_id") or "").strip()
             if self._valid_web_client_id(candidate):
                 main_id = candidate
-        except (OSError, ValueError, json.JSONDecodeError):
+            # 后台页面登记跨 daemon 重启保留：重启期间浏览器里的后台标签页不会重连，
+            # 不保留的话重启后 --new ID 又会把它们当成不存在。
+            for cid, rec in (data.get("sleeping") or {}).items():
+                if self._valid_web_client_id(cid) and isinstance(rec, dict):
+                    sleeping[str(cid)] = {
+                        "path": self._normalize_web_path(str(rec.get("path") or "/")),
+                        "since": float(rec.get("since") or 0),
+                    }
+        except (OSError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
             main_id = None
+            sleeping = {}
         self._main_id = main_id
         self._main_disconnected_since = time.time() if main_id else None
+        self._web_sleeping = sleeping
 
     def _save_web_state_locked(self) -> None:
         try:
             self._web_state_path.parent.mkdir(parents=True, exist_ok=True)
             self._web_state_path.write_text(
-                json.dumps({"main_client_id": self._main_id}, ensure_ascii=False, indent=2),
+                json.dumps(
+                    {"main_client_id": self._main_id, "sleeping": self._web_sleeping},
+                    ensure_ascii=False, indent=2,
+                ),
                 encoding="utf-8",
             )
         except OSError as e:
@@ -841,7 +864,10 @@ class NoteManagerDaemon:
 
         if requested:
             with self._web_lock:
-                existing = broadcaster.get_client(requested)
+                # 已登记为后台页面的优先按后台处理：信标在页面断开 SSE 之前发出，此后最多约一秒
+                # 连接表里还有它，但写进去的事件已经没人收了。
+                sleeping = requested in self._web_sleeping_locked()
+                existing = None if sleeping else broadcaster.get_client(requested)
             if existing is not None:
                 if broadcaster.send_to(requested, event_type, event_payload):
                     return {
@@ -852,6 +878,13 @@ class NoteManagerDaemon:
                         "delivered": True,
                         "target_client": requested,
                     }
+            if sleeping:
+                # 页面在后台（标签页还在，只是不持有 SSE）：不另开同 id 的标签页，
+                # 事件排队，等它回前台重连时下发。
+                with self._web_lock:
+                    return self._queue_for_sleeping_page_locked(
+                        requested, event_type, event_payload, {"url": target_url},
+                    )
 
         new_id = requested or self._new_web_client_id()
         new_url = self._append_query_param(target_url, "nm_client_id", new_id)
@@ -902,6 +935,99 @@ class NoteManagerDaemon:
         matches = [c.id for c in broadcaster.list_clients() if c.id.startswith(wanted)]
         return matches[0] if len(matches) == 1 else None
 
+    def _web_sleeping_locked(self, now: float | None = None) -> dict[str, dict]:
+        """后台页面表（调用方持 _web_lock）；顺带清掉超过保留时长的登记。"""
+        now = time.time() if now is None else now
+        expired = [
+            cid for cid, rec in self._web_sleeping.items()
+            if now - float((rec or {}).get("since") or 0) > WEB_SLEEP_MAX_SECONDS
+        ]
+        if expired:
+            for cid in expired:
+                self._web_sleeping.pop(cid, None)
+                self._web_pending.pop(cid, None)
+            self._save_web_state_locked()
+        return self._web_sleeping
+
+    def _web_sleeping_payloads_locked(self, now: float | None = None) -> list[dict]:
+        """后台页面列表，字段与在线页面一致（``asleep`` 为 True），供 status / 错误提示使用。"""
+        out = []
+        for cid, rec in self._web_sleeping_locked(now).items():
+            path = str(rec.get("path") or "/")
+            since = round(float(rec.get("since") or 0), 3)
+            out.append({
+                "id": cid,
+                "path": path,
+                "project": self._project_from_path(path),
+                "connected_at": since,
+                "last_active": since,
+                "is_main": cid == self._main_id,
+                "asleep": True,
+            })
+        out.sort(key=lambda c: (-c["last_active"], c["id"]))
+        return out
+
+    def _find_sleeping_page_locked(self, raw: str) -> str | None:
+        """按 id 或唯一前缀找后台页面。"""
+        wanted = str(raw or "").strip()
+        if not wanted:
+            return None
+        sleeping = self._web_sleeping_locked()
+        if wanted in sleeping:
+            return wanted
+        matches = [cid for cid in sleeping if cid.startswith(wanted)]
+        return matches[0] if len(matches) == 1 else None
+
+    def sleep_web_client(self, client_id: str, path: str = "") -> dict:
+        """页面转入后台（即将断开 SSE）时的信标：登记为后台页面。"""
+        cid = str(client_id or "").strip()
+        if not self._valid_web_client_id(cid):
+            return {"ok": False, "error": "无效的页面 id"}
+        with self._web_lock:
+            self._web_sleeping[cid] = {
+                "path": self._normalize_web_path(path),
+                "since": time.time(),
+            }
+            self._save_web_state_locked()
+        return {"ok": True, "id": cid}
+
+    def gone_web_client(self, client_id: str) -> dict:
+        """页面关闭（pagehide 且不进 bfcache）时的信标：撤销后台登记与排队事件。
+
+        仍在线的页面忽略：同标签页导航时新页面可能已先重连，迟到的信标不能把它踢掉；
+        这种页面本来也不在后台登记里。
+        """
+        cid = str(client_id or "").strip()
+        if not self._valid_web_client_id(cid):
+            return {"ok": False, "error": "无效的页面 id"}
+        with self._web_lock:
+            if broadcaster.get_client(cid) is not None:
+                return {"ok": True, "ignored": True}
+            if cid in self._web_sleeping:
+                self._web_sleeping.pop(cid, None)
+                self._web_pending.pop(cid, None)
+                self._save_web_state_locked()
+        return {"ok": True}
+
+    def _queue_for_sleeping_page_locked(
+        self, cid: str, event_type: str, payload: dict, extra: dict | None = None,
+    ) -> dict:
+        """给后台页面排队一个事件（同类只留最新），页面回前台重连时在 init 之后下发。"""
+        queue = [(t, p) for t, p in self._web_pending.get(cid, []) if t != event_type]
+        queue.append((event_type, payload))
+        self._web_pending[cid] = queue
+        out = dict(extra or {})
+        out.update({
+            "ok": True,
+            "queued": True,
+            "delivered": False,
+            "target_client": cid,
+            "message": f"页面 {cid} 在后台，已排队：切回该页面时打开",
+            "web_port": self.web_port,
+            "sleeping": self._web_sleeping_payloads_locked(),
+        })
+        return out
+
     def _maybe_elect_main_locked(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         if self._main_id and broadcaster.get_client(self._main_id) is not None:
@@ -942,6 +1068,11 @@ class NoteManagerDaemon:
             existing = broadcaster.get_client(cid)
             replaced = existing is not None and existing.wfile is not wfile
             broadcaster.add_client(cid, wfile, norm_path, project)
+            # 回前台重连：撤销后台登记，取出排队的事件，由 SSE 处理在 init 之后下发
+            woke = self._web_sleeping.pop(cid, None)
+            pending = self._web_pending.pop(cid, [])
+            if woke is not None:
+                self._save_web_state_locked()
 
             if self._main_id is None:
                 self._main_id = cid
@@ -961,7 +1092,9 @@ class NoteManagerDaemon:
                     self._main_id and broadcaster.get_client(self._main_id) is not None
                 ),
                 "clients": clients,
+                "sleeping": self._web_sleeping_payloads_locked(now),
                 "replaced_existing": replaced,
+                "pending": pending,
             }
 
     def unregister_web_client(self, wfile) -> None:
@@ -988,6 +1121,7 @@ class NoteManagerDaemon:
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             clients = self._web_client_payloads_locked()
+            sleeping = self._web_sleeping_payloads_locked(now)
             if not raw:
                 main = self._main_id
                 message = f"当前主页面: {main}" if main else "当前没有主页面"
@@ -999,6 +1133,7 @@ class NoteManagerDaemon:
                         main and broadcaster.get_client(main) is not None
                     ),
                     "clients": clients,
+                    "sleeping": sleeping,
                 }
             cid = self._find_web_client_locked(raw)
             if not cid:
@@ -1006,6 +1141,7 @@ class NoteManagerDaemon:
                     "ok": False,
                     "error": f"找不到已连接的页面: {raw}",
                     "clients": clients,
+                    "sleeping": sleeping,
                 }
             self._main_id = cid
             self._main_disconnected_since = None
@@ -1016,6 +1152,7 @@ class NoteManagerDaemon:
                 "main_client": cid,
                 "main_connected": True,
                 "clients": self._web_client_payloads_locked(),
+                "sleeping": self._web_sleeping_payloads_locked(),
             }
 
     @staticmethod
@@ -2338,6 +2475,7 @@ class NoteManagerDaemon:
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             web_clients = self._web_client_payloads_locked()
+            sleeping_clients = self._web_sleeping_payloads_locked(now)
             main_client = self._main_id
             main_connected = bool(
                 main_client and broadcaster.get_client(main_client) is not None
@@ -2358,6 +2496,8 @@ class NoteManagerDaemon:
                 "startup_complete": self._startup_complete_event.is_set(),
                 "clients": web_clients,
                 "client_count": len(web_clients),
+                "sleeping": sleeping_clients,
+                "sleeping_count": len(sleeping_clients),
                 "main_client": main_client,
                 "main_connected": main_connected,
                 "config_pending": config_pending["changed"],
@@ -2532,13 +2672,24 @@ class NoteManagerDaemon:
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             clients = self._web_client_payloads_locked()
+            sleeping = self._web_sleeping_payloads_locked(now)
             if raw_target:
-                target = self._find_web_client_locked(raw_target)
+                # 后台页面优先（信标先于断开 SSE 发出，连接表里可能还残留它）
+                sleeping_target = self._find_sleeping_page_locked(raw_target)
+                target = None if sleeping_target else self._find_web_client_locked(raw_target)
                 if not target:
+                    # 页面在后台（标签页还在，只是不持有 SSE）：排队等它回前台，不算找不到
+                    if sleeping_target:
+                        return self._queue_for_sleeping_page_locked(
+                            sleeping_target, "cli_search", payload,
+                            {"url": open_url, "clients": clients, "main_client": self._main_id,
+                             "main_connected": False},
+                        )
                     return {
                         "ok": False,
                         "error": f"找不到已连接的页面: {raw_target}",
                         "clients": clients,
+                        "sleeping": sleeping,
                     }
             else:
                 target = self._main_id if (
@@ -2568,6 +2719,7 @@ class NoteManagerDaemon:
             "main_client": main_client,
             "main_connected": main_connected,
             "clients": clients,
+            "sleeping": sleeping,
         }
 
     def handle_default(self, cmd: dict) -> dict:
@@ -2804,13 +2956,24 @@ class NoteManagerDaemon:
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             clients = self._web_client_payloads_locked()
+            sleeping = self._web_sleeping_payloads_locked(now)
             if raw_target:
-                target = self._find_web_client_locked(raw_target)
+                # 后台页面优先（信标先于断开 SSE 发出，连接表里可能还残留它）
+                sleeping_target = self._find_sleeping_page_locked(raw_target)
+                target = None if sleeping_target else self._find_web_client_locked(raw_target)
                 if not target:
+                    # 页面在后台（标签页还在，只是不持有 SSE）：排队等它回前台，不算找不到
+                    if sleeping_target:
+                        return self._queue_for_sleeping_page_locked(
+                            sleeping_target, "cli_view", {"url": target_url},
+                            {"url": target_url, "clients": clients, "main_client": self._main_id,
+                             "main_connected": False},
+                        )
                     return {
                         "ok": False,
                         "error": f"找不到已连接的页面: {raw_target}",
                         "clients": clients,
+                        "sleeping": sleeping,
                     }
             elif cmd.get("prefer_active"):
                 # Explorer/context-menu opens should navigate the tab the user
@@ -2847,6 +3010,7 @@ class NoteManagerDaemon:
             "main_client": main_client,
             "main_connected": main_connected,
             "clients": clients,
+            "sleeping": sleeping,
         }
 
     def get_help_html_dir(self) -> Path:

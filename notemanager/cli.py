@@ -355,27 +355,39 @@ def _format_age(timestamp) -> str:
     return f"{delta // 3600}h 前"
 
 
-def _print_web_clients_hint(clients, directories=None) -> None:
-    if not clients:
+def _print_web_clients_hint(clients, directories=None, sleeping=None) -> None:
+    """列出在线页面；后台页面（标签页还在、只是不持有 SSE）另起一段标 [后台]。"""
+    clients = list(clients or [])
+    sleeping = list(sleeping or [])
+    if not clients and not sleeping:
         print("  当前没有已连接的 Web 页面。")
         return
-    print("  已连接的页面：")
-    for c in clients:
-        mark = "[主]" if c.get("is_main") else "    "
+
+    def label_of(c):
         project = c.get("project")
         if isinstance(project, int):
             if directories and 0 <= project < len(directories):
-                label = f"[{project}] {Path(directories[project]).name}"
-            else:
-                label = f"[{project}]"
-        elif str(c.get("path") or "").startswith("/temp/"):
-            label = "(临时页)"
-        else:
-            label = "(控制台)"
-        print(
-            f"    {mark} {c.get('id')}  {label}  {c.get('path')}  "
-            f"{_format_age(c.get('last_active'))}"
-        )
+                return f"[{project}] {Path(directories[project]).name}"
+            return f"[{project}]"
+        if str(c.get("path") or "").startswith("/temp/"):
+            return "(临时页)"
+        return "(控制台)"
+
+    if clients:
+        print("  已连接的页面：")
+        for c in clients:
+            mark = "[主]" if c.get("is_main") else "    "
+            print(
+                f"    {mark} {c.get('id')}  {label_of(c)}  {c.get('path')}  "
+                f"{_format_age(c.get('last_active'))}"
+            )
+    if sleeping:
+        print("  在后台的页面（切回该标签页才会收到 view/search）：")
+        for c in sleeping:
+            print(
+                f"    [后台] {c.get('id')}  {label_of(c)}  {c.get('path')}  "
+                f"{_format_age(c.get('last_active'))}转入后台"
+            )
 
 
 def cmd_status(args):
@@ -447,15 +459,26 @@ def cmd_status(args):
             print("  或只重建指定工程: nmr rebuild -p <工程目录>")
 
         clients = data.get("clients") or []
+        sleeping = data.get("sleeping") or []
+        sleeping_ids = {c.get("id") for c in sleeping}
         main = data.get("main_client")
         main_connected = data.get("main_connected")
-        if main:
-            suffix = f"，主页面 {main}" if main_connected else f"，主页面 {main} 正在重连"
+        if main and main_connected:
+            suffix = f"，主页面 {main}"
+        elif main and main in sleeping_ids:
+            suffix = f"，主页面 {main} 在后台"
+        elif main:
+            suffix = f"，主页面 {main} 正在重连"
         else:
             suffix = ""
+        if sleeping:
+            suffix += f"，{len(sleeping)} 个在后台"
         print(f"Web 页面: {len(clients)}{suffix}")
-        _print_web_clients_hint(clients, data.get("directories"))
-        if main and not main_connected:
+        _print_web_clients_hint(clients, data.get("directories"), sleeping)
+        if main and not main_connected and main in sleeping_ids:
+            print(f"  提示: 主页面 {main} 在后台标签页里，切回该标签页即恢复；"
+                  "不带 --id 的 nmr view 会另开新页面，要发到它用 --id。")
+        elif main and not main_connected:
             print("  提示: 主页面正在重连宽限期内；可用 nmr main <id> 手动切换。")
 
         if data.get("config_pending_error"):
@@ -776,7 +799,7 @@ def cmd_search(args):
 
     if not resp.get("ok"):
         print(f"错误: {resp.get('error')}")
-        _print_web_clients_hint(resp.get("clients"))
+        _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
         sys.exit(1)
 
     if resp.get("new_client_id"):
@@ -832,7 +855,8 @@ def cmd_search(args):
         )
         print(f"{full}: {body}")
 
-    if not getattr(args, "target", None) and not resp.get("new_client_id") and not resp.get("delivered"):
+    if not getattr(args, "target", None) and not resp.get("new_client_id") \
+            and not resp.get("delivered") and not resp.get("queued"):
         print("（没有可用的主页面，以上结果仅在终端显示）")
 
 def cmd_default(args):
@@ -1144,7 +1168,7 @@ def cmd_view(args):
         sys.exit(1)
     if not resp.get("ok"):
         print(f"错误: {resp.get('error')}")
-        _print_web_clients_hint(resp.get("clients"))
+        _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
         sys.exit(1)
 
     web_port = resp.get("web_port") or get_daemon_web_port() or DEFAULT_WEB_PORT
@@ -1161,8 +1185,9 @@ def cmd_view(args):
         return
 
     if getattr(args, "target", None):
+        # 含“页面在后台，已排队”：切回该标签页时才打开
         print(resp.get("message", f"页面 {args.target} 不可用"))
-        _print_web_clients_hint(resp.get("clients"))
+        _print_web_clients_hint(resp.get("clients"), directories=None, sleeping=resp.get("sleeping"))
         return
 
     # 没有可用目标（例如 daemon 刚启动、页面还没重连）时，退回直接开新页面。
@@ -1245,11 +1270,11 @@ def cmd_main(args):
         sys.exit(1)
     if not resp.get("ok"):
         print(f"错误: {resp.get('error')}")
-        _print_web_clients_hint(resp.get("clients"))
+        _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
         sys.exit(1)
     print(resp.get("message", ""))
     if not args.client:
-        _print_web_clients_hint(resp.get("clients"))
+        _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
         if resp.get("main_client") and not resp.get("main_connected"):
             print("  主页面正在重连宽限期内。")
 
@@ -1592,10 +1617,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search_p.add_argument("--project", "-p", help="指定工程 (编号或目录名)")
     search_target = search_p.add_mutually_exclusive_group()
-    search_target.add_argument("--id", dest="target", help="发送到指定页面 id（可用唯一前缀）")
+    search_target.add_argument("--id", dest="target", help="发送到指定页面 id（可用唯一前缀；页面在后台时排队，切回即打开）")
     search_target.add_argument(
         "--new", nargs="?", const="", default=None, metavar="ID",
-        help="在新页面中打开搜索结果；可跟自定义 id，已存在则复用该页面",
+        help="在新页面中打开搜索结果；可跟自定义 id，已存在则复用该页面（在后台标签页时排队，切回即打开）",
     )
     searche_p = subparsers.add_parser("searche", help="搜索并交互选择后进入目录或编辑")
     searche_p.add_argument(
@@ -1611,10 +1636,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="即使文件属于已监控工程，也强制使用临时单文件页渲染",
     )
     view_target = view_p.add_mutually_exclusive_group()
-    view_target.add_argument("--id", dest="target", help="发送到指定页面 id（可用唯一前缀）")
+    view_target.add_argument("--id", dest="target", help="发送到指定页面 id（可用唯一前缀；页面在后台时排队，切回即打开）")
     view_target.add_argument(
         "--new", nargs="?", const="", default=None, metavar="ID",
-        help="在新页面中打开；可跟自定义 id，已存在则复用该页面",
+        help="在新页面中打开；可跟自定义 id，已存在则复用该页面（在后台标签页时排队，切回即打开）",
     )
 
     check_p = subparsers.add_parser("check", help="检查文件或标准输入中的渲染语法问题")

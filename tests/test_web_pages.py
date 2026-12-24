@@ -8,7 +8,7 @@ import time
 import pytest
 
 from notemanager.builder import _DEFAULT_JS
-from notemanager.daemon import NoteManagerDaemon
+from notemanager.daemon import WEB_SLEEP_MAX_SECONDS, NoteManagerDaemon
 from notemanager.web import broadcaster, start_web_server
 from notemanager.web_client_js import CLIENT_BOOTSTRAP_JS
 
@@ -355,3 +355,265 @@ def test_async_rebuild_clears_stale_before_build_complete(daemon, tmp_path, monk
     assert seen["stale_at_notify"] == {}
     assert job["success"] is True
     assert job["done"].is_set()
+
+
+# ---- 后台页面：转入后台的信标、排队、回前台重连时下发 ------------------------------
+# 后台标签页不持有 SSE（浏览器对同一主机只给有限条连接），daemon 仅凭连接表分不清
+# “标签页在后台”和“标签页已关闭”，--new tmp 曾因此另开一个同样叫 tmp 的标签页。
+
+def test_sleeping_page_is_queued_and_flushed_on_reconnect(daemon, tmp_path):
+    root, note = _project(tmp_path)
+    daemon._observers = {str(root): None}
+    w1 = FakeWFile()
+    daemon.register_web_client(w1, "tmp", "/p/0/other.html")
+
+    # 转入后台：先发信标，再断开 SSE
+    assert daemon.sleep_web_client("tmp", "/p/0/other.html")["ok"]
+    daemon.unregister_web_client(w1)
+    status = daemon.get_status()["data"]
+    assert status["clients"] == []
+    assert [c["id"] for c in status["sleeping"]] == ["tmp"]
+    assert status["sleeping"][0]["asleep"] is True and status["sleeping"][0]["project"] == 0
+    assert status["main_connected"] is False
+
+    # --new tmp：不另开同 id 的页面，排队（也没有往已断开的连接里写）
+    resp = daemon.handle_view({"cmd": "view", "file": str(note), "new": True, "new_id": "tmp"})
+    assert resp["ok"] and resp["queued"] is True and resp["delivered"] is False
+    assert "new_client_id" not in resp and resp["target_client"] == "tmp"
+    assert "cli_view" not in w1.text()
+
+    # --id tm（唯一前缀）指向后台页面：同样排队，而不是“找不到已连接的页面”
+    resp = daemon.handle_view({"cmd": "view", "file": str(note), "target": "tm"})
+    assert resp["ok"] and resp["queued"] is True and resp["target_client"] == "tmp"
+
+    # 回前台重连：init 之后下发排队的 cli_view（同类事件只留最新一个）
+    w2 = FakeWFile()
+    info = daemon.register_web_client(w2, "tmp", "/p/0/other.html")
+    assert [t for t, _ in info["pending"]] == ["cli_view"]
+    assert info["pending"][0][1]["url"] == "/p/0/note.html"
+    assert info["sleeping"] == []
+    assert daemon.get_status()["data"]["sleeping"] == []
+
+
+def test_search_to_sleeping_page_is_queued(daemon, tmp_path):
+    root, _note = _project(tmp_path)
+    daemon._observers = {str(root): None}
+    daemon.sleep_web_client("tmp", "/")
+    resp = daemon.handle_search({"cmd": "search", "query": "Demo", "target": "tmp"})
+    assert resp["ok"] and resp["queued"] is True and resp["target_client"] == "tmp"
+    assert daemon._web_pending["tmp"][0][0] == "cli_search"
+    # 未知前缀（既不在线也不在后台）仍然报找不到，并附上后台页面列表供提示
+    resp = daemon.handle_search({"cmd": "search", "query": "Demo", "target": "zzz"})
+    assert resp["ok"] is False and "找不到" in resp["error"]
+    assert [c["id"] for c in resp["sleeping"]] == ["tmp"]
+
+
+def test_closed_tab_clears_sleeping_registry_and_queue(daemon, tmp_path):
+    root, note = _project(tmp_path)
+    daemon._observers = {str(root): None}
+    daemon.sleep_web_client("tmp", "/p/0/a.html")
+    assert daemon.handle_view(
+        {"cmd": "view", "file": str(note), "new": True, "new_id": "tmp"})["queued"] is True
+
+    # 标签页关闭：pagehide 信标撤销登记与排队；之后 --new tmp 才允许重新开一个
+    assert daemon.gone_web_client("tmp")["ok"]
+    assert "tmp" not in daemon._web_pending
+    resp = daemon.handle_view({"cmd": "view", "file": str(note), "new": True, "new_id": "tmp"})
+    assert resp["new_client_id"] == "tmp" and "nm_client_id=tmp" in resp["new_url"]
+
+    # 迟到的关闭信标（同标签页导航时新页面已先重连）：页面仍在线则忽略
+    w = FakeWFile()
+    daemon.register_web_client(w, "tmp", "/p/0/a.html")
+    assert daemon.gone_web_client("tmp")["ignored"] is True
+    assert daemon.get_status()["data"]["main_connected"] is True
+
+
+def test_sleeping_registry_survives_restart_and_expires(daemon):
+    daemon.sleep_web_client("tmp", "/temp/x.html")
+    d2 = NoteManagerDaemon()
+    d2._web_state_path = daemon._web_state_path
+    d2._load_web_state()
+    assert "tmp" in d2._web_sleeping and d2._web_sleeping["tmp"]["path"] == "/temp/x.html"
+
+    # 浏览器崩溃/强杀拿不到 pagehide：超过保留时长的登记不再当成后台页面
+    d2._web_sleeping["tmp"]["since"] = time.time() - WEB_SLEEP_MAX_SECONDS - 1
+    d2._web_pending["tmp"] = [("cli_view", {"url": "/x"})]
+    assert "tmp" not in d2._web_sleeping_locked()
+    assert "tmp" not in d2._web_pending
+
+
+def test_sleeping_page_state_file_is_written(daemon):
+    daemon.sleep_web_client("tmp", "/temp/x.html")
+    saved = json.loads(daemon._web_state_path.read_text(encoding="utf-8"))
+    assert "tmp" in saved["sleeping"]
+    daemon.gone_web_client("tmp")
+    saved = json.loads(daemon._web_state_path.read_text(encoding="utf-8"))
+    assert saved["sleeping"] == {}
+
+
+def test_reconnecting_page_receives_queued_event_after_init(daemon):
+    """真实 SSE 连接：回前台重连时，排队事件紧跟 init 下发。"""
+    server = start_web_server(daemon, 0)
+    port = server.server_address[1]
+    daemon.sleep_web_client("nm-sse0002", "/p/0/a.html")
+    daemon._web_pending["nm-sse0002"] = [("cli_view", {"url": "/p/0/b.html"})]
+    conn = None
+    resp = None
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/events?client_id=nm-sse0002&path=/p/0/a.html")
+        resp = conn.getresponse()
+        names = []
+        cli_view_data = None
+        for _ in range(40):
+            line = resp.fp.readline()
+            if not line:
+                break
+            if line.startswith(b"event: "):
+                names.append(line[7:].decode().strip())
+            elif line.startswith(b"data: ") and names and names[-1] == "cli_view":
+                cli_view_data = json.loads(line[6:])
+                break
+        assert names[:2] == ["init", "cli_view"], names
+        assert cli_view_data == {"url": "/p/0/b.html"}
+    finally:
+        if resp is not None:
+            resp.close()
+        if conn is not None:
+            conn.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_sleep_and_gone_beacon_routes(daemon):
+    server = start_web_server(daemon, 0)
+    port = server.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("POST", "/api/client_sleep",
+                     body=json.dumps({"client_id": "tmp", "path": "/temp/x.html"}),
+                     headers={"Content-Type": "application/json"})
+        assert json.loads(conn.getresponse().read())["ok"] is True
+        assert "tmp" in daemon._web_sleeping
+        conn.request("POST", "/api/client_gone", body=json.dumps({"client_id": "tmp"}),
+                     headers={"Content-Type": "application/json"})
+        assert json.loads(conn.getresponse().read())["ok"] is True
+        assert "tmp" not in daemon._web_sleeping
+        conn.request("POST", "/api/client_sleep", body=json.dumps({"client_id": "bad id"}),
+                     headers={"Content-Type": "application/json"})
+        assert json.loads(conn.getresponse().read())["ok"] is False
+    finally:
+        conn.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_bootstrap_announces_background_and_closed_pages():
+    """页面转入后台先登记再断开 SSE；关闭标签页（pagehide 不进 bfcache）撤销登记；
+    在后台标签页里打开的页面一开始就登记，--new ID / --id ID 才找得到它。"""
+    assert "/api/client_sleep" in CLIENT_BOOTSTRAP_JS
+    assert "/api/client_gone" in CLIENT_BOOTSTRAP_JS
+    hide_timer = CLIENT_BOOTSTRAP_JS.index("nmHideTimer = setTimeout(function () {")
+    segment = CLIENT_BOOTSTRAP_JS[hide_timer:hide_timer + 200]
+    assert segment.index("NMSleep()") < segment.index("closeEventStream()")
+    assert "if (!(e && e.persisted)) window.NMGone();" in CLIENT_BOOTSTRAP_JS
+    assert "if (!document.hidden) openEventStream();\n    else window.NMSleep();" in CLIENT_BOOTSTRAP_JS
+    # 在线页面关闭时不发 client_gone（daemon 看到连接断开就够了；每次导航都发信标既多余，
+    # 也会干扰按“最后一个 POST”取值的页面测试）
+    gone = CLIENT_BOOTSTRAP_JS[CLIENT_BOOTSTRAP_JS.index("window.NMGone = function () {"):]
+    assert "if (!nmAsleep) return;" in gone[:200]
+    opened = CLIENT_BOOTSTRAP_JS[CLIENT_BOOTSTRAP_JS.index("function openEventStream() {"):]
+    assert "nmAsleep = false;" in opened[:300]
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("chromium") is None
+    and __import__("shutil").which("google-chrome") is None,
+    reason="Chromium is not installed",
+)
+def test_background_tab_keeps_its_id_in_real_browser(daemon, tmp_path):
+    """真浏览器端到端：tmp 标签页切到后台后（不持有 SSE）再 `--new tmp`，不会多开一个 tmp
+    标签页；事件排队，切回该标签页重连时立刻跳到新文件。"""
+    import urllib.request
+
+    from test_browser_editor_smoke import _cdp_page_ws, _launch_cdp_chromium
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "a.md").write_text("# A\n\n正文 A\n", encoding="utf-8")
+    (root / "b.md").write_text("# B\n\n正文 B\n", encoding="utf-8")
+    from notemanager.builder import full_build
+
+    full_build(root)
+    daemon._observers = {str(root): None}
+    server = start_web_server(daemon, 0)
+    port = server.server_address[1]
+    cdp_port = 9412
+    proc = _launch_cdp_chromium(cdp_port)
+    ws = None
+    try:
+        ws = _cdp_page_ws(cdp_port)
+        ws.call(1, "Page.enable")
+        base = f"http://127.0.0.1:{port}"
+        ws.call(2, "Page.navigate", {"url": f"{base}/p/0/a.html?nm_client_id=tmp"})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        time.sleep(1.0)
+        pages = json.load(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json"))
+        tab_tmp = [t for t in pages if t.get("type") == "page"][0]
+        assert [c["id"] for c in daemon.get_status()["data"]["clients"]] == ["tmp"]
+
+        # 再开一个标签页并把焦点放过去：tmp 转入后台，300ms 后发信标并断开 SSE
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{cdp_port}/json/new?about:blank", method="PUT")
+        other = json.load(urllib.request.urlopen(req))
+        # 信标 300ms 后发出；daemon 侧靠读 EOF / 心跳写失败（最长 1s）才把连接摘掉
+        deadline = time.time() + 8
+        status = {}
+        while time.time() < deadline:
+            status = daemon.get_status()["data"]
+            if not status["clients"] and [c["id"] for c in status["sleeping"]] == ["tmp"]:
+                break
+            time.sleep(0.2)
+        assert [c["id"] for c in status["clients"]] == [], status
+        assert [c["id"] for c in status["sleeping"]] == ["tmp"], status
+        assert status["sleeping"][0]["path"] == "/p/0/a.html"
+
+        # --new tmp：排队，不另开页面
+        resp = daemon.handle_view(
+            {"cmd": "view", "file": str(root / "b.md"), "new": True, "new_id": "tmp"})
+        assert resp["queued"] is True and "new_client_id" not in resp, resp
+
+        # 切回 tmp 标签页：重连 → init 之后收到排队的 cli_view → 跳到 b.html
+        urllib.request.urlopen(
+            f"http://127.0.0.1:{cdp_port}/json/activate/{tab_tmp['id']}").read()
+        deadline = time.time() + 8
+        path = ""
+        while time.time() < deadline:
+            r = ws.call(3, "Runtime.evaluate",
+                        {"expression": "location.pathname", "returnByValue": True})
+            path = r.get("result", {}).get("value", "")
+            if path.endswith("/b.html"):
+                break
+            time.sleep(0.2)
+        assert path == "/p/0/b.html", path
+        status = daemon.get_status()["data"]
+        assert [c["id"] for c in status["clients"]] == ["tmp"], status
+        assert status["sleeping"] == [], status
+
+        # 关闭 tmp 标签页：pagehide 信标撤销后台登记（此处页面在线，信标被忽略，无副作用）
+        urllib.request.urlopen(
+            f"http://127.0.0.1:{cdp_port}/json/close/{tab_tmp['id']}").read()
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            status = daemon.get_status()["data"]
+            if not status["clients"] and not status["sleeping"]:
+                break
+            time.sleep(0.2)
+        assert [c["id"] for c in status["clients"]] == [], status
+        assert status["sleeping"] == [], status
+    finally:
+        if ws is not None:
+            ws.close()
+        proc.kill()
+        server.shutdown()
+        server.server_close()
