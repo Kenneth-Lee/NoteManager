@@ -42,3 +42,4 @@
 * [新笔记模板](note-templates.md)
 
 * [内置帮助工程](builtin-help.md)
+* [窗口管理设计：窗口数上限、复用最旧窗口并换 id、后台窗口中转复用、set-default-window / set-default-project 改名](窗口管理设计.md)
