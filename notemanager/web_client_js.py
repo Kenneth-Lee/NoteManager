@@ -172,12 +172,15 @@ CLIENT_BOOTSTRAP_JS = r"""
         var cm = window.__nmCM;
         if (cm && cm.refresh) { try { cm.refresh(); } catch (e) {} }
     };
+    /* 未保存修改（nm-editor.js 的 __nmDirty）随每次信标报给 daemon：复用窗口时跳过有未保存修改的
+       （beforeunload 会拦住导航，后台标签页的确认框还会推迟到切回去才弹）。 */
+    function nmDirty() { return !!(window.__nmDirty); }
     window.NMPingActive = function () {
         try {
             fetch('/api/client_active', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({client_id: window.NM_CLIENT_ID}),
+                body: JSON.stringify({client_id: window.NM_CLIENT_ID, dirty: nmDirty()}),
                 keepalive: true
             }).catch(function () {});
         } catch (e) {}
@@ -193,7 +196,7 @@ CLIENT_BOOTSTRAP_JS = r"""
             fetch('/api/client_sleep', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({client_id: window.NM_CLIENT_ID, path: window.location.pathname}),
+                body: JSON.stringify({client_id: window.NM_CLIENT_ID, path: window.location.pathname, dirty: nmDirty()}),
                 keepalive: true
             }).catch(function () {});
         } catch (e) {}
@@ -307,6 +310,53 @@ CLIENT_BOOTSTRAP_JS = r"""
         (sseListeners[type] = sseListeners[type] || []).push(fn);
         if (es) es.addEventListener(type, fn);
     };
+    /* 平台自己的监听也走登记表：重连换 EventSource 对象后一样重新挂上；中转来的事件
+       （下面的 NM_DISPATCH_EVENT）和 SSE 来的事件用同一批处理器。 */
+    window.NM_ON_SSE('init', handleInit);
+    window.NM_ON_SSE('cli_view', handleCliView);
+    window.NM_ON_SSE('appearance_changed', function (e) {
+        try { window.NM_APPLY_APPEARANCE(JSON.parse(e.data).appearance); } catch (err) {}
+    });
+
+    /* 同源窗口间中转（docs/窗口管理设计.md §2.4）：后台窗口不持有 SSE，daemon 够不着它；daemon 把
+       发给后台窗口的事件经 SSE cli_relay 送到每个在线窗口，在线窗口原样广播到 BroadcastChannel，
+       目标窗口（在后台）收到后按同样的事件处理器执行——自己导航自己不需要用户手势，也不会被
+       带到前台。中转失败（没有在线窗口、标签页被浏览器丢弃）由 daemon 的排队兜底。 */
+    var nmChannel = null;
+    try { nmChannel = new BroadcastChannel('nm-windows'); } catch (e) { nmChannel = null; }
+    var nmSeenRequests = [];
+    window.NM_DISPATCH_EVENT = function (type, payload) {
+        var listeners = sseListeners[type] || [];
+        var ev = {data: JSON.stringify(payload || {})};
+        listeners.forEach(function (fn) { try { fn(ev); } catch (err) {} });
+    };
+    function handleRelayedMessage(m) {
+        if (!m || !m.target || m.target !== window.NM_CLIENT_ID) return;
+        if (m.event !== 'cli_view' && m.event !== 'cli_search') return;
+        if (m.request_id) {
+            /* 每个在线窗口都会广播一遍：同一条事件只处理一次 */
+            if (nmSeenRequests.indexOf(m.request_id) >= 0) return;
+            nmSeenRequests.push(m.request_id);
+            if (nmSeenRequests.length > 20) nmSeenRequests.shift();
+        }
+        var payload = m.data || {};
+        if (payload.url) {
+            try {
+                if (new URL(payload.url, window.location.href).origin !== window.location.origin) return;
+            } catch (err) { return; }
+        }
+        window.NM_DISPATCH_EVENT(m.event, payload);
+    }
+    if (nmChannel) {
+        nmChannel.onmessage = function (e) { handleRelayedMessage(e.data); };
+        window.NM_ON_SSE('cli_relay', function (e) {
+            var m = null;
+            try { m = JSON.parse(e.data || 'null'); } catch (err) { return; }
+            if (!m || !m.target) return;
+            if (m.target === window.NM_CLIENT_ID) { handleRelayedMessage(m); return; }
+            nmChannel.postMessage(m);
+        });
+    }
 
     function openEventStream() {
         nmStreamOpenedAt = Date.now();
@@ -316,18 +366,14 @@ CLIENT_BOOTSTRAP_JS = r"""
         try {
             es = new EventSource(
                 '/api/events?client_id=' + encodeURIComponent(window.NM_CLIENT_ID) +
-                '&path=' + encodeURIComponent(window.location.pathname)
+                '&path=' + encodeURIComponent(window.location.pathname) +
+                '&dirty=' + (nmDirty() ? '1' : '0')
             );
         } catch (e) {
             es = null;
         }
         window.NM_EVENT_SOURCE = es;
         if (es) {
-            es.addEventListener('init', handleInit);
-            es.addEventListener('cli_view', handleCliView);
-            es.addEventListener('appearance_changed', function (e) {
-                try { window.NM_APPLY_APPEARANCE(JSON.parse(e.data).appearance); } catch (err) {}
-            });
             Object.keys(sseListeners).forEach(function (type) {
                 sseListeners[type].forEach(function (fn) { es.addEventListener(type, fn); });
             });
@@ -344,11 +390,12 @@ CLIENT_BOOTSTRAP_JS = r"""
     // An SSE stream never ends by itself.  If it is not closed here, the
     // browser keeps it in the per-host connection pool; after a few page
     // navigations the pool is full and the next page waits tens of seconds.
-    window.addEventListener('pagehide', function (e) {
+    window.addEventListener('pagehide', function () {
         closeEventStream();
-        /* 不进 bfcache 的离开（关闭标签页，或后台页面自己导航）：撤销后台登记，否则 daemon 会
-           一直以为它还在后台、把发给它的事件排队给一个不存在的页面。 */
-        if (!(e && e.persisted)) window.NMGone();
+        /* 离开页面（关闭标签页、导航到别处、进 bfcache）：登记过后台的窗口撤销登记，否则 daemon
+           会一直以为它还在后台——被中转复用的后台窗口就是这样离开的，它不经过回前台。进了
+           bfcache 的页面被“后退”回来时会重连并以原 id 重新登记，这条记录不必留着。 */
+        window.NMGone();
     });
     window.addEventListener('pageshow', function (e) {
         if (e.persisted && !es) openEventStream();

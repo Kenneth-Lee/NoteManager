@@ -8,7 +8,11 @@ import time
 import pytest
 
 from notemanager.builder import _DEFAULT_JS
-from notemanager.daemon import WEB_SLEEP_MAX_SECONDS, NoteManagerDaemon
+from notemanager.daemon import (
+    WEB_OPENING_TTL_SECONDS,
+    WEB_SLEEP_MAX_SECONDS,
+    NoteManagerDaemon,
+)
 from notemanager.web import broadcaster, start_web_server
 from notemanager.web_client_js import CLIENT_BOOTSTRAP_JS
 
@@ -37,6 +41,10 @@ def daemon(tmp_path):
     d._web_state_path = tmp_path / "web_state.json"
     d._main_id = None
     d._main_disconnected_since = None
+    # 构造时读的是用户真实的 ~/.NoteManager/web_state.json：后台登记也清掉，别把用户机器上的窗口带进测试
+    d._web_sleeping = {}
+    d._web_pending = {}
+    d._web_opening = {}
     yield d
 
     for client in list(broadcaster.list_clients()):
@@ -516,7 +524,9 @@ def test_bootstrap_announces_background_and_closed_pages():
     hide_timer = CLIENT_BOOTSTRAP_JS.index("nmHideTimer = setTimeout(function () {")
     segment = CLIENT_BOOTSTRAP_JS[hide_timer:hide_timer + 200]
     assert segment.index("NMSleep()") < segment.index("closeEventStream()")
-    assert "if (!(e && e.persisted)) window.NMGone();" in CLIENT_BOOTSTRAP_JS
+    pagehide = CLIENT_BOOTSTRAP_JS[CLIENT_BOOTSTRAP_JS.index("window.addEventListener('pagehide'"):]
+    pagehide = pagehide[:pagehide.index("});")]
+    assert "window.NMGone();" in pagehide and "persisted" not in pagehide   # 进 bfcache 也撤销
     assert "if (!document.hidden) openEventStream();\n    else window.NMSleep();" in CLIENT_BOOTSTRAP_JS
     # 在线页面关闭时不发 client_gone（daemon 看到连接断开就够了；每次导航都发信标既多余，
     # 也会干扰按“最后一个 POST”取值的页面测试）
@@ -617,3 +627,362 @@ def test_background_tab_keeps_its_id_in_real_browser(daemon, tmp_path):
         proc.kill()
         server.shutdown()
         server.server_close()
+
+
+# ---- 窗口数上限与复用（docs/窗口管理设计.md）------------------------------------------
+
+def _notes(tmp_path, *names):
+    root = tmp_path / "project"
+    root.mkdir(exist_ok=True)
+    for name in names:
+        (root / f"{name}.md").write_text(f"# {name}\n\n正文 {name}\n", encoding="utf-8")
+    return root
+
+
+def test_window_kind_fixed_named_countable(daemon):
+    kind = daemon._window_kind
+    assert kind("nm-1a2b3c4d", "/p/0/a.html") == "countable"
+    assert kind("nm-1a2b3c4d5e6f", "/temp/ae8560430a01d5a3.html") == "countable"
+    assert kind("tmp", "/p/0/a.html") == "named"               # 用户经 --new tmp 起的名字
+    assert kind("nm-1a2b3c4d", "/p/0/index.html") == "fixed"   # 工程首页
+    assert kind("nm-1a2b3c4d", "/p/0/") == "fixed"
+    assert kind("nm-help", "/help/index.html") == "fixed"      # 帮助窗口
+    assert kind("nm-1a2b3c4d", "/") == "fixed"                 # 控制台
+    assert kind("nm-1a2b3c4d", "/config") == "fixed"
+
+
+def test_new_reuses_oldest_countable_window_at_limit(daemon, tmp_path):
+    root = _notes(tmp_path, "a", "b", "c")
+    daemon._observers = {str(root): None}
+    daemon.config["max_windows"] = 2
+    w1 = FakeWFile()
+    daemon.register_web_client(w1, "nm-00000001", "/p/0/a.html")        # 最先登记：默认窗口
+    w_tmp = FakeWFile()
+    daemon.register_web_client(w_tmp, "tmp", "/p/0/index.html")        # 命名 + 首页：不计数
+    w2 = FakeWFile()
+    daemon.register_web_client(w2, "nm-00000002", "/p/0/b.html")
+    broadcaster.touch("nm-00000001", when=time.time() - 100)           # nm-00000001 最久没看
+    status = daemon.get_status()["data"]
+    assert status["window_count"] == 2 and status["max_windows"] == 2
+
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "c.md"), "new": True})
+    assert resp["ok"] and resp["reused"] is True and resp["via"] == "direct"
+    assert resp["old_client"] == "nm-00000001"
+    new_id = resp["target_client"]
+    assert new_id.startswith("nm-") and new_id not in ("nm-00000001", "nm-00000002")
+    assert "new_client_id" not in resp                 # 命令行不会去开新窗口
+    assert "已达窗口上限 2" in resp["message"] and new_id in resp["message"]
+    sent = w1.text()
+    assert "event: cli_view" in sent and "nm_client_id=" + new_id in sent
+    assert "cli_view" not in w2.text() and "cli_view" not in w_tmp.text()
+    # 被复用的是默认窗口：角色转给新 id，不等几秒后的选举
+    assert daemon._main_id == new_id
+    # 窗口总数没涨
+    assert daemon.get_status()["data"]["window_count"] == 2
+
+
+def test_new_with_requested_id_renames_reused_window(daemon, tmp_path):
+    root = _notes(tmp_path, "a", "b")
+    daemon._observers = {str(root): None}
+    daemon.config["max_windows"] = 1
+    w1 = FakeWFile()
+    daemon.register_web_client(w1, "nm-00000001", "/p/0/a.html")
+
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True, "new_id": "work"})
+    assert resp["reused"] is True and resp["target_client"] == "work"
+    assert "nm_client_id=work" in w1.text()
+    assert daemon._main_id == "work"
+
+
+def test_new_under_limit_opens_new_window_and_tracks_opening(daemon, tmp_path):
+    root = _notes(tmp_path, "a", "b")
+    daemon._observers = {str(root): None}
+    daemon.config["max_windows"] = 2
+    daemon.register_web_client(FakeWFile(), "nm-00000001", "/p/0/a.html")
+
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True})
+    assert resp["new_client_id"].startswith("nm-") and "nm_client_id=" in resp["new_url"]
+    assert resp["new_client_id"] in daemon._web_opening
+    # 开页中的也算一个：现在到上限了，再 --new 复用（候选只有在线的那个）
+    resp2 = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True})
+    assert resp2["reused"] is True and resp2["old_client"] == "nm-00000001"
+    # 页面登记后撤销开页中
+    daemon.register_web_client(FakeWFile(), resp["new_client_id"], "/p/0/b.html")
+    assert resp["new_client_id"] not in daemon._web_opening
+    # 浏览器拦截了弹窗 / 用户没理它：60 秒后作废
+    daemon._web_opening["nm-dead0000"] = {"at": time.time() - WEB_OPENING_TTL_SECONDS - 1, "path": "/p/0/a.html"}
+    daemon._prune_opening_locked(time.time())
+    assert "nm-dead0000" not in daemon._web_opening
+
+
+def test_named_fixed_and_dirty_windows_are_never_reused(daemon, tmp_path):
+    root = _notes(tmp_path, "a", "b")
+    daemon._observers = {str(root): None}
+    daemon.config["max_windows"] = 1
+    # 只有命名窗口：不计数（0 < 1），照常新开，也没有需要说明的
+    daemon.register_web_client(FakeWFile(), "tmp", "/p/0/a.html")
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True})
+    assert resp["new_client_id"] and "limit_note" not in resp
+    # 可计数窗口但有未保存修改：到上限也不复用它，仍然新开并说明
+    w = FakeWFile()
+    daemon.register_web_client(w, "nm-00000001", "/p/0/a.html")
+    daemon.touch_web_client("nm-00000001", dirty=True)
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True})
+    assert resp["new_client_id"] and "未保存修改" in resp["limit_note"]
+    assert "cli_view" not in w.text()
+
+
+def test_reuse_of_sleeping_window_relays_and_queues(daemon, tmp_path, monkeypatch):
+    root = _notes(tmp_path, "a", "b")
+    daemon._observers = {str(root): None}
+    daemon.config["max_windows"] = 1
+    daemon.sleep_web_client("nm-00000001", "/p/0/a.html")               # 后台的最旧窗口
+    time.sleep(0.02)
+    daemon.register_web_client(FakeWFile(), "nm-00000009", "/p/0/b.html")   # 在线窗口：中转站
+    captured = []
+    monkeypatch.setattr(broadcaster, "broadcast", lambda et, data=None: captured.append((et, data)))
+
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "a.md"), "new": True})
+    assert resp["reused"] is True and resp["via"] == "relay" and resp["old_client"] == "nm-00000001"
+    assert "在后台" in resp["message"] and "已即时打开" in resp["message"]
+    assert captured and captured[0][0] == "cli_relay"
+    envelope = captured[0][1]
+    assert envelope["target"] == "nm-00000001" and envelope["event"] == "cli_view"
+    assert "nm_client_id=" + resp["target_client"] in envelope["data"]["url"]
+    # 中转的同时排队兜底；中转成功后目标窗口导航离开，pagehide 信标把旧 id 的队列清掉
+    pending = daemon._web_pending["nm-00000001"]
+    assert pending[0][0] == "cli_view" and pending[0][1]["request_id"] == envelope["request_id"]
+
+
+def test_reuse_of_sleeping_window_without_relay_queues(daemon, tmp_path):
+    root = _notes(tmp_path, "a")
+    daemon._observers = {str(root): None}
+    daemon.config["max_windows"] = 1
+    daemon.sleep_web_client("nm-00000001", "/p/0/a.html")
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "a.md"), "new": True})
+    assert resp["reused"] is True and resp["via"] == "queued"
+    assert resp["queued"] is True and resp["delivered"] is False
+    assert "切回该窗口时打开" in resp["message"]
+    assert "nm_client_id=" + resp["target_client"] in daemon._web_pending["nm-00000001"][0][1]["url"]
+
+
+def test_view_fallback_uses_limit_when_no_window_available(daemon, tmp_path):
+    """没有可投递窗口时的兜底开新窗口，决策在 daemon：未到上限发 new_url，到了上限复用。"""
+    root = _notes(tmp_path, "a", "b")
+    daemon._observers = {str(root): None}
+    daemon.config["max_windows"] = 1
+    # 没有任何窗口：开新窗口，命令行打开 new_url
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "a.md")})
+    assert resp["new_client_id"] and resp["message"].startswith("没有可用的窗口")
+    # 唯一的窗口在后台（没有在线目标）：到上限，复用它（没有在线窗口可中转 → 排队）
+    daemon.sleep_web_client("nm-00000001", "/p/0/a.html")
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md")})
+    assert resp["reused"] is True and resp["via"] == "queued" and "new_client_id" not in resp
+    # 有在线的默认窗口：照常投递，不走上限
+    w = FakeWFile()
+    daemon.register_web_client(w, "nm-00000001", "/p/0/a.html")
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md")})
+    assert resp["delivered"] is True and resp["target_client"] == "nm-00000001"
+    assert "reused" not in resp and "cli_view" in w.text()
+
+
+def test_dirty_state_travels_with_beacons(daemon):
+    w = FakeWFile()
+    daemon.register_web_client(w, "nm-00000001", "/p/0/a.html", dirty=True)
+    assert daemon.get_status()["data"]["clients"][0]["dirty"] is True
+    daemon.touch_web_client("nm-00000001", dirty=False)
+    assert broadcaster.get_client("nm-00000001").dirty is False
+    daemon.sleep_web_client("nm-00000002", "/p/0/b.html", dirty=True)
+    sleeping = daemon.get_status()["data"]["sleeping"]
+    assert sleeping[0]["id"] == "nm-00000002" and sleeping[0]["dirty"] is True
+    assert sleeping[0]["kind"] == "countable"
+
+
+def test_max_windows_config_semantics(daemon):
+    assert daemon._max_windows() == 6                  # 配置里没有：默认 6
+    daemon.config["max_windows"] = 0
+    assert daemon._max_windows() == 0                  # 0 = 不限
+    daemon.config["max_windows"] = "3"
+    assert daemon._max_windows() == 3
+    daemon.config["max_windows"] = -2
+    assert daemon._max_windows() == 0
+
+
+
+def _cdp_launch_and_open(daemon, root, cdp_port, first_url):
+    """起 Chromium 与 daemon 的 Web 服务，打开第一个页面；返回 (proc, ws, base, cdp_port)。"""
+    import urllib.request
+
+    from test_browser_editor_smoke import _cdp_page_ws, _launch_cdp_chromium
+
+    daemon._observers = {str(root): None}
+    server = start_web_server(daemon, 0)
+    port = server.server_address[1]
+    proc = _launch_cdp_chromium(cdp_port)
+    ws = _cdp_page_ws(cdp_port)
+    ws.call(1, "Page.enable")
+    base = f"http://127.0.0.1:{port}"
+    ws.call(2, "Page.navigate", {"url": first_url})
+    ws.wait_event("Page.loadEventFired", timeout=30)
+    time.sleep(1.0)
+    return proc, ws, base, server
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("chromium") is None
+    and __import__("shutil").which("google-chrome") is None,
+    reason="Chromium is not installed",
+)
+def test_reuse_navigates_online_window_and_reids_in_real_browser(daemon, tmp_path):
+    """真浏览器：达到上限的 --new 把在线的最旧窗口导航到新内容，地址带 nm_client_id，
+    落地后 window.name 与 daemon 登记都换成新 id，旧 id 消失。"""
+    from notemanager.builder import full_build
+
+    root = _notes(tmp_path, "a", "b")
+    full_build(root)
+    daemon.config["max_windows"] = 1
+    proc, ws, base, server = _cdp_launch_and_open(
+        daemon, root, 9413, "http://127.0.0.1:0/p/0/a.html")  # placeholder, replaced below
+    try:
+        ws.call(3, "Page.navigate", {"url": f"{base}/p/0/a.html?nm_client_id=nm-aaaa0001"})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        time.sleep(1.0)
+        assert [c["id"] for c in daemon.get_status()["data"]["clients"]] == ["nm-aaaa0001"]
+
+        resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True})
+        assert resp["reused"] is True and resp["via"] == "direct", resp
+        new_id = resp["target_client"]
+        deadline = time.time() + 8
+        state = {}
+        while time.time() < deadline:
+            r = ws.call(4, "Runtime.evaluate", {
+                "expression": "location.pathname + ' ' + window.name", "returnByValue": True})
+            state = r.get("result", {}).get("value", "")
+            ids = [c["id"] for c in daemon.get_status()["data"]["clients"]]
+            if state == f"/p/0/b.html {new_id}" and ids == [new_id]:
+                break
+            time.sleep(0.2)
+        assert state == f"/p/0/b.html {new_id}", state      # 地址栏参数已剥掉，window.name 换成新 id
+        status = daemon.get_status()["data"]
+        assert [c["id"] for c in status["clients"]] == [new_id], status
+        assert status["clients"][0]["path"] == "/p/0/b.html"
+        assert status["main_client"] == new_id               # 默认窗口角色跟着新 id
+        assert status["window_count"] == 1
+    finally:
+        ws.close()
+        proc.kill()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("chromium") is None
+    and __import__("shutil").which("google-chrome") is None,
+    reason="Chromium is not installed",
+)
+def test_reuse_reaches_background_window_via_relay_in_real_browser(daemon, tmp_path):
+    """真浏览器：最旧窗口在后台（不持有 SSE）时，daemon 经在线窗口中转 BroadcastChannel，
+    后台窗口自己导航到带新 id 的地址并重新登记；旧 id 的后台登记与排队被 pagehide 信标清掉。"""
+    import urllib.request
+
+    from notemanager.builder import full_build
+
+    root = _notes(tmp_path, "a", "b", "c")
+    full_build(root)
+    daemon.config["max_windows"] = 1
+    proc, ws, base, server = _cdp_launch_and_open(daemon, root, 9414, "about:blank")
+    try:
+        ws.call(3, "Page.navigate", {"url": f"{base}/p/0/a.html?nm_client_id=nm-aaaa0001"})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        time.sleep(0.8)
+        # 再开一个标签页：nm-aaaa0001 转入后台（发 sleep 信标、断开 SSE），新标签页 nm-bbbb0002 在线
+        req = urllib.request.Request(
+            f"http://127.0.0.1:9414/json/new?{base}/p/0/b.html?nm_client_id=nm-bbbb0002", method="PUT")
+        urllib.request.urlopen(req).read()
+        deadline = time.time() + 8
+        status = {}
+        while time.time() < deadline:
+            status = daemon.get_status()["data"]
+            online = sorted(c["id"] for c in status["clients"])
+            if online == ["nm-bbbb0002"] and [c["id"] for c in status["sleeping"]] == ["nm-aaaa0001"]:
+                break
+            time.sleep(0.2)
+        assert sorted(c["id"] for c in status["clients"]) == ["nm-bbbb0002"], status
+        assert [c["id"] for c in status["sleeping"]] == ["nm-aaaa0001"], status
+        # 在线窗口刚刚活动过，后台的那个才是“最旧”
+        req = urllib.request.Request(
+            f"{base}/api/client_active", method="POST", data=json.dumps({"client_id": "nm-bbbb0002"}).encode(),
+            headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req).read()
+
+        resp = daemon.handle_view({"cmd": "view", "file": str(root / "c.md"), "new": True})
+        assert resp["reused"] is True and resp["via"] == "relay", resp
+        new_id = resp["target_client"]
+        deadline = time.time() + 10
+        state = ""
+        while time.time() < deadline:
+            r = ws.call(4, "Runtime.evaluate", {
+                "expression": "location.pathname + ' ' + window.name", "returnByValue": True})
+            state = r.get("result", {}).get("value", "")
+            status = daemon.get_status()["data"]
+            sleeping = {c["id"]: c["path"] for c in status["sleeping"]}
+            if state == f"/p/0/c.html {new_id}" and sleeping.get(new_id) == "/p/0/c.html":
+                break
+            time.sleep(0.2)
+        assert state == f"/p/0/c.html {new_id}", state
+        # 导航离开触发 pagehide → gone 信标：旧 id 的后台登记与排队清掉
+        deadline = time.time() + 5
+        while time.time() < deadline and "nm-aaaa0001" in daemon._web_sleeping:
+            time.sleep(0.1)
+        assert "nm-aaaa0001" not in daemon._web_sleeping
+        assert "nm-aaaa0001" not in daemon._web_pending
+        status = daemon.get_status()["data"]
+        # 它仍在后台标签页里：按省连接设计不连 SSE，而是以新 id 登记为后台窗口
+        assert [c["id"] for c in status["clients"]] == ["nm-bbbb0002"], status
+        assert {c["id"]: c["path"] for c in status["sleeping"]} == {new_id: "/p/0/c.html"}, status
+    finally:
+        ws.close()
+        proc.kill()
+        server.shutdown()
+        server.server_close()
+
+
+def test_new_id_registration_retires_replaced_window(daemon, tmp_path):
+    """被复用的后台窗口不经过回前台就被导航走：新页面以新 id 登记（在线或后台）时，旧 id 的
+    后台登记与排队一并作废，不依赖 pagehide 信标（Chrome 会把这种页面放进 bfcache）。"""
+    root = _notes(tmp_path, "a", "b")
+    daemon._observers = {str(root): None}
+    daemon.config["max_windows"] = 1
+    daemon.sleep_web_client("nm-00000001", "/p/0/a.html")
+    daemon.register_web_client(FakeWFile(), "nm-00000009", "/p/0/b.html")
+    monkeypatch_broadcast = broadcaster.broadcast
+    broadcaster.broadcast = lambda *a, **k: None
+    try:
+        resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True})
+    finally:
+        broadcaster.broadcast = monkeypatch_broadcast
+    new_id = resp["target_client"]
+    assert daemon._web_reid == {"nm-00000001": new_id}
+    assert "nm-00000001" in daemon._web_sleeping and "nm-00000001" in daemon._web_pending
+
+    # 新页面在后台标签页里落地：以新 id 登记为后台窗口 → 旧 id 作废
+    daemon.sleep_web_client(new_id, "/p/0/b.html")
+    assert "nm-00000001" not in daemon._web_sleeping
+    assert "nm-00000001" not in daemon._web_pending
+    assert daemon._web_reid == {}
+    assert new_id in daemon._web_sleeping
+
+
+def test_new_with_same_id_twice_while_opening_queues_instead_of_second_tab(daemon, tmp_path):
+    """连敲两次 --new tmp，第一次的地址还没登记：第二次不再发一个同 id 的地址（会多开一个叫 tmp
+    的窗口），事件排给它，页面加载登记后立刻下发。"""
+    root = _notes(tmp_path, "a", "b")
+    daemon._observers = {str(root): None}
+    first = daemon.handle_view({"cmd": "view", "file": str(root / "a.md"), "new": True, "new_id": "tmp"})
+    assert first["new_client_id"] == "tmp"
+    second = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True, "new_id": "tmp"})
+    assert second["queued"] is True and "new_client_id" not in second
+    assert "正在打开" in second["message"]
+    info = daemon.register_web_client(FakeWFile(), "tmp", "/p/0/a.html")
+    assert [t for t, _ in info["pending"]] == ["cli_view"]
+    assert info["pending"][0][1]["url"] == "/p/0/b.html"

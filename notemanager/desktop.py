@@ -1598,12 +1598,17 @@ def _invoke_view(path: str, *, force_temp: bool) -> int:
     if resp.get("delivered"):
         _log(f"已发送查看请求: {source}")
         return 0
+    if resp.get("reused") or resp.get("queued"):
+        # 窗口数已到上限复用了最旧窗口，或目标窗口在后台排队：去向已定，不再开新窗口
+        _log(str(resp.get("message") or "查看请求已排队"))
+        return 0
     if url:
+        # 旧版 daemon 的响应（新版在 daemon 里就已决定 new_url / 复用）：按原样打开
         full_url = f"http://localhost:{web_port}{url}"
         _open_url(full_url)
         _log(f"已在浏览器打开: {full_url}")
         return 0
-    raise DesktopError(str(resp.get("message") or "没有可用的 Web 页面"))
+    raise DesktopError(str(resp.get("message") or "没有可用的窗口"))
 
 
 def invoke(action: str, path: str) -> int:

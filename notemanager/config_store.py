@@ -27,13 +27,14 @@ CONFIG_WRITE_LOCK = threading.Lock()
 # - 即时生效：改内存即生效，不提示
 # - 运行时状态：可在线增删（directories），reload 时对账
 STARTUP_KEYS = ("port", "web_port", "transport", "socket_path")
-LIVE_KEYS = ("editor", "image_editors", "default_project", "appearance")
+LIVE_KEYS = ("editor", "image_editors", "default_project", "appearance", "max_windows")
 STATE_KEYS = ("directories",)
 KEY_LABELS = {
     "port": "TCP 端口", "web_port": "Web 端口", "transport": "传输方式", "socket_path": "Socket 路径",
     "editor": "外部编辑器", "image_editors": "图片/资源外部编辑器", "default_project": "默认工程",
     "directories": "监控目录",
     "appearance": "外观",
+    "max_windows": "窗口数上限",
 }
 
 KNOWN_KEYS = {
@@ -46,6 +47,7 @@ KNOWN_KEYS = {
     "transport",
     "socket_path",
     "appearance",
+    "max_windows",
 }
 
 
@@ -311,6 +313,9 @@ def validate_config_data(data: dict) -> tuple[list[str], list[str]]:
             warnings.append("目录不存在（启动时会跳过）：" + "、".join(missing))
 
     default_project = data.get("default_project")
+    max_windows = data.get("max_windows")
+    if max_windows is not None and (not _is_int(max_windows) or max_windows < 0):
+        errors.append("max_windows 必须是非负整数（0 表示不限）")
     if "appearance" in data and not isinstance(data["appearance"], dict):
         errors.append("appearance 必须是对象（字体、字号、行高、颜色等）")
     if default_project is not None and not isinstance(default_project, str):

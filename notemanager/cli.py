@@ -360,7 +360,7 @@ def _print_web_clients_hint(clients, directories=None, sleeping=None) -> None:
     clients = list(clients or [])
     sleeping = list(sleeping or [])
     if not clients and not sleeping:
-        print("  当前没有已连接的 Web 页面。")
+        print("  当前没有打开的窗口。")
         return
 
     def label_of(c):
@@ -374,15 +374,15 @@ def _print_web_clients_hint(clients, directories=None, sleeping=None) -> None:
         return "(控制台)"
 
     if clients:
-        print("  已连接的页面：")
+        print("  在线窗口：")
         for c in clients:
-            mark = "[主]" if c.get("is_main") else "    "
+            mark = "[默认]" if c.get("is_main") else "      "
             print(
                 f"    {mark} {c.get('id')}  {label_of(c)}  {c.get('path')}  "
                 f"{_format_age(c.get('last_active'))}"
             )
     if sleeping:
-        print("  在后台的页面（切回该标签页才会收到 view/search）：")
+        print("  在后台的窗口（不持有连接；view/search 会经在线窗口中转或等它回前台）：")
         for c in sleeping:
             print(
                 f"    [后台] {c.get('id')}  {label_of(c)}  {c.get('path')}  "
@@ -464,22 +464,29 @@ def cmd_status(args):
         main = data.get("main_client")
         main_connected = data.get("main_connected")
         if main and main_connected:
-            suffix = f"，主页面 {main}"
+            suffix = f"，默认窗口 {main}"
         elif main and main in sleeping_ids:
-            suffix = f"，主页面 {main} 在后台"
+            suffix = f"，默认窗口 {main} 在后台"
         elif main:
-            suffix = f"，主页面 {main} 正在重连"
+            suffix = f"，默认窗口 {main} 正在重连"
         else:
             suffix = ""
         if sleeping:
             suffix += f"，{len(sleeping)} 个在后台"
-        print(f"Web 页面: {len(clients)}{suffix}")
+        max_windows = data.get("max_windows")
+        if isinstance(max_windows, int) and max_windows > 0:
+            suffix += f"，可计数窗口 {data.get('window_count', 0)}/{max_windows}"
+        elif isinstance(max_windows, int):
+            suffix += "，窗口数不限"
+        print(f"窗口: {len(clients)}{suffix}")
         _print_web_clients_hint(clients, data.get("directories"), sleeping)
         if main and not main_connected and main in sleeping_ids:
-            print(f"  提示: 主页面 {main} 在后台标签页里，切回该标签页即恢复；"
-                  "不带 --id 的 nmr view 会另开新页面，要发到它用 --id。")
+            print(f"  提示: 默认窗口 {main} 在后台标签页里，切回该标签页即恢复；"
+                  "不带 --id 的 nmr view 会按上限新开或复用窗口，要发到它用 --id。")
         elif main and not main_connected:
-            print("  提示: 主页面正在重连宽限期内；可用 nmr main <id> 手动切换。")
+            print("  提示: 默认窗口正在重连宽限期内；可用 nmr set-default-window <id> 手动切换。")
+        if isinstance(max_windows, int) and max_windows > 0 and data.get("window_count", 0) >= max_windows:
+            print(f"  提示: 可计数窗口已达上限 {max_windows}，--new 将复用最旧窗口（nmr set-default-window 查看列表）。")
 
         if data.get("config_pending_error"):
             print(f"配置: 无法解析（{data.get('config_pending_error')}）")
@@ -807,9 +814,10 @@ def cmd_search(args):
         url = resp.get("new_url") or resp.get("url")
         full_url = f"http://localhost:{web_port}{url}"
         webbrowser.open_new_tab(full_url)
-        print(f"已在新页面打开: {full_url}")
-        print(f"新页面 id: {resp['new_client_id']}（之后可用 --id 指定）")
+        print(f"已在新窗口打开: {full_url}")
+        print(f"新窗口 id: {resp['new_client_id']}（之后可用 --id 指定）")
     else:
+        # 含“已达窗口上限，复用最旧窗口 …”与“窗口在后台，已排队”
         print(resp.get("message", ""))
     try:
         list_resp = send_command(
@@ -856,11 +864,11 @@ def cmd_search(args):
         print(f"{full}: {body}")
 
     if not getattr(args, "target", None) and not resp.get("new_client_id") \
-            and not resp.get("delivered") and not resp.get("queued"):
-        print("（没有可用的主页面，以上结果仅在终端显示）")
+            and not resp.get("delivered") and not resp.get("queued") and not resp.get("reused"):
+        print("（没有可用的默认窗口，以上结果仅在终端显示）")
 
 def cmd_default(args):
-    """Set or show the default project."""
+    """Set or show the default project (nmr set-default-project)."""
     pid = is_daemon_running()
     if not pid:
         print("Daemon 未运行")
@@ -1176,12 +1184,17 @@ def cmd_view(args):
         url = resp.get("new_url") or resp.get("url")
         full_url = f"http://localhost:{web_port}{url}"
         webbrowser.open_new_tab(full_url)
-        print(f"已在新页面打开: {full_url}")
-        print(f"新页面 id: {resp['new_client_id']}（之后可用 --id 指定）")
+        print(f"已在新窗口打开: {full_url}")
+        print(f"新窗口 id: {resp['new_client_id']}（之后可用 --id 指定）")
         return
 
     if resp.get("delivered"):
         print(resp.get("message", "已发送查看请求"))
+        return
+
+    # 达到上限复用了最旧窗口、或目标窗口在后台排队：去向已定，不再开新窗口
+    if resp.get("reused") or resp.get("queued"):
+        print(resp.get("message", ""))
         return
 
     if getattr(args, "target", None):
@@ -1190,7 +1203,7 @@ def cmd_view(args):
         _print_web_clients_hint(resp.get("clients"), directories=None, sleeping=resp.get("sleeping"))
         return
 
-    # 没有可用目标（例如 daemon 刚启动、页面还没重连）时，退回直接开新页面。
+    # 走到这里只会是旧版 daemon 的响应（新版在 daemon 里就已决定 new_url / 复用）：按原样打开。
     url = resp.get("url")
     if url:
         full_url = f"http://localhost:{web_port}{url}"
@@ -1199,7 +1212,7 @@ def cmd_view(args):
         if resp.get("message"):
             print(resp.get("message"))
     else:
-        print(resp.get("message", "没有可用的 Web 页面"))
+        print(resp.get("message", "没有可用的窗口"))
 
 
 def cmd_temp(args):
@@ -1253,7 +1266,7 @@ def cmd_temp(args):
 
 
 def cmd_main(args):
-    """Show or change the main page used by view/search by default."""
+    """Show or change the default window used by view/search (nmr set-default-window)."""
     if not is_daemon_running():
         print("Daemon 未运行")
         sys.exit(1)
@@ -1276,7 +1289,7 @@ def cmd_main(args):
     if not args.client:
         _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
         if resp.get("main_client") and not resp.get("main_connected"):
-            print("  主页面正在重连宽限期内。")
+            print("  默认窗口正在重连宽限期内。")
 
 
 def _cmd_diag_import(target: Path, args=None) -> None:
@@ -1617,10 +1630,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search_p.add_argument("--project", "-p", help="指定工程 (编号或目录名)")
     search_target = search_p.add_mutually_exclusive_group()
-    search_target.add_argument("--id", dest="target", help="发送到指定页面 id（可用唯一前缀；页面在后台时排队，切回即打开）")
+    search_target.add_argument("--id", dest="target", help="发送到指定窗口 id（可用唯一前缀；窗口在后台时排队或经在线窗口中转）")
     search_target.add_argument(
         "--new", nargs="?", const="", default=None, metavar="ID",
-        help="在新页面中打开搜索结果；可跟自定义 id，已存在则复用该页面（在后台标签页时排队，切回即打开）",
+        help="在新窗口中打开搜索结果；可跟自定义窗口 id，已存在则复用该窗口（在后台时排队或经在线窗口中转，切回即打开）；可计数窗口达到 max_windows 上限时复用最旧窗口并换成该 id",
     )
     searche_p = subparsers.add_parser("searche", help="搜索并交互选择后进入目录或编辑")
     searche_p.add_argument(
@@ -1636,10 +1649,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="即使文件属于已监控工程，也强制使用临时单文件页渲染",
     )
     view_target = view_p.add_mutually_exclusive_group()
-    view_target.add_argument("--id", dest="target", help="发送到指定页面 id（可用唯一前缀；页面在后台时排队，切回即打开）")
+    view_target.add_argument("--id", dest="target", help="发送到指定窗口 id（可用唯一前缀；窗口在后台时排队或经在线窗口中转）")
     view_target.add_argument(
         "--new", nargs="?", const="", default=None, metavar="ID",
-        help="在新页面中打开；可跟自定义 id，已存在则复用该页面（在后台标签页时排队，切回即打开）",
+        help="在新窗口中打开；可跟自定义窗口 id，已存在则复用该窗口（在后台时排队或经在线窗口中转，切回即打开）；可计数窗口达到 max_windows 上限时复用最旧窗口并换成该 id",
     )
 
     check_p = subparsers.add_parser("check", help="检查文件或标准输入中的渲染语法问题")
@@ -1673,13 +1686,17 @@ def build_parser() -> argparse.ArgumentParser:
     temp_sub.add_parser("clear", help="清空临时记录（正在打开的会跳过）")
     temp_del = temp_sub.add_parser("delete", help="按 pattern 删除记录（* 表示全部，建议加引号）")
     temp_del.add_argument("pattern", help="匹配源路径、标题或唯一键；* 为全部")
-    default_p = subparsers.add_parser("default", help="设置或查看默认工程")
+    # 名字直接说出动作与对象（docs/窗口管理设计.md §2.5）；旧名 default / main 由 main() 在
+    # argparse 之前改名，照常可用但不出现在 --help 里。
+    default_p = subparsers.add_parser(
+        "set-default-project", help="查看或设置默认工程（工程编号、目录名或路径；省略则查看）")
     default_p.add_argument("project", nargs="?", default="",
-                           help="工程编号或目录名 (省略则查看当前默认)")
-
-    main_p = subparsers.add_parser("main", help="查看或设置主页面（view/search 默认目标）")
+                           help="工程编号、目录名或路径 (省略则查看当前默认)")
+    main_p = subparsers.add_parser(
+        "set-default-window",
+        help="查看或设置默认窗口：view/search 不带 --id 时的目标（窗口 id 或唯一前缀；省略则查看）")
     main_p.add_argument("client", nargs="?", default="",
-                        help="页面 id（可用唯一前缀）；省略则查看当前主页面")
+                        help="窗口 id（可用唯一前缀）；省略则查看当前默认窗口与窗口列表")
 
     # Hidden entry point used by Explorer context-menu verbs.  Handling it
     # before argparse keeps it out of the user-facing help.
@@ -1697,8 +1714,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# 旧命令名 → 新名（docs/窗口管理设计.md §2.5）。在 argparse 之前改名：照常可用，--help 里不出现。
+COMMAND_ALIASES = {"default": "set-default-project", "main": "set-default-window"}
+
+
 def main(argv: list[str] | None = None):
     parser = build_parser()
+    if argv is None:
+        argv = sys.argv[1:]
+    argv = list(argv)
+    if argv and argv[0] in COMMAND_ALIASES:
+        argv[0] = COMMAND_ALIASES[argv[0]]
     args = parser.parse_args(argv)
     commands = {
         "start": cmd_start,
@@ -1719,8 +1745,8 @@ def main(argv: list[str] | None = None):
         "view": cmd_view,
         "check": cmd_check,
         "diag": cmd_diag,
-        "default": cmd_default,
-        "main": cmd_main,
+        "set-default-project": cmd_default,
+        "set-default-window": cmd_main,
         "temp": cmd_temp,
     }
     handler = commands.get(args.command)

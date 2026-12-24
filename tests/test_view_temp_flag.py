@@ -81,11 +81,11 @@ def test_handle_view_prefer_active_targets_last_active(
     clients = [
         SimpleNamespace(
             id="main", path="/p/1/index.html", project=1,
-            connected_at=1.0, last_active=1.0,
+            connected_at=1.0, last_active=1.0, dirty=False,
         ),
         SimpleNamespace(
             id="active", path="/p/1/技术分析/note.html", project=1,
-            connected_at=2.0, last_active=10.0,
+            connected_at=2.0, last_active=10.0, dirty=False,
         ),
     ]
     sent: list[str] = []

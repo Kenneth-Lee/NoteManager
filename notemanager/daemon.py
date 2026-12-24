@@ -109,6 +109,17 @@ WEB_MAIN_GRACE_SECONDS = 3.0
 # 后台页面登记（页面转入后台、SSE 断开前发来的信标）的保留上限：浏览器崩溃/强杀拿不到 pagehide
 # 时兜底，超过这个时长的登记不再当成“页面还在后台”，--new ID 可以重新开一个同 id 的页面。
 WEB_SLEEP_MAX_SECONDS = 7 * 24 * 3600
+# 窗口数上限（docs/窗口管理设计.md）：--new / 兜底要开新窗口时数一遍可计数窗口，达到上限就复用
+# 最旧的并把它的 id 换掉。daemon 发出新窗口地址后先记进“开页中”表，页面登记或超时后删除，
+# 否则连敲几次 --new 时每次数的都是“还没有新窗口”。
+DEFAULT_MAX_WINDOWS = 6
+WEB_OPENING_TTL_SECONDS = 60.0
+# 自动生成的窗口 id：nm- 加 8～16 位十六进制（daemon 的 token_hex(4)/(8)，页面 bootstrap 的 12 位）。
+# 不匹配的是用户经 --new ID 起的名字，不计入上限、也不被复用。
+_AUTO_WINDOW_ID_RE = re.compile(r"^nm-[0-9a-f]{8,16}$")
+# 可计数窗口的路径：临时页 /temp/<16 位 hex>.html，工程笔记页 /p/N/<相对路径>.html（首页 index.html 除外）。
+_TEMP_PAGE_PATH_RE = re.compile(r"^/temp/[0-9a-f]{16}\.html$")
+_NOTE_PAGE_PATH_RE = re.compile(r"^/p/\d+/.+\.html$")
 _WEB_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
 
@@ -224,6 +235,7 @@ def _default_config() -> dict:
         "directories": [],
         "port": DEFAULT_PORT,
         "web_port": DEFAULT_WEB_PORT,
+        "max_windows": DEFAULT_MAX_WINDOWS,   # 窗口数上限（docs/窗口管理设计.md）；0 = 不限
     }
 
 
@@ -773,6 +785,12 @@ class NoteManagerDaemon:
         # 指向它的事件先排队，页面回前台重连时在 init 之后下发。
         self._web_sleeping: dict[str, dict] = {}
         self._web_pending: dict[str, list[tuple[str, dict]]] = {}
+        # 开页中：daemon 刚发出新窗口地址、页面还没登记的 id（docs/窗口管理设计.md §2.2），
+        # 登记或 60 秒后删除；计数时算进去，连敲 --new 才不会每次都数成“还没有新窗口”。
+        self._web_opening: dict[str, dict] = {}
+        # 被复用窗口的 id 换代：旧 id → 新 id。新页面以新 id 登记（在线或后台）时，旧 id 的后台
+        # 登记与排队一并清掉——被中转复用的后台窗口不经过回前台就导航走了，不能只靠 pagehide 信标。
+        self._web_reid: dict[str, str] = {}
         self._load_web_state()
         self._stale_dirs: dict[str, str] = {}
         self._stale_dirs_lock = threading.Lock()
@@ -814,6 +832,7 @@ class NoteManagerDaemon:
                     sleeping[str(cid)] = {
                         "path": self._normalize_web_path(str(rec.get("path") or "/")),
                         "since": float(rec.get("since") or 0),
+                        "dirty": bool(rec.get("dirty")),
                     }
         except (OSError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
             main_id = None
@@ -885,18 +904,179 @@ class NoteManagerDaemon:
                     return self._queue_for_sleeping_page_locked(
                         requested, event_type, event_payload, {"url": target_url},
                     )
+            with self._web_lock:
+                opening = requested in self._web_opening
+            if opening:
+                # 同一个 id 的窗口刚发出去还没登记（连敲两次 --new tmp）：不再发第二个同 id 的地址，
+                # 事件排给它，页面加载登记后立刻下发。
+                with self._web_lock:
+                    return self._queue_for_sleeping_page_locked(
+                        requested, event_type, event_payload, {"url": target_url},
+                        message=f"窗口 {requested} 正在打开，已排队：页面加载后打开",
+                    )
 
+        # 要多一个窗口了：按上限决定新开还是复用最旧的可计数窗口（docs/窗口管理设计.md §2.3）
+        with self._web_lock:
+            result, sends = self._open_or_reuse_locked(
+                requested, target_url, time.time(),
+            )
+        for send in sends:
+            send()
+        return result
+
+    # ---- 窗口数上限与复用（docs/窗口管理设计.md） ------------------------------
+    def _max_windows(self) -> int:
+        """可计数窗口的上限；配置里没有或为空时取默认值，0 表示不限。"""
+        value = self.config.get("max_windows")
+        if value in (None, ""):
+            return DEFAULT_MAX_WINDOWS
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return DEFAULT_MAX_WINDOWS
+
+    @staticmethod
+    def _window_kind(client_id: str, path: str) -> str:
+        """固定 / 命名 / 可计数：固定窗口（帮助、控制台、首页等）与命名窗口不计数也不被动。"""
+        p = NoteManagerDaemon._normalize_web_path(path)
+        countable_path = bool(_TEMP_PAGE_PATH_RE.match(p)) or (
+            bool(_NOTE_PAGE_PATH_RE.match(p)) and not p.endswith("/index.html")
+        )
+        if not countable_path:
+            return "fixed"
+        return "countable" if _AUTO_WINDOW_ID_RE.match(str(client_id or "")) else "named"
+
+    def _retire_replaced_window_locked(self, cid: str) -> None:
+        """cid 是某次复用换出来的新 id：旧 id 的后台登记、排队与开页中记录全部作废。"""
+        for old, new in list(self._web_reid.items()):
+            if new != cid:
+                continue
+            self._web_reid.pop(old, None)
+            if self._web_sleeping.pop(old, None) is not None:
+                self._save_web_state_locked()
+            self._web_pending.pop(old, None)
+            self._web_opening.pop(old, None)
+
+    def _prune_opening_locked(self, now: float) -> None:
+        expired = [
+            cid for cid, rec in self._web_opening.items()
+            if now - float(rec.get("at") or 0) > WEB_OPENING_TTL_SECONDS
+        ]
+        for cid in expired:
+            self._web_opening.pop(cid, None)
+
+    def _window_records_locked(self, now: float | None = None) -> list[dict]:
+        """三张表合成的窗口记录（调用方持 _web_lock）：在线、后台、开页中。"""
+        now = time.time() if now is None else now
+        self._prune_opening_locked(now)
+        recs = []
+        for c in broadcaster.list_clients():
+            recs.append({
+                "id": c.id, "path": c.path, "online": True, "opening": False,
+                "dirty": bool(c.dirty), "last_active": c.last_active,
+                "kind": self._window_kind(c.id, c.path),
+            })
+        for cid, rec in self._web_sleeping_locked(now).items():
+            path = str(rec.get("path") or "/")
+            recs.append({
+                "id": cid, "path": path, "online": False, "opening": False,
+                "dirty": bool(rec.get("dirty")), "last_active": float(rec.get("since") or 0),
+                "kind": self._window_kind(cid, path),
+            })
+        for cid, rec in self._web_opening.items():
+            path = str(rec.get("path") or "")
+            recs.append({
+                "id": cid, "path": path, "online": False, "opening": True, "dirty": False,
+                "last_active": float(rec.get("at") or 0), "kind": self._window_kind(cid, path),
+            })
+        return recs
+
+    def _open_new_window_locked(self, requested: str, target_url: str, now: float) -> dict:
         new_id = requested or self._new_web_client_id()
         new_url = self._append_query_param(target_url, "nm_client_id", new_id)
+        self._web_opening[new_id] = {"at": now, "path": self._normalize_web_path(target_url)}
         return {
             "ok": True,
-            "message": f"已在新页面打开: {target_url}",
+            "message": f"已在新窗口打开: {target_url}",
             "url": new_url,
             "new_url": new_url,
             "new_client_id": new_id,
             "web_port": self.web_port,
             "delivered": False,
         }
+
+    def _open_or_reuse_locked(
+        self, requested: str, target_url: str, now: float,
+    ) -> tuple[dict, list]:
+        """要开一个新窗口时的决策：未到上限（或上限为 0）新开；到了上限复用最旧的可计数
+        窗口并换 id；候选为空（全是命名窗口或有未保存修改）仍然新开。
+
+        返回 (响应, 待发送动作)。发送动作在锁外执行：往浏览器 socket 写不能占着
+        _web_lock，一个卡住的页面不能拖住所有页面的登记。
+        """
+        limit = self._max_windows()
+        countable = [r for r in self._window_records_locked(now) if r["kind"] == "countable"]
+        note = None
+        if limit and len(countable) >= limit:
+            reused = self._reuse_window_locked(countable, requested, target_url, now)
+            if reused is not None:
+                return reused
+            note = "可计数的窗口全是命名窗口或有未保存修改，不计入上限；已新开窗口"
+        result = self._open_new_window_locked(requested, target_url, now)
+        if note:
+            result["limit_note"] = note
+            result["message"] += "（" + note + "）"
+        return result, []
+
+    def _reuse_window_locked(
+        self, countable: list[dict], requested: str, target_url: str, now: float,
+    ) -> tuple[dict, list] | None:
+        """挑最旧（最近活动最早）且没有未保存修改的可计数窗口，把带新 id 的地址投给它。"""
+        candidates = [r for r in countable if not r["dirty"] and not r["opening"]]
+        if not candidates:
+            return None
+        victim = min(candidates, key=lambda r: (r["last_active"], r["id"]))
+        old = victim["id"]
+        new_id = requested or self._new_web_client_id()
+        new_url = self._append_query_param(target_url, "nm_client_id", new_id)
+        rid = secrets.token_hex(8)
+        data = {"url": new_url, "request_id": rid}
+        sends: list = []
+        if victim["online"]:
+            via = "direct"
+            sends.append(lambda: broadcaster.send_to(old, "cli_view", data))
+        else:
+            # 后台窗口没有 SSE：先排队兜底，有在线窗口就经它中转（docs/窗口管理设计.md §2.4）
+            self._web_pending[old] = [("cli_view", data)]
+            if broadcaster.has_clients():
+                via = "relay"
+                envelope = {"target": old, "event": "cli_view", "data": data, "request_id": rid}
+                sends.append(lambda: broadcaster.broadcast("cli_relay", envelope))
+            else:
+                via = "queued"
+        self._web_reid[old] = new_id
+        if self._main_id == old:
+            # 被复用的是默认窗口：角色转给新 id，否则几秒后会落到别的在线窗口上
+            self._main_id = new_id
+            self._main_disconnected_since = None
+            self._save_web_state_locked()
+        where = "" if via == "direct" else "（在后台）"
+        how = {"direct": "", "relay": "，已即时打开", "queued": "，切回该窗口时打开"}[via]
+        message = f"已达窗口上限 {self._max_windows()}，复用最旧窗口 {old}，新窗口 {new_id}{where}{how}"
+        result = {
+            "ok": True,
+            "reused": True,
+            "via": via,
+            "queued": via == "queued",
+            "delivered": via != "queued",
+            "old_client": old,
+            "target_client": new_id,
+            "message": message,
+            "url": target_url,
+            "web_port": self.web_port,
+            "sleeping": self._web_sleeping_payloads_locked(now),
+        }
+        return result, sends
 
     @staticmethod
     def _normalize_web_path(path: str) -> str:
@@ -922,6 +1102,8 @@ class NoteManagerDaemon:
                 "connected_at": round(client.connected_at, 3),
                 "last_active": round(client.last_active, 3),
                 "is_main": client.id == self._main_id,
+                "dirty": bool(client.dirty),
+                "kind": self._window_kind(client.id, client.path),
             })
         out.sort(key=lambda c: (not c["is_main"], -c["last_active"], c["id"]))
         return out
@@ -963,6 +1145,8 @@ class NoteManagerDaemon:
                 "last_active": since,
                 "is_main": cid == self._main_id,
                 "asleep": True,
+                "dirty": bool(rec.get("dirty")),
+                "kind": self._window_kind(cid, path),
             })
         out.sort(key=lambda c: (-c["last_active"], c["id"]))
         return out
@@ -978,16 +1162,22 @@ class NoteManagerDaemon:
         matches = [cid for cid in sleeping if cid.startswith(wanted)]
         return matches[0] if len(matches) == 1 else None
 
-    def sleep_web_client(self, client_id: str, path: str = "") -> dict:
-        """页面转入后台（即将断开 SSE）时的信标：登记为后台页面。"""
+    def sleep_web_client(self, client_id: str, path: str = "", dirty: bool = False) -> dict:
+        """页面转入后台（即将断开 SSE）时的信标：登记为后台页面。
+
+        ``dirty``：源码有未保存修改，复用窗口时跳过它（beforeunload 会拦住导航）。
+        """
         cid = str(client_id or "").strip()
         if not self._valid_web_client_id(cid):
-            return {"ok": False, "error": "无效的页面 id"}
+            return {"ok": False, "error": "无效的窗口 id"}
         with self._web_lock:
             self._web_sleeping[cid] = {
                 "path": self._normalize_web_path(path),
                 "since": time.time(),
+                "dirty": bool(dirty),
             }
+            self._web_opening.pop(cid, None)
+            self._retire_replaced_window_locked(cid)
             self._save_web_state_locked()
         return {"ok": True, "id": cid}
 
@@ -1011,6 +1201,7 @@ class NoteManagerDaemon:
 
     def _queue_for_sleeping_page_locked(
         self, cid: str, event_type: str, payload: dict, extra: dict | None = None,
+        message: str | None = None,
     ) -> dict:
         """给后台页面排队一个事件（同类只留最新），页面回前台重连时在 init 之后下发。"""
         queue = [(t, p) for t, p in self._web_pending.get(cid, []) if t != event_type]
@@ -1022,7 +1213,7 @@ class NoteManagerDaemon:
             "queued": True,
             "delivered": False,
             "target_client": cid,
-            "message": f"页面 {cid} 在后台，已排队：切回该页面时打开",
+            "message": message or f"窗口 {cid} 在后台，已排队：切回该窗口时打开",
             "web_port": self.web_port,
             "sleeping": self._web_sleeping_payloads_locked(),
         })
@@ -1055,8 +1246,11 @@ class NoteManagerDaemon:
             self._main_disconnected_since = None
             self._save_web_state_locked()
 
-    def register_web_client(self, wfile, client_id: str, path: str) -> dict:
-        """Register an SSE page and return its routing info for the init event."""
+    def register_web_client(self, wfile, client_id: str, path: str, dirty: bool = False) -> dict:
+        """Register an SSE page and return its routing info for the init event.
+
+        ``dirty``：页面重连时带上自己是否有未保存修改；开页中的登记随登记一并撤销。
+        """
         now = time.time()
         cid = str(client_id or "").strip()
         if not self._valid_web_client_id(cid):
@@ -1067,7 +1261,9 @@ class NoteManagerDaemon:
         with self._web_lock:
             existing = broadcaster.get_client(cid)
             replaced = existing is not None and existing.wfile is not wfile
-            broadcaster.add_client(cid, wfile, norm_path, project)
+            broadcaster.add_client(cid, wfile, norm_path, project, dirty=dirty)
+            self._web_opening.pop(cid, None)
+            self._retire_replaced_window_locked(cid)
             # 回前台重连：撤销后台登记，取出排队的事件，由 SSE 处理在 init 之后下发
             woke = self._web_sleeping.pop(cid, None)
             pending = self._web_pending.pop(cid, [])
@@ -1107,11 +1303,12 @@ class NoteManagerDaemon:
                 if self._main_disconnected_since is None:
                     self._main_disconnected_since = time.time()
 
-    def touch_web_client(self, client_id: str) -> dict:
+    def touch_web_client(self, client_id: str, dirty: bool | None = None) -> dict:
+        """页面聚焦 / 回到前台的活跃信标；``dirty`` 带上时同步它的未保存修改状态。"""
         cid = str(client_id or "").strip()
         if not self._valid_web_client_id(cid):
-            return {"ok": False, "error": "无效的页面 id"}
-        known = broadcaster.touch(cid)
+            return {"ok": False, "error": "无效的窗口 id"}
+        known = broadcaster.touch(cid, dirty=dirty)
         return {"ok": True, "known": known}
 
     def handle_main(self, cmd: dict) -> dict:
@@ -2476,6 +2673,9 @@ class NoteManagerDaemon:
             self._maybe_elect_main_locked(now)
             web_clients = self._web_client_payloads_locked()
             sleeping_clients = self._web_sleeping_payloads_locked(now)
+            window_count = sum(
+                1 for r in self._window_records_locked(now) if r["kind"] == "countable"
+            )
             main_client = self._main_id
             main_connected = bool(
                 main_client and broadcaster.get_client(main_client) is not None
@@ -2498,6 +2698,8 @@ class NoteManagerDaemon:
                 "client_count": len(web_clients),
                 "sleeping": sleeping_clients,
                 "sleeping_count": len(sleeping_clients),
+                "max_windows": self._max_windows(),
+                "window_count": window_count,
                 "main_client": main_client,
                 "main_connected": main_connected,
                 "config_pending": config_pending["changed"],
@@ -2992,14 +3194,24 @@ class NoteManagerDaemon:
             )
 
         delivered = broadcaster.send_to(target, "cli_view", {"url": target_url}) if target else False
+        if not delivered and not raw_target:
+            # 没有可投递的窗口（daemon 刚启动、页面都在后台……）：开新窗口的决策在 daemon——
+            # 未到上限发 new_url 由命令行打开，到了上限复用最旧窗口（docs/窗口管理设计.md §2.3）。
+            with self._web_lock:
+                result, sends = self._open_or_reuse_locked("", target_url, time.time())
+            for send in sends:
+                send()
+            if result.get("new_client_id"):
+                result["message"] = "没有可用的窗口，" + result["message"]
+            result.update({
+                "main_client": main_client, "main_connected": main_connected,
+                "clients": clients, "sleeping": sleeping,
+            })
+            return result
         if delivered:
-            message += f"（页面 {target}）"
+            message += f"（窗口 {target}）"
         elif raw_target:
-            message = f"页面 {raw_target} 已断开"
-        elif not clients:
-            message = f"没有已连接的 Web 页面: {target_url}"
-        else:
-            message = "没有可用的主页面（可用 nmr status 查看页面）"
+            message = f"窗口 {raw_target} 已断开"
         return {
             "ok": True,
             "message": message,

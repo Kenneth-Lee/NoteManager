@@ -117,10 +117,17 @@ textarea {
   <div id="pending-config" class="pending-config" style="display:none"></div>
 
   <div class="card">
-    <h2>工程</h2>
-    <div class="field">
-      <label>默认工程</label>
-      <select id="default-project"></select>
+    <h2>工程与窗口</h2>
+    <div class="grid">
+      <div class="field">
+        <label>默认工程</label>
+        <select id="default-project"></select>
+      </div>
+      <div class="field">
+        <label>窗口数上限</label>
+        <input id="max-windows" type="number" min="0" max="200" placeholder="默认 6">
+        <div class="hint">nmr view / search 的 --new 与兜底开新窗口时，可计数的窗口（自动命名的笔记页、临时页）达到上限就复用最旧的窗口；帮助、控制台、首页和自己起名的窗口不计入。0 表示不限。</div>
+      </div>
     </div>
   </div>
 
@@ -270,6 +277,7 @@ textarea {
   var pendingEl = document.getElementById('pending-config');
   var runtimeEl = document.getElementById('runtime');
   var defaultSel = document.getElementById('default-project');
+  var maxWindowsEl = document.getElementById('max-windows');
   var portEl = document.getElementById('port');
   var webPortEl = document.getElementById('web-port');
   var transportSel = document.getElementById('transport');
@@ -754,9 +762,16 @@ textarea {
     delete data.socket_path;
     delete data.editor;
     delete data.image_editors;
+    delete data.max_windows;
 
     // directories 不在表单里：原样保留（由控制台 / nmr add|remove 在线管理）
     if (defaultSel.value) data.default_project = defaultSel.value;
+    var mw = (maxWindowsEl.value || '').trim();
+    if (mw !== '') {
+      var n = Number(mw);
+      if (!isFinite(n) || n < 0 || Math.floor(n) !== n) throw new Error('窗口数上限必须是非负整数（0 表示不限）');
+      data.max_windows = n;
+    }
 
     var p = readPort(portEl, 'TCP 端口');
     var w = readPort(webPortEl, 'Web 端口');
@@ -803,6 +818,7 @@ textarea {
     apFillForm(data ? data.appearance : {});
 
     updateDefaultOptions(data.default_project || '');
+    maxWindowsEl.value = (data.max_windows !== undefined && data.max_windows !== null) ? data.max_windows : '';
     portEl.value = (data.port !== undefined && data.port !== null) ? data.port : '';
     webPortEl.value = (data.web_port !== undefined && data.web_port !== null) ? data.web_port : '';
     transportSel.value = data.transport || '';

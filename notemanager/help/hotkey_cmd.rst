@@ -268,6 +268,8 @@ nmr命令
 - ``nmr diag <quickfix 文件>``：把 quickfix 清单打开成诊断列表。
 - ``nmr check <文件>``：命令行检查 rst/md 语法，和诊断页同源。
 - ``nmr search`` / ``nmr rebuild`` / ``nmr add`` / ``nmr remove``：与界面同名功能对应。
+- ``nmr set-default-window [窗口id]`` / ``nmr set-default-project [工程]``：查看或设置默认窗口 /
+  默认工程（旧名 ``main`` / ``default``）。
 - ``nmr convert <文件> --to md|rst``：转换单篇笔记；页面里 ``%`` 可代替当前笔记路径。
 - ``nmr temp list|clean|clear|delete <pattern>``：查看/清理临时页面记录；只删临时 HTML
   和元数据，不删源文件；正在打开的临时页会跳过。``delete '*'`` 清空全部记录。

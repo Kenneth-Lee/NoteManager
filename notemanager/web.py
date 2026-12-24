@@ -71,15 +71,17 @@ def _shutdown_stream(wfile) -> None:
 class WebClient:
     """One connected browser page (SSE connection) plus routing metadata."""
 
-    __slots__ = ("id", "wfile", "path", "project", "connected_at", "last_active")
+    __slots__ = ("id", "wfile", "path", "project", "connected_at", "last_active", "dirty")
 
-    def __init__(self, client_id: str, wfile, path: str, project: int | None, now: float):
+    def __init__(self, client_id: str, wfile, path: str, project: int | None, now: float,
+                 dirty: bool = False):
         self.id = client_id
         self.wfile = wfile
         self.path = path or "/"
         self.project = project
         self.connected_at = now
         self.last_active = now
+        self.dirty = bool(dirty)   # 源码有未保存修改：复用窗口时跳过（docs/窗口管理设计.md）
 
 
 class EventBroadcaster:
@@ -90,14 +92,14 @@ class EventBroadcaster:
         self._lock = threading.Lock()
 
     def add_client(self, client_id: str, wfile, path: str = "/",
-                   project: int | None = None) -> WebClient:
+                   project: int | None = None, dirty: bool = False) -> WebClient:
         """Register a page, replacing any previous connection with the same id.
 
         Replacing (rather than rejecting) makes tab reloads/navigations keep the
         same logical page and therefore the same main-page role.
         """
         now = time.time()
-        client = WebClient(client_id, wfile, path, project, now)
+        client = WebClient(client_id, wfile, path, project, now, dirty)
         replaced = None
         with self._lock:
             existing = self._clients.get(client_id)
@@ -135,12 +137,14 @@ class EventBroadcaster:
         with self._lock:
             return bool(self._clients)
 
-    def touch(self, client_id: str, when: float | None = None) -> bool:
+    def touch(self, client_id: str, when: float | None = None, dirty: bool | None = None) -> bool:
         with self._lock:
             client = self._clients.get(client_id)
             if not client:
                 return False
             client.last_active = time.time() if when is None else when
+            if dirty is not None:
+                client.dirty = bool(dirty)
             return True
 
     def send_to(self, client_id: str, event_type: str, data: dict = None) -> bool:
@@ -347,6 +351,7 @@ class WebHandler(BaseHTTPRequestHandler):
         params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
         client_id = (params.get("client_id") or [""])[0]
         path = self._sse_request_path(params)
+        dirty = (params.get("dirty") or ["0"])[0] in ("1", "true")
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -355,7 +360,7 @@ class WebHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
 
-        info = self.daemon_ref.register_web_client(self.wfile, client_id, path)
+        info = self.daemon_ref.register_web_client(self.wfile, client_id, path, dirty=dirty)
         # 后台期间排队的 cli_view / cli_search：init 之后立即下发，页面一回前台就跳转
         pending = info.pop("pending", None) or []
         try:
@@ -587,11 +592,15 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/default":
             resp = self.daemon_ref.handle_default(data)
         elif path == "/api/client_active":
-            resp = self.daemon_ref.touch_web_client(str(data.get("client_id", "")))
+            resp = self.daemon_ref.touch_web_client(
+                str(data.get("client_id", "")),
+                dirty=bool(data.get("dirty")) if "dirty" in data else None,
+            )
         elif path == "/api/client_sleep":
             # 页面转入后台、断开 SSE 前：登记为后台页面（--new/--id 指向它时排队而不是另开同 id 页）
             resp = self.daemon_ref.sleep_web_client(
-                str(data.get("client_id", "")), str(data.get("path", ""))
+                str(data.get("client_id", "")), str(data.get("path", "")),
+                dirty=bool(data.get("dirty")),
             )
         elif path == "/api/client_gone":
             # 页面关闭（pagehide 不进 bfcache）：撤销后台登记与排队事件

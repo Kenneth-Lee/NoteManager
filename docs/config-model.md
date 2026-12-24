@@ -16,7 +16,7 @@
 | 类别 | 键 | 程序修改时 | 手改 + `nmr reload` |
 |---|---|---|---|
 | 启动参数 `STARTUP_KEYS` | `port` `web_port` `transport` `socket_path` | 写文件；与运行值不同 → 提示“重启后生效” | 同左 |
-| 即时生效 `LIVE_KEYS` | `editor` `image_editors` `default_project` | 改内存 + 写文件，**无提示** | 套用到内存 |
+| 即时生效 `LIVE_KEYS` | `editor` `image_editors` `default_project` `appearance` `max_windows` | 改内存 + 写文件，**无提示** | 套用到内存 |
 | 运行时状态 `STATE_KEYS` | `directories` | 只通过控制台 / `nmr add` `remove` 在线增删（本就写回文件）；**配置页不呈现** | 不对账（构建慢、同步问题多）：提示“目录请用控制台增减，或重启按文件加载”。目录归运行时所有：**程序任何一次写配置都把文件里的 `directories` 重置为运行中的列表**——手改目录被视为错误使用，随后的 `nmr add` 不会把手改的目录留在文件里 |
 
 CLI 启动覆盖（`nmr start --port`）：运行值来自命令行，文件只是记录。
@@ -26,8 +26,9 @@ CLI 启动覆盖（`nmr start --port`）：运行值来自命令行，文件只�
 - **启动参数与文件不同**：“启动参数由启动命令决定，与配置文件不同（TCP 端口：当前运行 19832，配置文件 19999）。要让配置文件的值生效，执行 `nmr start --restart`。”
 - **配置文件被手工改过还没 reload**（文件指纹 ≠ nmrd 最后写入的指纹）：“配置文件被手工修改：应用即时项（nmr reload）；监控目录与启动参数需重启。”
 
-于是配置页能改的三项（`editor` / `image_editors` / `default_project`）全是即时的，几乎没有
-“改了要重启”的情况。配置编辑器表单保存的回复里带 `applied` / `pending_fields` / `notes`。
+于是配置页能改的几项（`editor` / `image_editors` / `default_project` / `max_windows` 等）全是即时的，
+几乎没有“改了要重启”的情况。`max_windows`（窗口数上限，默认 6，0 不限）见
+[窗口管理设计](窗口管理设计.md)。配置编辑器表单保存的回复里带 `applied` / `pending_fields` / `notes`。
 
 即时键里的 `appearance`（外观）见 [appearance.md](appearance.md)：配置编辑器里有带实时示例的卡片。
 

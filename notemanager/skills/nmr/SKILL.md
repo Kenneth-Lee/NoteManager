@@ -33,7 +33,7 @@ nmr view 路径/文件.md
 - 笔记支持 `.md` `.rst` `.txt`；源码/配置文件也可以（只读源码视图）。会在用户浏览器里打开（或复用已打开的页面）。
 - 文件在监控目录里：带索引、搜索、目录树，用户还能直接编辑源码；不在监控目录：临时单文件页。
   不要为了展示一个文件去 `nmr add`。
-- `--new` 在新页面打开，`--id <页面id>` 发到指定页面；一般默认即可。
+- `--new` 在新窗口打开（可计数窗口达到用户的 `max_windows` 上限时复用最旧窗口并换 id），`--id <窗口id>` 发到指定窗口；一般默认即可。
 - 用户只是想知道文件内容（“讲了什么”），用你的读文件工具，不要用 nmr。
 - 源码/配置文件（.py/.c/.rs/…）也能 `nmr view`：开只读源码视图，可带 `#L行号`。
 - 要给用户看的是你自己写的分析/报告，看 §1.5：报告里的链接要带行号引用。
@@ -199,7 +199,7 @@ nmr convert 路径/笔记.md --to rst --dir -o 输出目录/
 
 ## 不要做的事
 
-- 不要 `nmr stop`、`nmr remove`、`nmr reload`、`nmr default`、`nmr main`：改变用户的运行环境。
+- 不要 `nmr stop`、`nmr remove`、`nmr reload`、`nmr set-default-project`（旧名 `default`）、`nmr set-default-window`（旧名 `main`）：改变用户的运行环境。
 - 不要修改 `~/.NoteManager/config.json` 或任何 `.nmrignore`。
 - 不要用 `nmr searche`、`nmr desktop`。
 - §3 修好的问题不要再向用户提起；§4 的清单不要替用户改源文件。
