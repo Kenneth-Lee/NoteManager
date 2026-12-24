@@ -361,19 +361,9 @@
     usage: '打开内置帮助，可带主题',
     run: function (args) {
       var topic = String(args || '').trim();
-      if (window.nmHelp && typeof window.nmHelp.open === 'function') {
-        window.nmHelp.open(topic);
-        return null;
-      }
-      if (typeof window.nmOpenHelp === 'function') {
-        window.nmOpenHelp(topic);
-        return null;
-      }
-      var mapped = commandHelpTopic(topic);
-      var url = mapped && mapped.path ? '/help/' + mapped.path
-        : '/help/index.html' + (topic ? '?q=' + encodeURIComponent(topic) : '');
-      var w = window.open(url, 'nm-help');
-      if (w && w.focus) w.focus();
+      /* 解析与跳转统一走本文件下方的 window.nmHelp（含命名窗口 nm-help 复用与未命中时的
+         帮助首页回退）；页面、控制台、帮助页共用这一份，不再各自拼 URL。 */
+      window.nmHelp.open(topic);
       return null;
     },
   });
@@ -659,6 +649,140 @@
   }
 
   window.nmCommandHelp = {path: commandHelpTopic};
+
+  /* 帮助主题解析：把 :help <主题> 解析成最匹配的帮助页。页面、控制台、帮助页都加载这份
+     共享核心，所以控制台里 `:help 索引` 也能直达索引页（以前它只在平台脚本 notemanager.js
+     里，控制台没有那份脚本，退化成打开帮助首页再搜索）。
+     Shared by :help / :vimhelp (source editor Vim), the sidebar shortcuts
+     link and the command palette. The point of :help is to read a specific
+     topic, so a hit navigates directly to that page (q= stays in the URL so
+     the sidebar keeps listing the remaining hits). */
+  (function () {
+    var helpIndexPromise = null;
+
+    function fetchHelpIndex() {
+      if (helpIndexPromise) return helpIndexPromise;
+      helpIndexPromise = fetch('/help/_index/search_index.json')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; });
+      return helpIndexPromise;
+    }
+
+    /* Structured hits (chapter/label/fname) rank above full-text grep hits;
+       exact title beats prefix beats containment. Index order breaks ties. */
+    function helpTopicScore(doc, q) {
+      var type = String(doc.type || '').toLowerCase();
+      var title = String(doc.title || '').toLowerCase();
+      var text = String(doc.text || '').toLowerCase();
+      var snippet = String(doc.snippet || '').toLowerCase();
+      var path = String(doc.path || '').toLowerCase();
+      var score = -1;
+      if (title === q) score = 60;
+      else if (q && path === q + '.html') score = 55;
+      else if (q && title.indexOf(q) === 0) score = 50;
+      else if (q && path.indexOf(q) === 0) score = 40;
+      else if (q && title.indexOf(q) >= 0) score = 30;
+      else if (text.indexOf(q) >= 0 || snippet.indexOf(q) >= 0) score = 20;
+      else if (q && path.indexOf(q) >= 0) score = 10;
+      if (score < 0) return -1;
+      return (type === 'grep' ? 0 : 100) + score;
+    }
+
+    function commandHelpTopic(query) {
+      if (window.nmCommandHelp && typeof window.nmCommandHelp.path === 'function') {
+        return window.nmCommandHelp.path(query);
+      }
+      return null;
+    }
+
+    function resolveHelpTopic(query) {
+      var raw = String(query || '').trim().toLowerCase();
+      var typeFilter = null;
+      var m = raw.match(/^(chapter|label|index|fname|grep):\s*(.*)$/);
+      if (m) { typeFilter = m[1]; raw = (m[2] || '').trim(); }
+      var q = raw;
+      if (!typeFilter) {
+        var fromCommand = commandHelpTopic(q);
+        if (fromCommand) return Promise.resolve(fromCommand);
+      }
+      return fetchHelpIndex().then(function (data) {
+        if (!data || !data.documents || !q) return null;
+        var best = null;
+        var bestScore = -1;
+        data.documents.forEach(function (doc) {
+          if (typeFilter && String(doc.type || '').toLowerCase() !== typeFilter) return;
+          var s = helpTopicScore(doc, q);
+          if (s > bestScore) { bestScore = s; best = doc; }
+        });
+        if (!best || bestScore < 0) return null;
+        return { path: String(best.path || ''), title: String(best.title || best.path || '') };
+      });
+    }
+
+    function helpTopics() {
+      return fetchHelpIndex().then(function (data) {
+        var out = [];
+        var seen = {};
+        if (data && data.documents) {
+          data.documents.forEach(function (doc) {
+            if (String(doc.type || '').toLowerCase() === 'grep') return;
+            var t = String(doc.title || '').trim();
+            if (!t || seen[t.toLowerCase()]) return;
+            seen[t.toLowerCase()] = true;
+            out.push(t);
+          });
+        }
+        out.sort();
+        return out;
+      });
+    }
+
+    function currentHelpFrom() {
+      /* 在帮助窗口内部再 :help 时，from 沿用最初进入帮助时的笔记页，
+         而不是把上一个帮助页当返回目标。 */
+      if ((window.location.pathname || '').indexOf('/help/') === 0) {
+        try {
+          var f = sessionStorage.getItem('nm-help-from');
+          if (f) return encodeURIComponent(f);
+        } catch (e) {}
+      }
+      return encodeURIComponent(window.location.href);
+    }
+
+    function openHelpTopic(topic) {
+      topic = String(topic || '').trim();
+      var from = currentHelpFrom();
+      /* 命名窗口：重复 :help 复用同一个帮助窗口，不会堆积一堆页签；
+         在帮助页里再 :help 时目标名即当前窗口，原地导航不新开。 */
+      function open(url) {
+        var w = window.open(url, 'nm-help');
+        if (w && w.focus) { try { w.focus(); } catch (e) {} }
+      }
+      function fallback() {
+        var params = ['from=' + from];
+        if (topic) params.unshift('q=' + encodeURIComponent(topic));
+        open('/help/index.html?' + params.join('&'));
+      }
+      if (!topic || !window.fetch) { fallback(); return; }
+      resolveHelpTopic(topic).then(function (hit) {
+        if (hit && hit.path) {
+          var path = hit.path;
+          var hash = '';
+          var h = path.indexOf('#');
+          if (h >= 0) { hash = path.slice(h); path = path.slice(0, h); }
+          open('/help/' + path + '?q=' + encodeURIComponent(topic) + '&from=' + from + hash);
+        } else {
+          fallback();
+        }
+      }).catch(fallback);
+    }
+
+    window.nmHelp = {
+      resolve: resolveHelpTopic,
+      topics: helpTopics,
+      open: openHelpTopic
+    };
+  })();
 
   window.NmCommands = {
     currentContext: currentContext,

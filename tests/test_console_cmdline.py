@@ -57,6 +57,34 @@ def test_console_asset_route_serves_only_whitelist(tmp_path, monkeypatch):
         server.server_close()
 
 
+def test_console_page_ships_help_topic_resolver(tmp_path, monkeypatch):
+    """控制台页只加载共享核心（不加载平台脚本 notemanager.js）：:help <主题> 的主题解析
+    必须随 nm-command-core.js 分发，否则控制台里 `:help 索引` 只会打开帮助首页。"""
+    from notemanager.builder import _DEFAULT_JS
+
+    core = (
+        Path(__file__).resolve().parents[1]
+        / "notemanager" / "renderer" / "assets" / "nm-command-core.js"
+    ).read_text(encoding="utf-8")
+    assert "window.nmHelp = {" in core
+    assert "/help/_index/search_index.json" in core
+    assert "'nm-help'" in core                # 命名窗口复用与笔记页一致
+    assert "window.nmHelp = {" not in _DEFAULT_JS   # 单一来源：不再在平台脚本里重复一份
+
+    d = _daemon(tmp_path, monkeypatch)
+    server = start_web_server(d, 0)
+    port = server.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("GET", "/")
+        html = conn.getresponse().read().decode("utf-8")
+        assert '<script src="/console/nm-command-core.js"></script>' in html
+    finally:
+        conn.close()
+        server.shutdown()
+        server.server_close()
+
+
 def test_cli_cwd_defaults_to_home_without_project(tmp_path, monkeypatch):
     """页面不属于任何工程（控制台）时，nmr 子进程的 cwd 是用户主目录。"""
     d = _daemon(tmp_path, monkeypatch)
@@ -168,6 +196,25 @@ BROWSER_SCRIPT = """
     await tick();
     out.helpCommand = openedHelp[0] || null;
     window.open = realOpen;
+    // :help <主题> 在控制台也直达最匹配的帮助页：主题解析随共享核心分发，不再退化成打开帮助首页。
+    var helpIndex = {documents: [
+      {type: 'chapter', title: '索引', path: 'ref.html#section-1'},
+      {type: 'grep', title: 'ref', path: 'ref.html', text: '索引', snippet: '索引'}
+    ]};
+    var openedTopic = [];
+    var fetchBefore = window.fetch;
+    window.open = function (url, target) { openedTopic.push({url: url, target: target}); return null; };
+    window.fetch = function (url) {
+      if (url === '/help/_index/search_index.json') {
+        return Promise.resolve({ok: true, json: function () { return Promise.resolve(helpIndex); }});
+      }
+      return fetchBefore.apply(this, arguments);
+    };
+    window.__nmConsoleCmd.run('help 索引');
+    await tick(150);
+    out.helpTopic = openedTopic[0] || null;
+    window.open = realOpen;
+    window.fetch = fetchBefore;
     // 控制台 q：尝试关闭窗口；这里只验证命令存在且调用 window.close。
     var closeCalls = 0;
     window.close = function () { closeCalls += 1; };
@@ -225,6 +272,12 @@ def test_console_command_line_in_browser(tmp_path, monkeypatch):
         ), out
         assert out["helpCommand"]["url"].endswith("#nmr-命令"), out
         assert out["helpCommand"]["target"] == "nm-help", out
+        # 普通主题（非 :命令）：解析帮助索引，直达最匹配的章节而不是帮助首页
+        assert out["helpTopic"] and out["helpTopic"]["url"].startswith(
+            "/help/ref.html?q=%E7%B4%A2%E5%BC%95&from="
+        ), out
+        assert out["helpTopic"]["url"].endswith("#section-1"), out
+        assert out["helpTopic"]["target"] == "nm-help", out
         assert out["qResolvable"] is True and out["qCloseCalls"] == 1, out
     finally:
         if ws is not None:
