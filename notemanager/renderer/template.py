@@ -1081,6 +1081,18 @@ if(typeof mermaid!=='undefined'){{
    替换面板内容时会重新调用，保证新内容与首次加载同等渲染。 */
 /* 代码框（GitHub/MkDocs 那种）：标题栏左边语言名、右边“复制”按钮。mermaid/drawio 不算。
    局部刷新后 __nmEnhanceRenderPanel 会再调一次：已包过的不重复包。 */
+/* 复制按钮的公共部分：优先 navigator.clipboard，退回 execCommand；按钮文字给反馈 */
+function nmCopyText(btn, text) {{
+    function done() {{ btn.textContent = '已复制'; setTimeout(function() {{ btn.textContent = '复制'; }}, 1200); }}
+    if(navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(text).then(done, function() {{ btn.textContent = '复制失败'; }});
+    }} else {{
+        var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try {{ document.execCommand('copy'); done(); }} catch(e) {{ btn.textContent = '复制失败'; }}
+        document.body.removeChild(ta);
+    }}
+}}
 function nmEnhanceCodeblocks(panel) {{
     if(!panel) return;
     var nodes = panel.querySelectorAll('.highlight > pre, pre.literal-block');
@@ -1103,24 +1115,49 @@ function nmEnhanceCodeblocks(panel) {{
         btn.textContent = '复制'; btn.title = '复制原始文本';
         btn.addEventListener('click', function(ev) {{
             ev.preventDefault(); ev.stopPropagation();
-            var text = pre.innerText.replace(/\\n$/, '');
-            function done() {{ btn.textContent = '已复制'; setTimeout(function() {{ btn.textContent = '复制'; }}, 1200); }}
-            if(navigator.clipboard && navigator.clipboard.writeText) {{
-                navigator.clipboard.writeText(text).then(done, function() {{ btn.textContent = '复制失败'; }});
-            }} else {{
-                var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-                document.body.appendChild(ta); ta.select();
-                try {{ document.execCommand('copy'); done(); }} catch(e) {{ btn.textContent = '复制失败'; }}
-                document.body.removeChild(ta);
-            }}
+            nmCopyText(btn, pre.innerText.replace(/\\n$/, ''));
         }});
         bar.appendChild(btn);
         wrap.appendChild(bar);
         wrap.appendChild(pre);
     }});
 }}
+/* 引用框：rst 竖线行块（.line-block）与 rst/md 引用块（blockquote）包成与代码框同样的形态——标题栏
+   左边“引用”、右边“复制”按钮复制引用文字；正文按正常文字显示（行内格式照旧），不再是一块叠上去
+   的奶油色面板。只包最外层，嵌套的引用留一道细线表示层级。局部刷新后 __nmEnhanceRenderPanel 会
+   再调一次：已包过的不重复包。 */
+function nmQuoteText(node) {{
+    if(node.classList.contains('line-block')) {{
+        return Array.prototype.map.call(node.querySelectorAll('.line'), function(l) {{ return l.innerText.trim(); }}).join('\\n');
+    }}
+    return node.innerText.trim();
+}}
+function nmEnhanceQuoteblocks(panel) {{
+    if(!panel) return;
+    var nodes = panel.querySelectorAll('blockquote, .line-block');
+    Array.prototype.forEach.call(nodes, function(node) {{
+        if(node.closest('.nm-quoteblock')) return;
+        if(node.parentElement && node.parentElement.closest('blockquote, .line-block')) return;
+        var wrap = document.createElement('div'); wrap.className = 'nm-quoteblock';
+        node.parentNode.insertBefore(wrap, node);
+        var bar = document.createElement('div'); bar.className = 'nm-quoteblock-bar';
+        var label = document.createElement('span'); label.className = 'nm-quoteblock-label';
+        label.textContent = '引用';
+        bar.appendChild(label);
+        var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'nm-quoteblock-copy';
+        btn.textContent = '复制'; btn.title = '复制引用文字';
+        btn.addEventListener('click', function(ev) {{
+            ev.preventDefault(); ev.stopPropagation();
+            nmCopyText(btn, nmQuoteText(node));
+        }});
+        bar.appendChild(btn);
+        wrap.appendChild(bar);
+        wrap.appendChild(node);
+    }});
+}}
 function nmEnhanceRenderPanel(panel) {{
     try {{ nmEnhanceCodeblocks(panel); }} catch (e) {{}}
+    try {{ nmEnhanceQuoteblocks(panel); }} catch (e) {{}}
     if(typeof window.nmEnhanceTables === 'function') {{
         try {{ window.nmEnhanceTables(panel); }} catch (e) {{}}
     }}
@@ -1140,9 +1177,13 @@ function nmEnhanceRenderPanel(panel) {{
     }}
 }}
 window.__nmEnhanceRenderPanel = nmEnhanceRenderPanel;
-/* 首次加载也要包代码框（其它增强由各自脚本在 DOMContentLoaded 时自己做） */
+/* 首次加载也要包代码框和引用框（其它增强由各自脚本在 DOMContentLoaded 时自己做） */
 (function () {{
-    function run() {{ try {{ nmEnhanceCodeblocks(document.getElementById('nm-panel-render')); }} catch (e) {{}} }}
+    function run() {{
+        var panel = document.getElementById('nm-panel-render');
+        try {{ nmEnhanceCodeblocks(panel); }} catch (e) {{}}
+        try {{ nmEnhanceQuoteblocks(panel); }} catch (e) {{}}
+    }}
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () {{ setTimeout(run, 0); }});
     else setTimeout(run, 0);
 }})();
@@ -1159,6 +1200,24 @@ window.__nmEnhanceRenderPanel = nmEnhanceRenderPanel;
 #nm-panel-render .nm-codeblock .highlight {{ margin: 0; border: 0; background: transparent; box-shadow: none;
     padding: 10px 12px; }}
 .nm-codeblock .highlight {{ margin: 0; background: transparent; }}
+/* 引用框：与代码框同一形态，底色偏暖以示区别；正文就是正常文字，不带底色、不带左边线 */
+.nm-quoteblock {{ margin: 1em 0; border: 1px solid #e6e0d2; border-radius: 6px; background: #fcfbf7; overflow: hidden; }}
+.nm-quoteblock-bar {{ display: flex; align-items: center; justify-content: space-between; padding: 3px 10px;
+    font-size: 11px; color: #6a737d; border-bottom: 1px solid #e6e0d2; background: #f6f3ec; user-select: none; }}
+.nm-quoteblock-label {{ display: inline-flex; align-items: center; gap: 6px; }}
+.nm-quoteblock-label::before {{ content: '\\201C'; font-family: Georgia, 'Times New Roman', serif; font-size: 17px;
+    line-height: 1; color: #b89a5a; }}
+.nm-quoteblock-copy {{ border: 1px solid #cfd8dc; background: #fff; border-radius: 4px; padding: 1px 8px; font-size: 11px;
+    cursor: pointer; color: #37474f; }}
+.nm-quoteblock-copy:hover {{ background: #f0f4f6; }}
+#nm-panel-render .nm-quoteblock blockquote, #nm-panel-render .nm-quoteblock .line-block {{
+    margin: 0; padding: 8px 14px; border: 0; background: transparent; color: inherit;
+    width: auto; font-size: inherit; line-height: inherit; box-sizing: border-box; }}
+#nm-panel-render .nm-quoteblock blockquote > p:first-child, #nm-panel-render .nm-quoteblock .line-block > .line:first-child {{ margin-top: 0; }}
+#nm-panel-render .nm-quoteblock blockquote > p:last-child, #nm-panel-render .nm-quoteblock .line-block > .line:last-child {{ margin-bottom: 0; }}
+#nm-panel-render .nm-quoteblock blockquote blockquote, #nm-panel-render .nm-quoteblock .line-block blockquote,
+#nm-panel-render .nm-quoteblock blockquote .line-block, #nm-panel-render .nm-quoteblock .line-block .line-block {{
+    margin: .4em 0 .2em; padding: .1em 0 .1em .8em; border-left: 2px solid #e0d8c6; background: transparent; }}
 .nmMermaidError details {{ text-align: left; margin-top: 6px; font-size: 12px; }}
 .nmMermaidError summary {{ cursor: pointer; color: #555; }}
 .nmMermaidError pre {{ white-space: pre; overflow-x: auto; font-size: 12px; margin: 4px 0 0; }}

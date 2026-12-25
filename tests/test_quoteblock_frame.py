@@ -1,0 +1,80 @@
+"""引用框（docs/help note_format）：rst 竖线行块、rst/md 引用块包成带“引用”标题和“复制”按钮的框，
+复制的是引用文字；正文按正常文字显示（行内格式保留），不再带底色和左边线；嵌套引用与局部刷新不重复包。"""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_browser_editor_smoke import _make_project, _run_browser  # noqa: E402
+
+SCRIPT = """<script>window.addEventListener('load', function(){ setTimeout(function(){ var out={}; try {
+  var panel = document.getElementById('nm-panel-render');
+  var blocks = Array.from(panel.querySelectorAll('.nm-quoteblock'));
+  out.n = blocks.length;
+  out.labels = blocks.map(function(b){ return b.querySelector('.nm-quoteblock-label').textContent; });
+  out.inner = blocks.map(function(b){ return b.lastElementChild.className || b.lastElementChild.tagName.toLowerCase(); });
+  out.strong = !!panel.querySelector('.nm-quoteblock strong');
+  out.link = !!panel.querySelector('.nm-quoteblock a[href="https://example.com"]');
+  var body = blocks[0].lastElementChild;
+  var cs = getComputedStyle(body);
+  out.bg = cs.backgroundColor; out.borderLeft = cs.borderLeftWidth; out.color = cs.color;
+  out.outerColor = getComputedStyle(panel.querySelector('p')).color;
+  window.__copied = []; Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: function(t){ window.__copied.push(t); return Promise.resolve(); }}});
+  blocks.forEach(function(b){ b.querySelector('.nm-quoteblock-copy').click(); });
+  setTimeout(function(){
+    out.copied = window.__copied; out.btn = blocks[0].querySelector('.nm-quoteblock-copy').textContent;
+    out.nestedWrapped = panel.querySelectorAll('.nm-quoteblock .nm-quoteblock').length;
+    out.nestedBorder = (function(){ var inner = panel.querySelector('.nm-quoteblock blockquote blockquote, .nm-quoteblock .line-block .line-block'); return inner ? getComputedStyle(inner).borderLeftWidth : null; })();
+    window.__nmEnhanceRenderPanel(panel);
+    out.afterRerun = panel.querySelectorAll('.nm-quoteblock').length;
+    document.title = JSON.stringify(out); }, 200);
+} catch(e) { document.title = JSON.stringify({error: String(e)}); } }, 1500); });</script>"""
+
+
+def test_rst_line_block_and_blockquote_get_quote_frame(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "T\n=\n\n| 第一行 **粗体** 和 `链接 <https://example.com>`_\n| 第二行\n\n"
+        "  引用块第一段\n\n  引用块第二段\n\n    内层引用\n",
+        ext=".rst",
+    )
+    r = _run_browser(ui / "a.html", SCRIPT, budget_ms=12000)
+    assert "error" not in r, r
+    assert r["n"] == 2 and r["labels"] == ["引用", "引用"], r
+    assert r["inner"] == ["line-block", "blockquote"], r
+    assert r["strong"] and r["link"], r                 # 行内格式保留
+    assert r["copied"][0] == "第一行 粗体 和 链接\n第二行", r
+    assert r["copied"][1] == "引用块第一段\n\n引用块第二段\n\n内层引用", r
+    assert r["btn"] == "已复制", r
+    # 正文就是正常文字：没有自己的底色、左边线和变色的字
+    assert r["bg"] == "rgba(0, 0, 0, 0)" and r["borderLeft"] == "0px", r
+    assert r["color"] == r["outerColor"], r
+    # 嵌套引用不再包一层，只留一道细线
+    assert r["nestedWrapped"] == 0 and r["nestedBorder"] == "2px", r
+    # 局部刷新再调一次不重复包
+    assert r["afterRerun"] == 2, r
+
+
+def test_markdown_blockquote_gets_quote_frame(tmp_path):
+    ui = _make_project(
+        tmp_path,
+        "# T\n\n> 引用 **粗体** [链接](https://example.com)\n> 第二行\n>\n> > 内层\n\n正文\n",
+        ext=".md",
+    )
+    r = _run_browser(ui / "a.html", SCRIPT, budget_ms=12000)
+    assert "error" not in r, r
+    assert r["n"] == 1 and r["inner"] == ["blockquote"], r
+    assert r["strong"] and r["link"], r
+    # md 的懒惰续行在渲染时就接成了一段：复制的是渲染后的文字（段落间空一行）
+    assert r["copied"] == ["引用 粗体 链接第二行\n\n内层"], r
+    assert r["nestedWrapped"] == 0 and r["afterRerun"] == 1, r
+    assert r["bg"] == "rgba(0, 0, 0, 0)" and r["borderLeft"] == "0px", r
+
+
+def test_quote_frame_assets_are_in_template():
+    from notemanager.renderer import template
+    src = open(template.__file__, encoding="utf-8").read()
+    for needle in (
+        "function nmEnhanceQuoteblocks", "function nmQuoteText", "nm-quoteblock-bar",
+        ".nm-quoteblock-label::before", "#nm-panel-render .nm-quoteblock .line-block",
+        "try {{ nmEnhanceQuoteblocks(panel); }}",
+    ):
+        assert needle in src, needle
