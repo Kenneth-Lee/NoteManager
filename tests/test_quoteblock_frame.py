@@ -74,7 +74,57 @@ def test_quote_frame_assets_are_in_template():
     src = open(template.__file__, encoding="utf-8").read()
     for needle in (
         "function nmEnhanceQuoteblocks", "function nmQuoteText", "nm-quoteblock-bar",
-        ".nm-quoteblock-label::before", "#nm-panel-render .nm-quoteblock .line-block",
+        ".nm-quoteblock-label {{", "#nm-panel-render .nm-quoteblock .line-block",
+        "#nm-panel-render .nm-quoteblock blockquote .line-block {{",   # 引用块里的行块同一段引文
         "try {{ nmEnhanceQuoteblocks(panel); }}",
     ):
         assert needle in src, needle
+
+
+SCRIPT_INNER = """<script>window.addEventListener('load', function(){ setTimeout(function(){ var out={}; try {
+  var panel = document.getElementById('nm-panel-render');
+  var frames = Array.from(panel.querySelectorAll('.nm-quoteblock'));
+  out.n = frames.length;
+  var innerLb = panel.querySelector('.nm-quoteblock blockquote > .line-block');
+  var cs = innerLb ? getComputedStyle(innerLb) : null;
+  out.innerLineBlock = cs ? [cs.borderLeftWidth, cs.paddingLeft, cs.paddingTop].join(' ') : null;
+  out.label = panel.querySelector('.nm-quoteblock-label').textContent;
+  out.labelGlyph = getComputedStyle(panel.querySelector('.nm-quoteblock-label'), '::before').content;
+  out.li = panel.querySelectorAll('.nm-quoteblock li').length;
+  var ul = panel.querySelector('.nm-quoteblock ul'); out.ulBorder = ul ? getComputedStyle(ul).borderLeftWidth : null;
+  window.__copied = []; Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: function(t){ window.__copied.push(t); return Promise.resolve(); }}});
+  frames.forEach(function(b){ b.querySelector('.nm-quoteblock-copy').click(); });
+  setTimeout(function(){ out.copied = window.__copied; document.title = JSON.stringify(out); }, 200);
+} catch(e) { document.title = JSON.stringify({error: String(e)}); } }, 1500); });</script>"""
+
+
+def test_indented_line_block_inside_blockquote_is_one_quote(tmp_path):
+    """缩进写的 | 行被 docutils 解析成 blockquote 套 line-block：这是同一段引文，
+    行块自己不再有边线与内边距（回归：框里多出一根竖线）；标题不带装饰引号。"""
+    ui = _make_project(
+        tmp_path,
+        "T\n=\n\n正文：\n\n  | 第一行 **粗体**\n  | 第二行\n\n  | 另一段行块\n",
+        ext=".rst",
+    )
+    r = _run_browser(ui / "a.html", SCRIPT_INNER, budget_ms=12000)
+    assert "error" not in r, r
+    assert r["n"] == 1, r                                   # 外层 blockquote 包一个框，里面的行块不另包
+    assert r["innerLineBlock"] == "0px 0px 0px", r           # 无边线、无内边距
+    assert r["label"] == "引用" and r["labelGlyph"] in ("none", "normal"), r
+    # 两段行块在同一个引用块里，复制时按渲染文本逐行连起来
+    assert r["copied"] == ["第一行 粗体\n第二行\n另一段行块"], r
+
+
+def test_blockquote_with_lists_keeps_block_content(tmp_path):
+    """竖线行块只允许行内标记（rst 标准），列表等块级内容要用缩进引用块；
+    缩进引用块里的列表、嵌套引用照常渲染并留在同一个框里。"""
+    ui = _make_project(
+        tmp_path,
+        "T\n=\n\n  引用里的列表：\n\n  * 第一项\n  * 第二项 **粗**\n\n      内层引用\n\n正文\n",
+        ext=".rst",
+    )
+    r = _run_browser(ui / "a.html", SCRIPT_INNER, budget_ms=12000)
+    assert "error" not in r, r
+    assert r["n"] == 1 and r["li"] == 2 and r["ulBorder"] == "0px", r
+    # 复制的是渲染文本：列表项之间空一行（innerText 对 li 的换行规则）
+    assert r["copied"] == ["引用里的列表：\n\n第一项\n\n第二项 粗\n\n内层引用"], r

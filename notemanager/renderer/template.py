@@ -1204,9 +1204,7 @@ window.__nmEnhanceRenderPanel = nmEnhanceRenderPanel;
 .nm-quoteblock {{ margin: 1em 0; border: 1px solid #e6e0d2; border-radius: 6px; background: #fcfbf7; overflow: hidden; }}
 .nm-quoteblock-bar {{ display: flex; align-items: center; justify-content: space-between; padding: 3px 10px;
     font-size: 11px; color: #6a737d; border-bottom: 1px solid #e6e0d2; background: #f6f3ec; user-select: none; }}
-.nm-quoteblock-label {{ display: inline-flex; align-items: center; gap: 6px; }}
-.nm-quoteblock-label::before {{ content: '\\201C'; font-family: Georgia, 'Times New Roman', serif; font-size: 17px;
-    line-height: 1; color: #b89a5a; }}
+.nm-quoteblock-label {{ font-weight: 600; color: #555; }}
 .nm-quoteblock-copy {{ border: 1px solid #cfd8dc; background: #fff; border-radius: 4px; padding: 1px 8px; font-size: 11px;
     cursor: pointer; color: #37474f; }}
 .nm-quoteblock-copy:hover {{ background: #f0f4f6; }}
@@ -1215,8 +1213,11 @@ window.__nmEnhanceRenderPanel = nmEnhanceRenderPanel;
     width: auto; font-size: inherit; line-height: inherit; box-sizing: border-box; }}
 #nm-panel-render .nm-quoteblock blockquote > p:first-child, #nm-panel-render .nm-quoteblock .line-block > .line:first-child {{ margin-top: 0; }}
 #nm-panel-render .nm-quoteblock blockquote > p:last-child, #nm-panel-render .nm-quoteblock .line-block > .line:last-child {{ margin-bottom: 0; }}
-#nm-panel-render .nm-quoteblock blockquote blockquote, #nm-panel-render .nm-quoteblock .line-block blockquote,
-#nm-panel-render .nm-quoteblock blockquote .line-block, #nm-panel-render .nm-quoteblock .line-block .line-block {{
+/* 引用块里的竖线行块（缩进写的 | 行，docutils 解析成 blockquote 套 line-block）是同一段引文：
+   没有自己的边线与内边距，由外面的引用块统一留白 */
+#nm-panel-render .nm-quoteblock blockquote .line-block {{ padding: 0; margin: 0; border: 0; }}
+/* 嵌套引用（引用里的引用）：只留一道细线表示层级 */
+#nm-panel-render .nm-quoteblock > blockquote blockquote, #nm-panel-render .nm-quoteblock .line-block .line-block {{
     margin: .4em 0 .2em; padding: .1em 0 .1em .8em; border-left: 2px solid #e0d8c6; background: transparent; }}
 .nmMermaidError details {{ text-align: left; margin-top: 6px; font-size: 12px; }}
 .nmMermaidError summary {{ cursor: pointer; color: #555; }}
