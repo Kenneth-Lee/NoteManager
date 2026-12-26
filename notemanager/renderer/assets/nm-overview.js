@@ -393,6 +393,29 @@
         label.title = path ? ('当前目录 ' + path) : '项目首页';
     }
 
+    function updateSidebarActiveDir(node) {
+        var activePath = String((node && node.path) || '');
+        document.querySelectorAll('#nm-sidebar-toc li.nm-dir').forEach(function (li) {
+            var isCurrent = activePath !== '' &&
+                String(li.getAttribute('data-nm-dir') || '') === activePath;
+            li.classList.toggle('nm-dir-active', isCurrent);
+            var details = li.firstElementChild;
+            var summary = details && details.tagName === 'DETAILS' ? details.firstElementChild : null;
+            if (summary && summary.tagName === 'SUMMARY') {
+                summary.classList.toggle('nm-dir-active', isCurrent);
+                if (isCurrent) summary.setAttribute('aria-current', 'location');
+                else summary.removeAttribute('aria-current');
+            }
+        });
+    }
+
+    function scrollOverviewIntoView() {
+        var overviewSec = (panel && panel.closest && panel.closest('.nm-dir-overview')) || panel;
+        if (overviewSec && overviewSec.scrollIntoView) {
+            try { overviewSec.scrollIntoView({block: 'start'}); } catch (e) {}
+        }
+    }
+
     /* 目录入口区域（docs/project-overview.md §6.3）：概要 + 相关目录 + 该目录的入口文档
        （index.rst/index.md/README.rst/README.md，构建期烘进 overview 数据）。
        结构必须和 overview._render_dir_index_panel 一致，样式才能共用。 */
@@ -435,10 +458,6 @@
                 esc(index.path) + '">作为笔记阅读 →</a></div>' +
                 (snippet ? '<p class="nm-dir-index-snippet">' + esc(snippet) + '</p>' : '') +
                 '<div class="nm-dir-index-body">' + (index.body || '') + '</div>' +
-                (index.truncated
-                    ? '<p class="nm-dir-index-more">内容较长，只显示前面一部分；<a href="' +
-                      esc(index.path) + '">打开整篇</a></p>'
-                    : '') +
                 '</div>';
         }
         return html;
@@ -456,11 +475,16 @@
                 navigate(target);
             });
         });
+        if (typeof window.__nmEnhanceRenderPanel === 'function') {
+            try { window.__nmEnhanceRenderPanel(panel); } catch (e) {}
+        }
     }
 
-    function render(node) {
+    function render(node, opts) {
+        opts = opts || {};
         current = node;
         updateSidebarCurrent(node);
+        updateSidebarActiveDir(node);
         renderDirPanel(node);
         // Replace the whole SVG, not its innerHTML.  Assigning an <svg> string
         // as innerHTML of an existing <svg> creates a nested SVG and breaks
@@ -487,13 +511,18 @@
         });
         resetToFit();
         updateNav();
-        if (node.path && window.nmRevealSidebarDir) {
+        if (opts.revealSidebar !== false && node.path && window.nmRevealSidebarDir) {
             window.nmRevealSidebarDir(node.id);
         }
     }
 
-    function navigate(node) {
-        if (!node || node === current) return;
+    function navigate(node, opts) {
+        opts = opts || {};
+        if (!node) return;
+        if (node === current) {
+            if (opts.fromSidebar) scrollOverviewIntoView();
+            return;
+        }
         stack.push(node);
         current = node;
         try {
@@ -503,9 +532,19 @@
                 '#nm-dir=' + encodeURIComponent(String(node.path || ''))
             );
         } catch (e) {}
-        render(node);
+        render(node, {revealSidebar: !opts.fromSidebar});
+        if (opts.fromSidebar) scrollOverviewIntoView();
         try { window.dispatchEvent(new Event('nm-dir-changed')); } catch (e) {}
     }
+
+    function openOverviewDir(path, opts) {
+        var key = String(path == null ? '' : path).replace(/^\/+|\/+$/g, '');
+        var target = key ? byPath[key] : root;
+        if (!target) return false;
+        navigate(target, opts);
+        return true;
+    }
+    window.nmOpenOverviewDir = openOverviewDir;
 
     function pathFromLocation() {
         var hash = String(location.hash || '');
@@ -553,10 +592,24 @@
             applyScale(fitValue());
         });
     }
+    document.addEventListener('click', function (event) {
+        var btn = event.target && event.target.closest && event.target.closest('[data-nm-open-dir]');
+        if (!btn) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openOverviewDir(btn.getAttribute('data-nm-open-dir') || '', {fromSidebar: true});
+    }, true);
     window.addEventListener('popstate', function (event) {
         var path = (event.state && event.state.nmDirPath != null)
             ? String(event.state.nmDirPath)
             : pathFromLocation();
+        popToPath(path);
+        try { window.dispatchEvent(new Event('nm-dir-changed')); } catch (e) {}
+    });
+    window.addEventListener('hashchange', function () {
+        var path = pathFromLocation();
+        var target = byPath[path] || root;
+        if (target === current) return;
         popToPath(path);
         try { window.dispatchEvent(new Event('nm-dir-changed')); } catch (e) {}
     });

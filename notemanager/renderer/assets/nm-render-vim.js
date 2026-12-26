@@ -242,6 +242,18 @@
     /* 折叠后光标若位于子树里，navCursorIndex 会回到本行。 */
   }
 
+  function openDirHomepage(li) {
+    if (!li) return false;
+    var dir = String(li.getAttribute('data-nm-dir') || '');
+    if (!dir) return false;
+    if (typeof window.nmOpenOverviewDir === 'function') {
+      return window.nmOpenOverviewDir(dir, {fromSidebar: true});
+    }
+    var prefix = window.NM_PREFIX || '';
+    window.location.href = prefix + 'index.html#nm-dir=' + encodeURIComponent(dir);
+    return true;
+  }
+
   function navActivate(row, action) {
     if (!row) return;
     if (row.dir) {
@@ -250,6 +262,8 @@
       if (action === 'h') {
         if (isOpen) navToggleDir(row, false);
         else navParent(row);
+      } else if (action === 'o') {
+        openDirHomepage(row.li);
       } else if (action === 'l' || action === 'enter') {
         navToggleDir(row, true);
       }
@@ -507,7 +521,18 @@
     // Vim preference only controls editor-specific Extras such as Ctrl-U/B.
     if (!renderVisible() || isTypingTarget(event.target)) return;
     var key = event.key;
-    if (key === 'o') {
+    if (key === 'o' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      if (indexNav && navCursorEl && navCursorEl.classList && navCursorEl.classList.contains('nm-dir')) {
+        var cursorDir = String(navCursorEl.getAttribute('data-nm-dir') || '');
+        var panelEl = document.getElementById('nm-dir-panel');
+        var activeDir = panelEl ? String(panelEl.getAttribute('data-dir-path') || '') : '';
+        var rowsO = navRows();
+        if (cursorDir && cursorDir !== activeDir && navCursorIndex(rowsO) >= 0) {
+          event.preventDefault();
+          openDirHomepage(navCursorEl);
+          return;
+        }
+      }
       var entry = document.querySelector('.nm-dir-index-read');
       if (entry) {
         event.preventDefault();
@@ -694,7 +719,7 @@
       navMove(key === 'j' ? 1 : -1);
       return;
     }
-    if (key === 'h' || key === 'l' || key === 'Enter') {
+    if (key === 'h' || key === 'l' || key === 'o' || key === 'Enter') {
       var rows = navRows();
       if (!rows.length) return;
       var idx = navCursorIndex(rows);
@@ -745,6 +770,9 @@
   });
   else { initCurrentDirectoryCursor(); bindCmdlineButton(); }
   window.addEventListener('hashchange', function () { setTimeout(navSelectCurrentDirectory, 0); });
+  window.addEventListener('nm-dir-changed', function () {
+    if (navCursorEl) setTimeout(navSelectCurrentDirectory, 0);
+  });
 
   window.nmRenderVim = {
     setEnabled: setEnabled,

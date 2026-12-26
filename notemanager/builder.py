@@ -2000,6 +2000,7 @@ def _ensure_overview_assets(html_dir) -> None:
         ".nm-overview" not in css
         or "nmRevealSidebarDir" not in js
         or "Radial directory graph" not in overview_js
+        or "nmOpenOverviewDir" not in overview_js
         or "backlinks / related documents" not in relations_js
         or "reading state" not in reading_js
         or "command palette" not in command_js
@@ -2120,8 +2121,14 @@ def _render_tree(node, depth, parent_path="", interactive=True):
                 f'<li class="nm-dir" data-nm-dir="{html_escape(child_path, quote=True)}">'
                 f'<details id="{html_escape(dir_id, quote=True)}">'
             )
+            open_btn = ""
             add_btn = ""
             if interactive:
+                open_btn = (
+                    f'<button type="button" class="nm-tree-open" '
+                    f'data-nm-open-dir="{html_escape(child_path, quote=True)}" '
+                    f'title="打开此目录主页（o）" aria-label="打开 {html_escape(name, quote=True)} 目录主页">→</button>'
+                )
                 add_btn = (
                     f'<button type="button" class="nm-tree-add" '
                     f'data-nm-add-dir="{html_escape(child_path, quote=True)}" '
@@ -2129,7 +2136,7 @@ def _render_tree(node, depth, parent_path="", interactive=True):
                 )
             parts.append(
                 f'<summary><span class="nm-dir-label">{html_escape(name)}</span>'
-                f'{add_btn}</summary>'
+                f'{open_btn}{add_btn}</summary>'
             )
             parts.append(_render_tree(value, depth + 1, child_path, interactive))
             parts.append('</details></li>')

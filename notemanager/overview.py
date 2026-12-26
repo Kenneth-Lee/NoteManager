@@ -112,7 +112,6 @@ def _new_dir_node(name: str, path: str) -> dict:
 
 
 DIR_INDEX_NAMES = ("index", "README")      # 目录入口文档的候选名（按顺序匹配，同 Sphinx 惯例）
-DIR_INDEX_MAX_BYTES = 24000                # 入口文档正文进 overview.json 的上限
 
 
 def _dir_index_doc(meta: dict, dir_path: str) -> tuple[str, dict] | None:
@@ -129,7 +128,7 @@ def _dir_index_doc(meta: dict, dir_path: str) -> tuple[str, dict] | None:
     return None
 
 
-_EMBED_URL_RE = re.compile(r'(\b(?:href|src)=")([^"]+)(")')
+_EMBED_URL_RE = re.compile(r'(\b(?:href|src|data-nm-src)=")([^"]+)(")')
 
 
 def _rebase_body_urls(body: str, doc_path: str) -> str:
@@ -165,20 +164,12 @@ def _embedded_body(body: str) -> str:
 
 
 def _dir_index_entry(meta: dict, dir_path: str) -> dict | None:
-    """入口文档的数据：路径、标题、正文（截断）与摘要。"""
+    """入口文档的数据：路径、标题、完整正文与摘要。"""
     found = _dir_index_doc(meta, dir_path)
     if not found:
         return None
     path, m = found
     body = _embedded_body(str(m.get("body") or ""))
-    truncated = False
-    if len(body.encode("utf-8")) > DIR_INDEX_MAX_BYTES:
-        body = body.encode("utf-8")[:DIR_INDEX_MAX_BYTES].decode("utf-8", "ignore")
-        # 截断可能落在标签中间：退到最后一个完整标签
-        cut = body.rfind(">")
-        if cut > 0:
-            body = body[: cut + 1]
-        truncated = True
     title = str(m.get("title") or Path(path).stem)
     snippet = str(m.get("snippet") or "").strip()
     # 有些页面的首条摘要就是带章节编号的文档标题（例如 “1. NoteManager WebUI”）。
@@ -192,7 +183,6 @@ def _dir_index_entry(meta: dict, dir_path: str) -> dict | None:
         "title": title,
         "snippet": snippet,
         "body": _rebase_body_urls(body, path),
-        "truncated": truncated,
     }
 
 
@@ -928,7 +918,6 @@ def _compact_dir_node(node: dict, name: str) -> dict:
             "title": str(index_doc.get("title") or ""),
             "snippet": str(index_doc.get("snippet") or ""),
             "body": str(index_doc.get("body") or ""),
-            "truncated": bool(index_doc.get("truncated")),
         }
     return {
         "id": dir_node_id(str(node.get("path") or "")),
@@ -1052,9 +1041,6 @@ def _render_dir_index_panel(node: dict) -> str:
             + (f'<p class="nm-dir-index-snippet">{_escape(str(index_doc.get("snippet") or ""))}</p>'
                if str(index_doc.get("snippet") or "").strip() else "")
             + f'<div class="nm-dir-index-body">{index_doc.get("body") or ""}</div>'
-            + ('<p class="nm-dir-index-more">内容较长，只显示前面一部分；'
-               f'<a href="{_escape(str(index_doc.get("path") or ""))}">打开整篇</a></p>'
-               if index_doc.get("truncated") else "")
             + "</div>"
         )
     return (

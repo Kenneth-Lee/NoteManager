@@ -803,11 +803,16 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-dir > details > summary::before {{ content: "\\1F4C1 "; }}
 .nm-dir > details[open] > summary::before {{ content: "\\1F4C2 "; }}
 .nm-dir-label {{ flex: 1; min-width: 0; overflow-wrap: anywhere; }}
-.nm-tree-add {{ border: 0; background: transparent; color: #1565c0; cursor: pointer; font-size: 15px;
-                line-height: 1; padding: 0 3px; opacity: 0; }}
+.nm-tree-open, .nm-tree-add {{ border: 0; background: transparent; color: #1565c0; cursor: pointer; font-size: 15px;
+                line-height: 1; padding: 0 3px; opacity: 0; border-radius: 3px; }}
+.nm-dir > details > summary:hover .nm-tree-open,
+.nm-dir > details > summary:focus-within .nm-tree-open,
+.nm-dir > details > summary.nm-dir-active .nm-tree-open,
 .nm-dir > details > summary:hover .nm-tree-add,
 .nm-dir > details > summary:focus-within .nm-tree-add {{ opacity: 1; }}
-.nm-tree-add:hover {{ color: #0d47a1; }}
+.nm-tree-open:hover, .nm-tree-add:hover {{ color: #0d47a1; background: #e3f2fd; }}
+.nm-dir > details > summary.nm-dir-active {{ background: #e8f1fc; color: #0d47a1; font-weight: 600;
+                border-radius: 4px; padding: 2px 4px; margin: 0 -4px; }}
 .nm-file {{ display: flex; align-items: center; gap: 3px; }}
 .nm-file a {{ text-decoration: none; color: #0066cc; flex: 1; min-width: 0; overflow-wrap: anywhere; }}
 .nm-file a:hover {{ text-decoration: underline; }}
@@ -817,7 +822,7 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-file:hover .nm-file-del, .nm-file:focus-within .nm-file-del {{ opacity: 1; }}
 .nm-file-del:hover {{ background: #ffebee; border-radius: 3px; }}
 @media (hover: none) {{
-    .nm-tree-add, .nm-file-del {{ opacity: 1; }}
+    .nm-tree-open, .nm-tree-add, .nm-file-del {{ opacity: 1; }}
 }}
 </style>
 </head>

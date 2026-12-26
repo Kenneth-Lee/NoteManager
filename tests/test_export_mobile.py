@@ -43,6 +43,7 @@ def test_export_tree_has_no_interactive_buttons_and_embeds_search(tmp_path):
         index = zf.read("index.html").decode("utf-8")
         search = zf.read("_static/export-search.js").decode("utf-8")
         note = zf.read("b.html").decode("utf-8")
+    assert "nm-tree-open" not in index
     assert "nm-tree-add" not in index
     assert "nm-file-del" not in index
     assert "_static/export-search.js" in index
