@@ -103,4 +103,5 @@ def test_sleeping_named_page_is_queued_instead_of_duplicated(daemon, monkeypatch
     assert "new_client_id" not in result          # 没有另开一个叫 tmp 的窗口
     assert result["target_client"] == "tmp"
     assert opened == []                           # 也没有往已断开的连接里写
-    assert daemon._web_pending["tmp"] == [("cli_view", {"url": "/temp/b.html"})]
+    (kind, data), = daemon._web_pending["tmp"]
+    assert kind == "cli_view" and data["url"] == "/temp/b.html"

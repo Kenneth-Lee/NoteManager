@@ -386,7 +386,7 @@ def _print_web_clients_hint(clients, directories=None, sleeping=None) -> None:
         for c in sleeping:
             print(
                 f"    [后台] {c.get('id')}  {label_of(c)}  {c.get('path')}  "
-                f"{_format_age(c.get('last_active'))}转入后台"
+                f"最后心跳 {_format_age(c.get('last_active'))}"
             )
 
 

@@ -13,12 +13,27 @@ a second tab with the same id.
 CLIENT_BOOTSTRAP_JS = r"""
 (function () {
     var ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+    /* 自动 id：nm- 加十六进制串，daemon 据此区分“匿名窗口”和用户起名字的窗口 */
+    function nmRandomId() {
+        var rnd = '';
+        try {
+            if (window.crypto && window.crypto.randomUUID) {
+                rnd = window.crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+            }
+        } catch (e) {}
+        if (!rnd) rnd = Math.random().toString(16).slice(2) + Date.now().toString(16);
+        return 'nm-' + rnd;
+    }
+    /* id 的来源决定撞名时谁让步：url（daemon 刚发出的新窗口地址）——已有的同名窗口让出；
+       name（本标签页导航/重载/恢复带来的 window.name）——自己让出。 */
     var id = '';
+    var idSource = 'random';
     try {
         var params = new URLSearchParams(window.location.search);
         var boot = params.get('nm_client_id');
         if (boot && ID_RE.test(boot)) {
             id = boot;
+            idSource = 'url';
             params.delete('nm_client_id');
             var qs = params.toString();
             window.history.replaceState(
@@ -30,19 +45,10 @@ CLIENT_BOOTSTRAP_JS = r"""
     if (!id) {
         try {
             var name = String(window.name || '');
-            if (ID_RE.test(name)) id = name;
+            if (ID_RE.test(name)) { id = name; idSource = 'name'; }
         } catch (e) {}
     }
-    if (!id) {
-        var rnd = '';
-        try {
-            if (window.crypto && window.crypto.randomUUID) {
-                rnd = window.crypto.randomUUID().replace(/-/g, '').slice(0, 12);
-            }
-        } catch (e) {}
-        if (!rnd) rnd = Math.random().toString(16).slice(2) + Date.now().toString(16);
-        id = 'nm-' + rnd;
-    }
+    if (!id) id = nmRandomId();
     try { window.name = id; } catch (e) {}
     window.NM_CLIENT_ID = id;
 
@@ -188,8 +194,22 @@ CLIENT_BOOTSTRAP_JS = r"""
     /* 页面转入后台 / 关闭时告诉 daemon。daemon 只看得到 SSE 连接，分不清“标签页在后台”和
        “标签页已关闭”：--new tmp / --id tmp 曾因为 tmp 在后台（不持有 SSE）而被当成页面不存在，
        另开一个同样叫 tmp 的标签页。转入后台前先登记，daemon 就把发给它的事件排队，回前台重连时
-       下发；关闭（pagehide 且不进 bfcache）时撤销登记。 */
+       下发；离开页面（关闭或导航）时撤销登记。
+       登记不能只靠 pagehide 撤销：整窗关闭、崩溃、daemon 重启期间的关闭都送不出信标，登记会一直
+       留着，--new tmp 从此“排队”给一个不存在的窗口。所以后台窗口每 30 秒发一次心跳（浏览器把后台
+       定时器节流到一分钟一次也够用），daemon 只保留 3 分钟内有过心跳的登记，没心跳的就当窗口已经
+       关了，--new tmp 会直接开新窗口。 */
     var nmAsleep = false;
+    var nmHeartbeat = null;
+    function startHeartbeat() {
+        if (nmHeartbeat) return;
+        nmHeartbeat = setInterval(function () { window.NMSleep(); }, 30000);
+    }
+    function stopHeartbeat() {
+        if (!nmHeartbeat) return;
+        clearInterval(nmHeartbeat);
+        nmHeartbeat = null;
+    }
     window.NMSleep = function () {
         nmAsleep = true;
         try {
@@ -225,12 +245,14 @@ CLIENT_BOOTSTRAP_JS = r"""
             if (nmHideTimer) clearTimeout(nmHideTimer);
             nmHideTimer = setTimeout(function () {
                 window.NMSleep();
+                startHeartbeat();
                 closeEventStream();
                 nmHideTimer = null;
             }, 300);
             return;
         }
         if (nmHideTimer) { clearTimeout(nmHideTimer); nmHideTimer = null; }
+        stopHeartbeat();
         window.NMPingActive();
         if (!es) openEventStream();
     });
@@ -347,8 +369,45 @@ CLIENT_BOOTSTRAP_JS = r"""
         }
         window.NM_DISPATCH_EVENT(m.event, payload);
     }
+    /* 同一 id 只能有一个窗口。daemon 的登记只能证明“最近有过心跳”，分不清“同名窗口还活着但
+       够不着”（机器刚休眠醒来、所有 nmr 窗口都在后台）和“已经没了”：前者会让 --new tmp 多开一个
+       叫 tmp 的窗口，被浏览器丢弃后又恢复的旧标签页也会回来抢 id。页面加载时在频道里声明自己的 id：
+       - 声明来自 url（daemon 刚发的新窗口地址）：已有的同名窗口让出，把自己改成自动 id；
+       - 声明来自 name（本标签页导航/恢复带来的）：声明者让出，改成自动 id。
+       同一标签页的前一页不算别人（sessionStorage 里的标签页令牌），自己导航给自己不会触发。 */
+    var nmTabToken = '';
+    try {
+        nmTabToken = sessionStorage.getItem('nm-tab') || '';
+        if (!nmTabToken) { nmTabToken = nmRandomId(); sessionStorage.setItem('nm-tab', nmTabToken); }
+    } catch (e) {}
+    function nmAdoptId(fresh) {
+        window.NM_CLIENT_ID = fresh;
+        try { window.name = fresh; } catch (err) {}
+        updatePageIdBadge(fresh);
+        if (typeof window.nmSetPageTitle === 'function') window.nmSetPageTitle();
+    }
+    var nmClaimed = false;
+    function handleChannelMessage(m) {
+        if (m && m.kind === 'nm_claim') {
+            if (!m.id || m.tab === nmTabToken || m.id !== window.NM_CLIENT_ID) return;
+            if (!nmChannel) return;
+            try { nmChannel.postMessage({kind: 'nm_claimed', id: m.id, tab: nmTabToken}); } catch (err) { return; }
+            if (m.src !== 'url') return;                 /* 对方让出，我只回答 */
+            var old = window.NM_CLIENT_ID;
+            nmAdoptId(nmRandomId());
+            if (es) { openEventStream(); return; }       /* 在线：以新 id 重连 */
+            try {                                        /* 在后台：撤销旧登记、登记新 id */
+                fetch('/api/client_gone', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({client_id: old}), keepalive: true}).catch(function () {});
+            } catch (err) {}
+            window.NMSleep();
+            return;
+        }
+        if (m && m.kind === 'nm_claimed' && m.id === window.NM_CLIENT_ID) { nmClaimed = true; return; }
+        handleRelayedMessage(m);
+    }
     if (nmChannel) {
-        nmChannel.onmessage = function (e) { handleRelayedMessage(e.data); };
+        nmChannel.onmessage = function (e) { handleChannelMessage(e.data); };
         window.NM_ON_SSE('cli_relay', function (e) {
             var m = null;
             try { m = JSON.parse(e.data || 'null'); } catch (err) { return; }
@@ -362,6 +421,7 @@ CLIENT_BOOTSTRAP_JS = r"""
         nmStreamOpenedAt = Date.now();
         /* 重连即回到在线状态：daemon 在登记时撤销后台记录并下发排队事件 */
         nmAsleep = false;
+        stopHeartbeat();
         closeEventStream();
         try {
             es = new EventSource(
@@ -391,6 +451,7 @@ CLIENT_BOOTSTRAP_JS = r"""
     // browser keeps it in the per-host connection pool; after a few page
     // navigations the pool is full and the next page waits tens of seconds.
     window.addEventListener('pagehide', function () {
+        stopHeartbeat();
         closeEventStream();
         /* 离开页面（关闭标签页、导航到别处、进 bfcache）：登记过后台的窗口撤销登记，否则 daemon
            会一直以为它还在后台——被中转复用的后台窗口就是这样离开的，它不经过回前台。进了
@@ -402,8 +463,19 @@ CLIENT_BOOTSTRAP_JS = r"""
     });
 
     /* 在后台标签页里打开的页面（如中键/新标签页打开引用）：一开始就是 hidden，不会有 visibilitychange，
-       所以这里就不连，并直接登记为后台页面（这样 --new ID / --id ID 也能找到它）；回到前台再连 */
-    if (!document.hidden) openEventStream();
-    else window.NMSleep();
+       所以这里就不连，并直接登记为后台页面（这样 --new ID / --id ID 也能找到它）；回到前台再连。 */
+    function nmConnect() {
+        if (!document.hidden) openEventStream();
+        else { window.NMSleep(); startHeartbeat(); }
+    }
+    if (!nmChannel || idSource === 'random') { nmConnect(); }
+    else {
+        /* 有 id 可撞：先声明，等 300ms 看有没有同名窗口（让出或让自己让出），再以最终的 id 连接 */
+        try { nmChannel.postMessage({kind: 'nm_claim', id: window.NM_CLIENT_ID, tab: nmTabToken, src: idSource}); } catch (e) {}
+        setTimeout(function () {
+            if (nmClaimed && idSource !== 'url') nmAdoptId(nmRandomId());
+            nmConnect();
+        }, 300);
+    }
 })();
 """

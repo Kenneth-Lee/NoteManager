@@ -527,7 +527,13 @@ def test_bootstrap_announces_background_and_closed_pages():
     pagehide = CLIENT_BOOTSTRAP_JS[CLIENT_BOOTSTRAP_JS.index("window.addEventListener('pagehide'"):]
     pagehide = pagehide[:pagehide.index("});")]
     assert "window.NMGone();" in pagehide and "persisted" not in pagehide   # 进 bfcache 也撤销
-    assert "if (!document.hidden) openEventStream();\n    else window.NMSleep();" in CLIENT_BOOTSTRAP_JS
+    assert "if (!document.hidden) openEventStream();\n        else { window.NMSleep(); startHeartbeat(); }" in CLIENT_BOOTSTRAP_JS
+    # 后台窗口靠心跳保活：daemon 只保留 3 分钟内有过心跳的登记，整窗关闭/崩溃送不出 pagehide 也不会留下幽灵登记
+    assert "setInterval(function () { window.NMSleep(); }, 30000)" in CLIENT_BOOTSTRAP_JS
+    assert WEB_SLEEP_MAX_SECONDS <= 300
+    # 同一 id 只能有一个窗口：加载时在频道里声明，撞名时该让的让
+    assert "nm_claim" in CLIENT_BOOTSTRAP_JS and "nm_claimed" in CLIENT_BOOTSTRAP_JS
+    assert "sessionStorage.getItem('nm-tab')" in CLIENT_BOOTSTRAP_JS
     # 在线页面关闭时不发 client_gone（daemon 看到连接断开就够了；每次导航都发信标既多余，
     # 也会干扰按“最后一个 POST”取值的页面测试）
     gone = CLIENT_BOOTSTRAP_JS[CLIENT_BOOTSTRAP_JS.index("window.NMGone = function () {"):]
@@ -986,3 +992,174 @@ def test_new_with_same_id_twice_while_opening_queues_instead_of_second_tab(daemo
     info = daemon.register_web_client(FakeWFile(), "tmp", "/p/0/a.html")
     assert [t for t, _ in info["pending"]] == ["cli_view"]
     assert info["pending"][0][1]["url"] == "/p/0/b.html"
+
+
+def test_sleeping_target_relays_when_an_online_window_exists(daemon, tmp_path, monkeypatch):
+    """--id tmp / --new tmp 命中后台窗口：有在线窗口就经它中转立即打开（不再只是干等排队）。"""
+    root = _notes(tmp_path, "a", "b")
+    daemon._observers = {str(root): None}
+    daemon.sleep_web_client("tmp", "/p/0/a.html")
+    daemon.register_web_client(FakeWFile(), "nm-00000009", "/p/0/b.html")
+    captured = []
+    monkeypatch.setattr(broadcaster, "broadcast", lambda et, data=None: captured.append((et, data)))
+
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "b.md"), "new": True, "new_id": "tmp"})
+    assert resp["queued"] is False and resp["via"] == "relay" and resp["delivered"] is True
+    assert "切到该标签页查看" in resp["message"]
+    assert captured and captured[0][0] == "cli_relay" and captured[0][1]["target"] == "tmp"
+    assert daemon._web_pending["tmp"][0][1]["request_id"] == captured[0][1]["request_id"]
+
+
+def test_sleeping_target_without_relay_queues_with_hint(daemon, tmp_path):
+    root = _notes(tmp_path, "a")
+    daemon._observers = {str(root): None}
+    daemon.sleep_web_client("tmp", "/p/0/a.html")
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "a.md"), "target": "tmp"})
+    assert resp["queued"] is True and resp["via"] == "queued" and resp["delivered"] is False
+    assert "没有在线窗口可中转" in resp["message"]
+
+
+def test_stale_sleeping_record_is_treated_as_closed(daemon, tmp_path):
+    """超过有效期没有心跳的后台登记就是窗口已经没了：--new tmp 直接开新窗口，不再排队给幽灵。"""
+    root = _notes(tmp_path, "a")
+    daemon._observers = {str(root): None}
+    daemon.sleep_web_client("tmp", "/p/0/a.html")
+    daemon._web_sleeping["tmp"]["since"] = time.time() - WEB_SLEEP_MAX_SECONDS - 1
+    resp = daemon.handle_view({"cmd": "view", "file": str(root / "a.md"), "new": True, "new_id": "tmp"})
+    assert resp["new_client_id"] == "tmp" and "queued" not in resp
+    assert "tmp" not in daemon._web_sleeping
+
+
+
+def _wait_until(pred, timeout=8.0, step=0.2):
+    deadline = time.time() + timeout
+    value = None
+    while time.time() < deadline:
+        value = pred()
+        if value:
+            return value
+        time.sleep(step)
+    return value
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("chromium") is None
+    and __import__("shutil").which("google-chrome") is None,
+    reason="Chromium is not installed",
+)
+def test_new_window_with_same_url_id_takes_over_from_hidden_one(daemon, tmp_path):
+    """daemon 以为 tmp 没了又开了一个叫 tmp 的新窗口，而旧的 tmp 还在后台：新窗口声明 id，
+    旧窗口（后台，不持有 SSE，靠 BroadcastChannel 收到声明）让出，把自己改成自动 id。
+    回归：--new tmp 排队给一个 daemon 以为在后台、其实早没了的窗口，什么也不弹。"""
+    import urllib.request
+
+    from notemanager.builder import full_build
+    from test_browser_editor_smoke import _CdpWs, _cdp_page_ws, _launch_cdp_chromium
+
+    root = _notes(tmp_path, "a", "b")
+    full_build(root)
+    daemon._observers = {str(root): None}
+    server = start_web_server(daemon, 0)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    cdp_port = 9432
+    proc = _launch_cdp_chromium(cdp_port)
+    ws = wsb = None
+    try:
+        ws = _cdp_page_ws(cdp_port)
+        ws.call(1, "Page.enable")
+        ws.call(2, "Page.navigate", {"url": f"{base}/p/0/a.html?nm_client_id=tmp"})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        assert _wait_until(lambda: [c["id"] for c in daemon.get_status()["data"]["clients"]] == ["tmp"])
+        # 第二个标签页带着同一个 id 打开（daemon 刚发出的新窗口地址）
+        other = json.load(urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{cdp_port}/json/new?{base}/p/0/b.html?nm_client_id=tmp", method="PUT")))
+        rest = other["webSocketDebuggerUrl"].split("ws://", 1)[1]
+        hp, _, p = rest.partition("/")
+        h, _, pt = hp.partition(":")
+        wsb = _CdpWs(h, int(pt), "/" + p)
+        wsb.call(1, "Runtime.evaluate", {"expression": "1"})
+
+        def settled():
+            status = daemon.get_status()["data"]
+            online = {c["id"]: c["path"] for c in status["clients"]}
+            sleeping = {c["id"]: c["path"] for c in status["sleeping"]}
+            if online.get("tmp") == "/p/0/b.html" and len(sleeping) == 1 and "tmp" not in sleeping:
+                return sleeping
+            return None
+        sleeping = _wait_until(settled, timeout=10)
+        assert sleeping, daemon.get_status()["data"]
+        new_id, path = next(iter(sleeping.items()))
+        assert new_id.startswith("nm-") and path == "/p/0/a.html"      # 旧窗口让出后换了自动 id
+        name_a = ws.call(3, "Runtime.evaluate", {"expression": "window.name", "returnByValue": True})["result"]["value"]
+        name_b = wsb.call(2, "Runtime.evaluate", {"expression": "window.name", "returnByValue": True})["result"]["value"]
+        assert name_a == new_id and name_b == "tmp"
+    finally:
+        if wsb is not None:
+            wsb.close()
+        if ws is not None:
+            ws.close()
+        proc.kill()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("chromium") is None
+    and __import__("shutil").which("google-chrome") is None,
+    reason="Chromium is not installed",
+)
+def test_tab_restored_with_taken_name_yields_its_id(daemon, tmp_path):
+    """被浏览器丢弃后又恢复的旧标签页带着 window.name=tmp 回来，而 tmp 已被新窗口占用：
+    恢复的页面自己让出，改成自动 id；占用者保留 tmp。"""
+    import urllib.request
+
+    from notemanager.builder import full_build
+    from test_browser_editor_smoke import _CdpWs, _cdp_page_ws, _launch_cdp_chromium
+
+    root = _notes(tmp_path, "a", "b")
+    full_build(root)
+    daemon._observers = {str(root): None}
+    server = start_web_server(daemon, 0)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    cdp_port = 9433
+    proc = _launch_cdp_chromium(cdp_port)
+    ws = wsb = None
+    try:
+        ws = _cdp_page_ws(cdp_port)
+        ws.call(1, "Page.enable")
+        ws.call(2, "Page.navigate", {"url": f"{base}/p/0/a.html?nm_client_id=tmp"})
+        ws.wait_event("Page.loadEventFired", timeout=30)
+        assert _wait_until(lambda: [c["id"] for c in daemon.get_status()["data"]["clients"]] == ["tmp"])
+        # 另一个标签页带着 window.name=tmp 导航过来（模拟恢复的旧标签页）
+        other = json.load(urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{cdp_port}/json/new?about:blank", method="PUT")))
+        rest = other["webSocketDebuggerUrl"].split("ws://", 1)[1]
+        hp, _, p = rest.partition("/")
+        h, _, pt = hp.partition(":")
+        wsb = _CdpWs(h, int(pt), "/" + p)
+        wsb.call(1, "Runtime.evaluate", {"expression": f"window.name='tmp'; location.href='{base}/p/0/b.html'; 'ok'"})
+
+        def settled():
+            status = daemon.get_status()["data"]
+            online = {c["id"]: c["path"] for c in status["clients"]}
+            sleeping = [c["id"] for c in status["sleeping"]]
+            if len(online) == 1 and next(iter(online.values())) == "/p/0/b.html":
+                ids = list(online) + sleeping
+                if "tmp" in ids and len(ids) == 2:
+                    return list(online), sleeping
+            return None
+        result = _wait_until(settled, timeout=10)
+        assert result, daemon.get_status()["data"]
+        online_ids, sleeping = result
+        restored = online_ids[0]
+        assert restored.startswith("nm-") and restored != "tmp"     # 恢复的页面让出
+        assert sleeping == ["tmp"]                                   # 占用者（现在在后台）保留 tmp
+        assert wsb.call(2, "Runtime.evaluate", {"expression": "window.name", "returnByValue": True})["result"]["value"] == restored
+    finally:
+        if wsb is not None:
+            wsb.close()
+        if ws is not None:
+            ws.close()
+        proc.kill()
+        server.shutdown()
+        server.server_close()

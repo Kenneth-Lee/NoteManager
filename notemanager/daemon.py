@@ -106,9 +106,10 @@ def _svg_asset_error(text: str) -> str | None:
 # A main page that disconnects (navigation/reload) keeps its role for a short
 # grace period so a normal page transition does not hand the role to another tab.
 WEB_MAIN_GRACE_SECONDS = 3.0
-# 后台页面登记（页面转入后台、SSE 断开前发来的信标）的保留上限：浏览器崩溃/强杀拿不到 pagehide
-# 时兜底，超过这个时长的登记不再当成“页面还在后台”，--new ID 可以重新开一个同 id 的页面。
-WEB_SLEEP_MAX_SECONDS = 7 * 24 * 3600
+# 后台窗口登记的有效期：后台窗口每 30 秒发一次心跳（浏览器把后台定时器节流到一分钟一次也够用），
+# 超过这个时长没有心跳的登记不再当成“窗口还在后台”——整窗关闭、崩溃、daemon 重启期间的关闭都送不出
+# pagehide 信标，光靠信标撤销登记会让 --new tmp 一直“排队”给一个不存在的窗口。
+WEB_SLEEP_MAX_SECONDS = 180.0
 # 窗口数上限（docs/窗口管理设计.md）：--new / 兜底要开新窗口时数一遍可计数窗口，达到上限就复用
 # 最旧的并把它的 id 换掉。daemon 发出新窗口地址后先记进“开页中”表，页面登记或超时后删除，
 # 否则连敲几次 --new 时每次数的都是“还没有新窗口”。
@@ -898,22 +899,28 @@ class NoteManagerDaemon:
                         "target_client": requested,
                     }
             if sleeping:
-                # 页面在后台（标签页还在，只是不持有 SSE）：不另开同 id 的标签页，
-                # 事件排队，等它回前台重连时下发。
+                # 窗口在后台（标签页还在，只是不持有 SSE）：不另开同 id 的标签页；有在线窗口就经它
+                # 中转立即打开，没有就排队等它回前台。
                 with self._web_lock:
-                    return self._queue_for_sleeping_page_locked(
+                    result, sends = self._queue_for_sleeping_page_locked(
                         requested, event_type, event_payload, {"url": target_url},
                     )
+                for send in sends:
+                    send()
+                return result
             with self._web_lock:
                 opening = requested in self._web_opening
             if opening:
                 # 同一个 id 的窗口刚发出去还没登记（连敲两次 --new tmp）：不再发第二个同 id 的地址，
                 # 事件排给它，页面加载登记后立刻下发。
                 with self._web_lock:
-                    return self._queue_for_sleeping_page_locked(
+                    result, sends = self._queue_for_sleeping_page_locked(
                         requested, event_type, event_payload, {"url": target_url},
                         message=f"窗口 {requested} 正在打开，已排队：页面加载后打开",
                     )
+                for send in sends:
+                    send()
+                return result
 
         # 要多一个窗口了：按上限决定新开还是复用最旧的可计数窗口（docs/窗口管理设计.md §2.3）
         with self._web_lock:
@@ -1202,22 +1209,42 @@ class NoteManagerDaemon:
     def _queue_for_sleeping_page_locked(
         self, cid: str, event_type: str, payload: dict, extra: dict | None = None,
         message: str | None = None,
-    ) -> dict:
-        """给后台页面排队一个事件（同类只留最新），页面回前台重连时在 init 之后下发。"""
+    ) -> tuple[dict, list]:
+        """给后台窗口投递一个事件：有在线窗口就经它中转（BroadcastChannel，目标窗口在后台立刻
+        导航），同时排队兜底；没有在线窗口只能排队，等它回前台重连时在 init 之后下发。
+
+        返回 (响应, 待发送动作)；动作在锁外执行。
+        """
+        rid = secrets.token_hex(8)
+        data = dict(payload or {})
+        data["request_id"] = rid
         queue = [(t, p) for t, p in self._web_pending.get(cid, []) if t != event_type]
-        queue.append((event_type, payload))
+        queue.append((event_type, data))
         self._web_pending[cid] = queue
+        sends: list = []
+        if broadcaster.has_clients():
+            via = "relay"
+            envelope = {"target": cid, "event": event_type, "data": data, "request_id": rid}
+            sends.append(lambda: broadcaster.broadcast("cli_relay", envelope))
+        else:
+            via = "queued"
         out = dict(extra or {})
+        if message is None:
+            message = (
+                f"窗口 {cid} 在后台，已打开（切到该标签页查看）" if via == "relay"
+                else f"窗口 {cid} 在后台，当前没有在线窗口可中转，已排队：切回该窗口时打开"
+            )
         out.update({
             "ok": True,
-            "queued": True,
-            "delivered": False,
+            "queued": via == "queued",
+            "delivered": via == "relay",
+            "via": via,
             "target_client": cid,
-            "message": message or f"窗口 {cid} 在后台，已排队：切回该窗口时打开",
+            "message": message,
             "web_port": self.web_port,
             "sleeping": self._web_sleeping_payloads_locked(),
         })
-        return out
+        return out, sends
 
     def _maybe_elect_main_locked(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
@@ -2871,6 +2898,7 @@ class NoteManagerDaemon:
 
         raw_target = str(cmd.get("target", "") or "").strip()
         now = time.time()
+        deferred = None
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             clients = self._web_client_payloads_locked()
@@ -2880,19 +2908,20 @@ class NoteManagerDaemon:
                 sleeping_target = self._find_sleeping_page_locked(raw_target)
                 target = None if sleeping_target else self._find_web_client_locked(raw_target)
                 if not target:
-                    # 页面在后台（标签页还在，只是不持有 SSE）：排队等它回前台，不算找不到
+                    # 窗口在后台：经在线窗口中转立即打开，没有在线窗口就排队；不算找不到
                     if sleeping_target:
-                        return self._queue_for_sleeping_page_locked(
+                        deferred = self._queue_for_sleeping_page_locked(
                             sleeping_target, "cli_search", payload,
                             {"url": open_url, "clients": clients, "main_client": self._main_id,
                              "main_connected": False},
                         )
-                    return {
+                    else:
+                        return {
                         "ok": False,
-                        "error": f"找不到已连接的页面: {raw_target}",
-                        "clients": clients,
-                        "sleeping": sleeping,
-                    }
+                            "error": f"找不到已连接的页面: {raw_target}",
+                            "clients": clients,
+                            "sleeping": sleeping,
+                        }
             else:
                 target = self._main_id if (
                     self._main_id and broadcaster.get_client(self._main_id) is not None
@@ -2902,6 +2931,11 @@ class NoteManagerDaemon:
                 main_client and broadcaster.get_client(main_client) is not None
             )
 
+        if deferred is not None:
+            result, sends = deferred
+            for send in sends:
+                send()
+            return result
         delivered = broadcaster.send_to(target, "cli_search", payload) if target else False
         if delivered:
             message = f"已发送搜索: {query}"
@@ -3155,6 +3189,7 @@ class NoteManagerDaemon:
 
         raw_target = str(cmd.get("target", "") or "").strip()
         now = time.time()
+        deferred = None
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             clients = self._web_client_payloads_locked()
@@ -3164,19 +3199,20 @@ class NoteManagerDaemon:
                 sleeping_target = self._find_sleeping_page_locked(raw_target)
                 target = None if sleeping_target else self._find_web_client_locked(raw_target)
                 if not target:
-                    # 页面在后台（标签页还在，只是不持有 SSE）：排队等它回前台，不算找不到
+                    # 窗口在后台：经在线窗口中转立即打开，没有在线窗口就排队；不算找不到
                     if sleeping_target:
-                        return self._queue_for_sleeping_page_locked(
+                        deferred = self._queue_for_sleeping_page_locked(
                             sleeping_target, "cli_view", {"url": target_url},
                             {"url": target_url, "clients": clients, "main_client": self._main_id,
                              "main_connected": False},
                         )
-                    return {
+                    else:
+                        return {
                         "ok": False,
-                        "error": f"找不到已连接的页面: {raw_target}",
-                        "clients": clients,
-                        "sleeping": sleeping,
-                    }
+                            "error": f"找不到已连接的页面: {raw_target}",
+                            "clients": clients,
+                            "sleeping": sleeping,
+                        }
             elif cmd.get("prefer_active"):
                 # Explorer/context-menu opens should navigate the tab the user
                 # was last looking at, not necessarily the main page.
@@ -3193,6 +3229,11 @@ class NoteManagerDaemon:
                 main_client and broadcaster.get_client(main_client) is not None
             )
 
+        if deferred is not None:
+            result, sends = deferred
+            for send in sends:
+                send()
+            return result
         delivered = broadcaster.send_to(target, "cli_view", {"url": target_url}) if target else False
         if not delivered and not raw_target:
             # 没有可投递的窗口（daemon 刚启动、页面都在后台……）：开新窗口的决策在 daemon——
