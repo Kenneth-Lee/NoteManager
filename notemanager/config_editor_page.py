@@ -118,15 +118,15 @@ textarea {
 <body>
 <div class="wrap">
   <div class="header">
-    <h1>配置文件编辑器</h1>
-    <a href="/">返回控制台</a>
+    <h1 data-i18n="web.config.heading">配置文件编辑器</h1>
+    <a href="/" data-i18n="web.config.back_console">返回控制台</a>
   </div>
   <div class="path" id="config-path">~/.NoteManager/config.json</div>
-  <div class="runtime" id="runtime">加载中…</div>
+  <div class="runtime" id="runtime" data-i18n="web.config.loading">加载中…</div>
   <div id="pending-config" class="pending-config" style="display:none"></div>
 
   <div class="card">
-    <h2>工程与窗口</h2>
+    <h2 data-i18n="web.config.card.project_window">工程与窗口</h2>
     <div class="field">
       <label data-i18n="web.config.language.label">界面语言</label>
       <select id="language">
@@ -138,171 +138,186 @@ textarea {
     </div>
     <div class="grid">
       <div class="field">
-        <label>默认工程</label>
+        <label data-i18n="web.config.default_project.label">默认工程</label>
         <select id="default-project"></select>
       </div>
       <div class="field">
-        <label>窗口数上限</label>
-        <input id="max-windows" type="number" min="0" max="200" placeholder="默认 6">
-        <div class="hint">nmr view / search 的 --new 与兜底开新窗口时，可计数的窗口（自动命名的笔记页、临时页）达到上限就复用最旧的窗口；帮助、控制台、首页和自己起名的窗口不计入。0 表示不限。</div>
+        <label data-i18n="web.config.max_windows.label">窗口数上限</label>
+        <input id="max-windows" type="number" min="0" max="200" placeholder="默认 6" data-i18n-placeholder="web.config.max_windows.placeholder">
+        <div class="hint" data-i18n="web.config.max_windows.hint">nmr view / search 的 --new 与兜底开新窗口时，可计数的窗口（自动命名的笔记页、临时页）达到上限就复用最旧的窗口；帮助、控制台、首页和自己起名的窗口不计入。0 表示不限。</div>
       </div>
     </div>
   </div>
 
   <div class="card">
-    <h2>命令别名</h2>
+    <h2 data-i18n="web.config.card.aliases">命令别名</h2>
     <div class="field">
-      <label>简称与展开子命令 <span class="hint-inline">（对应 config.json 中的 <code>"alias"</code> 字段，保存后立即生效）</span></label>
+      <label><span data-i18n="web.config.aliases.label">简称与展开子命令</span> <span class="hint-inline" data-i18n="web.config.aliases.label_note">（对应 config.json 中的 "alias" 字段，保存后立即生效）</span></label>
       <div id="aliases" class="kv-rows"></div>
-      <button id="aliases-add" type="button" class="secondary small">添加别名</button>
-      <div class="hint">仿 Git <code>[alias]</code>：把常用子命令与选项组合定义为简写（终端 <code>nmr &lt;别名&gt; …</code> 与页面 <code>:nmr &lt;别名&gt; …</code> 通用）。例如简称填 <code>tv</code>、展开命令填 <code>view --new tmp</code> 并点页面底部<strong>保存</strong>，或直接在 <code>config.json</code> 写 <code>"alias": {"tv": "view --new tmp"}</code>，之后执行 <code>nmr tv README.md</code> 即展开为 <code>nmr view --new tmp README.md</code>。不能覆盖内置命令，不支持外部 shell。</div>
+      <button id="aliases-add" type="button" class="secondary small" data-i18n="web.config.aliases.add_btn">添加别名</button>
+      <div class="hint" data-i18n="web.config.aliases.hint">仿 Git <code>[alias]</code>：把常用子命令与选项组合定义为简写（终端 <code>nmr &lt;别名&gt; …</code> 与页面 <code>:nmr &lt;别名&gt; …</code> 通用）。例如简称填 <code>tv</code>、展开命令填 <code>view --new tmp</code> 并点页面底部<strong>保存</strong>，或直接在 <code>config.json</code> 写 <code>"alias": {"tv": "view --new tmp"}</code>，之后执行 <code>nmr tv README.md</code> 即展开为 <code>nmr view --new tmp README.md</code>。不能覆盖内置命令，不支持外部 shell。</div>
     </div>
   </div>
 
   <div class="card">
-    <h2>网络</h2>
-    <div class="hint">仅作为重启后的默认配置；当前运行值见上方“运行”，由启动命令决定。重启用 <code>nmr start --restart</code>（显式传入的 <code>--port</code> / <code>--web-port</code> 优先于这里）。</div>
+    <h2 data-i18n="web.config.card.network">网络</h2>
+    <div class="hint" data-i18n="web.config.network.hint">仅作为重启后的默认配置；当前运行值见上方“运行”，由启动命令决定。重启用 <code>nmr start --restart</code>（显式传入的 <code>--port</code> / <code>--web-port</code> 优先于这里）。</div>
     <div class="grid">
       <div class="field">
-        <label>TCP 端口</label>
-        <input id="port" type="number" min="1" max="65535" placeholder="默认 19832">
+        <label data-i18n="web.config.port.label">TCP 端口</label>
+        <input id="port" type="number" min="1" max="65535" placeholder="默认 19832" data-i18n-placeholder="web.config.port.placeholder">
       </div>
       <div class="field">
-        <label>Web 端口</label>
-        <input id="web-port" type="number" min="1" max="65535" placeholder="默认 19833">
+        <label data-i18n="web.config.web_port.label">Web 端口</label>
+        <input id="web-port" type="number" min="1" max="65535" placeholder="默认 19833" data-i18n-placeholder="web.config.web_port.placeholder">
       </div>
       <div class="field">
-        <label>传输方式</label>
+        <label data-i18n="web.config.transport.label">传输方式</label>
         <select id="transport">
-          <option value="">默认（POSIX unix / Windows tcp）</option>
+          <option value="" data-i18n="web.config.transport.default_opt">默认（POSIX unix / Windows tcp）</option>
           <option value="unix">unix</option>
           <option value="tcp">tcp</option>
         </select>
       </div>
       <div class="field">
-        <label>Socket 路径</label>
+        <label data-i18n="web.config.socket.label">Socket 路径</label>
         <input id="socket-path" type="text" placeholder="~/.NoteManager/daemon.sock">
-        <div class="hint">transport=unix 时使用；transport=tcp 时忽略。</div>
+        <div class="hint" data-i18n="web.config.socket.hint">transport=unix 时使用；transport=tcp 时忽略。</div>
       </div>
     </div>
   </div>
 
   <div class="card">
-    <h2>外部编辑器</h2>
+    <h2 data-i18n="web.config.card.editor">外部编辑器</h2>
     <div class="grid">
       <div class="field">
-        <label>模式</label>
+        <label data-i18n="web.config.editor.mode_label">模式</label>
         <select id="editor-mode">
-          <option value="default">默认（gvim / MacVim）</option>
-          <option value="custom">自定义命令</option>
+          <option value="default" data-i18n="web.config.editor.mode_default">默认（gvim / MacVim）</option>
+          <option value="custom" data-i18n="web.config.editor.mode_custom">自定义命令</option>
         </select>
       </div>
       <div class="field" id="editor-custom-wrap">
-        <label>命令</label>
+        <label data-i18n="web.config.editor.cmd_label">命令</label>
         <input id="editor-command" type="text" placeholder="gvim {file}">
-        <div class="hint">支持 {file} / {dir}；直接以 argv 执行，不经过 shell。</div>
+        <div class="hint" data-i18n="web.config.editor.cmd_hint">支持 {file} / {dir}；直接以 argv 执行，不经过 shell。</div>
       </div>
     </div>
-    <h3>图片 / 资源文件</h3>
+    <h3 data-i18n="web.config.image_editors.heading">图片 / 资源文件</h3>
     <div class="field">
-      <label>按扩展名选择编辑器</label>
+      <label data-i18n="web.config.image_editors.label">按扩展名选择编辑器</label>
       <div id="image-editors" class="kv-rows"></div>
-      <button id="image-editors-add" type="button" class="secondary small">添加一行</button>
-      <div class="hint">渲染页图片悬浮按钮「编辑」按文件扩展名查这里；先试完整后缀（.drawio.svg）再试普通后缀（.svg）。
+      <button id="image-editors-add" type="button" class="secondary small" data-i18n="web.config.image_editors.add_btn">添加一行</button>
+      <div class="hint" data-i18n="web.config.image_editors.hint">渲染页图片悬浮按钮「编辑」按文件扩展名查这里；先试完整后缀（.drawio.svg）再试普通后缀（.svg）。
         没写的格式用系统默认程序打开。命令写法同上（{file} / {dir}）。</div>
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" id="ap-card">
     <h2>外观</h2>
-    <div class="hint">全局一份，保存后立即生效（所有打开的页面同步变化，不用重建）。右侧示例随改动实时变化；
+    <div class="hint" data-i18n="web.config.appearance.hint">全局一份，保存后立即生效（所有打开的页面同步变化，不用重建）。右侧示例随改动实时变化；
       <code>恢复默认</code> 把所有项清回内置值。标题按正文字号比例缩放，界面外壳（侧栏、按钮）不随之变化。</div>
     <div class="ap-layout">
       <div>
-        <div class="ap-field"><label>页面主题</label>
+        <div class="ap-field"><label data-i18n="web.config.ap.theme">页面主题</label>
           <select id="ap-theme">
-            <option value="">跟工程设置（默认）</option>
-            <option value="modern">现代</option>
-            <option value="paper">纸面</option>
+            <option value="" data-i18n="web.config.ap.theme_default">跟工程设置（默认）</option>
+            <option value="modern" data-i18n="web.config.ap.theme_modern">现代</option>
+            <option value="paper" data-i18n="web.config.ap.theme_paper">纸面</option>
           </select>
-          <div class="hint">工程的 <code>.nmrui.json</code> 里的 <code>render_theme</code> 仍可按工程指定；这里设了就全局覆盖。</div></div>
-        <div class="ap-field"><label>正文字号 <output id="ap-font-size-out"></output></label>
+          <div class="hint" data-i18n="web.config.ap.theme_hint">工程的 <code>.nmrui.json</code> 里的 <code>render_theme</code> 仍可按工程指定；这里设了就全局覆盖。</div></div>
+        <div class="ap-field"><label><span data-i18n="web.config.ap.font_size">正文字号</span> <output id="ap-font-size-out"></output></label>
           <input id="ap-font-size" type="range" min="14" max="22" step="1"></div>
-        <div class="ap-field"><label>行高 <output id="ap-line-height-out"></output></label>
+        <div class="ap-field"><label><span data-i18n="web.config.ap.line_height">行高</span> <output id="ap-line-height-out"></output></label>
           <input id="ap-line-height" type="range" min="1.4" max="2.2" step="0.05"></div>
-        <div class="ap-field"><label>正文字体 <span class="hint-inline">（只列出本机已安装的）</span></label>
+        <div class="ap-field"><label><span data-i18n="web.config.ap.font_family">正文字体</span> <span class="hint-inline" data-i18n="web.config.ap.font_installed_note">（只列出本机已安装的）</span></label>
           <select id="ap-font-family"></select>
-          <input id="ap-font-family-custom" type="text" placeholder='字体串，如 "Source Han Sans", sans-serif' style="display:none;margin-top:4px">
+          <input id="ap-font-family-custom" type="text" placeholder='字体串，如 "Source Han Sans", sans-serif' data-i18n-placeholder="web.config.ap.font_custom_ph" style="display:none;margin-top:4px">
         </div>
-        <div class="ap-field"><label>正文宽度 <output id="ap-content-width-out"></output></label>
-          <label class="hint-inline"><input id="ap-content-width-on" type="checkbox"> 限制宽度并居中（不勾选 = 铺满）</label>
+        <div class="ap-field"><label><span data-i18n="web.config.ap.content_width">正文宽度</span> <output id="ap-content-width-out"></output></label>
+          <label class="hint-inline"><input id="ap-content-width-on" type="checkbox"> <span data-i18n="web.config.ap.content_width_limit">限制宽度并居中（不勾选 = 铺满）</span></label>
           <input id="ap-content-width" type="range" min="720" max="1200" step="10"></div>
-        <div class="ap-field"><label>代码字体</label>
+        <div class="ap-field"><label data-i18n="web.config.ap.code_family">代码字体</label>
           <select id="ap-code-family"></select>
-          <input id="ap-code-family-custom" type="text" placeholder='自定义字体串' style="display:none;margin-top:4px"></div>
-        <div class="ap-field"><label>代码字号 <output id="ap-code-size-out"></output></label>
+          <input id="ap-code-family-custom" type="text" placeholder='自定义字体串' data-i18n-placeholder="web.config.ap.code_custom_ph" style="display:none;margin-top:4px"></div>
+        <div class="ap-field"><label><span data-i18n="web.config.ap.code_size">代码字号</span> <output id="ap-code-size-out"></output></label>
           <input id="ap-code-size" type="range" min="12" max="20" step="1"></div>
-        <div class="ap-field"><label>源码编辑器字号 <output id="ap-editor-size-out"></output></label>
+        <div class="ap-field"><label><span data-i18n="web.config.ap.editor_size">源码编辑器字号</span> <output id="ap-editor-size-out"></output></label>
           <input id="ap-editor-size" type="range" min="12" max="20" step="1"></div>
-        <div class="ap-field"><label>页面背景色</label>
-          <div class="ap-color"><input id="ap-bg-picker" type="color"><input id="ap-bg-color" type="text" placeholder="跟主题"></div></div>
-        <div class="ap-field"><label>背景纹理</label>
+        <div class="ap-field"><label data-i18n="web.config.ap.bg_color">页面背景色</label>
+          <div class="ap-color"><input id="ap-bg-picker" type="color"><input id="ap-bg-color" type="text" placeholder="跟主题" data-i18n-placeholder="web.config.ap.follow_theme"></div></div>
+        <div class="ap-field"><label data-i18n="web.config.ap.bg_pattern">背景纹理</label>
           <select id="ap-bg-pattern">
-            <option value="">无</option>
-            <option value="dots">点阵</option>
-            <option value="grid">网格</option>
-            <option value="lines">横线</option>
-            <option value="paper">纸面</option>
+            <option value="" data-i18n="web.config.ap.pattern_none">无</option>
+            <option value="dots" data-i18n="web.config.ap.pattern_dots">点阵</option>
+            <option value="grid" data-i18n="web.config.ap.pattern_grid">网格</option>
+            <option value="lines" data-i18n="web.config.ap.pattern_lines">横线</option>
+            <option value="paper" data-i18n="web.config.ap.pattern_paper">纸面</option>
           </select></div>
-        <div class="ap-field"><label>背景图片（可选，叠在纹理之上）</label>
+        <div class="ap-field"><label data-i18n="web.config.ap.bg_image">背景图片（可选，叠在纹理之上）</label>
           <div class="ap-color"><input id="ap-bg-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="font-size:11px">
-            <button id="ap-bg-clear" type="button" class="secondary small">清除</button></div>
+            <button id="ap-bg-clear" type="button" class="secondary small" data-i18n="web.config.ap.clear_btn">清除</button></div>
           <div class="hint" id="ap-bg-status"></div></div>
-        <div class="ap-field"><label>背景透明度 <output id="ap-bg-opacity-out"></output></label>
+        <div class="ap-field"><label><span data-i18n="web.config.ap.bg_opacity">背景透明度</span> <output id="ap-bg-opacity-out"></output></label>
           <input id="ap-bg-opacity" type="range" min="0.1" max="1" step="0.05"></div>
-        <div class="ap-field"><label>正文文字色</label>
-          <div class="ap-color"><input id="ap-text-picker" type="color"><input id="ap-text-color" type="text" placeholder="跟主题"></div></div>
+        <div class="ap-field"><label data-i18n="web.config.ap.text_color">正文文字色</label>
+          <div class="ap-color"><input id="ap-text-picker" type="color"><input id="ap-text-color" type="text" placeholder="跟主题" data-i18n-placeholder="web.config.ap.follow_theme"></div></div>
         <div class="ap-actions">
-          <button id="ap-reset" type="button" class="secondary small">恢复默认</button>
+          <button id="ap-reset" type="button" class="secondary small" data-i18n="web.config.ap.reset_btn">恢复默认</button>
         </div>
       </div>
       <div class="ap-preview-wrap">
-        <iframe id="ap-preview" class="ap-preview" title="外观示例"></iframe>
-        <div class="ap-preview-tip">示例由真实渲染管线生成（标题、段落、列表、代码、表格、公式）。拖动左侧控件即时预览，保存才写入配置。</div>
+        <iframe id="ap-preview" class="ap-preview" title="外观示例" data-i18n-title="web.config.ap.preview_title"></iframe>
+        <div class="ap-preview-tip" data-i18n="web.config.ap.preview_tip">示例由真实渲染管线生成（标题、段落、列表、代码、表格、公式）。拖动左侧控件即时预览，保存才写入配置。</div>
       </div>
     </div>
   </div>
 
   <div class="save-bar" id="save-bar">
     <div class="toolbar">
-      <button id="form-save" type="button">保存</button>
-      <button id="form-reload" class="secondary" type="button">从文件重新加载</button>
-      <button id="config-reload-apply" class="secondary" type="button" title="重读配置文件并套用到运行中的 daemon（等同 nmr reload）">应用配置文件（reload）</button>
-      <span id="dirty">已加载</span>
+      <button id="form-save" type="button" data-i18n="web.config.toolbar.save">保存</button>
+      <button id="form-reload" class="secondary" type="button" data-i18n="web.config.toolbar.reload">从文件重新加载</button>
+      <button id="config-reload-apply" class="secondary" type="button" title="重读配置文件并套用到运行中的 daemon（等同 nmr reload）" data-i18n="web.config.toolbar.apply" data-i18n-title="web.config.toolbar.apply_title">应用配置文件（reload）</button>
+      <span id="dirty" data-i18n="web.config.toolbar.loaded">已加载</span>
     </div>
     <div id="status" class="status"></div>
     <div id="messages" class="messages"></div>
   </div>
 
   <details class="advanced" id="advanced">
-    <summary>高级：原始 JSON</summary>
+    <summary data-i18n="web.config.raw.summary">高级：原始 JSON</summary>
     <div class="body">
-      <p class="hint">
+      <p class="hint" data-i18n="web.config.raw.hint">
         表单保存时会保留未知字段。原始 JSON 与表单不会实时双向同步；
         如需直接编辑完整文件，可在这里修改并保存。
       </p>
       <div class="toolbar">
-        <button id="raw-save" type="button">保存原始 JSON</button>
-        <button id="raw-reload" class="secondary" type="button">重新加载</button>
-        <button id="raw-format" class="secondary" type="button">格式化</button>
-        <button id="raw-backup" class="secondary" type="button">加载上一版</button>
+        <button id="raw-save" type="button" data-i18n="web.config.raw.save">保存原始 JSON</button>
+        <button id="raw-reload" class="secondary" type="button" data-i18n="web.config.raw.reload">重新加载</button>
+        <button id="raw-format" class="secondary" type="button" data-i18n="web.config.raw.format">格式化</button>
+        <button id="raw-backup" class="secondary" type="button" data-i18n="web.config.raw.backup">加载上一版</button>
       </div>
       <textarea id="raw-editor" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
     </div>
   </details>
 </div>
+<script src="/console/nm-i18n.js"></script>
 <script>
 (function () {
+  function _t(key, params) {
+    return window.NmI18n ? window.NmI18n.t(key, params) : key;
+  }
+  function fieldLabel(f) {
+    var key = 'web.config.field.' + (f === 'aliases' ? 'alias' : f);
+    return (window.NmI18n && window.NmI18n.catalog[key]) ? window.NmI18n.t(key) : f;
+  }
+  document.title = _t('web.config.page_title');
+  var apHeading = document.querySelector('#ap-card > h2');
+  if (apHeading) {
+    apHeading.setAttribute('data-i18n', 'web.config.card.appearance');
+    apHeading.textContent = _t('web.config.card.appearance');
+  }
+
   var pathEl = document.getElementById('config-path');
   var pendingEl = document.getElementById('pending-config');
   var runtimeEl = document.getElementById('runtime');
@@ -339,7 +354,9 @@ textarea {
     editorOriginal: null,
     editorInitialText: '',
     imageEditorsOriginal: undefined,
-    aliasesOriginal: undefined
+    aliasesOriginal: undefined,
+    lastPending: null,
+    lastRuntime: null
   };
 
   function setStatus(msg, kind) {
@@ -353,31 +370,17 @@ textarea {
 
   function refreshDirtyLabel() {
     var dirty = isDirty();
-    dirtyEl.textContent = dirty ? '有未保存修改（点击左侧“保存”写入 config.json）' : '已保存';
+    dirtyEl.removeAttribute('data-i18n');
+    dirtyEl.textContent = dirty ? _t('web.config.toolbar.dirty') : _t('web.config.toolbar.saved');
     dirtyEl.className = dirty ? 'is-dirty' : '';
   }
 
-  var PENDING_LABELS = {
-    port: 'TCP 端口',
-    web_port: 'Web 端口',
-    transport: '传输方式',
-    socket_path: 'Socket 路径',
-    directories: '监控目录',
-    default_project: '默认工程',
-    editor: '外部编辑器',
-    image_editors: '图片/资源外部编辑器',
-    language: '界面语言',
-    alias: '命令别名',
-    aliases: '命令别名',
-    default_project: '默认工程',
-    directories: '监控目录'
-  };
-
   function renderPending(d) {
+    state.lastPending = d;
     if (!pendingEl) return;
     if (d && d.pending_error) {
       pendingEl.className = 'pending-config error';
-      pendingEl.textContent = '配置文件无法解析：' + d.pending_error + '；请修复后再重启。';
+      pendingEl.textContent = _t('web.config.msg.pending_err', {err: d.pending_error});
       pendingEl.style.display = '';
       return;
     }
@@ -387,22 +390,23 @@ textarea {
       pendingEl.textContent = '';
       return;
     }
-    var labels = fields.map(function (f) { return PENDING_LABELS[f] || f; });
+    var labels = fields.map(fieldLabel);
     pendingEl.className = 'pending-config';
-    pendingEl.textContent = '网络参数由启动命令决定，与配置文件不同：' + labels.join('、') +
-      '。要让配置文件的值生效，执行 nmr start --restart。';
+    pendingEl.textContent = _t('web.config.msg.pending_fields', {fields: labels.join(_t('web.config.sep'))});
     pendingEl.style.display = '';
   }
 
   function renderRuntime(rt) {
-    rt = rt || {};
+    state.lastRuntime = rt || {};
+    rt = state.lastRuntime;
     var parts = [];
     if (rt.pid !== undefined) parts.push('PID ' + rt.pid);
     if (rt.port !== undefined) parts.push('TCP ' + rt.port);
     if (rt.web_port !== undefined) parts.push('Web ' + rt.web_port);
     if (rt.transport) parts.push(rt.transport);
     if (rt.socket_path) parts.push(rt.socket_path);
-    runtimeEl.textContent = parts.length ? parts.join('  |  ') : '运行时信息不可用';
+    runtimeEl.removeAttribute('data-i18n');
+    runtimeEl.textContent = parts.length ? parts.join('  |  ') : _t('web.config.msg.runtime_na');
   }
 
   function clearMessages() {
@@ -423,13 +427,15 @@ textarea {
     for (var i = 0; i < warnings.length; i++) addMessage(warnings[i], 'warn');
     (d && d.notes || []).forEach(function (n) { addMessage(n, 'info'); });
     if (d && d.pending_fields && d.pending_fields.length) {
-      addMessage('重启 daemon 后生效：' + d.pending_fields.map(function (f) { return PENDING_LABELS[f] || f; }).join('、') + '（nmr start --restart）', 'info');
+      addMessage(_t('web.config.msg.restart_info', {
+        fields: d.pending_fields.map(fieldLabel).join(_t('web.config.sep'))
+      }), 'info');
     }
     if (d && d.saved && d.runtime) {
       var savedWeb = d.saved.web_port;
       var runtimeWeb = d.runtime.web_port;
       if (typeof savedWeb === 'number' && savedWeb !== runtimeWeb) {
-        var msg = addMessage('Web 端口已改为 ' + savedWeb + '；重启后请访问：', 'warn');
+        var msg = addMessage(_t('web.config.msg.web_port_changed', {port: savedWeb}), 'warn');
         var a = document.createElement('a');
         a.href = 'http://localhost:' + savedWeb + '/';
         a.target = '_blank';
@@ -466,7 +472,7 @@ textarea {
     row.className = 'kv-row';
     row.innerHTML = '<input class="kv-key" type="text" placeholder=".png" value="' + htmlAttr(ext) + '">' +
       '<input class="kv-val" type="text" placeholder="gimp {file}" value="' + htmlAttr(cmd) + '">' +
-      '<button type="button" class="secondary small kv-del" title="删除这一行">×</button>';
+      '<button type="button" class="secondary small kv-del" data-i18n-title="web.config.row_del_title" title="' + htmlAttr(_t('web.config.row_del_title')) + '">×</button>';
     row.querySelector('.kv-del').addEventListener('click', function () {
       row.parentNode.removeChild(row);
       imageEditorsEl.dispatchEvent(new Event('input', {bubbles: true}));
@@ -493,8 +499,8 @@ textarea {
       var ext = (row.querySelector('.kv-key').value || '').trim().toLowerCase();
       var cmd = (row.querySelector('.kv-val').value || '').trim();
       if (!ext && !cmd) return;
-      if (!ext) throw new Error('图片编辑器：扩展名不能为空');
-      if (!cmd) throw new Error('图片编辑器 ' + ext + '：命令不能为空');
+      if (!ext) throw new Error(_t('web.config.err.img_ext_empty'));
+      if (!cmd) throw new Error(_t('web.config.err.img_cmd_empty', {ext: ext}));
       if (ext.charAt(0) !== '.') ext = '.' + ext;
       out[ext] = editorValueFromText(cmd);
     });
@@ -520,19 +526,23 @@ textarea {
     return out;
   }
   function renderAliasesEmptyIfNeeded() {
-    if (!aliasesEl.querySelector('.kv-row') && !aliasesEl.querySelector('.kv-empty')) {
-      var empty = document.createElement('div');
-      empty.className = 'kv-empty';
-      empty.innerHTML = '当前未配置命令别名。点击下方“添加别名”新增，或在 config.json 中编写 <code>"alias": {"tv": "view --new tmp"}</code>。';
-      aliasesEl.appendChild(empty);
+    if (!aliasesEl.querySelector('.kv-row')) {
+      var empty = aliasesEl.querySelector('.kv-empty');
+      if (!empty) {
+        empty = document.createElement('div');
+        empty.className = 'kv-empty';
+        empty.setAttribute('data-i18n', 'web.config.aliases.empty');
+        aliasesEl.appendChild(empty);
+      }
+      empty.textContent = _t('web.config.aliases.empty');
     }
   }
   function aliasesRow(name, cmd) {
     var row = document.createElement('div');
     row.className = 'kv-row';
-    row.innerHTML = '<input class="kv-key" type="text" placeholder="简称（如 tv）" value="' + htmlAttr(name) + '">' +
-      '<input class="kv-val" type="text" placeholder="展开子命令（如 view --new tmp）" value="' + htmlAttr(cmd) + '">' +
-      '<button type="button" class="secondary small kv-del" title="删除这一行">×</button>';
+    row.innerHTML = '<input class="kv-key" type="text" data-i18n-placeholder="web.config.aliases.key_ph" placeholder="' + htmlAttr(_t('web.config.aliases.key_ph')) + '" value="' + htmlAttr(name) + '">' +
+      '<input class="kv-val" type="text" data-i18n-placeholder="web.config.aliases.val_ph" placeholder="' + htmlAttr(_t('web.config.aliases.val_ph')) + '" value="' + htmlAttr(cmd) + '">' +
+      '<button type="button" class="secondary small kv-del" data-i18n-title="web.config.row_del_title" title="' + htmlAttr(_t('web.config.row_del_title')) + '">×</button>';
     row.querySelector('.kv-del').addEventListener('click', function () {
       row.parentNode.removeChild(row);
       renderAliasesEmptyIfNeeded();
@@ -557,13 +567,13 @@ textarea {
       var name = (row.querySelector('.kv-key').value || '').trim();
       var cmd = (row.querySelector('.kv-val').value || '').trim();
       if (!name && !cmd) return;
-      if (!name) throw new Error('命令别名：简称不能为空');
+      if (!name) throw new Error(_t('web.config.err.alias_name_empty'));
       if (!ALIAS_NAME_RE.test(name)) {
-        throw new Error('命令别名 ' + name + '：名称只能包含字母、数字、点、下划线或连字符，且以字母或数字开头');
+        throw new Error(_t('web.config.err.alias_name_invalid', {name: name}));
       }
-      if (!cmd) throw new Error('命令别名 ' + name + '：展开子命令不能为空');
+      if (!cmd) throw new Error(_t('web.config.err.alias_cmd_empty', {name: name}));
       if (Object.prototype.hasOwnProperty.call(out, name)) {
-        throw new Error('命令别名 ' + name + ' 重复定义');
+        throw new Error(_t('web.config.err.alias_dup', {name: name}));
       }
       if (Array.isArray(orig[name]) && cmd === editorTextFromValue(orig[name])) {
         out[name] = orig[name];
@@ -585,7 +595,7 @@ textarea {
     defaultSel.innerHTML = '';
     var empty = document.createElement('option');
     empty.value = '';
-    empty.textContent = '(未设置)';
+    empty.textContent = _t('web.config.default_project.unset');
     defaultSel.appendChild(empty);
     for (var i = 0; i < dirs.length; i++) {
       var opt = document.createElement('option');
@@ -596,7 +606,7 @@ textarea {
     if (current && dirs.indexOf(current) < 0) {
       var extra = document.createElement('option');
       extra.value = current;
-      extra.textContent = current + '（不在目录列表中）';
+      extra.textContent = _t('web.config.default_project.unlisted', {dir: current});
       defaultSel.appendChild(extra);
     }
     defaultSel.value = current || '';
@@ -608,7 +618,7 @@ textarea {
     if (!raw) return undefined;
     var n = Number(raw);
     if (!Number.isInteger(n) || n < 1 || n > 65535) {
-      throw new Error(label + ' 必须是 1–65535 的整数');
+      throw new Error(_t('web.config.err.port_range', {label: label}));
     }
     return n;
   }
@@ -658,11 +668,12 @@ textarea {
     return a !== d || b !== d;
   }
   function apBuildFontSelect(sel, candidates, presets, customInput) {
+    var prev = sel.value;
     sel.innerHTML = '';
     Object.keys(presets).forEach(function (k) {
       var o = document.createElement('option'); o.value = k; o.textContent = presets[k]; sel.appendChild(o);
     });
-    var grp = document.createElement('optgroup'); grp.label = '本机已安装';
+    var grp = document.createElement('optgroup'); grp.label = _t('web.config.ap.font_installed_grp');
     var installed = 0;
     candidates.forEach(function (pair) {
       if (!apFontInstalled(pair[0])) return;
@@ -670,7 +681,8 @@ textarea {
       var o = document.createElement('option'); o.value = pair[1]; o.textContent = pair[0]; grp.appendChild(o);
     });
     if (installed) sel.appendChild(grp);
-    var oc = document.createElement('option'); oc.value = 'custom'; oc.textContent = '自定义…'; sel.appendChild(oc);
+    var oc = document.createElement('option'); oc.value = 'custom'; oc.textContent = _t('web.config.ap.font_custom_opt'); sel.appendChild(oc);
+    if (prev) sel.value = prev;
   }
   var ap = {
     fontSize: document.getElementById('ap-font-size'), fontSizeOut: document.getElementById('ap-font-size-out'),
@@ -763,7 +775,7 @@ textarea {
   function apRefreshOutputs() {
     ap.fontSizeOut.textContent = ap.fontSize.value + ' px';
     ap.lineHeightOut.textContent = ap.lineHeight.value;
-    ap.contentWidthOut.textContent = ap.contentWidthOn.checked ? ap.contentWidth.value + ' px 居中' : '铺满';
+    ap.contentWidthOut.textContent = ap.contentWidthOn.checked ? _t('web.config.ap.width_centered', {w: ap.contentWidth.value}) : _t('web.config.ap.width_full');
     ap.contentWidth.disabled = !ap.contentWidthOn.checked;
     ap.codeSizeOut.textContent = ap.codeSize.value + ' px';
     ap.editorSizeOut.textContent = ap.editorSize.value + ' px';
@@ -775,7 +787,7 @@ textarea {
     if (/^#[0-9a-fA-F]{6}$/.test(bg)) ap.bgPicker.value = bg;
     if (/^#[0-9a-fA-F]{6}$/.test(tc)) ap.textPicker.value = tc;
     ap.bgClear.disabled = !apState.bgImage;
-    ap.bgStatus.textContent = apState.bgImage ? '已使用上传的图片（保存后生效；换一张直接再选文件）。' : '未使用图片。选一张 png/jpg/webp/gif（≤8 MB）会立刻上传并预览。';
+    ap.bgStatus.textContent = apState.bgImage ? _t('web.config.ap.bg_using_img') : _t('web.config.ap.bg_no_img');
   }
   function apSetFontSelect(sel, custom, value, dflt) {
     if (!value || value === dflt) { sel.value = dflt; custom.value = ''; return; }
@@ -808,8 +820,18 @@ textarea {
     refreshDirtyLabel();
     syncRawFromFormQuiet();
   }
-  apBuildFontSelect(ap.fontFamily, AP_BODY_FONT_CANDIDATES, {sans: '系统无衬线（默认）', serif: '系统衬线', mono: '等宽'}, ap.fontFamilyCustom);
-  apBuildFontSelect(ap.codeFamily, AP_CODE_FONT_CANDIDATES, {mono: '系统等宽（默认）', sans: '无衬线'}, ap.codeFamilyCustom);
+  function rebuildFontSelects() {
+    apBuildFontSelect(ap.fontFamily, AP_BODY_FONT_CANDIDATES, {
+      sans: _t('web.config.ap.font_sans_default'),
+      serif: _t('web.config.ap.font_serif'),
+      mono: _t('web.config.ap.font_mono')
+    }, ap.fontFamilyCustom);
+    apBuildFontSelect(ap.codeFamily, AP_CODE_FONT_CANDIDATES, {
+      mono: _t('web.config.ap.font_mono_default'),
+      sans: _t('web.config.ap.font_sans')
+    }, ap.codeFamilyCustom);
+  }
+  rebuildFontSelects();
   [ap.fontSize, ap.lineHeight, ap.fontFamily, ap.fontFamilyCustom, ap.codeFamily, ap.codeFamilyCustom, ap.contentWidth, ap.contentWidthOn,
    ap.codeSize, ap.editorSize, ap.bgColor, ap.textColor, ap.bgPattern, ap.bgOpacity, ap.theme].forEach(function (el) {
     el.addEventListener('input', apOnInput); el.addEventListener('change', apOnInput);
@@ -819,17 +841,17 @@ textarea {
   ap.bgFile.addEventListener('change', function () {
     var f = ap.bgFile.files && ap.bgFile.files[0];
     if (!f) return;
-    ap.bgStatus.textContent = '正在上传…';
+    ap.bgStatus.textContent = _t('web.config.ap.uploading');
     var fr = new FileReader();
     fr.onload = function () {
       fetch('/api/appearance_bg', {method: 'POST', headers: {'Content-Type': f.type || 'application/octet-stream'}, body: fr.result})
         .then(function (r) { return r.json(); })
         .then(function (d) {
-          if (!d.ok) { ap.bgStatus.textContent = '上传失败：' + (d.error || ''); return; }
+          if (!d.ok) { ap.bgStatus.textContent = _t('web.config.ap.upload_failed', {err: d.error || ''}); return; }
           apState.bgImage = true; apState.bgV = Date.now();
           apOnInput();
         })
-        .catch(function (e) { ap.bgStatus.textContent = '上传失败：' + e; });
+        .catch(function (e) { ap.bgStatus.textContent = _t('web.config.ap.upload_failed', {err: e}); });
     };
     fr.readAsArrayBuffer(f);
     ap.bgFile.value = '';
@@ -843,7 +865,7 @@ textarea {
     apState.bgImage = false;
     apFillForm({});
     state.formDirty = true; refreshDirtyLabel(); syncRawFromFormQuiet();
-    addMessage('外观已恢复默认值（尚未保存）。', 'info');
+    addMessage(_t('web.config.ap.reset_msg'), 'info');
   });
   ap.preview.addEventListener('load', function () {
     try { apPreviewDoc = ap.preview.contentDocument; } catch (e) { apPreviewDoc = null; }
@@ -880,14 +902,14 @@ textarea {
     var mw = (maxWindowsEl.value || '').trim();
     if (mw !== '') {
       var n = Number(mw);
-      if (!isFinite(n) || n < 0 || Math.floor(n) !== n) throw new Error('窗口数上限必须是非负整数（0 表示不限）');
+      if (!isFinite(n) || n < 0 || Math.floor(n) !== n) throw new Error(_t('web.config.err.max_windows'));
       data.max_windows = n;
     }
 
-    var p = readPort(portEl, 'TCP 端口');
-    var w = readPort(webPortEl, 'Web 端口');
+    var p = readPort(portEl, _t('web.config.field.port'));
+    var w = readPort(webPortEl, _t('web.config.field.web_port'));
     if (p !== undefined && w !== undefined && p === w) {
-      throw new Error('TCP 端口与 Web 端口不能相同');
+      throw new Error(_t('web.config.err.ports_same'));
     }
     if (p !== undefined) data.port = p;
     if (w !== undefined) data.web_port = w;
@@ -899,7 +921,7 @@ textarea {
 
     if (editorMode.value === 'custom') {
       var cmd = (editorCommand.value || '').trim();
-      if (!cmd) throw new Error('自定义编辑器命令不能为空');
+      if (!cmd) throw new Error(_t('web.config.err.editor_empty'));
       data.editor = editorValueFromText(cmd);
     }
     var imageEditors = imageEditorsValue();
@@ -969,16 +991,21 @@ textarea {
   });
 
   document.getElementById('config-reload-apply').addEventListener('click', function () {
-    setStatus('正在应用配置文件…', 'info');
+    setStatus(_t('web.config.msg.applying'), 'info');
     fetch('/api/config_reload', {method: 'POST'})
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (!d.ok) throw new Error(d.error || '应用失败');
+        if (!d.ok) throw new Error(d.error || _t('web.config.msg.apply_failed'));
+        if (window.NmI18n && d.language) {
+          window.NmI18n.setLanguage(d.language);
+        }
         clearMessages();
         (d.notes || []).forEach(function (n) { addMessage(n, 'info'); });
-        if (d.pending && d.pending.length) addMessage('网络参数重启后生效：' + d.pending.map(function (f) { return PENDING_LABELS[f] || f; }).join('、'), 'info');
-        if (!d.applied.length && !d.pending.length) addMessage('已应用，没有变化。', 'info');
-        setStatus('已应用配置文件。', 'ok');
+        if (d.pending && d.pending.length) {
+          addMessage(_t('web.config.msg.net_restart', {fields: d.pending.map(fieldLabel).join(_t('web.config.sep'))}), 'info');
+        }
+        if (!d.applied.length && !d.pending.length) addMessage(_t('web.config.msg.apply_no_change'), 'info');
+        setStatus(_t('web.config.msg.applied_ok'), 'ok');
         return fetch('/api/config_file', {cache: 'no-store'}).then(function (r) { return r.json(); });
       })
       .then(function (d) {
@@ -991,7 +1018,7 @@ textarea {
           refreshDirtyLabel();
         }
       })
-      .catch(function (e) { setStatus(e && e.message ? e.message : '应用失败', 'error'); });
+      .catch(function (e) { setStatus(e && e.message ? e.message : _t('web.config.msg.apply_failed'), 'error'); });
   });
 
   function toggleEditorCustom() {
@@ -1017,12 +1044,12 @@ textarea {
     if (state.saving) return;
     state.saving = true;
     setSavingState();
-    setStatus('保存中…', '');
+    setStatus(_t('web.config.msg.saving'), '');
     sendSave(text, false)
       .then(function (res) {
         var d = res.data || {};
         if (!d.ok && d.conflict) {
-          if (window.confirm('配置文件已被外部修改，是否用当前内容覆盖？')) {
+          if (window.confirm(_t('web.config.msg.conflict_confirm'))) {
             return sendSave(text, true);
           }
           return res;
@@ -1031,7 +1058,10 @@ textarea {
       })
       .then(function (res) {
         var d = res.data || {};
-        if (!d.ok) throw new Error(d.error || '保存失败');
+        if (!d.ok) throw new Error(d.error || _t('web.config.msg.save_failed'));
+        if (window.NmI18n && d.language) {
+          window.NmI18n.setLanguage(d.language);
+        }
         state.baseSha = d.sha256 || state.baseSha;
         renderRuntime(d.runtime || {});
         renderMessages(d);
@@ -1039,11 +1069,13 @@ textarea {
         onSuccess(d);
         var needRestart = !!(d.pending_fields && d.pending_fields.length);
         var bits = [];
-        if (needRestart) bits.push('网络参数重启后生效：' + d.pending_fields.map(function (f) { return PENDING_LABELS[f] || f; }).join('、'));
-        setStatus(d.changed ? ('已保存。' + bits.join('；')) : '内容没有变化。', 'ok');
+        if (needRestart) bits.push(_t('web.config.msg.net_restart', {
+          fields: d.pending_fields.map(fieldLabel).join(_t('web.config.sep'))
+        }));
+        setStatus(d.changed ? _t('web.config.msg.saved_ok', {extra: bits.join(_t('web.config.semi'))}).trim() : _t('web.config.msg.no_change'), 'ok');
       })
       .catch(function (e) {
-        setStatus(e && e.message ? e.message : '保存失败', 'error');
+        setStatus(e && e.message ? e.message : _t('web.config.msg.save_failed'), 'error');
       })
       .then(function () {
         state.saving = false;
@@ -1055,12 +1087,12 @@ textarea {
   }
 
   function saveForm() {
-    if (state.rawDirty && !window.confirm('原始 JSON 有未保存修改，保存表单会覆盖它，继续？')) return;
+    if (state.rawDirty && !window.confirm(_t('web.config.msg.raw_overwrite_confirm'))) return;
     var data;
     try {
       data = buildConfig();
     } catch (e) {
-      setStatus(e.message || '表单内容无效', 'error');
+      setStatus(e.message || _t('web.config.msg.form_invalid'), 'error');
       return;
     }
     var text = JSON.stringify(data, null, 2) + '\n';
@@ -1075,24 +1107,21 @@ textarea {
       state.formDirty = false;
       state.rawDirty = false;
       rawEditor.value = text;
-      if (window.NmI18n && d && d.language) {
-        window.NmI18n.setLanguage(d.language);
-      }
       refreshDirtyLabel();
     });
   }
 
   function saveRaw() {
-    if (state.formDirty && !window.confirm('表单有未保存修改，保存原始 JSON 会覆盖表单内容，继续？')) return;
+    if (state.formDirty && !window.confirm(_t('web.config.msg.form_overwrite_confirm'))) return;
     var data;
     try {
       data = JSON.parse(rawEditor.value);
     } catch (e) {
-      setStatus('JSON 错误：' + (e && e.message ? e.message : '无法解析'), 'error');
+      setStatus(_t('web.config.msg.json_err', {err: e && e.message ? e.message : _t('web.config.msg.parse_failed')}), 'error');
       return;
     }
     if (data === null || Array.isArray(data) || typeof data !== 'object') {
-      setStatus('顶层必须是 JSON 对象', 'error');
+      setStatus(_t('web.config.msg.top_obj'), 'error');
       return;
     }
     var text = rawEditor.value;
@@ -1101,25 +1130,22 @@ textarea {
       populateForm(data);
       state.formDirty = false;
       state.rawDirty = false;
-      if (window.NmI18n && d && d.language) {
-        window.NmI18n.setLanguage(d.language);
-      }
       refreshDirtyLabel();
     });
   }
 
   function load(source) {
-    if (isDirty() && !window.confirm('有未保存修改，确定重新加载？')) return;
-    setStatus('加载中…', '');
+    if (isDirty() && !window.confirm(_t('web.config.msg.reload_dirty_confirm'))) return;
+    setStatus(_t('web.config.loading'), '');
     clearMessages();
     var url = '/api/config_file' + (source === 'backup' ? '?source=backup' : '');
     fetch(url, {cache: 'no-store'})
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (!d.ok) throw new Error(d.error || '加载失败');
+        if (!d.ok) throw new Error(d.error || _t('web.config.msg.load_failed'));
         renderPending(d);
         if (source === 'backup' && !d.exists) {
-          setStatus('没有可用的上一版备份', 'error');
+          setStatus(_t('web.config.msg.no_backup'), 'error');
           return;
         }
         pathEl.textContent = d.path || '';
@@ -1130,7 +1156,7 @@ textarea {
           state.formDirty = false;
           state.rawDirty = true;
           refreshDirtyLabel();
-          setStatus('已加载上一版内容（尚未保存）', '');
+          setStatus(_t('web.config.msg.backup_loaded'), '');
           return;
         }
         state.baseSha = d.sha256 || null;
@@ -1144,7 +1170,7 @@ textarea {
           state.rawDirty = true;
           advanced.open = true;
           refreshDirtyLabel();
-          setStatus('配置 JSON 无效，请使用高级原始 JSON 修复', 'error');
+          setStatus(_t('web.config.msg.bad_json_fix'), 'error');
           return;
         }
         if (data === null || Array.isArray(data) || typeof data !== 'object') {
@@ -1154,7 +1180,7 @@ textarea {
           state.rawDirty = true;
           advanced.open = true;
           refreshDirtyLabel();
-          setStatus('配置文件顶层必须是 JSON 对象，请使用高级原始 JSON 修复', 'error');
+          setStatus(_t('web.config.msg.top_obj_fix'), 'error');
           return;
         }
         formSaveBtn.disabled = false;
@@ -1162,10 +1188,10 @@ textarea {
         state.formDirty = false;
         state.rawDirty = false;
         refreshDirtyLabel();
-        setStatus('已加载', 'ok');
+        setStatus(_t('web.config.toolbar.loaded'), 'ok');
       })
       .catch(function (e) {
-        setStatus(e && e.message ? e.message : '加载失败', 'error');
+        setStatus(e && e.message ? e.message : _t('web.config.msg.load_failed'), 'error');
       });
   }
 
@@ -1209,17 +1235,17 @@ textarea {
     try {
       data = JSON.parse(rawEditor.value);
     } catch (e) {
-      setStatus('JSON 错误：' + (e && e.message ? e.message : '无法解析'), 'error');
+      setStatus(_t('web.config.msg.json_err', {err: e && e.message ? e.message : _t('web.config.msg.parse_failed')}), 'error');
       return;
     }
     if (data === null || Array.isArray(data) || typeof data !== 'object') {
-      setStatus('顶层必须是 JSON 对象', 'error');
+      setStatus(_t('web.config.msg.top_obj'), 'error');
       return;
     }
     rawEditor.value = JSON.stringify(data, null, 2) + '\n';
     state.rawDirty = true;
     refreshDirtyLabel();
-    setStatus('已格式化（尚未保存）', '');
+    setStatus(_t('web.config.msg.formatted'), '');
   });
   rawEditor.addEventListener('input', function () {
     state.rawDirty = true;
@@ -1241,10 +1267,27 @@ textarea {
     if (e.persisted) load('config');
   });
 
+  if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+    window.NmI18n.onChange(function () {
+      document.title = _t('web.config.page_title');
+  var apHeading = document.querySelector('#ap-card > h2');
+  if (apHeading) {
+    apHeading.setAttribute('data-i18n', 'web.config.card.appearance');
+    apHeading.textContent = _t('web.config.card.appearance');
+  }
+      refreshDirtyLabel();
+      updateDefaultOptions();
+      rebuildFontSelects();
+      apRefreshOutputs();
+      renderAliasesEmptyIfNeeded();
+      if (state.lastRuntime !== null) renderRuntime(state.lastRuntime);
+      if (state.lastPending !== null) renderPending(state.lastPending);
+    });
+  }
+
   load('config');
 })();
 </script>
-<script src="/console/nm-i18n.js"></script>
 </body>
 </html>
 """

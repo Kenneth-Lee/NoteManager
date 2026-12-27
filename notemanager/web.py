@@ -464,11 +464,11 @@ class EventBroadcaster:
 broadcaster = EventBroadcaster()
 
 
-def _parse_multipart_form(content_type: str, body: bytes) -> dict:
+def _parse_multipart_form(content_type: str, body: bytes, *, lang: str | None = None) -> dict:
     """解析 multipart/form-data，字段名为 str，文件字段为 (bytes, filename, content_type)。"""
     m = re.search(r"boundary=([^;\s]+)", content_type, re.I)
     if not m:
-        raise ValueError("multipart 缺少 boundary")
+        raise ValueError(i18n.t("web.err.multipart_boundary", lang=lang))
     boundary = m.group(1).strip().strip('"').encode("ascii")
     delim = b"--" + boundary
     parts = body.split(delim)
@@ -726,7 +726,7 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _serve_panel(self):
         """Serve the control panel HTML."""
-        html = _render_panel(self.daemon_ref)
+        html = _render_panel(self.daemon_ref, lang=self._current_language())
         self._send_html(html)
 
     def _serve_config_editor(self):
@@ -757,10 +757,13 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/list":
             resp = self.daemon_ref.list_directories()
         elif path.startswith("/api/quickfix/"):
-            qid = path[len("/api/quickfix/"):]
-            lst = self.daemon_ref.get_quickfix_list(urllib.parse.unquote(qid))
+            qid = urllib.parse.unquote(path[len("/api/quickfix/"):])
+            lst = self.daemon_ref.get_quickfix_list(qid)
             if lst is None:
-                self._send_json({"ok": False, "error": f"临时列表 {urllib.parse.unquote(qid)} 不存在（已被丢弃，或不是这台 daemon 注册的）"}, status=404)
+                self._send_json(
+                    {"ok": False, "error": i18n.t("web.err.quickfix_missing", lang=self._current_language(), qid=qid)},
+                    status=404,
+                )
                 return
             resp = {"ok": True, **lst}
         elif path == "/api/appearance_sample":
@@ -772,7 +775,7 @@ class WebHandler(BaseHTTPRequestHandler):
         elif path == "/api/appearance_bg":
             bg = self.daemon_ref.appearance_bg_path()
             if bg is None:
-                self._send_error(404, "没有背景图")
+                self._send_error(404, i18n.t("web.err.no_bg_image", lang=self._current_language()))
                 return
             self._send_file(bg)
             return
@@ -803,7 +806,7 @@ class WebHandler(BaseHTTPRequestHandler):
                 job_id = int((params.get("job_id") or [""])[0])
                 since = int((params.get("since") or ["0"])[0])
             except ValueError:
-                resp = {"ok": False, "error": "无效的任务编号"}
+                resp = {"ok": False, "error": i18n.t("web.err.bad_job_id", lang=self._current_language())}
             else:
                 resp = self.daemon_ref.handle_add_progress(
                     {"job_id": job_id, "since": since}
@@ -814,6 +817,8 @@ class WebHandler(BaseHTTPRequestHandler):
         self._send_json(resp)
 
     def _handle_api_post(self, path):
+        lang = self._current_language()
+        bad_proj_err = lambda: i18n.t("web.err.bad_project_id", lang=lang)
         try:
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length) if length > 0 else b"{}"
@@ -853,11 +858,11 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             to = str(data.get("to") or "md")
             if to not in ("md", "rst"):
-                self._send_json({"ok": False, "error": "--to 只支持 md 或 rst"})
+                self._send_json({"ok": False, "error": i18n.t("web.err.convert_to", lang=lang)})
                 return
             try:
                 blob, fname, report = self.daemon_ref.convert_note_zip(
@@ -880,7 +885,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             try:
                 blob, fname = self.daemon_ref.export_project_mobile_zip(pj)
@@ -903,7 +908,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.create_template_image(
                 pj,
@@ -967,7 +972,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.write_text_file(
                 pj,
@@ -1003,7 +1008,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.save_managed_source(
                 pj,
@@ -1014,7 +1019,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.create_note_same_dir(
                 pj,
@@ -1026,7 +1031,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.create_note_in_dir(
                 pj,
@@ -1038,7 +1043,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.note_delete_info(
                 pj,
@@ -1048,7 +1053,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.rename_managed_source(
                 pj,
@@ -1059,7 +1064,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.delete_managed_source(
                 pj,
@@ -1070,7 +1075,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.save_svg_asset(
                 pj,
@@ -1081,7 +1086,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.save_annotation(
                 pj,
@@ -1094,7 +1099,7 @@ class WebHandler(BaseHTTPRequestHandler):
                 width = int(data.get("width", 0))
                 occurrence = int(data.get("occurrence", 0))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "参数无效"})
+                self._send_json({"ok": False, "error": i18n.t("web.err.invalid_params", lang=lang)})
                 return
             resp = self.daemon_ref.set_image_width(
                 pj,
@@ -1108,7 +1113,7 @@ class WebHandler(BaseHTTPRequestHandler):
                 pj = int(data.get("project", -1))
                 occurrence = int(data.get("occurrence", 0))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "参数无效"})
+                self._send_json({"ok": False, "error": i18n.t("web.err.invalid_params", lang=lang)})
                 return
             resp = self.daemon_ref.remove_image_reference(
                 pj,
@@ -1121,7 +1126,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.export_annotated_svg(
                 pj,
@@ -1133,7 +1138,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.import_asset_from_url(
                 pj,
@@ -1144,14 +1149,14 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.list_assets(pj)
         elif path == "/api/trash_assets":
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             paths = data.get("paths")
             if not isinstance(paths, list):
@@ -1163,14 +1168,14 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.list_orphan_assets(pj)
         elif path == "/api/trash_orphans":
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             paths = data.get("paths")
             if not isinstance(paths, list):
@@ -1180,14 +1185,14 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.list_trash(pj)
         elif path == "/api/trash_restore":
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             resp = self.daemon_ref.restore_trash(
                 pj,
@@ -1197,7 +1202,7 @@ class WebHandler(BaseHTTPRequestHandler):
             try:
                 pj = int(data.get("project", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "无效工程编号"})
+                self._send_json({"ok": False, "error": bad_proj_err()})
                 return
             query = str(data.get("query", ""))
             filters = data.get("filters")
@@ -1213,14 +1218,14 @@ class WebHandler(BaseHTTPRequestHandler):
                 jid = int(data.get("job_id", -1))
                 since = int(data.get("since", 0))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "参数错误"})
+                self._send_json({"ok": False, "error": i18n.t("web.err.bad_args", lang=lang)})
                 return
             resp = self.daemon_ref.get_grep_status(jid, since)
         elif path == "/api/grep_cancel":
             try:
                 jid = int(data.get("job_id", -1))
             except (TypeError, ValueError):
-                self._send_json({"ok": False, "error": "参数错误"})
+                self._send_json({"ok": False, "error": i18n.t("web.err.bad_args", lang=lang)})
                 return
             resp = self.daemon_ref.cancel_grep_search(jid)
         else:
@@ -1229,51 +1234,53 @@ class WebHandler(BaseHTTPRequestHandler):
         self._send_json(resp)
 
     def _handle_paste_image_post(self, content_type: str):
+        lang = self._current_language()
         try:
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length) if length > 0 else b""
-            fields = _parse_multipart_form(content_type, body)
+            fields = _parse_multipart_form(content_type, body, lang=lang)
         except (ValueError, OSError) as e:
             self._send_json({"ok": False, "error": str(e)})
             return
         try:
             project = int(fields.get("project", -1))
         except (TypeError, ValueError):
-            self._send_json({"ok": False, "error": "无效工程编号"})
+            self._send_json({"ok": False, "error": i18n.t("web.err.bad_project_id", lang=lang)})
             return
         rel = str(fields.get("source_rel_path", ""))
         file_entry = fields.get("file")
         if not isinstance(file_entry, tuple) or len(file_entry) != 3:
-            self._send_json({"ok": False, "error": "缺少文件字段"})
+            self._send_json({"ok": False, "error": i18n.t("web.err.missing_file_field", lang=lang)})
             return
         raw, _filename, ct = file_entry
         if not isinstance(raw, bytes):
-            self._send_json({"ok": False, "error": "无效文件数据"})
+            self._send_json({"ok": False, "error": i18n.t("web.err.invalid_file_data", lang=lang)})
             return
         resp = self.daemon_ref.save_paste_image(project, rel, raw, ct)
         self._send_json(resp)
 
     def _handle_import_asset_post(self, content_type: str):
+        lang = self._current_language()
         try:
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length) if length > 0 else b""
-            fields = _parse_multipart_form(content_type, body)
+            fields = _parse_multipart_form(content_type, body, lang=lang)
         except (ValueError, OSError) as e:
             self._send_json({"ok": False, "error": str(e)})
             return
         try:
             project = int(fields.get("project", -1))
         except (TypeError, ValueError):
-            self._send_json({"ok": False, "error": "无效工程编号"})
+            self._send_json({"ok": False, "error": i18n.t("web.err.bad_project_id", lang=lang)})
             return
         rel = str(fields.get("source_rel_path", ""))
         file_entry = fields.get("file")
         if not isinstance(file_entry, tuple) or len(file_entry) != 3:
-            self._send_json({"ok": False, "error": "缺少文件字段"})
+            self._send_json({"ok": False, "error": i18n.t("web.err.missing_file_field", lang=lang)})
             return
         raw, filename, ct = file_entry
         if not isinstance(raw, bytes):
-            self._send_json({"ok": False, "error": "无效文件数据"})
+            self._send_json({"ok": False, "error": i18n.t("web.err.invalid_file_data", lang=lang)})
             return
         resp = self.daemon_ref.save_imported_asset(project, rel, filename, raw, ct)
         self._send_json(resp)
@@ -1314,6 +1321,10 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_error(403, "Forbidden")
             return
 
+        if not target.is_file() and rel == "history.html":
+            alt = (root / "版本历史.html").resolve()
+            if alt.is_file():
+                target = alt
         if not target.is_file():
             self._send_error(404, "File not found")
             return
@@ -1328,12 +1339,13 @@ class WebHandler(BaseHTTPRequestHandler):
                 except OSError:
                     self._send_file(target)
                     return
+                cur_lang = self._current_language()
                 injected = _inject_after_body_open(
-                    text, _stale_banner_html(str(project_dir), reason)
+                    text, _stale_banner_html(str(project_dir), reason, lang=cur_lang)
                 )
                 data = _inject_html_lang_and_boot(
                     _appearance_inject(injected),
-                    lang=self._current_language(),
+                    lang=cur_lang,
                 ).encode("utf-8")   # 过期提醒横幅、用户外观与语言引导一并注入
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1481,7 +1493,7 @@ class WebHandler(BaseHTTPRequestHandler):
         try:
             data = asset.read_bytes()
         except OSError as e:
-            self._send_error(500, f"读取脚本失败: {e}")
+            self._send_error(500, i18n.t("web.err.read_script_failed", lang=self._current_language(), error=e))
             return
         self.send_response(200)
         ctype = "application/javascript; charset=utf-8"
@@ -1507,6 +1519,10 @@ class WebHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._send_error(403, "Forbidden")
             return
+        if not target.is_file() and rel == "history.html":
+            alt = (root / "版本历史.html").resolve()
+            if alt.is_file():
+                target = alt
         if not target.is_file():
             self._send_error(404, "File not found")
             return
@@ -1514,10 +1530,16 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _serve_temp_index(self):
         """List temporary pages that still exist, newest first."""
+        lang = self._current_language()
+        _t = lambda key, **kw: i18n.t(key, lang=lang, **kw)
         items = self.daemon_ref.list_temp_views(limit=None)
         rows = []
         missing_count = 0
         open_count = 0
+        src_missing_lbl = html_escape(_t("web.temp.source_missing"))
+        is_open_lbl = html_escape(_t("web.temp.is_open"))
+        del_lbl = html_escape(_t("web.temp.delete_record"))
+        del_title = html_escape(_t("web.temp.delete_title"), quote=True)
         for item in items:
             source = item.get("source_path") or ""
             source_missing = not item.get("source_exists")
@@ -1527,11 +1549,11 @@ class WebHandler(BaseHTTPRequestHandler):
             if is_open:
                 open_count += 1
             source_note = ("" if not source_missing else
-                           ' <span class="missing">源文件不存在</span>')
-            state = ('<span class="open">正在打开</span>' if is_open else
+                           f' <span class="missing">{src_missing_lbl}</span>')
+            state = (f'<span class="open">{is_open_lbl}</span>' if is_open else
                      f'<button type="button" class="del" data-key="{html_escape(item["key"], quote=True)}" '
                      f'onclick="nmTempClean(\'key\', this.getAttribute(\'data-key\'))" '
-                     f'title="只删除临时页面记录，不删除源文件">删除记录</button>')
+                     f'title="{del_title}">{del_lbl}</button>')
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.get("rendered_at") or 0))
             rows.append(
                 "<tr" + (' class="is-open"' if is_open else '') + ">"
@@ -1543,15 +1565,19 @@ class WebHandler(BaseHTTPRequestHandler):
             )
         body = (
             "".join(rows) if rows
-            else '<tr><td colspan="4" class="empty">还没有临时渲染的页面。</td></tr>'
+            else f'<tr><td colspan="4" class="empty">{html_escape(_t("web.temp.empty"))}</td></tr>'
+        )
+        html_lang = i18n.html_lang_attr(lang)
+        stats_text = html_escape(
+            _t("web.temp.stats", total=len(items), missing=missing_count, open=open_count)
         )
         html = f"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
-<title>临时页面 - NoteManager</title>
+<title>{html_escape(_t("web.temp.page_title"))}</title>
 <style>
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 body {{ background: #f5f5f5; color: #212121; font-family: -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif; }}
@@ -1585,44 +1611,51 @@ td a:hover {{ text-decoration: underline; }}
 </style>
 </head>
 <body><div class="container">
-<h1>临时页面</h1>
-<div class="sub">这些页面来自临时渲染，不属于任何笔记工程。清理只删除临时页面记录，绝不删除源文件；正在打开的页面会跳过。</div>
-<div class="stats">共 {len(items)} 条 · 源文件不存在 {missing_count} 条 · 正在打开 {open_count} 条</div>
+<h1>{html_escape(_t("web.temp.heading"))}</h1>
+<div class="sub">{html_escape(_t("web.temp.subtitle"))}</div>
+<div class="stats">{stats_text}</div>
 <div class="tools">
-  <button type="button" class="danger" onclick="nmTempClean('missing')">清理源文件不存在的记录</button>
-  <button type="button" class="danger" onclick="nmTempClean('all')">清空全部临时记录</button>
+  <button type="button" class="danger" onclick="nmTempClean('missing')">{html_escape(_t("web.temp.clean_missing"))}</button>
+  <button type="button" class="danger" onclick="nmTempClean('all')">{html_escape(_t("web.temp.clean_all"))}</button>
 </div>
 <div class="card"><table>
-<thead><tr><th>标题</th><th>源文件</th><th>最近渲染</th><th>操作</th></tr></thead>
+<thead><tr><th>{html_escape(_t("web.temp.col_title"))}</th><th>{html_escape(_t("web.temp.col_source"))}</th><th>{html_escape(_t("web.temp.col_time"))}</th><th>{html_escape(_t("web.temp.col_action"))}</th></tr></thead>
 <tbody>{body}</tbody>
 </table></div>
-<a class="back" href="/">← 返回控制台</a>
+<a class="back" href="/">{html_escape(_t("web.temp.back_console"))}</a>
 </div>
+<script>__NM_CLIENT_BOOTSTRAP__</script>
+<script src="/console/nm-i18n.js"></script>
 <script>
 function nmTempClean(mode, key) {{
-  var action = mode === 'missing' ? '清理源文件不存在的临时记录' :
-               mode === 'all' ? '清空全部临时记录' : '删除这条临时记录';
-  if (!window.confirm(action + '？\\n\\n只删除临时页面记录，不删除源文件；正在打开的临时页面会跳过。')) return;
+  var _t = function (k, p) {{ return window.NmI18n ? window.NmI18n.t(k, p) : k; }};
+  var action = mode === 'missing' ? _t('web.temp.act_missing') :
+               mode === 'all' ? _t('web.temp.act_all') : _t('web.temp.act_one');
+  if (!window.confirm(_t('web.temp.confirm_body', {{action: action}}))) return;
   var body = JSON.stringify({{mode: mode, key: key || ''}});
   fetch('/api/temp_cleanup', {{method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: body}})
     .then(function (r) {{ return r.json(); }})
     .then(function (d) {{
       if (!d.ok) {{
-        alert('清理失败：' + (d.error || '未知错误'));
+        alert(_t('web.temp.clean_failed', {{err: d.error || _t('web.temp.unknown_err')}}));
         return;
       }}
-      var msg = '已删除 ' + (d.deleted ? d.deleted.length : 0) + ' 条临时记录';
+      var msg = _t('web.temp.deleted_summary', {{count: d.deleted ? d.deleted.length : 0}});
       if (d.skipped_open && d.skipped_open.length) {{
-        msg += '；跳过 ' + d.skipped_open.length + ' 条正在打开的记录';
+        msg += _t('web.temp.skipped_open', {{count: d.skipped_open.length}});
       }}
-      alert(msg + '。');
+      alert(msg + (window.NmI18n && window.NmI18n.lang === 'zh' ? '。' : '.'));
       window.location.reload();
     }})
-    .catch(function (e) {{ alert('清理失败：' + (e && e.message ? e.message : e)); }});
+    .catch(function (e) {{ alert(_t('web.temp.clean_failed', {{err: e && e.message ? e.message : e}})); }});
 }}
+(function () {{
+  var onEv = window.NM_ON_EVENT || window.NM_ON_SSE;
+  if (typeof onEv === 'function') {{
+    onEv('language_changed', function () {{ window.location.reload(); }});
+  }}
+}})();
 </script>
-<script>__NM_CLIENT_BOOTSTRAP__</script>
-<script src="/console/nm-i18n.js"></script>
 <script src="/console/nm-command-core.js"></script>
 <script src="/console/nm-source-view.js"></script>
 <script src="/console/nm-console.js"></script>
@@ -1656,6 +1689,10 @@ function nmTempClean(mode, key) {{
         if not str(target).startswith(str(temp_root)):
             self._send_error(403, "Forbidden")
             return
+        if not target.is_file() and rel == "history.html":
+            alt = (root / "版本历史.html").resolve()
+            if alt.is_file():
+                target = alt
         if not target.is_file():
             self._send_error(404, "File not found")
             return
@@ -1679,7 +1716,7 @@ function nmTempClean(mode, key) {{
         if not self._within_base(source, base_raw):
             # base 之外只认改写链接时签过名的（报告引用任意位置的分析对象源码），防随手编 URL 读文件
             if not (sig and signature_ok(getattr(self.daemon_ref, "_link_secret", ""), str(source), sig)):
-                self._send_error(403, "Forbidden：目标不在 base 目录下，且没有有效签名")
+                self._send_error(403, i18n.t("web.err.temp_outside_base", lang=self._current_language()))
                 return
         if not source.is_file():
             self._send_error(404, "File not found")
@@ -1691,7 +1728,7 @@ function nmTempClean(mode, key) {{
         try:
             target_url = self.daemon_ref._render_temp_view(source)
         except (OSError, UnicodeDecodeError, SourceDecodeError) as e:
-            self._send_error(500, f"无法读取/渲染：{e}")
+            self._send_error(500, i18n.t("web.err.temp_render_failed", lang=self._current_language(), error=e))
             return
         # 引用定位（docs/temp-links.md）：#L11-28 → 笔记页 ?highlight=（渲染里高亮），代码页 ?line=；
         # from= 是来源文件名，目标页页签栏上显示芯片
@@ -1731,6 +1768,10 @@ function nmTempClean(mode, key) {{
         if not self._within_base(target, base_raw):
             self._send_error(403, "Forbidden")
             return
+        if not target.is_file() and rel == "history.html":
+            alt = (root / "版本历史.html").resolve()
+            if alt.is_file():
+                target = alt
         if not target.is_file():
             self._send_error(404, "File not found")
             return
@@ -1985,27 +2026,50 @@ def _stale_reason_for(daemon_ref, directory: str):
     return stale.get(directory) or (stale.get(resolved) if resolved else None)
 
 
-def _stale_banner_html(directory: str, reason: str) -> str:
+def _resolve_daemon_lang(daemon_ref=None, lang: str | None = None) -> str:
+    """Resolve effective UI language (`zh` or `en`) from explicit override or daemon."""
+    if lang:
+        return "zh" if str(lang).startswith("zh") else "en"
+    if daemon_ref is not None and hasattr(daemon_ref, "current_language"):
+        try:
+            return daemon_ref.current_language()
+        except Exception:
+            pass
+    return i18n.get_language()
+
+
+def _stale_banner_html(directory: str, reason: str, *, lang: str | None = None) -> str:
     """Toast banner injected into stale project pages (bottom-right corner)."""
+    effective = _resolve_daemon_lang(WebHandler.daemon_ref, lang)
+    _t = lambda key, **kw: i18n.t(key, lang=effective, **kw)
     d_js = json.dumps(directory)
     reason_esc = html_escape(reason)
+    title_html = html_escape(_t("web.stale.title"))
+    sep = "：" if effective == "zh" else ": "
+    body_html = _t("web.stale.body", reason=reason_esc)
+    rebuild_lbl = html_escape(_t("web.stale.rebuild_now"))
+    refresh_lbl = html_escape(_t("web.stale.refresh"))
+    rebuilding_js = json.dumps(_t("web.stale.rebuilding"), ensure_ascii=False)
+    rebuild_now_js = json.dumps(_t("web.stale.rebuild_now"), ensure_ascii=False)
+    failed_js = json.dumps(_t("web.stale.failed"), ensure_ascii=False)
+    req_failed_js = json.dumps(_t("web.stale.request_failed"), ensure_ascii=False)
     return f"""\
 <div id="nm-stale-banner" style="position:fixed;right:16px;bottom:44px;z-index:9999;max-width:380px;
 box-sizing:border-box;padding:10px 14px;background:#fff8e1;border:1px solid #e0c36a;border-radius:6px;
 box-shadow:0 4px 14px rgba(0,0,0,0.18);color:#6b5316;font-size:13px;line-height:1.6;">
-<strong>页面可能已过期</strong>：启动时检测到变化（{reason_esc}），尚未自动重建。
-执行 <code>nmr rebuild</code>，或点击下方按钮立即重建；如果已经重建过，直接刷新本页即可。
+<strong data-i18n="web.stale.title">{title_html}</strong>{sep}{body_html}
 <div style="margin-top:6px;">
-<button type="button" id="nm-stale-rebuild" style="margin:0 2px;padding:2px 10px;background:#f59e0b;
-color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">立即重建</button>
-<button type="button" id="nm-stale-refresh" style="margin:0 2px;padding:2px 10px;background:transparent;
-color:#6b5316;border:1px solid #d4a017;border-radius:4px;cursor:pointer;font-size:12px;">刷新页面</button>
+<button type="button" id="nm-stale-rebuild" data-i18n="web.stale.rebuild_now" style="margin:0 2px;padding:2px 10px;background:#f59e0b;
+color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">{rebuild_lbl}</button>
+<button type="button" id="nm-stale-refresh" data-i18n="web.stale.refresh" style="margin:0 2px;padding:2px 10px;background:transparent;
+color:#6b5316;border:1px solid #d4a017;border-radius:4px;cursor:pointer;font-size:12px;">{refresh_lbl}</button>
 </div>
 <span id="nm-stale-note" style="display:block;color:#a33;margin-top:4px;"></span>
 </div>
 <script>(function () {{
   var banner = document.getElementById('nm-stale-banner');
   if (!banner) return;
+  var _jt = function (k, fb) {{ return window.NmI18n ? window.NmI18n.t(k) : fb; }};
   var refresh = document.getElementById('nm-stale-refresh');
   var rebuild = document.getElementById('nm-stale-rebuild');
   var note = document.getElementById('nm-stale-note');
@@ -2014,7 +2078,7 @@ color:#6b5316;border:1px solid #d4a017;border-radius:4px;cursor:pointer;font-siz
   }};
   if (rebuild) rebuild.onclick = function () {{
     rebuild.disabled = true;
-    rebuild.textContent = '重建中…';
+    rebuild.textContent = _jt('web.stale.rebuilding', {rebuilding_js});
     fetch('/api/rebuild', {{
       method: 'POST',
       headers: {{ 'Content-Type': 'application/json' }},
@@ -2022,12 +2086,12 @@ color:#6b5316;border:1px solid #d4a017;border-radius:4px;cursor:pointer;font-siz
     }}).then(function (r) {{ return r.json(); }}).then(function (data) {{
       if (data && data.ok) {{ window.location.reload(); return; }}
       rebuild.disabled = false;
-      rebuild.textContent = '立即重建';
-      if (note) note.textContent = (data && data.error) || '重建失败，请查看 daemon 日志';
+      rebuild.textContent = _jt('web.stale.rebuild_now', {rebuild_now_js});
+      if (note) note.textContent = (data && data.error) || _jt('web.stale.failed', {failed_js});
     }}).catch(function () {{
       rebuild.disabled = false;
-      rebuild.textContent = '立即重建';
-      if (note) note.textContent = '重建请求失败';
+      rebuild.textContent = _jt('web.stale.rebuild_now', {rebuild_now_js});
+      if (note) note.textContent = _jt('web.stale.request_failed', {req_failed_js});
     }});
   }};
 }})();</script>
@@ -2045,57 +2109,65 @@ def _inject_after_body_open(html: str, snippet: str) -> str:
     return html[: gt + 1] + snippet + html[gt + 1 :]
 
 
-def _pending_config_banner(daemon_ref) -> str:
+def _pending_config_banner(daemon_ref, *, lang: str | None = None) -> str:
     """控制台顶部的配置提示（docs/config-model.md）。只陈述事实，不唠叨：
     - 启动参数：当前运行值由启动命令决定，配置文件里是另一个值 → 想让它生效就重启；
     - 配置文件被手工改过：即时项点“应用”即生效；目录与启动参数需重启。"""
+    effective = _resolve_daemon_lang(daemon_ref, lang)
+    _t = lambda key, **kw: i18n.t(key, lang=effective, **kw)
     labels_map = {
-        "port": "TCP 端口",
-        "web_port": "Web 端口",
-        "transport": "传输方式",
-        "socket_path": "Socket 路径",
+        "port": _t("web.pending.field.port"),
+        "web_port": _t("web.pending.field.web_port"),
+        "transport": _t("web.pending.field.transport"),
+        "socket_path": _t("web.pending.field.socket_path"),
     }
     try:
         pending = daemon_ref.get_pending_config_changes()
     except Exception:
         return ""
     if pending.get("error"):
-        return (
-            '<div class="pending-config error">配置文件无法解析：'
-            f"{html_escape(str(pending['error']))}；"
-            '请到 <a href="/config">配置文件编辑器</a> 修复。</div>'
-        )
+        err_html = _t("web.pending.parse_error", error=html_escape(str(pending["error"])))
+        return f'<div class="pending-config error">{err_html}</div>'
     fields = pending.get("fields") or []
     parts = []
+    sep = _t("web.pending.sep")
+    default_val = _t("web.pending.default_val")
     if fields:
         running = pending.get("running") or {}
         file_vals = pending.get("file") or {}
-        details = "、".join(
-            f"{labels_map.get(f, f)}：当前运行 {html_escape(str(running.get(f)))}，配置文件 {html_escape(str(file_vals.get(f, '（缺省）')))}"
+        details = sep.join(
+            _t(
+                "web.pending.field_diff",
+                label=labels_map.get(f, f),
+                running=html_escape(str(running.get(f))),
+                file=html_escape(str(file_vals.get(f, default_val))),
+            )
             for f in fields
         )
-        parts.append(
-            "启动参数由启动命令决定，与配置文件不同（" + details +
-            "）。要让配置文件的值生效，执行 <code>nmr start --restart</code>。"
-        )
+        parts.append(_t("web.pending.startup_diff", details=details))
     if pending.get("file_edited"):
-        parts.append(
-            "配置文件被手工修改：<a href=\"#\" onclick=\"return nmConfigReload(this)\">应用即时项（nmr reload）</a>"
-            "；监控目录与启动参数需重启（目录也可用控制台在线增减）。"
-        )
+        parts.append(_t("web.pending.file_edited"))
     if not parts:
         return ""
+    applied_js = json.dumps(_t("web.pending.applied"), ensure_ascii=False)
+    no_change_js = json.dumps(_t("web.pending.no_change"), ensure_ascii=False)
+    restart_js = json.dumps(_t("web.pending.restart_needed"), ensure_ascii=False)
+    failed_js = json.dumps(_t("web.pending.failed"), ensure_ascii=False)
+    sep_js = json.dumps(sep, ensure_ascii=False)
+    edit_link = html_escape(_t("web.pending.edit_link"))
     return (
         '<div class="pending-config">' + " ".join(parts) +
-        ' <a href="/config">查看/修改配置</a><span id="nm-reload-status"></span></div>'
+        f' <a href="/config">{edit_link}</a><span id="nm-reload-status"></span></div>'
         '<script>function nmConfigReload(btn){fetch("/api/config_reload",{method:"POST"}).then(function(r){return r.json()}).then(function(d){'
-        'var s=document.getElementById("nm-reload-status");s.textContent=d.ok?("已应用："+((d.applied||[]).join("、")||"无变化")+(d.pending&&d.pending.length?"；重启后生效："+d.pending.join("、"):"")):("失败："+d.error);'
-        'setTimeout(function(){location.reload();},1200);}).catch(function(e){document.getElementById("nm-reload-status").textContent="失败："+e;});return false;}</script>'
+        f'var s=document.getElementById("nm-reload-status");s.textContent=d.ok?({applied_js}+((d.applied||[]).join({sep_js})||{no_change_js})+(d.pending&&d.pending.length?{restart_js}+d.pending.join({sep_js}):"")):({failed_js}+d.error);'
+        f'setTimeout(function(){{location.reload();}},1200);}}).catch(function(e){{document.getElementById("nm-reload-status").textContent={failed_js}+e;}});return false;}}</script>'
     )
 
 
-def _render_panel(daemon_ref) -> str:
+def _render_panel(daemon_ref, *, lang: str | None = None) -> str:
     """Render the control panel HTML."""
+    effective = _resolve_daemon_lang(daemon_ref, lang)
+    _t = lambda key, **kw: i18n.t(key, lang=effective, **kw)
     with daemon_ref._lock:
         dirs = list(daemon_ref._observers.keys())
     default_project = daemon_ref.config.get("default_project")
@@ -2108,7 +2180,7 @@ def _render_panel(daemon_ref) -> str:
             try:
                 detail = json.loads(nm_dir.read_text(encoding="utf-8"))
             except Exception:
-                detail = {"error": "无法读取状态"}
+                detail = {"error": _t("web.console.projects.status_read_err")}
 
         name = Path(d).name
         files = detail.get("file_count", "?")
@@ -2121,48 +2193,57 @@ def _render_panel(daemon_ref) -> str:
         err = detail.get("error")
         stale_reason = _stale_reason_for(daemon_ref, d)
         if err:
-            status_text = f'<span class="error">{err}</span>'
+            status_text = f'<span class="error">{html_escape(str(err))}</span>'
         else:
-            status_text = (
-                f"{files} 文件, {ref_lbl} 交叉引用, {dtags} 文档标记, "
-                f"{index_count} 索引, {last[:19]}"
+            status_text = html_escape(
+                _t(
+                    "web.console.projects.status_summary",
+                    files=files,
+                    refs=ref_lbl,
+                    dtags=dtags,
+                    indices=index_count,
+                    last=str(last)[:19],
+                )
             )
         if stale_reason:
             reason_esc = html_escape(stale_reason)
             status_text = (
-                f'<span class="stale" title="{reason_esc}">需要重建</span>'
+                f'<span class="stale" title="{reason_esc}">{html_escape(_t("web.console.projects.stale_badge"))}</span>'
                 f"{status_text}"
             )
         is_default = d == default_project
-        default_badge = ' <span class="default-badge">默认</span>' if is_default else ''
+        default_badge = f' <span class="default-badge">{html_escape(_t("web.console.projects.default_badge"))}</span>' if is_default else ''
 
         d_attr = html_escape(d, quote=True)
         d_js = json.dumps(d)
         projects_html += f"""\
 <tr data-dir="{d_attr}">
-  <td><a href="/p/{i}/">{name}</a>{default_badge}</td>
+  <td><a href="/p/{i}/">{html_escape(name)}</a>{default_badge}</td>
   <td class="id">[{i}]</td>
   <td class="path">{html_escape(d)}</td>
   <td>{status_text}</td>
   <td>
-    <button onclick='rebuildProject({i}, {d_js})'>重建</button>
-    <button onclick='exportZip({i}, this)'>导出ZIP</button>
-    <button onclick='setDefaultProject({i}, {d_js})'>默认</button>
-    <button class="danger" onclick='removeProject({i}, {d_js})'>移除</button>
+    <button onclick='rebuildProject({i}, {d_js})'>{html_escape(_t("web.console.projects.btn_rebuild"))}</button>
+    <button onclick='exportZip({i}, this)'>{html_escape(_t("web.console.projects.btn_export"))}</button>
+    <button onclick='setDefaultProject({i}, {d_js})'>{html_escape(_t("web.console.projects.btn_default"))}</button>
+    <button class="danger" onclick='removeProject({i}, {d_js})'>{html_escape(_t("web.console.projects.btn_remove"))}</button>
   </td>
 </tr>
 """
 
-    pending_html = _pending_config_banner(daemon_ref)
+    pending_html = _pending_config_banner(daemon_ref, lang=effective)
     # 版本号；改了什么看帮助里的“版本历史”（HISTORY.md 随帮助一起建）
     from html import escape as _esc
     from notemanager import __version__ as _ver
-    version_html = f'<span class="nm-version" title="版本">{_esc(_ver)}</span> '
+    version_html = f'<span class="nm-version" title="{_esc(_t("web.console.version_title"), quote=True)}">{_esc(_ver)}</span> '
     release_html = ""
     version_json = json.dumps(_ver)
+    html_lang = i18n.html_lang_attr(effective)
+    history_href = _esc(_t("web.console.nav.history_href"), quote=True)
+    empty_projects_html = f'<tr><td colspan="5" class="empty">{_esc(_t("web.console.projects.empty"))}</td></tr>'
     return f"""\
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -2180,14 +2261,14 @@ body {{
 h1 {{ margin-bottom: 20px; font-size: 24px; }}
 .config-link {{ margin-left: 12px; font-size: 13px; font-weight: 500; color: #0066cc;
                 text-decoration: none; vertical-align: middle; }}
-.config-link:hover {{
+.config-link:hover {{ text-decoration: underline; }}
 .nm-version {{ font-size: 13px; font-weight: 600; color: #2e7d32; margin: 0 6px 0 10px; vertical-align: middle; }}
 .first-steps-close {{ float: right; border: 0; background: transparent; color: #999; font-size: 20px;
                       line-height: 1; cursor: pointer; }}
 .first-steps-close:hover {{ color: #333; }}
 .first-steps {{ margin: 6px 0 0 18px; padding: 0; font-size: 13px; line-height: 1.8; }}
 .first-steps code {{ background: #e3f2fd; padding: 0 4px; border-radius: 3px; }}
-.first-steps a {{ color: #0066cc; }} text-decoration: underline; }}
+.first-steps a {{ color: #0066cc; }}
 .pending-config {{ background: #fff4e5; border: 1px solid #ffcc80; color: #6d4c00;
                   border-radius: 6px; padding: 10px 12px; font-size: 13px; margin-bottom: 16px; }}
 .pending-config.error {{ background: #fbe9e9; border-color: #e0a0a0; color: #8f1d1d; }}
@@ -2287,8 +2368,8 @@ td a:hover {{ text-decoration: underline; }}
 </head>
 <body>
 <div class="container">
-<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">帮助</a><a class="config-link" href="/help/版本历史.html" target="nm-help">版本历史</a><a class="config-link" href="/temp/">临时页面</a><a class="config-link" href="/config">配置文件</a>
-<button type="button" class="header-log-btn" onclick="openLogs()">日志</button></h1>
+<h1>NoteManager{version_html}<a class="config-link" href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">{_esc(_t("web.console.nav.help"))}</a><a class="config-link" href="{history_href}" target="nm-help">{_esc(_t("web.console.nav.history"))}</a><a class="config-link" href="/temp/">{_esc(_t("web.console.nav.temp"))}</a><a class="config-link" href="/config">{_esc(_t("web.console.nav.config"))}</a>
+<button type="button" class="header-log-btn" onclick="openLogs()">{_esc(_t("web.console.nav.logs"))}</button></h1>
 {release_html}
 <script>
 function nmOpenHelp(topic) {{
@@ -2303,7 +2384,7 @@ function nmOpenHelp(topic) {{
   if (w && w.focus) w.focus();
   return false;
 }}
-/* “第一次使用”卡片：按版本号记住已关闭；升级到新版本会再出现 */
+/* Startup tip card: remembered by version in localStorage */
 (function () {{
   var version = {version_json};
   function init() {{
@@ -2323,31 +2404,31 @@ function nmOpenHelp(topic) {{
 </script>
 {pending_html}
 <div class="card" id="first-steps">
-<h2>第一次使用？三步开始<button type="button" class="first-steps-close" id="first-steps-close" title="知道了，收起来（下次更新版本会再显示）" aria-label="关闭提示">×</button></h2>
+<h2>{_esc(_t("web.console.first_steps.title"))}<button type="button" class="first-steps-close" id="first-steps-close" title="{_esc(_t("web.console.first_steps.close_title"), quote=True)}" aria-label="{_esc(_t("web.console.first_steps.close_aria"), quote=True)}">×</button></h2>
 <ol class="first-steps">
-  <li>在下面<b>添加目录</b>：放着你 rst / md / txt 笔记的文件夹，NoteManager 只监控它，不改你的文件。</li>
-  <li>在“监控目录”里点工程名进入：<b>Ctrl/⌘ K</b> 搜索、在侧边栏的目录树里点笔记即打开渲染页。</li>
-  <li>笔记页按 <code>:</code> 输入 <code>help</code>（或点右上角 <b>?</b>）随时查快捷键与命令；<a href="/help/index.html" target="nm-help" onclick="return nmOpenHelp('')">先看帮助首页</a>。</li>
-  <li>控制台也能按 <code>:</code> 打开命令行：<code>:nmr add ~/notes</code>、<code>:nmr remove ~/notes</code>、<code>:nmr rebuild</code>、<code>:help</code>（当前目录是用户主目录）。</li>
+  <li>{_t("web.console.first_steps.step1")}</li>
+  <li>{_t("web.console.first_steps.step2")}</li>
+  <li>{_t("web.console.first_steps.step3")}</li>
+  <li>{_t("web.console.first_steps.step4")}</li>
 </ol>
 </div>
 
 <div class="card">
-<h2>添加目录</h2>
+<h2>{_esc(_t("web.console.add.heading"))}</h2>
 <div class="add-form">
-  <input type="text" id="dir-input" placeholder="输入目录绝对路径，例如 D:\\Notes">
-  <button type="button" id="add-dir-btn" onclick="addProject()">添加</button>
+  <input type="text" id="dir-input" placeholder="{_esc(_t("web.console.add.placeholder"), quote=True)}">
+  <button type="button" id="add-dir-btn" onclick="addProject()">{_esc(_t("web.console.add.btn"))}</button>
 </div>
 <div id="add-status" class="add-status"></div>
 </div>
 
 <div class="card">
-<h2>监控目录</h2>
+<h2>{_esc(_t("web.console.projects.heading"))}</h2>
 <div class="table-wrap">
 <table>
-<thead><tr><th>名称</th><th>#</th><th>路径</th><th>状态</th><th>操作</th></tr></thead>
+<thead><tr><th>{_esc(_t("web.console.projects.col_name"))}</th><th>#</th><th>{_esc(_t("web.console.projects.col_path"))}</th><th>{_esc(_t("web.console.projects.col_status"))}</th><th>{_esc(_t("web.console.projects.col_actions"))}</th></tr></thead>
 <tbody id="projects">
-{projects_html if projects_html else '<tr><td colspan="5" class="empty">暂无监控目录</td></tr>'}
+{projects_html if projects_html else empty_projects_html}
 </tbody>
 </table>
 </div>
@@ -2356,20 +2437,25 @@ function nmOpenHelp(topic) {{
 <div id="toast"></div>
 
 <div id="log-modal" class="log-modal" hidden>
-  <div class="log-dialog" role="dialog" aria-modal="true" aria-label="诊断日志">
+  <div class="log-dialog" role="dialog" aria-modal="true" aria-label="{_esc(_t("web.console.logs.title"), quote=True)}">
     <div class="log-head">
-      <h2>诊断日志</h2>
+      <h2>{_esc(_t("web.console.logs.title"))}</h2>
       <span id="log-path" class="log-path"></span>
-      <button type="button" class="log-close" aria-label="关闭" onclick="closeLogs()">×</button>
+      <button type="button" class="log-close" aria-label="{_esc(_t("web.console.logs.close"), quote=True)}" onclick="closeLogs()">×</button>
     </div>
     <div class="log-actions">
-      <button type="button" id="log-refresh-btn" onclick="loadLogs()">刷新</button>
+      <button type="button" id="log-refresh-btn" onclick="loadLogs()">{_esc(_t("web.console.logs.refresh"))}</button>
     </div>
     <pre id="log-view" class="log-view"></pre>
   </div>
 </div>
 
+<script src="/console/nm-i18n.js"></script>
 <script>
+function _ct(key, params) {{
+    return window.NmI18n ? window.NmI18n.t(key, params) : key;
+}}
+
 var toastTimer = null;
 function showToast(msg, duration) {{
     duration = duration || 2000;
@@ -2399,25 +2485,25 @@ function addProject() {{
     var input = document.getElementById('dir-input');
     var dir = input.value.trim();
     if (!dir) {{
-        setAddStatus('请输入目录绝对路径。', true);
-        showToast('请输入目录路径', 3000);
+        setAddStatus(_ct('web.console.add.empty_status'), true);
+        showToast(_ct('web.console.add.empty_toast'), 3000);
         return;
     }}
     var btn = document.getElementById('add-dir-btn');
     btn.disabled = true;
-    setAddStatus('正在添加并构建目录，首次构建可能需要一些时间…');
+    setAddStatus(_ct('web.console.add.working'));
     fetch('/api/add_async', {{
         method: 'POST',
         headers: {{'Content-Type': 'application/json'}},
         body: JSON.stringify({{directory: dir}})
     }}).then(function(r) {{ return r.json(); }}).then(function(d) {{
-        if (!d.ok) throw new Error(d.error || '添加失败');
+        if (!d.ok) throw new Error(d.error || _ct('web.console.add.failed'));
         var jobId = d.job_id;
         var since = 0;
         function poll() {{
             fetch('/api/add_progress?job_id=' + encodeURIComponent(jobId) + '&since=' + since)
                 .then(function(r) {{ return r.json(); }}).then(function(p) {{
-                    if (!p.ok) throw new Error(p.error || '读取添加进度失败');
+                    if (!p.ok) throw new Error(p.error || _ct('web.console.add.progress_err'));
                     var lines = p.new_lines || [];
                     if (lines.length) setAddStatus(lines[lines.length - 1]);
                     since = p.total_lines || since;
@@ -2427,28 +2513,28 @@ function addProject() {{
                     }}
                     btn.disabled = false;
                     if (p.success) {{
-                        setAddStatus(p.message || '添加完成');
-                        showToast(p.message || '添加完成', 4000);
+                        setAddStatus(p.message || _ct('web.console.add.done'));
+                        showToast(p.message || _ct('web.console.add.done'), 4000);
                         input.value = '';
                         fetch('/api/status').then(function(r) {{ return r.json(); }})
                             .then(function(st) {{ if (st && st.data) refreshProjects(st.data); }})
                             .catch(function() {{}});
                     }} else {{
-                        var msg = p.error || '添加失败';
-                        setAddStatus('错误: ' + msg, true);
-                        showToast('错误: ' + msg, 6000);
+                        var msg = p.error || _ct('web.console.add.failed');
+                        setAddStatus(_ct('web.console.err_prefix') + msg, true);
+                        showToast(_ct('web.console.err_prefix') + msg, 6000);
                     }}
                 }}).catch(function(e) {{
                     btn.disabled = false;
-                    setAddStatus('错误: ' + (e.message || e), true);
-                    showToast('错误: ' + (e.message || e), 6000);
+                    setAddStatus(_ct('web.console.err_prefix') + (e.message || e), true);
+                    showToast(_ct('web.console.err_prefix') + (e.message || e), 6000);
                 }});
         }}
         poll();
     }}).catch(function(e) {{
         btn.disabled = false;
-        setAddStatus('错误: ' + (e.message || e), true);
-        showToast('错误: ' + (e.message || e), 6000);
+        setAddStatus(_ct('web.console.err_prefix') + (e.message || e), true);
+        showToast(_ct('web.console.err_prefix') + (e.message || e), 6000);
     }});
 }}
 
@@ -2467,12 +2553,12 @@ function loadLogs() {{
     var pathEl = document.getElementById('log-path');
     refresh.disabled = true;
     fetch('/api/logs?lines=300').then(function(r) {{ return r.json(); }}).then(function(d) {{
-        if (!d.ok) throw new Error(d.error || '读取日志失败');
-        view.textContent = d.text || '(暂无日志)';
+        if (!d.ok) throw new Error(d.error || _ct('web.console.logs.read_failed'));
+        view.textContent = d.text || _ct('web.console.logs.empty');
         pathEl.textContent = d.path || '';
         view.scrollTop = view.scrollHeight;
     }}).catch(function(e) {{
-        view.textContent = '读取失败: ' + (e.message || e);
+        view.textContent = _ct('web.console.logs.failed_prefix') + (e.message || e);
     }}).finally(function() {{
         refresh.disabled = false;
     }});
@@ -2486,14 +2572,14 @@ document.addEventListener('keydown', function(e) {{
 }});
 
 function removeProject(idx, dir) {{
-    if (!confirm('确定移除 ' + dir + '？')) return;
+    if (!confirm(_ct('web.console.remove.confirm', {{dir: dir}}))) return;
     fetch('/api/remove', {{
         method: 'POST',
         headers: {{'Content-Type': 'application/json'}},
         body: JSON.stringify({{directory: dir}})
     }}).then(function(r) {{ return r.json(); }}).then(function(d) {{
         if (d.ok) showToast(d.message);
-        else showToast('错误: ' + d.error, 3000);
+        else showToast(_ct('web.console.err_prefix') + d.error, 3000);
     }});
 }}
 
@@ -2504,19 +2590,19 @@ function setDefaultProject(idx, dir) {{
         body: JSON.stringify({{project: idx}})
     }}).then(function(r) {{ return r.json(); }}).then(function(d) {{
         if (d.ok) showToast(d.message);
-        else showToast('错误: ' + d.error, 3000);
+        else showToast(_ct('web.console.err_prefix') + d.error, 3000);
     }});
 }}
 
 function rebuildProject(idx, dir) {{
-    showToast('正在重建...');
+    showToast(_ct('web.console.rebuilding_toast'));
     fetch('/api/rebuild', {{
         method: 'POST',
         headers: {{'Content-Type': 'application/json'}},
         body: JSON.stringify({{directory: dir}})
     }}).then(function(r) {{ return r.json(); }}).then(function(d) {{
         if (d.ok) showToast(d.message);
-        else showToast('错误: ' + d.error, 3000);
+        else showToast(_ct('web.console.err_prefix') + d.error, 3000);
     }});
 }}
 
@@ -2525,21 +2611,21 @@ function exportZip(idx, btn) {{
     if (window.__nmExportBusy[idx]) return;
     window.__nmExportBusy[idx] = true;
     var label = btn ? btn.textContent : '';
-    if (btn) {{ btn.disabled = true; btn.textContent = '导出中…'; }}
-    showToast('正在导出：准备文件…', 600000);
+    if (btn) {{ btn.disabled = true; btn.textContent = _ct('web.console.export.busy_btn'); }}
+    showToast(_ct('web.console.export.preparing'), 600000);
     var poll = setInterval(function() {{
         fetch('/api/export_progress?project=' + encodeURIComponent(idx), {{cache: 'no-store'}})
             .then(function(r) {{ return r.json(); }})
             .then(function(d) {{
                 if (d && d.ok && d.active) {{
-                    showToast('正在导出：' + (d.message || '准备中') + '…', 600000);
+                    showToast(_ct('web.console.export.progress', {{msg: d.message || _ct('web.console.export.preparing_short')}}), 600000);
                 }}
             }}).catch(function() {{}});
     }}, 700);
     function finish() {{
         clearInterval(poll);
         window.__nmExportBusy[idx] = false;
-        if (btn) {{ btn.disabled = false; btn.textContent = label || '导出ZIP'; }}
+        if (btn) {{ btn.disabled = false; btn.textContent = label || _ct('web.console.export.btn'); }}
     }}
     fetch('/api/export_zip', {{
         method: 'POST',
@@ -2549,7 +2635,7 @@ function exportZip(idx, btn) {{
         var ct = (r.headers.get('Content-Type') || '').toLowerCase();
         if (ct.indexOf('application/json') >= 0) {{
             return r.json().then(function(d) {{
-                throw new Error((d && d.error) ? d.error : '导出失败');
+                throw new Error((d && d.error) ? d.error : _ct('web.console.export.failed'));
             }});
         }}
         if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -2567,10 +2653,10 @@ function exportZip(idx, btn) {{
         a.remove();
         URL.revokeObjectURL(url);
         finish();
-        showToast('已开始下载');
+        showToast(_ct('web.console.export.started'));
     }}).catch(function(e) {{
         finish();
-        showToast('错误: ' + (e.message || e), 4000);
+        showToast(_ct('web.console.err_prefix') + (e.message || e), 4000);
     }});
 }}
 
@@ -2582,7 +2668,7 @@ function refreshProjects(data) {{
     var details = data.details || {{}};
     var defaultProject = data.default_project || null;
     if (dirs.length === 0) {{
-        tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无监控目录</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="empty">' + escHtml(_ct('web.console.projects.empty')) + '</td></tr>';
         return;
     }}
     function escAttr(s) {{
@@ -2599,7 +2685,7 @@ function refreshProjects(data) {{
         var isDefault = (d === defaultProject);
         var statusText;
         if (err) {{
-            statusText = '<span class="error">' + err + '</span>';
+            statusText = '<span class="error">' + escHtml(err) + '</span>';
         }} else {{
             var files = detail.file_count || '?';
             var refLbl = detail.label_count || '?';
@@ -2607,10 +2693,11 @@ function refreshProjects(data) {{
                 ? detail.dtag_count : '?';
             var indexCount = detail.index_count || '?';
             var last = (detail.last_build || '?').substring(0, 19);
-            statusText = files + ' 文件, ' + refLbl + ' 交叉引用, ' + dtags
-                + ' 文档标记, ' + indexCount + ' 索引, ' + last;
+            statusText = escHtml(_ct('web.console.projects.status_summary', {{
+                files: files, refs: refLbl, dtags: dtags, indices: indexCount, last: last
+            }}));
         }}
-        var defaultBadge = isDefault ? ' <span class="default-badge">默认</span>' : '';
+        var defaultBadge = isDefault ? ' <span class="default-badge">' + escHtml(_ct('web.console.projects.default_badge')) + '</span>' : '';
         html += '<tr data-dir="' + escAttr(d) + '">';
         html += '<td><a href="/p/' + i + '/">' + escAttr(name) + '</a>' + defaultBadge + '</td>';
         html += '<td class="id">[' + i + ']</td>';
@@ -2621,10 +2708,10 @@ function refreshProjects(data) {{
         var ocExport = 'exportZip(' + i + ', this)';
         var ocDefault = 'setDefaultProject(' + i + ', ' + JSON.stringify(d) + ')';
         var ocRemove = 'removeProject(' + i + ', ' + JSON.stringify(d) + ')';
-        html += '<button onclick="' + escOnclick(ocRebuild) + '">重建</button> ';
-        html += '<button onclick="' + escOnclick(ocExport) + '">导出ZIP</button> ';
-        html += '<button onclick="' + escOnclick(ocDefault) + '">默认</button> ';
-        html += '<button class="danger" onclick="' + escOnclick(ocRemove) + '">移除</button>';
+        html += '<button onclick="' + escOnclick(ocRebuild) + '">' + escHtml(_ct('web.console.projects.btn_rebuild')) + '</button> ';
+        html += '<button onclick="' + escOnclick(ocExport) + '">' + escHtml(_ct('web.console.projects.btn_export')) + '</button> ';
+        html += '<button onclick="' + escOnclick(ocDefault) + '">' + escHtml(_ct('web.console.projects.btn_default')) + '</button> ';
+        html += '<button class="danger" onclick="' + escOnclick(ocRemove) + '">' + escHtml(_ct('web.console.projects.btn_remove')) + '</button>';
         html += '</td></tr>';
     }}
     tbody.innerHTML = html;
@@ -2648,6 +2735,9 @@ onSse('init', function(e) {{
 onSse('default_changed', function(e) {{
     var data = JSON.parse(e.data);
     refreshProjects(data);
+}});
+onSse('language_changed', function() {{
+    window.location.reload();
 }});
 onSse('cli_search', function(e) {{
     var data = JSON.parse(e.data);
@@ -2673,7 +2763,6 @@ window.addEventListener('pageshow', function(e) {{
     if (e.persisted) window.location.reload();
 }});
 </script>
-<script src="/console/nm-i18n.js"></script>
 <script src="/console/nm-command-core.js"></script>
 <script src="/console/nm-source-view.js"></script>
 <script src="/console/nm-console.js"></script>
