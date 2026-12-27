@@ -264,11 +264,17 @@ nmr命令
 管道、重定向和 shell 语法；``stop`` / ``remove`` / ``reload`` / ``desktop`` 会先确认。
 常用子命令：
 
-- ``nmr view <文件> [--id 窗口] [--new]``：在指定/默认/新窗口打开文件；文件不必在监控
-  目录中。
-- ``nmr diag <quickfix 文件>``：把 quickfix 清单打开成诊断列表。
-- ``nmr check <文件>``：命令行检查 rst/md 语法，和诊断页同源。
-- ``nmr search`` / ``nmr rebuild`` / ``nmr add`` / ``nmr remove``：与界面同名功能对应。
+- ``nmr view <文件> [--id 窗口] [--new [窗口id]] [--temp]``：在默认、指定或新窗口打开文件
+  （支持 ``文件#L11-28`` 定位行号；文件不必在监控目录中，``--temp`` 可强制按临时单文件页渲染）。
+  所有已打开窗口均通过常驻 WebSocket 在线，``--id`` 指向不存在或无响应窗口时直接报错，
+  ``--new <窗口id>`` 在该命名窗口已存在时立即原地复用、不存在时新开。
+- ``nmr search <关键词> [-p 工程] [--id 窗口] [--new [窗口id]]``：在 WebUI 搜索并在终端输出命
+  中行；``nmr searche <关键词>`` 在终端交互选择后直接调用 ``$EDITOR`` 编辑。
+- ``nmr diag <文件或清单>``：源文件打印构建期记录；quickfix 清单注册为临时诊断列表并在 WebUI
+  打开（``--list`` / ``--drop ID`` 管理临时列表）。
+- ``nmr check <文件>``：命令行检查 rst/md/mermaid/math 渲染语法，和诊断页同源。
+- ``nmr status`` / ``nmr reload`` / ``nmr rebuild [--full] [-p 工程]`` / ``nmr add`` / ``nmr remove``：
+  查看状态与在线窗口列表、重读配置文件即时项、分级或全量重建、增删监控目录。
 - ``nmr set-default-window [窗口id]`` / ``nmr set-default-project [工程]``：查看或设置默认窗口 /
   默认工程（旧名 ``main`` / ``default``）。
 - ``nmr convert <文件> --to md|rst``：转换单篇笔记；页面里 ``%`` 可代替当前笔记路径。
@@ -277,11 +283,41 @@ nmr命令
 
 页面命令行的 ``nmr`` 参数支持两个占位符：
 
-- ``%``：当前笔记路径，例如 ``:nmr check %``、``:nmr view %``；
+- ``%``：当前笔记路径，例如 ``:nmr check %``、``:nmr view % --new tmp``；
 - ``#``：当前窗口 id，例如 ``:nmr view % --id #``。
 
 控制台没有当前笔记，使用 ``%`` 会报错；没有窗口 id 时使用 ``#`` 也会报错。
 
-在 ``/config`` 的“命令别名”卡片或 ``~/.NoteManager/config.json`` 的 ``alias`` 中定义的
-自定义子命令（例如 ``"tv": "view --new tmp"``）在终端和页面 ``:nmr`` 中通用，如
-``:nmr tv %``。
+.. _命令别名:
+
+命令别名（alias）
+-----------------
+
+你可以像 Git 的 ``[alias]`` 一样，把常用的 ``nmr`` 子命令和选项组合定义为简短命令。配置入口有
+两处，互相同步且\ **修改后立即生效**\ （无需重启 ``nmrd``）：
+
+1. 在配置文件编辑器（``/config`` 或冒号命令 ``:config``）的 **命令别名** 卡片中点击“添加别名”，
+   填写“简称”与“展开子命令”，然后点击页面底部常驻保存栏的 **保存**；
+2. 直接编辑 ``~/.NoteManager/config.json`` 中的 ``"alias"`` 字段（同时兼容 ``"aliases"``）：
+
+   .. code-block:: json
+
+      {
+        "alias": {
+          "tv": "view --new tmp",
+          "ts": "search --new tmp",
+          "tvt": "tv --temp"
+        }
+      }
+
+保存文件后，在终端执行 ``nmr tv mynote.md`` 或在页面命令栏执行 ``:nmr tv %``，都会在参数解析前
+按前缀展开为 ``nmr view --new tmp …``；执行 ``nmr --help`` 时末尾也会列出当前已配置的别名。
+
+规则与边界：
+
+- 支持引号分词（如 ``search --project "My Notes" --new tmp``）、字符串数组写法（如
+  ``["view", "--new", "tmp"]``）以及多层别名链（如上面的 ``tvt`` → ``tv --temp`` →
+  ``view --new tmp --temp``）；
+- 仅限展开为 ``nmr`` 内部子命令前缀，调用时传入的其余参数按顺序拼在末尾；
+- 不能覆盖任何内置子命令（如 ``view``、``status``），不支持 ``!`` 外部 shell 命令或管道/重定向
+  符号，保存或执行时会自动拦截未知目标子命令与循环引用。

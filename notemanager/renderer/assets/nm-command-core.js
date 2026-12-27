@@ -632,6 +632,14 @@
     'nmr-search': 'hotkey_cmd.html#nmr-命令',
     'nmr-temp': 'hotkey_cmd.html#nmr-命令',
     'nmr-check': 'hotkey_cmd.html#nmr-命令',
+    'nmr-diag': 'hotkey_cmd.html#nmr-命令',
+    'nmr-convert': 'hotkey_cmd.html#nmr-命令',
+    'nmr-reload': 'hotkey_cmd.html#nmr-命令',
+    'nmr-main': 'hotkey_cmd.html#nmr-命令',
+    'nmr-set-default-window': 'hotkey_cmd.html#nmr-命令',
+    'nmr-set-default-project': 'hotkey_cmd.html#nmr-命令',
+    'alias': 'hotkey_cmd.html#命令别名',
+    'nmr-alias': 'hotkey_cmd.html#命令别名',
   };
 
   function commandHelpTopic(query) {
