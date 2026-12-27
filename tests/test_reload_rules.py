@@ -17,7 +17,13 @@ from __future__ import annotations
 
 import http.server
 import json
-import queue
+from notemanager.web import (
+    WS_OP_CLOSE,
+    ws_accept_handshake,
+    ws_encode_event,
+    ws_encode_frame,
+    ws_read_frame,
+)
 import random
 import re
 import threading
@@ -46,9 +52,11 @@ def _page_seq(html: str) -> int:
 
 
 class _ReloadServer:
-    """产物页 + 可控 SSE：每次连接先推一条 init（内容可改），之后推测试点名的事件。"""
+    """产物页 + 可控 WebSocket：每次连接先推一条 init（内容可改），之后推测试点名的事件。"""
 
     def __init__(self, page: Path, init_payload: dict):
+        import queue
+
         self.page_dir = page.parent
         self.page_name = page.name
         self.page_gets = 0
@@ -75,38 +83,60 @@ class _ReloadServer:
                     self.wfile.write(body)
 
             def do_GET(self):
-                if self.path.startswith("/api/events"):
+                if self.path.startswith("/api/ws"):
+                    if not ws_accept_handshake(self):
+                        return
                     q = queue.Queue()
                     with srv.lock:
                         srv.sse_conns.append(q)
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream")
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self._sse("event: init\ndata: " + json.dumps(srv.init_payload) + "\n\n")
+                    write_lock = threading.Lock()
+
+                    def send_frame(frame: bytes):
+                        with write_lock:
+                            self.wfile.write(frame)
+                            self.wfile.flush()
+
+                    stop = threading.Event()
+
+                    def reader():
+                        while not stop.is_set():
+                            if ws_read_frame(self.rfile) is None:
+                                stop.set()
+                                q.put(None)
+                                break
+
+                    threading.Thread(target=reader, daemon=True).start()
                     try:
-                        while True:
+                        send_frame(ws_encode_event("init", srv.init_payload))
+                        while not stop.is_set():
                             try:
-                                chunk = q.get(timeout=0.5)
+                                item = q.get(timeout=0.5)
                             except queue.Empty:
                                 continue
-                            if chunk is None:
-                                return
-                            self._sse(chunk)
-                    except (BrokenPipeError, ConnectionResetError):
-                        return
+                            if item is None:
+                                try:
+                                    send_frame(ws_encode_frame(b"", WS_OP_CLOSE))
+                                except Exception:
+                                    pass
+                                break
+                            send_frame(item)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
                     finally:
+                        stop.set()
                         with srv.lock:
                             if q in srv.sse_conns:
                                 srv.sse_conns.remove(q)
+                        self.close_connection = True
+                    return
                 if self.path.startswith("/nm-push"):
                     from urllib.parse import parse_qs, urlsplit
                     qs = parse_qs(urlsplit(self.path).query)
-                    chunk = "event: %s\ndata: %s\n\n" % (qs["event"][0], qs["data"][0])
+                    frame = ws_encode_event(qs["event"][0], json.loads(qs["data"][0]))
                     with srv.lock:
                         targets = list(srv.sse_conns)
                     for q in targets:
-                        q.put(chunk)
+                        q.put(frame)
                     self._csv()
                     return
                 if self.path.startswith("/nm-connections"):
@@ -118,16 +148,18 @@ class _ReloadServer:
                     srv.page_gets += 1
                 super().do_GET()
 
-            def _sse(self, text: str):
-                self.wfile.write(text.encode("utf-8"))
-                self.wfile.flush()
-
             def log_message(self, *a):  # noqa: A002
                 pass
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.port = self.httpd.server_port
+
+    def disconnect_all(self):
+        with self.lock:
+            targets = list(self.sse_conns)
+        for q in targets:
+            q.put(None)
 
     def push(self, event: str, data: dict):
         from urllib.parse import quote
@@ -163,12 +195,15 @@ def _eval(ws, expr: str):
     return r.get("result", {}).get("result", {}).get("value")
 
 
-def _hide_then_show(ws):
-    """后台 400ms（超过平台脚本 300ms 的断开宽限）再回前台：EventSource 会被换一个新的。"""
+def _simulate_reconnect(ws, server):
+    """常驻 WebSocket 在切到后台时不断连；模拟 daemon 重启主动断开连接，客户端退避重连拿到新 init。"""
     _eval(ws, FAKE_VISIBILITY)
     _eval(ws, "window.__nmHiddenFake = true; document.dispatchEvent(new Event('visibilitychange')); 1")
-    time.sleep(0.7)
+    time.sleep(0.5)
+    with server.lock:
+        assert len(server.sse_conns) == 1, "隐藏标签页不应断开常驻 WebSocket 连接"
     _eval(ws, "window.__nmHiddenFake = false; document.dispatchEvent(new Event('visibilitychange')); 1")
+    server.disconnect_all()
 
 
 def _init_payload(seq, last_build_iso):
@@ -205,9 +240,9 @@ def test_reload_by_build_seq_not_by_timestamp(tmp_path):
         time.sleep(1.5)
         assert server.page_gets == 1, "同号的页面不该刷新，实际加载了 %d 次" % server.page_gets
 
-        # 工程完成了更新一次构建（后台期间错过）：回前台重连 → 刷一次；刷新后同号 → 不再刷
+        # 工程完成了更新一次构建（断连重连后追平）：重连 → 刷一次；刷新后同号 → 不再刷
         server.init_payload = _init_payload(seq + 1, future)
-        _hide_then_show(ws)
+        _simulate_reconnect(ws, server)
         assert server.wait_page_gets(2), "工程号更大时应刷新一次，实际加载了 %d 次" % server.page_gets
         time.sleep(1.5)
         assert server.page_gets == 2, "刷新后同号不该再刷，实际加载了 %d 次" % server.page_gets
@@ -283,7 +318,7 @@ def test_legacy_page_without_build_seq_keeps_background_refresh(tmp_path):
         time.sleep(1.0)
         assert server.page_gets == 1, "刚加载 5 秒内不该刷新，实际加载了 %d 次" % server.page_gets
         time.sleep(4.5)   # 超过“刚加载”窗口
-        _hide_then_show(ws)
+        _simulate_reconnect(ws, server)
         assert server.wait_page_gets(2), "旧产物：后台期间有重建，回前台应刷新一次，实际加载了 %d 次" % server.page_gets
         time.sleep(1.5)
         assert server.page_gets == 2, "刷新后不该再刷第二遍，实际加载了 %d 次" % server.page_gets

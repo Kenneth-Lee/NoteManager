@@ -1,8 +1,9 @@
 """Web UI server for NoteManager daemon.
 
-Serves a control panel, project HTML files, and SSE event stream.
+Serves a control panel, project HTML files, and per-window persistent WebSocket streams.
 """
 
+import base64
 import email.utils
 import hashlib
 import errno
@@ -12,6 +13,7 @@ import logging
 import os
 import re
 import socket
+import struct
 import sys
 import urllib.parse
 from html import escape as html_escape
@@ -40,19 +42,25 @@ from notemanager.encoding import SourceDecodeError, read_source_text
 logger = logging.getLogger(__name__)
 
 
-# Errors that merely mean the browser dropped the connection (common when an
-# SSE client navigates away). They are expected on every disconnect and must
+# Errors that merely mean the browser dropped the connection (common when a
+# client navigates away). They are expected on every disconnect and must
 # not pollute daemon.log with scary tracebacks.
 _EXPECTED_CONN_ERRORS = (ConnectionError, TimeoutError)
 
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+WS_OP_CONT = 0x0
+WS_OP_TEXT = 0x1
+WS_OP_BIN = 0x2
+WS_OP_CLOSE = 0x8
+WS_OP_PING = 0x9
+WS_OP_PONG = 0xA
+
+WEB_WS_PING_SECONDS = 25.0
+WEB_WS_TIMEOUT_SECONDS = 60.0
+
 
 def _shutdown_stream(wfile) -> None:
-    """Best-effort shutdown of one browser SSE connection.
-
-    An SSE response never ends by itself, so a page that navigates away can
-    leave its stream open in the browser.  Shutting the socket down makes the
-    peer see EOF at once, which frees the browser's per-host connection slot
-    instead of leaking it until the tab is closed.
+    """Best-effort shutdown of one browser connection socket.
 
     Only the socket is shut down, never the file object: the owning handler
     thread still has to flush/close ``wfile`` itself, and closing it here makes
@@ -68,52 +76,288 @@ def _shutdown_stream(wfile) -> None:
         pass
 
 
+def ws_compute_accept(sec_key: str) -> str:
+    """Compute RFC 6455 Sec-WebSocket-Accept header value."""
+    digest = hashlib.sha1((sec_key.strip() + _WS_GUID).encode("ascii")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def ws_accept_handshake(handler) -> bool:
+    """Validate and complete an HTTP/1.1 -> WebSocket upgrade handshake."""
+    upgrade = (handler.headers.get("Upgrade") or "").strip().lower()
+    sec_key = (handler.headers.get("Sec-WebSocket-Key") or "").strip()
+    if upgrade != "websocket" or not sec_key:
+        handler.send_response(426, "Upgrade Required")
+        handler.send_header("Upgrade", "websocket")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return False
+    accept = ws_compute_accept(sec_key)
+    raw = (
+        "HTTP/1.1 101 Switching Protocols\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Accept: {accept}\r\n"
+        "\r\n"
+    ).encode("ascii")
+    handler.wfile.write(raw)
+    handler.wfile.flush()
+    return True
+
+
+def ws_encode_frame(
+    payload: bytes, opcode: int = WS_OP_TEXT, *, mask_key: bytes | None = None
+) -> bytes:
+    """Encode a single FIN=1 RFC 6455 WebSocket frame."""
+    first = 0x80 | (opcode & 0x0F)
+    mask_bit = 0x80 if mask_key else 0x00
+    length = len(payload)
+    if length < 126:
+        head = bytes([first, mask_bit | length])
+    elif length < 65536:
+        head = struct.pack("!BBH", first, mask_bit | 126, length)
+    else:
+        head = struct.pack("!BBQ", first, mask_bit | 127, length)
+    if mask_key:
+        masked = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+        return head + mask_key[:4] + masked
+    return head + payload
+
+
+def ws_encode_event(event_type: str, data: dict | None = None) -> bytes:
+    """Encode a server-pushed JSON event into a WebSocket text frame."""
+    body = json.dumps(
+        {"event": event_type, "data": data if data is not None else {}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return ws_encode_frame(body, WS_OP_TEXT)
+
+
+def _ws_read_exact(rfile, n: int) -> bytes | None:
+    if n == 0:
+        return b""
+    chunks = []
+    rem = n
+    while rem > 0:
+        try:
+            chunk = rfile.read(rem)
+        except Exception:
+            return None
+        if not chunk:
+            return None
+        chunks.append(chunk)
+        rem -= len(chunk)
+    return b"".join(chunks) if len(chunks) > 1 else chunks[0]
+
+
+def ws_read_frame(
+    rfile,
+    max_bytes: int = 4 * 1024 * 1024,
+    *,
+    on_control=None,
+) -> tuple[int, bytes] | None:
+    """Read one complete RFC 6455 message (assembling fragments if needed).
+
+    Control frames (close/ping/pong) may arrive mid-fragment per RFC 6455 §5.4:
+    when mid-fragment, ping/pong are delivered to *on_control* (if provided)
+    without discarding accumulated fragment state, while close returns at once.
+    """
+    frag_opcode: int | None = None
+    frag_parts: list[bytes] = []
+    frag_total = 0
+
+    while True:
+        hdr = _ws_read_exact(rfile, 2)
+        if hdr is None:
+            return None
+        b0, b1 = hdr[0], hdr[1]
+        fin = bool(b0 & 0x80)
+        opcode = b0 & 0x0F
+        masked = bool(b1 & 0x80)
+        length = b1 & 0x7F
+        if length == 126:
+            ext = _ws_read_exact(rfile, 2)
+            if ext is None:
+                return None
+            length = struct.unpack("!H", ext)[0]
+        elif length == 127:
+            ext = _ws_read_exact(rfile, 8)
+            if ext is None:
+                return None
+            length = struct.unpack("!Q", ext)[0]
+        if length > max_bytes or (frag_total + length) > max_bytes:
+            return None
+        mask_key = _ws_read_exact(rfile, 4) if masked else None
+        if masked and mask_key is None:
+            return None
+        raw = _ws_read_exact(rfile, length)
+        if raw is None:
+            return None
+        if mask_key:
+            raw = bytes(b ^ mask_key[i & 3] for i, b in enumerate(raw))
+
+        if opcode >= 0x8:
+            if frag_opcode is not None and opcode != WS_OP_CLOSE:
+                if on_control is not None:
+                    on_control(opcode, raw)
+                continue
+            return opcode, raw
+        if opcode == WS_OP_CONT:
+            if frag_opcode is None:
+                return None
+            frag_parts.append(raw)
+            frag_total += len(raw)
+            if fin:
+                return frag_opcode, b"".join(frag_parts)
+        else:
+            if fin:
+                return opcode, raw
+            frag_opcode = opcode
+            frag_parts = [raw]
+            frag_total = len(raw)
+
+
 class WebClient:
-    """One connected browser page (SSE connection) plus routing metadata."""
+    """One connected browser window (WebSocket connection) plus routing metadata."""
 
-    __slots__ = ("id", "wfile", "path", "project", "connected_at", "last_active", "dirty")
+    __slots__ = (
+        "id",
+        "wfile",
+        "tab_token",
+        "path",
+        "project",
+        "connected_at",
+        "last_active",
+        "last_seen",
+        "last_ping_sent",
+        "dirty",
+        "supports_ack",
+        "write_lock",
+    )
 
-    def __init__(self, client_id: str, wfile, path: str, project: int | None, now: float,
-                 dirty: bool = False):
+    def __init__(
+        self,
+        client_id: str,
+        wfile,
+        path: str,
+        project: int | None,
+        now: float,
+        dirty: bool = False,
+        *,
+        tab_token: str = "",
+        supports_ack: bool = False,
+    ):
         self.id = client_id
         self.wfile = wfile
+        self.tab_token = str(tab_token or "")
         self.path = path or "/"
         self.project = project
         self.connected_at = now
         self.last_active = now
+        self.last_seen = now
+        self.last_ping_sent = now
         self.dirty = bool(dirty)   # 源码有未保存修改：复用窗口时跳过（docs/窗口管理设计.md）
+        self.supports_ack = bool(supports_ack)
+        self.write_lock = threading.Lock()
 
 
 class EventBroadcaster:
-    """Manages SSE client connections and targeted/broadcast event delivery."""
+    """Manages persistent WebSocket window connections and event delivery."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        *,
+        ping_interval: float = WEB_WS_PING_SECONDS,
+        ping_timeout: float = WEB_WS_TIMEOUT_SECONDS,
+    ):
         self._clients: dict[str, WebClient] = {}
         self._lock = threading.Lock()
+        self.ping_interval = ping_interval
+        self.ping_timeout = ping_timeout
+        self._pinger_started = False
 
-    def add_client(self, client_id: str, wfile, path: str = "/",
-                   project: int | None = None, dirty: bool = False) -> WebClient:
-        """Register a page, replacing any previous connection with the same id.
+    def _ensure_pinger_locked(self) -> None:
+        if self._pinger_started:
+            return
+        self._pinger_started = True
+        threading.Thread(
+            target=self._ping_loop, name="nm-ws-pinger", daemon=True
+        ).start()
 
-        Replacing (rather than rejecting) makes tab reloads/navigations keep the
-        same logical page and therefore the same main-page role.
-        """
+    def _ping_loop(self) -> None:
+        ping_frame = ws_encode_frame(b"", WS_OP_PING)
+        while True:
+            step = min(5.0, max(0.05, self.ping_interval / 2.0))
+            time.sleep(step)
+            now = time.time()
+            with self._lock:
+                live = [c for c in self._clients.values() if c.supports_ack]
+            for client in live:
+                if now - client.last_seen >= self.ping_timeout:
+                    self.drop_client(client.id, client)
+                elif now - client.last_ping_sent >= self.ping_interval:
+                    client.last_ping_sent = now
+                    self.send_raw(client, ping_frame)
+
+    def add_client(
+        self,
+        client_id: str,
+        wfile,
+        path: str = "/",
+        project: int | None = None,
+        dirty: bool = False,
+        *,
+        tab_token: str = "",
+        supports_ack: bool = False,
+    ) -> WebClient:
+        """Register a window, replacing any previous connection with the same id."""
         now = time.time()
-        client = WebClient(client_id, wfile, path, project, now, dirty)
+        client = WebClient(
+            client_id,
+            wfile,
+            path,
+            project,
+            now,
+            dirty,
+            tab_token=tab_token,
+            supports_ack=supports_ack,
+        )
         replaced = None
         with self._lock:
             existing = self._clients.get(client_id)
             if existing is not None and existing.wfile is not wfile:
                 replaced = existing
             self._clients[client_id] = client
+            if supports_ack:
+                self._ensure_pinger_locked()
         if replaced is not None:
-            # Same tab, new page: the previous page's SSE stream must be
-            # closed.  Otherwise it keeps occupying one of the browser's
-            # per-host connections forever, and after a few navigations the
-            # browser connection pool is full (new pages then queue for tens
-            # of seconds).  See tests/test_sse_connections.py.
             _shutdown_stream(replaced.wfile)
         return client
+
+    def rename_client(self, old_id: str, new_id: str) -> WebClient | None:
+        """Move an online connection from *old_id* to *new_id* in place."""
+        with self._lock:
+            client = self._clients.get(old_id)
+            if client is None:
+                return None
+            self._clients.pop(old_id, None)
+            client.id = new_id
+            self._clients[new_id] = client
+            return client
+
+    def drop_client(
+        self, client_id: str, expected: WebClient | None = None
+    ) -> bool:
+        """Remove and shut down *client_id* (only when matching *expected* if given)."""
+        target = None
+        with self._lock:
+            cur = self._clients.get(client_id)
+            if cur is not None and (expected is None or cur is expected):
+                target = self._clients.pop(client_id, None)
+        if target is not None:
+            _shutdown_stream(target.wfile)
+            return True
+        return False
 
     def remove_client(self, wfile) -> WebClient | None:
         """Remove the client owning *wfile*. Old takeover connections are ignored."""
@@ -128,69 +372,91 @@ class EventBroadcaster:
         with self._lock:
             return self._clients.get(client_id)
 
+    def get_client_by_wfile(self, wfile) -> WebClient | None:
+        with self._lock:
+            for client in self._clients.values():
+                if client.wfile is wfile:
+                    return client
+        return None
+
     def list_clients(self) -> list[WebClient]:
         with self._lock:
             return list(self._clients.values())
 
     def has_clients(self) -> bool:
-        """Whether any SSE client (web UI page) is currently connected."""
+        """Whether any WebSocket window is currently connected."""
         with self._lock:
             return bool(self._clients)
 
-    def touch(self, client_id: str, when: float | None = None, dirty: bool | None = None) -> bool:
+    def mark_seen(self, client_id: str, when: float | None = None) -> None:
+        with self._lock:
+            client = self._clients.get(client_id)
+            if client is not None:
+                client.last_seen = time.time() if when is None else when
+
+    def touch(
+        self, client_id: str, when: float | None = None, dirty: bool | None = None
+    ) -> bool:
         with self._lock:
             client = self._clients.get(client_id)
             if not client:
                 return False
-            client.last_active = time.time() if when is None else when
+            ts = time.time() if when is None else when
+            client.last_active = ts
+            client.last_seen = ts
             if dirty is not None:
                 client.dirty = bool(dirty)
             return True
 
-    def send_to(self, client_id: str, event_type: str, data: dict = None) -> bool:
-        """Send one SSE event to a single page. Returns True when written."""
-        payload = json.dumps(data or {}, ensure_ascii=False)
-        message = f"event: {event_type}\ndata: {payload}\n\n"
-        encoded = message.encode("utf-8")
+    def set_dirty(self, client_id: str, dirty: bool) -> bool:
+        with self._lock:
+            client = self._clients.get(client_id)
+            if not client:
+                return False
+            client.dirty = bool(dirty)
+            client.last_seen = time.time()
+            return True
+
+    def send_raw(self, client: WebClient, frame: bytes) -> bool:
+        """Write a pre-encoded WebSocket frame to *client* outside the registry lock."""
+        try:
+            with client.write_lock:
+                client.wfile.write(frame)
+                client.wfile.flush()
+            return True
+        except Exception:
+            self.drop_client(client.id, client)
+            return False
+
+    def send_to(
+        self,
+        client_id: str,
+        event_type: str,
+        data: dict | None = None,
+        *,
+        touch_active: bool = True,
+    ) -> bool:
+        """Send one JSON event frame to a single window. Returns True when written."""
+        frame = ws_encode_event(event_type, data)
         with self._lock:
             client = self._clients.get(client_id)
         if client is None:
             return False
-        # Never write while holding the lock: a single stalled browser socket
-        # must not block every other SSE client (and the caller thread).
-        try:
-            client.wfile.write(encoded)
-            client.wfile.flush()
-            client.last_active = time.time()
-            return True
-        except Exception:
-            with self._lock:
-                if self._clients.get(client_id) is client:
-                    self._clients.pop(client_id, None)
-            _shutdown_stream(client.wfile)
+        if not self.send_raw(client, frame):
             return False
+        if touch_active:
+            now = time.time()
+            client.last_active = now
+            client.last_seen = now
+        return True
 
-    def broadcast(self, event_type: str, data: dict = None) -> None:
-        """Send an SSE event to all connected clients."""
-        payload = json.dumps(data or {}, ensure_ascii=False)
-        message = f"event: {event_type}\ndata: {payload}\n\n"
-        encoded = message.encode("utf-8")
+    def broadcast(self, event_type: str, data: dict | None = None) -> None:
+        """Send a JSON event frame to all connected windows."""
+        frame = ws_encode_event(event_type, data)
         with self._lock:
             clients = list(self._clients.values())
-        dead = []
         for client in clients:
-            try:
-                client.wfile.write(encoded)
-                client.wfile.flush()
-            except Exception:
-                dead.append(client)
-        if dead:
-            with self._lock:
-                for client in dead:
-                    if self._clients.get(client.id) is client:
-                        self._clients.pop(client.id, None)
-            for client in dead:
-                _shutdown_stream(client.wfile)
+            self.send_raw(client, frame)
 
 
 # Global broadcaster instance
@@ -262,8 +528,8 @@ class WebHandler(BaseHTTPRequestHandler):
             self._serve_config_editor()
         elif path == "/favicon.ico":
             self._serve_favicon()
-        elif path == "/api/events":
-            self._handle_sse()
+        elif path == "/api/ws":
+            self._handle_ws()
         elif path.startswith("/api/"):
             self._handle_api_get(path)
         elif path.startswith("/console/"):
@@ -329,7 +595,7 @@ class WebHandler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
-    def _sse_request_path(self, params: dict) -> str:
+    def _ws_request_path(self, params: dict) -> str:
         """Page path sent by the client, falling back to the Referer header."""
         path = (params.get("path") or [""])[0]
         if path:
@@ -342,76 +608,112 @@ class WebHandler(BaseHTTPRequestHandler):
                 pass
         return "/"
 
-    def _handle_sse(self):
-        """Handle SSE connection: keep alive and push events."""
+    def _handle_ws(self):
+        """Handle persistent per-window WebSocket connection."""
         if not self._origin_allowed():
             self._send_error(403, "Forbidden")
             return
         parsed = urllib.parse.urlparse(self.path)
         params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
         client_id = (params.get("client_id") or [""])[0]
-        path = self._sse_request_path(params)
+        id_source = (params.get("src") or ["random"])[0]
+        tab_token = (params.get("tab") or [""])[0]
+        path = self._ws_request_path(params)
         dirty = (params.get("dirty") or ["0"])[0] in ("1", "true")
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.end_headers()
+        if not ws_accept_handshake(self):
+            return
 
-        info = self.daemon_ref.register_web_client(self.wfile, client_id, path, dirty=dirty)
-        # 后台期间排队的 cli_view / cli_search：init 之后立即下发，页面一回前台就跳转
+        info = self.daemon_ref.register_web_client(
+            self.wfile,
+            client_id,
+            path,
+            dirty=dirty,
+            id_source=id_source,
+            tab_token=tab_token,
+            supports_ack=True,
+        )
+        assigned_id = str(info.get("client_id") or client_id)
         pending = info.pop("pending", None) or []
+        post_sends = info.pop("post_sends", None) or []
+        for fn in post_sends:
+            try:
+                fn()
+            except Exception:
+                pass
+
         try:
-            # Send initial state (includes the assigned client id and main role).
             status = self.daemon_ref.get_status()
             data = dict(status.get("data", {}))
             data.update(info)
-            self._sse_send("init", data)
-            for event_type, payload in pending:
-                self._sse_send(event_type, payload)
+            client = broadcaster.get_client_by_wfile(self.wfile)
+            if client is not None:
+                if not broadcaster.send_raw(client, ws_encode_event("init", data)):
+                    return
+                for event_type, payload in pending:
+                    if not broadcaster.send_raw(
+                        client, ws_encode_event(event_type, payload)
+                    ):
+                        return
 
-            # SSE is one-way; read the request stream in a helper thread so a
-            # browser tab close/navigation is noticed immediately instead of
-            # waiting for a heartbeat write to fail (which can be delayed by
-            # socket buffers).  This keeps main-page handoff timely.
-            def _watch_client_close():
-                try:
-                    while not self.close_connection:
-                        if not self.rfile.read(1):
-                            break
-                except Exception:
-                    pass
-                self.close_connection = True
+            def _on_ctrl(ctrl_op: int, ctrl_raw: bytes) -> None:
+                c = broadcaster.get_client_by_wfile(self.wfile)
+                cid = c.id if c is not None else assigned_id
+                broadcaster.mark_seen(cid)
+                if ctrl_op == WS_OP_PING and c is not None:
+                    broadcaster.send_raw(
+                        c, ws_encode_frame(ctrl_raw[:125], WS_OP_PONG)
+                    )
 
-            threading.Thread(target=_watch_client_close, daemon=True).start()
-
-            # Keep connection alive with heartbeat
-            while not self.close_connection:
-                time.sleep(1)
-                try:
-                    self.wfile.write(b": heartbeat\n\n")
-                    self.wfile.flush()
-                except Exception:
+            while True:
+                frame = ws_read_frame(self.rfile, on_control=_on_ctrl)
+                if frame is None:
                     break
+                opcode, raw = frame
+                client = broadcaster.get_client_by_wfile(self.wfile)
+                cur_id = client.id if client is not None else assigned_id
+                broadcaster.mark_seen(cur_id)
+                if opcode == WS_OP_CLOSE:
+                    if client is not None:
+                        broadcaster.send_raw(
+                            client, ws_encode_frame(b"", WS_OP_CLOSE)
+                        )
+                    break
+                if opcode == WS_OP_PING:
+                    if client is not None:
+                        broadcaster.send_raw(
+                            client, ws_encode_frame(raw[:125], WS_OP_PONG)
+                        )
+                    continue
+                if opcode == WS_OP_PONG:
+                    continue
+                if opcode == WS_OP_TEXT:
+                    try:
+                        msg = json.loads(raw.decode("utf-8"))
+                    except Exception:
+                        continue
+                    if not isinstance(msg, dict):
+                        continue
+                    mtype = msg.get("type")
+                    if mtype == "ack":
+                        self.daemon_ref.ack_web_client(
+                            cur_id, str(msg.get("request_id") or "")
+                        )
+                    elif mtype == "active":
+                        self.daemon_ref.touch_web_client(
+                            cur_id,
+                            dirty=(
+                                bool(msg.get("dirty")) if "dirty" in msg else None
+                            ),
+                        )
+                    elif mtype == "dirty":
+                        self.daemon_ref.set_web_client_dirty(
+                            cur_id, bool(msg.get("dirty"))
+                        )
         finally:
             self.daemon_ref.unregister_web_client(self.wfile)
-            # Make sure the browser sees the stream end right away, so it can
-            # reuse the connection slot for the next page.
             _shutdown_stream(self.wfile)
-            # Mark the connection dead so BaseHTTPRequestHandler.handle() does
-            # not loop back into handle_one_request() and read from the broken
-            # socket. On Windows that extra read raises ConnectionAbortedError
-            # [WinError 10053]; on POSIX it harmlessly returns EOF.
             self.close_connection = True
-
-    def _sse_send(self, event_type: str, data: dict):
-        """Send a single SSE event."""
-        payload = json.dumps(data, ensure_ascii=False)
-        msg = f"event: {event_type}\ndata: {payload}\n\n"
-        self.wfile.write(msg.encode("utf-8"))
-        self.wfile.flush()
 
     def _serve_favicon(self):
         """Serve the packaged NoteManager icon for browser bookmarks/tabs."""
@@ -591,20 +893,6 @@ class WebHandler(BaseHTTPRequestHandler):
             return
         elif path == "/api/default":
             resp = self.daemon_ref.handle_default(data)
-        elif path == "/api/client_active":
-            resp = self.daemon_ref.touch_web_client(
-                str(data.get("client_id", "")),
-                dirty=bool(data.get("dirty")) if "dirty" in data else None,
-            )
-        elif path == "/api/client_sleep":
-            # 页面转入后台、断开 SSE 前：登记为后台页面（--new/--id 指向它时排队而不是另开同 id 页）
-            resp = self.daemon_ref.sleep_web_client(
-                str(data.get("client_id", "")), str(data.get("path", "")),
-                dirty=bool(data.get("dirty")),
-            )
-        elif path == "/api/client_gone":
-            # 页面关闭（pagehide 不进 bfcache）：撤销后台登记与排队事件
-            resp = self.daemon_ref.gone_web_client(str(data.get("client_id", "")))
         elif path == "/api/temp_template_image":
             resp = self.daemon_ref.create_temp_template_image(
                 str(data.get("temp_key", "")),
@@ -2302,15 +2590,9 @@ function refreshProjects(data) {{
     tbody.innerHTML = html;
 }}
 
-// SSE: listen for server-pushed events
+// WebSocket: listen for server-pushed events via shared bootstrap
 {CLIENT_BOOTSTRAP_JS}
-var evtSource = window.NM_EVENT_SOURCE;
-if (!evtSource) {{
-    evtSource = new EventSource('/api/events');
-}}
-/* 监听经平台脚本的登记表挂（NM_ON_SSE）：后台标签页回前台时 EventSource 会被换掉，
-   直接绑在加载时的对象上，切过一次标签页后控制台就不再跟 daemon 同步了。 */
-var onSse = window.NM_ON_SSE || function (type, fn) {{ evtSource.addEventListener(type, fn); }};
+var onSse = window.NM_ON_EVENT || window.NM_ON_SSE;
 onSse('directories_changed', function(e) {{
     var data = JSON.parse(e.data);
     refreshProjects(data);
@@ -2343,9 +2625,6 @@ onSse('cli_view', function(e) {{
     if (!data || !data.url) return;
     window.location.href = data.url;
 }});
-evtSource.onerror = function() {{
-    // Reconnect is automatic for EventSource
-}};
 
 document.getElementById('dir-input').addEventListener('keydown', function(e) {{
     if (e.key === 'Enter') addProject();

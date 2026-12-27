@@ -23,7 +23,7 @@ def _stub_daemon(monkeypatch, responses):
 
 
 def test_set_default_commands_and_hidden_aliases(monkeypatch, capsys):
-    calls = _stub_daemon(monkeypatch, [{"ok": True, "message": "ok", "clients": [], "sleeping": []}])
+    calls = _stub_daemon(monkeypatch, [{"ok": True, "message": "ok", "clients": []}])
     cli.main(["set-default-window", "nm-1"])
     cli.main(["main", "nm-2"])                      # 旧名
     cli.main(["set-default-window"])               # 省略参数：显示
@@ -74,32 +74,24 @@ def test_cmd_view_reused_window_does_not_open_new_tab(monkeypatch, capsys):
     assert "复用最旧窗口 nm-1" in out
 
 
-def test_cmd_view_queued_response_does_not_open_new_tab(monkeypatch, capsys):
-    """"--new tmp" 而 tmp 在后台：排队，也不是开新页面（回归：曾落到兜底分支另开一个）。"""
+def test_cmd_view_id_unresponsive_exits_with_error(monkeypatch, capsys):
+    """--id 指向已关闭或无响应窗口时直接报错退出，不另开新标签页。"""
+    import pytest
+
     _stub_daemon(monkeypatch, [{
-        "ok": True, "queued": True, "delivered": False, "target_client": "tmp", "url": "/p/0/a.html",
-        "web_port": 19833, "message": "页面 tmp 在后台，已排队：切回该页面时打开", "clients": [],
+        "ok": False,
+        "error": "窗口 tmp 无响应或已关闭",
+        "clients": [{"id": "nm-1", "path": "/p/0/a.html", "project": 0, "last_active": 0, "is_main": True}],
     }])
     opened = []
     monkeypatch.setattr(cli.webbrowser, "open_new_tab", lambda url: opened.append(url))
-    cli.cmd_view(SimpleNamespace(file="a.md", temp=False, target=None, new="tmp"))
+    with pytest.raises(SystemExit) as exc:
+        cli.cmd_view(SimpleNamespace(file="a.md", temp=False, target="tmp", new=None))
+    assert exc.value.code == 1
     out = capsys.readouterr().out
     assert opened == []
-    assert "已排队" in out
-
-
-def test_cmd_view_id_to_sleeping_window_prints_queue_notice(monkeypatch, capsys):
-    _stub_daemon(monkeypatch, [{
-        "ok": True, "queued": True, "delivered": False, "target_client": "tmp", "url": "/p/0/a.html",
-        "web_port": 19833, "message": "窗口 tmp 在后台，已排队：切回该窗口时打开", "clients": [],
-        "sleeping": [{"id": "tmp", "path": "/p/0/a.html", "project": 0, "last_active": 0, "asleep": True}],
-    }])
-    opened = []
-    monkeypatch.setattr(cli.webbrowser, "open_new_tab", lambda url: opened.append(url))
-    cli.cmd_view(SimpleNamespace(file="a.md", temp=False, target="tmp", new=None))
-    out = capsys.readouterr().out
-    assert opened == []
-    assert "已排队" in out
+    assert "窗口 tmp 无响应或已关闭" in out
+    assert "nm-1" in out
 
 
 def test_cmd_status_prints_window_limit(monkeypatch, capsys):
@@ -111,13 +103,12 @@ def test_cmd_status_prints_window_limit(monkeypatch, capsys):
             "default_project": None, "startup_complete": True,
             "clients": [{"id": "nm-1", "path": "/p/0/a.html", "project": 0, "last_active": 0, "is_main": True}],
             "client_count": 1, "main_client": "nm-1", "main_connected": True,
-            "sleeping": [{"id": "tmp", "path": "/temp/ae8560430a01d5a3.html", "project": None, "last_active": 0}],
             "max_windows": 6, "window_count": 6,
         },
     }])
     cli.cmd_status(SimpleNamespace(json=False))
     out = capsys.readouterr().out
-    assert "窗口: 1，默认窗口 nm-1，1 个在后台，可计数窗口 6/6" in out
+    assert "窗口: 1，默认窗口 nm-1，可计数窗口 6/6" in out
+    assert "后台" not in out
     assert "在线窗口：" in out and "[默认] nm-1" in out
-    assert "在后台的窗口" in out and "[后台] tmp" in out
     assert "已达上限 6" in out

@@ -355,11 +355,10 @@ def _format_age(timestamp) -> str:
     return f"{delta // 3600}h 前"
 
 
-def _print_web_clients_hint(clients, directories=None, sleeping=None) -> None:
-    """列出在线页面；后台页面（标签页还在、只是不持有 SSE）另起一段标 [后台]。"""
+def _print_web_clients_hint(clients, directories=None) -> None:
+    """列出当前在线窗口。"""
     clients = list(clients or [])
-    sleeping = list(sleeping or [])
-    if not clients and not sleeping:
+    if not clients:
         print("  当前没有打开的窗口。")
         return
 
@@ -373,21 +372,13 @@ def _print_web_clients_hint(clients, directories=None, sleeping=None) -> None:
             return "(临时页)"
         return "(控制台)"
 
-    if clients:
-        print("  在线窗口：")
-        for c in clients:
-            mark = "[默认]" if c.get("is_main") else "      "
-            print(
-                f"    {mark} {c.get('id')}  {label_of(c)}  {c.get('path')}  "
-                f"{_format_age(c.get('last_active'))}"
-            )
-    if sleeping:
-        print("  在后台的窗口（不持有连接；view/search 会经在线窗口中转或等它回前台）：")
-        for c in sleeping:
-            print(
-                f"    [后台] {c.get('id')}  {label_of(c)}  {c.get('path')}  "
-                f"最后心跳 {_format_age(c.get('last_active'))}"
-            )
+    print("  在线窗口：")
+    for c in clients:
+        mark = "[默认]" if c.get("is_main") else "      "
+        print(
+            f"    {mark} {c.get('id')}  {label_of(c)}  {c.get('path')}  "
+            f"{_format_age(c.get('last_active'))}"
+        )
 
 
 def cmd_status(args):
@@ -459,32 +450,23 @@ def cmd_status(args):
             print("  或只重建指定工程: nmr rebuild -p <工程目录>")
 
         clients = data.get("clients") or []
-        sleeping = data.get("sleeping") or []
-        sleeping_ids = {c.get("id") for c in sleeping}
         main = data.get("main_client")
         main_connected = data.get("main_connected")
         if main and main_connected:
             suffix = f"，默认窗口 {main}"
-        elif main and main in sleeping_ids:
-            suffix = f"，默认窗口 {main} 在后台"
         elif main:
             suffix = f"，默认窗口 {main} 正在重连"
         else:
             suffix = ""
-        if sleeping:
-            suffix += f"，{len(sleeping)} 个在后台"
         max_windows = data.get("max_windows")
         if isinstance(max_windows, int) and max_windows > 0:
             suffix += f"，可计数窗口 {data.get('window_count', 0)}/{max_windows}"
         elif isinstance(max_windows, int):
             suffix += "，窗口数不限"
         print(f"窗口: {len(clients)}{suffix}")
-        _print_web_clients_hint(clients, data.get("directories"), sleeping)
-        if main and not main_connected and main in sleeping_ids:
-            print(f"  提示: 默认窗口 {main} 在后台标签页里，切回该标签页即恢复；"
-                  "不带 --id 的 nmr view 会按上限新开或复用窗口，要发到它用 --id。")
-        elif main and not main_connected:
-            print("  提示: 默认窗口正在重连宽限期内；可用 nmr set-default-window <id> 手动切换。")
+        _print_web_clients_hint(clients, data.get("directories"))
+        if main and not main_connected:
+            print("  提示: 默认窗口正在换页重连宽限期内；可用 nmr set-default-window <id> 手动切换。")
         if isinstance(max_windows, int) and max_windows > 0 and data.get("window_count", 0) >= max_windows:
             print(f"  提示: 可计数窗口已达上限 {max_windows}，--new 将复用最旧窗口（nmr set-default-window 查看列表）。")
 
@@ -806,7 +788,7 @@ def cmd_search(args):
 
     if not resp.get("ok"):
         print(f"错误: {resp.get('error')}")
-        _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
+        _print_web_clients_hint(resp.get("clients"))
         sys.exit(1)
 
     if resp.get("new_client_id"):
@@ -817,7 +799,6 @@ def cmd_search(args):
         print(f"已在新窗口打开: {full_url}")
         print(f"新窗口 id: {resp['new_client_id']}（之后可用 --id 指定）")
     else:
-        # 含“已达窗口上限，复用最旧窗口 …”与“窗口在后台，已排队”
         print(resp.get("message", ""))
     try:
         list_resp = send_command(
@@ -864,7 +845,7 @@ def cmd_search(args):
         print(f"{full}: {body}")
 
     if not getattr(args, "target", None) and not resp.get("new_client_id") \
-            and not resp.get("delivered") and not resp.get("queued") and not resp.get("reused"):
+            and not resp.get("delivered") and not resp.get("reused"):
         print("（没有可用的默认窗口，以上结果仅在终端显示）")
 
 def cmd_default(args):
@@ -1176,7 +1157,7 @@ def cmd_view(args):
         sys.exit(1)
     if not resp.get("ok"):
         print(f"错误: {resp.get('error')}")
-        _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
+        _print_web_clients_hint(resp.get("clients"))
         sys.exit(1)
 
     web_port = resp.get("web_port") or get_daemon_web_port() or DEFAULT_WEB_PORT
@@ -1188,19 +1169,13 @@ def cmd_view(args):
         print(f"新窗口 id: {resp['new_client_id']}（之后可用 --id 指定）")
         return
 
-    if resp.get("delivered"):
+    if resp.get("delivered") or resp.get("reused"):
         print(resp.get("message", "已发送查看请求"))
         return
 
-    # 达到上限复用了最旧窗口、或目标窗口在后台排队：去向已定，不再开新窗口
-    if resp.get("reused") or resp.get("queued"):
-        print(resp.get("message", ""))
-        return
-
     if getattr(args, "target", None):
-        # 含“页面在后台，已排队”：切回该标签页时才打开
-        print(resp.get("message", f"页面 {args.target} 不可用"))
-        _print_web_clients_hint(resp.get("clients"), directories=None, sleeping=resp.get("sleeping"))
+        print(resp.get("message", f"窗口 {args.target} 不可用"))
+        _print_web_clients_hint(resp.get("clients"), directories=None)
         return
 
     # 走到这里只会是旧版 daemon 的响应（新版在 daemon 里就已决定 new_url / 复用）：按原样打开。
@@ -1283,13 +1258,13 @@ def cmd_main(args):
         sys.exit(1)
     if not resp.get("ok"):
         print(f"错误: {resp.get('error')}")
-        _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
+        _print_web_clients_hint(resp.get("clients"))
         sys.exit(1)
     print(resp.get("message", ""))
     if not args.client:
-        _print_web_clients_hint(resp.get("clients"), sleeping=resp.get("sleeping"))
+        _print_web_clients_hint(resp.get("clients"))
         if resp.get("main_client") and not resp.get("main_connected"):
-            print("  默认窗口正在重连宽限期内。")
+            print("  默认窗口正在换页重连宽限期内。")
 
 
 def _cmd_diag_import(target: Path, args=None) -> None:

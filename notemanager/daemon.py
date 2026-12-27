@@ -103,13 +103,11 @@ def _svg_asset_error(text: str) -> str | None:
     return None
 
 
-# A main page that disconnects (navigation/reload) keeps its role for a short
-# grace period so a normal page transition does not hand the role to another tab.
+# 同标签页导航换页时的短暂重连宽限期（秒）：保留默认窗口角色，并吸收连续命令撞上换页的百毫秒缝隙。
 WEB_MAIN_GRACE_SECONDS = 3.0
-# 后台窗口登记的有效期：后台窗口每 30 秒发一次心跳（浏览器把后台定时器节流到一分钟一次也够用），
-# 超过这个时长没有心跳的登记不再当成“窗口还在后台”——整窗关闭、崩溃、daemon 重启期间的关闭都送不出
-# pagehide 信标，光靠信标撤销登记会让 --new tmp 一直“排队”给一个不存在的窗口。
-WEB_SLEEP_MAX_SECONDS = 180.0
+WEB_GRACE_SECONDS = 3.0
+# 下发导航事件后同步等待客户端回传跳转 ACK（或完成换页重连）的最长耗时（秒）。
+WEB_ACK_TIMEOUT_SECONDS = 1.5
 # 窗口数上限（docs/窗口管理设计.md）：--new / 兜底要开新窗口时数一遍可计数窗口，达到上限就复用
 # 最旧的并把它的 id 换掉。daemon 发出新窗口地址后先记进“开页中”表，页面登记或超时后删除，
 # 否则连敲几次 --new 时每次数的都是“还没有新窗口”。
@@ -777,21 +775,18 @@ class NoteManagerDaemon:
         self._cli_next_id = 1
         self._add_active_job_id: int | None = None
         self._web_lock = threading.RLock()
+        self._web_cond = threading.Condition(self._web_lock)
         self._web_state_path = HOME_NM_DIR / "web_state.json"
         self._main_id: str | None = None
         self._main_disconnected_since: float | None = None
-        # 转入后台的页面（标签页还在，只是不持有 SSE）及其排队中的事件：后台标签页会主动断开
-        # SSE（见 web_client_js.py），daemon 仅凭连接表分不清“在后台”和“已关闭”，--new tmp /
-        # --id tmp 曾因此误判页面不存在而另开一个同 id 的标签页。现在页面转入后台前先登记，
-        # 指向它的事件先排队，页面回前台重连时在 init 之后下发。
-        self._web_sleeping: dict[str, dict] = {}
-        self._web_pending: dict[str, list[tuple[str, dict]]] = {}
-        # 开页中：daemon 刚发出新窗口地址、页面还没登记的 id（docs/窗口管理设计.md §2.2），
-        # 登记或 60 秒后删除；计数时算进去，连敲 --new 才不会每次都数成“还没有新窗口”。
+        # 开页中：daemon 刚发出新窗口地址、页面还没完成首次 WebSocket 握手的 id（≤60s）。
         self._web_opening: dict[str, dict] = {}
-        # 被复用窗口的 id 换代：旧 id → 新 id。新页面以新 id 登记（在线或后台）时，旧 id 的后台
-        # 登记与排队一并清掉——被中转复用的后台窗口不经过回前台就导航走了，不能只靠 pagehide 信标。
-        self._web_reid: dict[str, str] = {}
+        # 换页宽限：连接刚断开后等待同标签页新页面重连的短期过渡记录（≤3s），对外不暴露“后台”状态。
+        self._web_grace: dict[str, dict] = {}
+        # 被复用窗口的 id 换代：旧 id → {"new_id": str, "at": float}。新 id 握手时清理旧 id 宽限记录。
+        self._web_reid: dict[str, dict] = {}
+        # 正在同步等待客户端跳转确认（ack）的请求：request_id → {"target_id": str, "event": Event}。
+        self._web_acks: dict[str, dict] = {}
         self._load_web_state()
         self._stale_dirs: dict[str, str] = {}
         self._stale_dirs_lock = threading.Lock()
@@ -812,55 +807,141 @@ class NoteManagerDaemon:
         self._save_globals_timers: dict[str, threading.Timer] = {}
         self._save_globals_gen: dict[str, int] = {}
 
-    # ---- Web page (SSE client) registry ---------------------------------
+    # ---- Web window (persistent WebSocket) registry ---------------------
     @staticmethod
     def _valid_web_client_id(client_id: str) -> bool:
         return bool(_WEB_CLIENT_ID_RE.fullmatch(str(client_id or "").strip()))
 
     def _load_web_state(self) -> None:
         main_id = None
-        sleeping: dict[str, dict] = {}
         try:
             raw = self._web_state_path.read_text(encoding="utf-8")
             data = json.loads(raw)
             candidate = str(data.get("main_client_id") or "").strip()
             if self._valid_web_client_id(candidate):
                 main_id = candidate
-            # 后台页面登记跨 daemon 重启保留：重启期间浏览器里的后台标签页不会重连，
-            # 不保留的话重启后 --new ID 又会把它们当成不存在。
-            for cid, rec in (data.get("sleeping") or {}).items():
-                if self._valid_web_client_id(cid) and isinstance(rec, dict):
-                    sleeping[str(cid)] = {
-                        "path": self._normalize_web_path(str(rec.get("path") or "/")),
-                        "since": float(rec.get("since") or 0),
-                        "dirty": bool(rec.get("dirty")),
-                    }
         except (OSError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
             main_id = None
-            sleeping = {}
         self._main_id = main_id
         self._main_disconnected_since = time.time() if main_id else None
-        self._web_sleeping = sleeping
 
     def _save_web_state_locked(self) -> None:
         try:
             self._web_state_path.parent.mkdir(parents=True, exist_ok=True)
             self._web_state_path.write_text(
                 json.dumps(
-                    {"main_client_id": self._main_id, "sleeping": self._web_sleeping},
-                    ensure_ascii=False, indent=2,
+                    {"main_client_id": self._main_id},
+                    ensure_ascii=False,
+                    indent=2,
                 ),
                 encoding="utf-8",
             )
         except OSError as e:
-            logger.warning("保存 Web 页面状态失败: %s", e)
+            logger.warning("保存 Web 窗口状态失败: %s", e)
 
     def _new_web_client_id(self) -> str:
         for _ in range(30):
             client_id = "nm-" + secrets.token_hex(4)
-            if client_id != self._main_id and broadcaster.get_client(client_id) is None:
+            if (
+                client_id != self._main_id
+                and broadcaster.get_client(client_id) is None
+                and client_id not in self._web_opening
+                and client_id not in self._web_grace
+            ):
                 return client_id
         return "nm-" + secrets.token_hex(8)
+
+    def ack_web_client(self, client_id: str, request_id: str) -> bool:
+        """Record an explicit jump/delivery ACK sent by a window before navigating."""
+        rid = str(request_id or "").strip()
+        if not rid:
+            return False
+        with self._web_lock:
+            rec = self._web_acks.get(rid)
+            if not rec:
+                return False
+            rec["acked"] = True
+            rec["event"].set()
+            return True
+
+    def set_web_client_dirty(self, client_id: str, dirty: bool) -> dict:
+        """Update real-time unsaved-changes flag reported over WebSocket."""
+        cid = str(client_id or "").strip()
+        if not self._valid_web_client_id(cid):
+            return {"ok": False, "error": "无效的窗口 id"}
+        known = broadcaster.set_dirty(cid, bool(dirty))
+        return {"ok": True, "known": known}
+
+    def _deliver_with_ack(
+        self,
+        cid: str,
+        event_type: str,
+        payload: dict,
+        timeout: float | None = None,
+    ) -> bool:
+        """Deliver a navigation/search event to *cid* and wait for ACK.
+
+        If *cid* just disconnected for an in-tab page transition (present in
+        ``_web_grace``), waits up to *timeout* for the new page to reconnect
+        first.  If the window does not reconnect or fails to ACK within
+        *timeout*, drops the stalled connection/grace entry and returns False.
+        """
+        if not cid:
+            return False
+        if timeout is None:
+            timeout = WEB_ACK_TIMEOUT_SECONDS
+        deadline = time.monotonic() + max(0.05, timeout)
+
+        with self._web_lock:
+            client = broadcaster.get_client(cid)
+            while client is None:
+                self._prune_grace_locked(time.time())
+                if cid not in self._web_grace:
+                    return False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._web_grace.pop(cid, None)
+                    if self._main_id == cid:
+                        self._main_disconnected_since = 0.0
+                        self._maybe_elect_main_locked(time.time())
+                    return False
+                self._web_cond.wait(remaining)
+                client = broadcaster.get_client(cid)
+
+            if not client.supports_ack:
+                data = dict(payload or {})
+                needs_ack = False
+            else:
+                rid = secrets.token_hex(8)
+                data = dict(payload or {})
+                data["request_id"] = rid
+                ack_event = threading.Event()
+                self._web_acks[rid] = {
+                    "target_id": cid,
+                    "event": ack_event,
+                    "acked": False,
+                }
+                needs_ack = True
+
+        sent = broadcaster.send_to(cid, event_type, data)
+        if not needs_ack:
+            return sent
+        try:
+            if not sent:
+                return False
+            remaining = max(0.05, deadline - time.monotonic())
+            if ack_event.wait(remaining):
+                return True
+            broadcaster.drop_client(cid, client)
+            with self._web_lock:
+                self._web_grace.pop(cid, None)
+                if self._main_id == cid and broadcaster.get_client(cid) is None:
+                    self._main_disconnected_since = 0.0
+                    self._maybe_elect_main_locked(time.time())
+            return False
+        finally:
+            with self._web_lock:
+                self._web_acks.pop(rid, None)
 
     def _new_page_with_optional_id(
         self,
@@ -869,67 +950,46 @@ class NoteManagerDaemon:
         event_type: str,
         event_payload: dict,
     ) -> dict:
-        """Create a new page, or reuse a connected page with the requested id.
-
-        ``new_id`` is optional.  Without it a random id is generated, preserving
-        the old ``--new`` behavior.  With it, an already connected page is
-        navigated in place; otherwise the id is embedded in the new page URL.
-        """
+        """Create a new window, or reuse an existing window with the requested id."""
         requested = str(cmd.get("new_id", "") or "").strip()
         if requested and not self._valid_web_client_id(requested):
             return {
                 "ok": False,
-                "error": "页面 id 只能包含字母、数字、下划线和连字符，长度 1-40",
+                "error": "窗口 id 只能包含字母、数字、下划线和连字符，长度 1-40",
             }
 
         if requested:
+            if self._deliver_with_ack(requested, event_type, event_payload):
+                return {
+                    "ok": True,
+                    "message": f"已发送到已有窗口: {requested}",
+                    "url": target_url,
+                    "web_port": self.web_port,
+                    "delivered": True,
+                    "target_client": requested,
+                }
             with self._web_lock:
-                # 已登记为后台页面的优先按后台处理：信标在页面断开 SSE 之前发出，此后最多约一秒
-                # 连接表里还有它，但写进去的事件已经没人收了。
-                sleeping = requested in self._web_sleeping_locked()
-                existing = None if sleeping else broadcaster.get_client(requested)
-            if existing is not None:
-                if broadcaster.send_to(requested, event_type, event_payload):
+                self._prune_opening_locked(time.time())
+                opening_rec = self._web_opening.get(requested)
+                if opening_rec is not None:
+                    pending = [
+                        (t, p)
+                        for t, p in opening_rec.get("pending", [])
+                        if t != event_type
+                    ]
+                    pending.append((event_type, dict(event_payload or {})))
+                    opening_rec["pending"] = pending
+                    opening_rec["path"] = self._normalize_web_path(target_url)
                     return {
                         "ok": True,
-                        "message": f"已发送到已有页面: {requested}",
+                        "message": f"窗口 {requested} 正在打开，加载完成后立即跳转",
                         "url": target_url,
                         "web_port": self.web_port,
                         "delivered": True,
                         "target_client": requested,
                     }
-            if sleeping:
-                # 窗口在后台（标签页还在，只是不持有 SSE）：不另开同 id 的标签页；有在线窗口就经它
-                # 中转立即打开，没有就排队等它回前台。
-                with self._web_lock:
-                    result, sends = self._queue_for_sleeping_page_locked(
-                        requested, event_type, event_payload, {"url": target_url},
-                    )
-                for send in sends:
-                    send()
-                return result
-            with self._web_lock:
-                opening = requested in self._web_opening
-            if opening:
-                # 同一个 id 的窗口刚发出去还没登记（连敲两次 --new tmp）：不再发第二个同 id 的地址，
-                # 事件排给它，页面加载登记后立刻下发。
-                with self._web_lock:
-                    result, sends = self._queue_for_sleeping_page_locked(
-                        requested, event_type, event_payload, {"url": target_url},
-                        message=f"窗口 {requested} 正在打开，已排队：页面加载后打开",
-                    )
-                for send in sends:
-                    send()
-                return result
 
-        # 要多一个窗口了：按上限决定新开还是复用最旧的可计数窗口（docs/窗口管理设计.md §2.3）
-        with self._web_lock:
-            result, sends = self._open_or_reuse_locked(
-                requested, target_url, time.time(),
-            )
-        for send in sends:
-            send()
-        return result
+        return self._open_or_reuse(requested, target_url)
 
     # ---- 窗口数上限与复用（docs/窗口管理设计.md） ------------------------------
     def _max_windows(self) -> int:
@@ -953,55 +1013,106 @@ class NoteManagerDaemon:
             return "fixed"
         return "countable" if _AUTO_WINDOW_ID_RE.match(str(client_id or "")) else "named"
 
+    def _prune_reid_locked(self, now: float) -> None:
+        expired = [
+            old
+            for old, rec in self._web_reid.items()
+            if now - float((rec or {}).get("at") or 0) > WEB_OPENING_TTL_SECONDS
+        ]
+        for old in expired:
+            self._web_reid.pop(old, None)
+
     def _retire_replaced_window_locked(self, cid: str) -> None:
-        """cid 是某次复用换出来的新 id：旧 id 的后台登记、排队与开页中记录全部作废。"""
-        for old, new in list(self._web_reid.items()):
+        """cid 是某次复用换出来的新 id：旧 id 的宽限与开页中记录一并清理。"""
+        for old, rec in list(self._web_reid.items()):
+            new = rec.get("new_id") if isinstance(rec, dict) else rec
             if new != cid:
                 continue
             self._web_reid.pop(old, None)
-            if self._web_sleeping.pop(old, None) is not None:
-                self._save_web_state_locked()
-            self._web_pending.pop(old, None)
+            self._web_grace.pop(old, None)
             self._web_opening.pop(old, None)
 
     def _prune_opening_locked(self, now: float) -> None:
         expired = [
-            cid for cid, rec in self._web_opening.items()
+            cid
+            for cid, rec in self._web_opening.items()
             if now - float(rec.get("at") or 0) > WEB_OPENING_TTL_SECONDS
         ]
         for cid in expired:
             self._web_opening.pop(cid, None)
 
+    def _prune_grace_locked(self, now: float) -> dict[str, dict]:
+        expired = [
+            cid
+            for cid, rec in self._web_grace.items()
+            if now - float(rec.get("at") or 0) > WEB_GRACE_SECONDS
+        ]
+        for cid in expired:
+            self._web_grace.pop(cid, None)
+        return self._web_grace
+
     def _window_records_locked(self, now: float | None = None) -> list[dict]:
-        """三张表合成的窗口记录（调用方持 _web_lock）：在线、后台、开页中。"""
+        """合成的窗口记录（调用方持 _web_lock）：在线、换页宽限、开页中。"""
         now = time.time() if now is None else now
         self._prune_opening_locked(now)
+        self._prune_grace_locked(now)
+        self._prune_reid_locked(now)
+        seen: set[str] = set()
         recs = []
         for c in broadcaster.list_clients():
+            seen.add(c.id)
             recs.append({
-                "id": c.id, "path": c.path, "online": True, "opening": False,
-                "dirty": bool(c.dirty), "last_active": c.last_active,
+                "id": c.id,
+                "path": c.path,
+                "online": True,
+                "grace": False,
+                "opening": False,
+                "dirty": bool(c.dirty),
+                "last_active": c.last_active,
                 "kind": self._window_kind(c.id, c.path),
             })
-        for cid, rec in self._web_sleeping_locked(now).items():
+        for cid, rec in self._web_grace.items():
+            if cid in seen or cid in self._web_reid:
+                continue
+            seen.add(cid)
             path = str(rec.get("path") or "/")
             recs.append({
-                "id": cid, "path": path, "online": False, "opening": False,
-                "dirty": bool(rec.get("dirty")), "last_active": float(rec.get("since") or 0),
+                "id": cid,
+                "path": path,
+                "online": False,
+                "grace": True,
+                "opening": False,
+                "dirty": bool(rec.get("dirty")),
+                "last_active": float(rec.get("last_active") or rec.get("at") or 0),
                 "kind": self._window_kind(cid, path),
             })
         for cid, rec in self._web_opening.items():
+            if cid in seen:
+                continue
+            seen.add(cid)
             path = str(rec.get("path") or "")
             recs.append({
-                "id": cid, "path": path, "online": False, "opening": True, "dirty": False,
-                "last_active": float(rec.get("at") or 0), "kind": self._window_kind(cid, path),
+                "id": cid,
+                "path": path,
+                "online": False,
+                "grace": False,
+                "opening": True,
+                "dirty": False,
+                "last_active": float(rec.get("at") or 0),
+                "kind": self._window_kind(cid, path),
             })
         return recs
 
-    def _open_new_window_locked(self, requested: str, target_url: str, now: float) -> dict:
+    def _open_new_window_locked(
+        self, requested: str, target_url: str, now: float
+    ) -> dict:
         new_id = requested or self._new_web_client_id()
         new_url = self._append_query_param(target_url, "nm_client_id", new_id)
-        self._web_opening[new_id] = {"at": now, "path": self._normalize_web_path(target_url)}
+        self._web_opening[new_id] = {
+            "at": now,
+            "path": self._normalize_web_path(target_url),
+            "pending": [],
+        }
         return {
             "ok": True,
             "message": f"已在新窗口打开: {target_url}",
@@ -1012,78 +1123,63 @@ class NoteManagerDaemon:
             "delivered": False,
         }
 
-    def _open_or_reuse_locked(
-        self, requested: str, target_url: str, now: float,
-    ) -> tuple[dict, list]:
-        """要开一个新窗口时的决策：未到上限（或上限为 0）新开；到了上限复用最旧的可计数
-        窗口并换 id；候选为空（全是命名窗口或有未保存修改）仍然新开。
+    def _open_or_reuse(self, requested: str, target_url: str) -> dict:
+        """要开一个新窗口时的决策：未到上限新开；到了上限挑最旧且非 dirty 的可计数窗口复用并等 ACK。
 
-        返回 (响应, 待发送动作)。发送动作在锁外执行：往浏览器 socket 写不能占着
-        _web_lock，一个卡住的页面不能拖住所有页面的登记。
+        若候选窗口无响应（ACK 超时被剔除），自动顺延尝试下一个候选；无可用候选时退回新开。
         """
-        limit = self._max_windows()
-        countable = [r for r in self._window_records_locked(now) if r["kind"] == "countable"]
-        note = None
-        if limit and len(countable) >= limit:
-            reused = self._reuse_window_locked(countable, requested, target_url, now)
-            if reused is not None:
-                return reused
-            note = "可计数的窗口全是命名窗口或有未保存修改，不计入上限；已新开窗口"
-        result = self._open_new_window_locked(requested, target_url, now)
-        if note:
-            result["limit_note"] = note
-            result["message"] += "（" + note + "）"
-        return result, []
+        tried: set[str] = set()
+        while True:
+            now = time.time()
+            with self._web_lock:
+                limit = self._max_windows()
+                countable = [
+                    r
+                    for r in self._window_records_locked(now)
+                    if r["kind"] == "countable"
+                ]
+                if not limit or len(countable) < limit:
+                    return self._open_new_window_locked(requested, target_url, now)
+                candidates = [
+                    r
+                    for r in countable
+                    if not r["dirty"]
+                    and not r["opening"]
+                    and r["id"] not in tried
+                ]
+                if not candidates:
+                    note = "可计数的窗口全是命名窗口或有未保存修改，不计入上限；已新开窗口"
+                    result = self._open_new_window_locked(requested, target_url, now)
+                    result["limit_note"] = note
+                    result["message"] += "（" + note + "）"
+                    return result
+                victim = min(candidates, key=lambda r: (r["last_active"], r["id"]))
+                old = victim["id"]
+                tried.add(old)
+                new_id = requested or self._new_web_client_id()
+                new_url = self._append_query_param(
+                    target_url, "nm_client_id", new_id
+                )
 
-    def _reuse_window_locked(
-        self, countable: list[dict], requested: str, target_url: str, now: float,
-    ) -> tuple[dict, list] | None:
-        """挑最旧（最近活动最早）且没有未保存修改的可计数窗口，把带新 id 的地址投给它。"""
-        candidates = [r for r in countable if not r["dirty"] and not r["opening"]]
-        if not candidates:
-            return None
-        victim = min(candidates, key=lambda r: (r["last_active"], r["id"]))
-        old = victim["id"]
-        new_id = requested or self._new_web_client_id()
-        new_url = self._append_query_param(target_url, "nm_client_id", new_id)
-        rid = secrets.token_hex(8)
-        data = {"url": new_url, "request_id": rid}
-        sends: list = []
-        if victim["online"]:
-            via = "direct"
-            sends.append(lambda: broadcaster.send_to(old, "cli_view", data))
-        else:
-            # 后台窗口没有 SSE：先排队兜底，有在线窗口就经它中转（docs/窗口管理设计.md §2.4）
-            self._web_pending[old] = [("cli_view", data)]
-            if broadcaster.has_clients():
-                via = "relay"
-                envelope = {"target": old, "event": "cli_view", "data": data, "request_id": rid}
-                sends.append(lambda: broadcaster.broadcast("cli_relay", envelope))
-            else:
-                via = "queued"
-        self._web_reid[old] = new_id
-        if self._main_id == old:
-            # 被复用的是默认窗口：角色转给新 id，否则几秒后会落到别的在线窗口上
-            self._main_id = new_id
-            self._main_disconnected_since = None
-            self._save_web_state_locked()
-        where = "" if via == "direct" else "（在后台）"
-        how = {"direct": "", "relay": "，已即时打开", "queued": "，切回该窗口时打开"}[via]
-        message = f"已达窗口上限 {self._max_windows()}，复用最旧窗口 {old}，新窗口 {new_id}{where}{how}"
-        result = {
-            "ok": True,
-            "reused": True,
-            "via": via,
-            "queued": via == "queued",
-            "delivered": via != "queued",
-            "old_client": old,
-            "target_client": new_id,
-            "message": message,
-            "url": target_url,
-            "web_port": self.web_port,
-            "sleeping": self._web_sleeping_payloads_locked(now),
-        }
-        return result, sends
+            if self._deliver_with_ack(old, "cli_view", {"url": new_url}):
+                with self._web_lock:
+                    self._web_reid[old] = {"new_id": new_id, "at": time.time()}
+                    self._web_grace.pop(old, None)
+                    if self._main_id == old:
+                        self._main_id = new_id
+                        self._main_disconnected_since = None
+                        self._save_web_state_locked()
+                return {
+                    "ok": True,
+                    "reused": True,
+                    "via": "direct",
+                    "delivered": True,
+                    "old_client": old,
+                    "target_client": new_id,
+                    "message": f"已达窗口上限 {limit}，复用最旧窗口 {old}，新窗口 {new_id}",
+                    "url": target_url,
+                    "web_port": self.web_port,
+                }
 
     @staticmethod
     def _normalize_web_path(path: str) -> str:
@@ -1115,136 +1211,23 @@ class NoteManagerDaemon:
         out.sort(key=lambda c: (not c["is_main"], -c["last_active"], c["id"]))
         return out
 
-    def _find_web_client_locked(self, raw: str) -> str | None:
+    def _find_web_client_locked(
+        self, raw: str, *, include_grace: bool = False, now: float | None = None
+    ) -> str | None:
         wanted = str(raw or "").strip()
         if not wanted:
             return None
-        if broadcaster.get_client(wanted) is not None:
+        online_ids = [c.id for c in broadcaster.list_clients()]
+        pool = list(online_ids)
+        if include_grace:
+            ts = time.time() if now is None else now
+            for gid in self._prune_grace_locked(ts):
+                if gid not in pool and gid not in self._web_reid:
+                    pool.append(gid)
+        if wanted in pool:
             return wanted
-        matches = [c.id for c in broadcaster.list_clients() if c.id.startswith(wanted)]
+        matches = [cid for cid in pool if cid.startswith(wanted)]
         return matches[0] if len(matches) == 1 else None
-
-    def _web_sleeping_locked(self, now: float | None = None) -> dict[str, dict]:
-        """后台页面表（调用方持 _web_lock）；顺带清掉超过保留时长的登记。"""
-        now = time.time() if now is None else now
-        expired = [
-            cid for cid, rec in self._web_sleeping.items()
-            if now - float((rec or {}).get("since") or 0) > WEB_SLEEP_MAX_SECONDS
-        ]
-        if expired:
-            for cid in expired:
-                self._web_sleeping.pop(cid, None)
-                self._web_pending.pop(cid, None)
-            self._save_web_state_locked()
-        return self._web_sleeping
-
-    def _web_sleeping_payloads_locked(self, now: float | None = None) -> list[dict]:
-        """后台页面列表，字段与在线页面一致（``asleep`` 为 True），供 status / 错误提示使用。"""
-        out = []
-        for cid, rec in self._web_sleeping_locked(now).items():
-            path = str(rec.get("path") or "/")
-            since = round(float(rec.get("since") or 0), 3)
-            out.append({
-                "id": cid,
-                "path": path,
-                "project": self._project_from_path(path),
-                "connected_at": since,
-                "last_active": since,
-                "is_main": cid == self._main_id,
-                "asleep": True,
-                "dirty": bool(rec.get("dirty")),
-                "kind": self._window_kind(cid, path),
-            })
-        out.sort(key=lambda c: (-c["last_active"], c["id"]))
-        return out
-
-    def _find_sleeping_page_locked(self, raw: str) -> str | None:
-        """按 id 或唯一前缀找后台页面。"""
-        wanted = str(raw or "").strip()
-        if not wanted:
-            return None
-        sleeping = self._web_sleeping_locked()
-        if wanted in sleeping:
-            return wanted
-        matches = [cid for cid in sleeping if cid.startswith(wanted)]
-        return matches[0] if len(matches) == 1 else None
-
-    def sleep_web_client(self, client_id: str, path: str = "", dirty: bool = False) -> dict:
-        """页面转入后台（即将断开 SSE）时的信标：登记为后台页面。
-
-        ``dirty``：源码有未保存修改，复用窗口时跳过它（beforeunload 会拦住导航）。
-        """
-        cid = str(client_id or "").strip()
-        if not self._valid_web_client_id(cid):
-            return {"ok": False, "error": "无效的窗口 id"}
-        with self._web_lock:
-            self._web_sleeping[cid] = {
-                "path": self._normalize_web_path(path),
-                "since": time.time(),
-                "dirty": bool(dirty),
-            }
-            self._web_opening.pop(cid, None)
-            self._retire_replaced_window_locked(cid)
-            self._save_web_state_locked()
-        return {"ok": True, "id": cid}
-
-    def gone_web_client(self, client_id: str) -> dict:
-        """页面关闭（pagehide 且不进 bfcache）时的信标：撤销后台登记与排队事件。
-
-        仍在线的页面忽略：同标签页导航时新页面可能已先重连，迟到的信标不能把它踢掉；
-        这种页面本来也不在后台登记里。
-        """
-        cid = str(client_id or "").strip()
-        if not self._valid_web_client_id(cid):
-            return {"ok": False, "error": "无效的页面 id"}
-        with self._web_lock:
-            if broadcaster.get_client(cid) is not None:
-                return {"ok": True, "ignored": True}
-            if cid in self._web_sleeping:
-                self._web_sleeping.pop(cid, None)
-                self._web_pending.pop(cid, None)
-                self._save_web_state_locked()
-        return {"ok": True}
-
-    def _queue_for_sleeping_page_locked(
-        self, cid: str, event_type: str, payload: dict, extra: dict | None = None,
-        message: str | None = None,
-    ) -> tuple[dict, list]:
-        """给后台窗口投递一个事件：有在线窗口就经它中转（BroadcastChannel，目标窗口在后台立刻
-        导航），同时排队兜底；没有在线窗口只能排队，等它回前台重连时在 init 之后下发。
-
-        返回 (响应, 待发送动作)；动作在锁外执行。
-        """
-        rid = secrets.token_hex(8)
-        data = dict(payload or {})
-        data["request_id"] = rid
-        queue = [(t, p) for t, p in self._web_pending.get(cid, []) if t != event_type]
-        queue.append((event_type, data))
-        self._web_pending[cid] = queue
-        sends: list = []
-        if broadcaster.has_clients():
-            via = "relay"
-            envelope = {"target": cid, "event": event_type, "data": data, "request_id": rid}
-            sends.append(lambda: broadcaster.broadcast("cli_relay", envelope))
-        else:
-            via = "queued"
-        out = dict(extra or {})
-        if message is None:
-            message = (
-                f"窗口 {cid} 在后台，已打开（切到该标签页查看）" if via == "relay"
-                else f"窗口 {cid} 在后台，当前没有在线窗口可中转，已排队：切回该窗口时打开"
-            )
-        out.update({
-            "ok": True,
-            "queued": via == "queued",
-            "delivered": via == "relay",
-            "via": via,
-            "target_client": cid,
-            "message": message,
-            "web_port": self.web_port,
-            "sleeping": self._web_sleeping_payloads_locked(),
-        })
-        return out, sends
 
     def _maybe_elect_main_locked(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
@@ -1266,36 +1249,79 @@ class NoteManagerDaemon:
                 self._save_web_state_locked()
             return
 
-        # Most recently active secondary takes over; fall back to connect time.
         best = max(clients, key=lambda c: (c.last_active, c.connected_at, c.id))
         if best.id != self._main_id:
             self._main_id = best.id
             self._main_disconnected_since = None
             self._save_web_state_locked()
 
-    def register_web_client(self, wfile, client_id: str, path: str, dirty: bool = False) -> dict:
-        """Register an SSE page and return its routing info for the init event.
-
-        ``dirty``：页面重连时带上自己是否有未保存修改；开页中的登记随登记一并撤销。
-        """
+    def register_web_client(
+        self,
+        wfile,
+        client_id: str,
+        path: str,
+        dirty: bool = False,
+        *,
+        id_source: str = "random",
+        tab_token: str = "",
+        supports_ack: bool = False,
+    ) -> dict:
+        """Register a WebSocket window, arbitrating any duplicate ID collisions."""
         now = time.time()
         cid = str(client_id or "").strip()
+        src = str(id_source or "random").strip().lower()
+        if src not in ("url", "name", "random"):
+            src = "random"
+        tab = str(tab_token or "").strip()
         if not self._valid_web_client_id(cid):
             cid = self._new_web_client_id()
+            src = "random"
         norm_path = self._normalize_web_path(path)
         project = self._project_from_path(norm_path)
+        post_sends: list = []
 
         with self._web_lock:
+            self._prune_opening_locked(now)
+            self._prune_grace_locked(now)
+            self._prune_reid_locked(now)
+
             existing = broadcaster.get_client(cid)
-            replaced = existing is not None and existing.wfile is not wfile
-            broadcaster.add_client(cid, wfile, norm_path, project, dirty=dirty)
-            self._web_opening.pop(cid, None)
+            replaced = False
+            if existing is not None and existing.wfile is not wfile:
+                same_tab = (bool(tab) and existing.tab_token == tab) or (
+                    not tab and not existing.tab_token
+                )
+                if same_tab:
+                    replaced = True
+                elif src == "url":
+                    # daemon 明确签发的新窗口地址优先：既有同名窗口让出并改用新的自动 id
+                    displaced_id = self._new_web_client_id()
+                    broadcaster.rename_client(cid, displaced_id)
+                    post_sends.append(
+                        lambda did=displaced_id: broadcaster.send_to(
+                            did,
+                            "reid",
+                            {"client_id": did},
+                            touch_active=False,
+                        )
+                    )
+                else:
+                    # 复制标签页或卸载页恢复撞上已有同名在线窗口：新来者改用新的自动 id
+                    cid = self._new_web_client_id()
+
+            broadcaster.add_client(
+                cid,
+                wfile,
+                norm_path,
+                project,
+                dirty=dirty,
+                tab_token=tab,
+                supports_ack=supports_ack,
+            )
+            opening_rec = self._web_opening.pop(cid, None)
+            pending = list((opening_rec or {}).get("pending") or [])
+            self._web_grace.pop(cid, None)
             self._retire_replaced_window_locked(cid)
-            # 回前台重连：撤销后台登记，取出排队的事件，由 SSE 处理在 init 之后下发
-            woke = self._web_sleeping.pop(cid, None)
-            pending = self._web_pending.pop(cid, [])
-            if woke is not None:
-                self._save_web_state_locked()
 
             if self._main_id is None:
                 self._main_id = cid
@@ -1306,6 +1332,7 @@ class NoteManagerDaemon:
             else:
                 self._maybe_elect_main_locked(now)
 
+            self._web_cond.notify_all()
             clients = self._web_client_payloads_locked()
             return {
                 "client_id": cid,
@@ -1315,23 +1342,37 @@ class NoteManagerDaemon:
                     self._main_id and broadcaster.get_client(self._main_id) is not None
                 ),
                 "clients": clients,
-                "sleeping": self._web_sleeping_payloads_locked(now),
                 "replaced_existing": replaced,
                 "pending": pending,
+                "post_sends": post_sends,
             }
 
     def unregister_web_client(self, wfile) -> None:
-        """Remove a page; keep main role through the grace period on navigation."""
+        """Remove a disconnected window; keep a 3s grace record for same-tab transitions."""
+        now = time.time()
         with self._web_lock:
-            broadcaster.remove_client(wfile)
-            # The broadcaster may already have pruned this wfile after a write
-            # failure, so don't rely on the return value here.
+            removed = broadcaster.remove_client(wfile)
+            if (
+                removed is not None
+                and broadcaster.get_client(removed.id) is None
+                and removed.id not in self._web_reid
+            ):
+                self._web_grace[removed.id] = {
+                    "tab_token": removed.tab_token,
+                    "path": removed.path,
+                    "project": removed.project,
+                    "last_active": removed.last_active,
+                    "dirty": removed.dirty,
+                    "at": now,
+                }
             if self._main_id and broadcaster.get_client(self._main_id) is None:
                 if self._main_disconnected_since is None:
-                    self._main_disconnected_since = time.time()
+                    self._main_disconnected_since = now
 
-    def touch_web_client(self, client_id: str, dirty: bool | None = None) -> dict:
-        """页面聚焦 / 回到前台的活跃信标；``dirty`` 带上时同步它的未保存修改状态。"""
+    def touch_web_client(
+        self, client_id: str, dirty: bool | None = None
+    ) -> dict:
+        """窗口聚焦 / 可见性激活时刷新活跃时间与未保存状态。"""
         cid = str(client_id or "").strip()
         if not self._valid_web_client_id(cid):
             return {"ok": False, "error": "无效的窗口 id"}
@@ -1339,16 +1380,15 @@ class NoteManagerDaemon:
         return {"ok": True, "known": known}
 
     def handle_main(self, cmd: dict) -> dict:
-        """Show or change the main page (default target of view/search)."""
+        """Show or change the default window (target of view/search)."""
         raw = str(cmd.get("client", "") or "").strip()
         now = time.time()
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             clients = self._web_client_payloads_locked()
-            sleeping = self._web_sleeping_payloads_locked(now)
             if not raw:
                 main = self._main_id
-                message = f"当前主页面: {main}" if main else "当前没有主页面"
+                message = f"当前默认窗口: {main}" if main else "当前没有默认窗口"
                 return {
                     "ok": True,
                     "message": message,
@@ -1357,26 +1397,23 @@ class NoteManagerDaemon:
                         main and broadcaster.get_client(main) is not None
                     ),
                     "clients": clients,
-                    "sleeping": sleeping,
                 }
-            cid = self._find_web_client_locked(raw)
+            cid = self._find_web_client_locked(raw, now=now)
             if not cid:
                 return {
                     "ok": False,
-                    "error": f"找不到已连接的页面: {raw}",
+                    "error": f"找不到已连接的窗口: {raw}",
                     "clients": clients,
-                    "sleeping": sleeping,
                 }
             self._main_id = cid
             self._main_disconnected_since = None
             self._save_web_state_locked()
             return {
                 "ok": True,
-                "message": f"主页面已设为 {cid}",
+                "message": f"默认窗口已设为 {cid}",
                 "main_client": cid,
                 "main_connected": True,
                 "clients": self._web_client_payloads_locked(),
-                "sleeping": self._web_sleeping_payloads_locked(),
             }
 
     @staticmethod
@@ -2699,7 +2736,6 @@ class NoteManagerDaemon:
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             web_clients = self._web_client_payloads_locked()
-            sleeping_clients = self._web_sleeping_payloads_locked(now)
             window_count = sum(
                 1 for r in self._window_records_locked(now) if r["kind"] == "countable"
             )
@@ -2723,8 +2759,6 @@ class NoteManagerDaemon:
                 "startup_complete": self._startup_complete_event.is_set(),
                 "clients": web_clients,
                 "client_count": len(web_clients),
-                "sleeping": sleeping_clients,
-                "sleeping_count": len(sleeping_clients),
                 "max_windows": self._max_windows(),
                 "window_count": window_count,
                 "main_client": main_client,
@@ -2898,64 +2932,81 @@ class NoteManagerDaemon:
 
         raw_target = str(cmd.get("target", "") or "").strip()
         now = time.time()
-        deferred = None
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             clients = self._web_client_payloads_locked()
-            sleeping = self._web_sleeping_payloads_locked(now)
             if raw_target:
-                # 后台页面优先（信标先于断开 SSE 发出，连接表里可能还残留它）
-                sleeping_target = self._find_sleeping_page_locked(raw_target)
-                target = None if sleeping_target else self._find_web_client_locked(raw_target)
+                target = self._find_web_client_locked(
+                    raw_target, include_grace=True, now=now
+                )
                 if not target:
-                    # 窗口在后台：经在线窗口中转立即打开，没有在线窗口就排队；不算找不到
-                    if sleeping_target:
-                        deferred = self._queue_for_sleeping_page_locked(
-                            sleeping_target, "cli_search", payload,
-                            {"url": open_url, "clients": clients, "main_client": self._main_id,
-                             "main_connected": False},
-                        )
-                    else:
-                        return {
+                    return {
                         "ok": False,
-                            "error": f"找不到已连接的页面: {raw_target}",
-                            "clients": clients,
-                            "sleeping": sleeping,
-                        }
+                        "error": f"找不到已连接的窗口: {raw_target}",
+                        "clients": clients,
+                    }
             else:
-                target = self._main_id if (
-                    self._main_id and broadcaster.get_client(self._main_id) is not None
-                ) else None
+                target = (
+                    self._main_id
+                    if self._main_id
+                    and (
+                        broadcaster.get_client(self._main_id) is not None
+                        or self._main_id in self._prune_grace_locked(now)
+                    )
+                    else None
+                )
+
+        delivered = (
+            self._deliver_with_ack(target, "cli_search", payload)
+            if target
+            else False
+        )
+        if not delivered and raw_target:
+            with self._web_lock:
+                clients = self._web_client_payloads_locked()
+            return {
+                "ok": False,
+                "error": f"窗口 {target} 无响应或已关闭",
+                "clients": clients,
+            }
+        if not delivered and not raw_target:
+            # 默认窗口在换页宽限期内实际已关闭：若此时已选出新的默认窗口，再投一次
+            with self._web_lock:
+                self._maybe_elect_main_locked(time.time())
+                fallback = (
+                    self._main_id
+                    if self._main_id
+                    and self._main_id != target
+                    and broadcaster.get_client(self._main_id) is not None
+                    else None
+                )
+            if fallback and self._deliver_with_ack(fallback, "cli_search", payload):
+                target = fallback
+                delivered = True
+
+        with self._web_lock:
+            clients = self._web_client_payloads_locked()
             main_client = self._main_id
             main_connected = bool(
                 main_client and broadcaster.get_client(main_client) is not None
             )
 
-        if deferred is not None:
-            result, sends = deferred
-            for send in sends:
-                send()
-            return result
-        delivered = broadcaster.send_to(target, "cli_search", payload) if target else False
         if delivered:
             message = f"已发送搜索: {query}"
             if target:
-                message += f"（页面 {target}）"
-        elif raw_target:
-            message = f"页面 {raw_target} 已断开"
+                message += f"（窗口 {target}）"
         else:
-            message = "没有可用的主页面，搜索结果仅在终端显示"
+            message = "没有可用的默认窗口，搜索结果仅在终端显示"
         return {
             "ok": True,
             "message": message,
             "url": open_url,
             "web_port": self.web_port,
             "delivered": delivered,
-            "target_client": target,
+            "target_client": target if delivered else None,
             "main_client": main_client,
             "main_connected": main_connected,
             "clients": clients,
-            "sleeping": sleeping,
         }
 
     def handle_default(self, cmd: dict) -> dict:
@@ -3189,70 +3240,85 @@ class NoteManagerDaemon:
 
         raw_target = str(cmd.get("target", "") or "").strip()
         now = time.time()
-        deferred = None
         with self._web_lock:
             self._maybe_elect_main_locked(now)
             clients = self._web_client_payloads_locked()
-            sleeping = self._web_sleeping_payloads_locked(now)
             if raw_target:
-                # 后台页面优先（信标先于断开 SSE 发出，连接表里可能还残留它）
-                sleeping_target = self._find_sleeping_page_locked(raw_target)
-                target = None if sleeping_target else self._find_web_client_locked(raw_target)
+                target = self._find_web_client_locked(
+                    raw_target, include_grace=True, now=now
+                )
                 if not target:
-                    # 窗口在后台：经在线窗口中转立即打开，没有在线窗口就排队；不算找不到
-                    if sleeping_target:
-                        deferred = self._queue_for_sleeping_page_locked(
-                            sleeping_target, "cli_view", {"url": target_url},
-                            {"url": target_url, "clients": clients, "main_client": self._main_id,
-                             "main_connected": False},
-                        )
-                    else:
-                        return {
+                    return {
                         "ok": False,
-                            "error": f"找不到已连接的页面: {raw_target}",
-                            "clients": clients,
-                            "sleeping": sleeping,
-                        }
+                        "error": f"找不到已连接的窗口: {raw_target}",
+                        "clients": clients,
+                    }
             elif cmd.get("prefer_active"):
-                # Explorer/context-menu opens should navigate the tab the user
-                # was last looking at, not necessarily the main page.
                 target = (
                     max(clients, key=lambda c: c["last_active"])["id"]
-                    if clients else None
+                    if clients
+                    else None
                 )
             else:
-                target = self._main_id if (
-                    self._main_id and broadcaster.get_client(self._main_id) is not None
-                ) else None
+                target = (
+                    self._main_id
+                    if self._main_id
+                    and (
+                        broadcaster.get_client(self._main_id) is not None
+                        or self._main_id in self._prune_grace_locked(now)
+                    )
+                    else None
+                )
+
+        delivered = (
+            self._deliver_with_ack(target, "cli_view", {"url": target_url})
+            if target
+            else False
+        )
+        if not delivered and raw_target:
+            with self._web_lock:
+                clients = self._web_client_payloads_locked()
+            return {
+                "ok": False,
+                "error": f"窗口 {target} 无响应或已关闭",
+                "clients": clients,
+            }
+        if not delivered and not raw_target:
+            # 默认窗口刚被关闭（宽限期超时已清掉）：若选出了其他在线窗口则投给它，否则走开新窗口/上限复用
+            with self._web_lock:
+                self._maybe_elect_main_locked(time.time())
+                fallback = (
+                    self._main_id
+                    if self._main_id
+                    and self._main_id != target
+                    and broadcaster.get_client(self._main_id) is not None
+                    else None
+                )
+            if fallback and self._deliver_with_ack(
+                fallback, "cli_view", {"url": target_url}
+            ):
+                target = fallback
+                delivered = True
+
+        with self._web_lock:
+            clients = self._web_client_payloads_locked()
             main_client = self._main_id
             main_connected = bool(
                 main_client and broadcaster.get_client(main_client) is not None
             )
 
-        if deferred is not None:
-            result, sends = deferred
-            for send in sends:
-                send()
-            return result
-        delivered = broadcaster.send_to(target, "cli_view", {"url": target_url}) if target else False
         if not delivered and not raw_target:
-            # 没有可投递的窗口（daemon 刚启动、页面都在后台……）：开新窗口的决策在 daemon——
-            # 未到上限发 new_url 由命令行打开，到了上限复用最旧窗口（docs/窗口管理设计.md §2.3）。
-            with self._web_lock:
-                result, sends = self._open_or_reuse_locked("", target_url, time.time())
-            for send in sends:
-                send()
+            result = self._open_or_reuse("", target_url)
             if result.get("new_client_id"):
                 result["message"] = "没有可用的窗口，" + result["message"]
             result.update({
-                "main_client": main_client, "main_connected": main_connected,
-                "clients": clients, "sleeping": sleeping,
+                "main_client": main_client,
+                "main_connected": main_connected,
+                "clients": clients,
             })
             return result
         if delivered:
             message += f"（窗口 {target}）"
-        elif raw_target:
-            message = f"窗口 {raw_target} 已断开"
         return {
             "ok": True,
             "message": message,
@@ -3263,7 +3329,6 @@ class NoteManagerDaemon:
             "main_client": main_client,
             "main_connected": main_connected,
             "clients": clients,
-            "sleeping": sleeping,
         }
 
     def get_help_html_dir(self) -> Path:

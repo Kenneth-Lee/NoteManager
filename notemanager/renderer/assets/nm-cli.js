@@ -191,9 +191,9 @@
     var es = window.NM_EVENT_SOURCE;
     if (es && es !== hooked) {
       hooked = es;
-      es.addEventListener('cli_output', function (e) { try { onOutput(JSON.parse(e.data)); } catch (err) {} });
-      es.addEventListener('cli_done', function (e) { try { onDone(JSON.parse(e.data)); } catch (err) {} });
-      es.addEventListener('error', function () { setTimeout(onDisconnected, 300); });
+      es.addEventListener('cli_output', function (e) { if (es === hooked) { try { onOutput(JSON.parse(e.data)); } catch (err) {} } });
+      es.addEventListener('cli_done', function (e) { if (es === hooked) { try { onDone(JSON.parse(e.data)); } catch (err) {} } });
+      es.addEventListener('error', function () { if (es === hooked) setTimeout(onDisconnected, 300); });
     }
     setTimeout(hookEvents, 500);
   }

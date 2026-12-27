@@ -4431,15 +4431,19 @@ def test_split_sse_build_complete_refreshes_render_panel(tmp_path):
             return super().translate_path(path)
 
         def do_GET(self):
-            if self.path.startswith("/api/events"):
+            if self.path.startswith("/api/ws"):
+                from notemanager.web import ws_accept_handshake, ws_encode_event, ws_read_frame
+                if not ws_accept_handshake(self):
+                    return
                 # 挂住直到页面 probe 就绪，再推送一次 build_complete，保持连接。
                 trigger.wait(timeout=20)
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.end_headers()
-                self.wfile.write(b'event: build_complete\ndata: {"project": 0}\n\n')
-                self.wfile.flush()
-                time_mod.sleep(30)
+                try:
+                    self.wfile.write(ws_encode_event("build_complete", {"project": 0}))
+                    self.wfile.flush()
+                    ws_read_frame(self.rfile)
+                except Exception:
+                    pass
+                self.close_connection = True
                 return
             if self.path == "/nm-trigger":
                 trigger.set()

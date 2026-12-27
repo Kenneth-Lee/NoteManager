@@ -228,18 +228,18 @@ def test_diag_split_sse_build_complete_refreshes_review_artifacts(tmp_path):
             return super().translate_path(path)
 
         def do_GET(self):
-            if self.path.startswith("/api/events"):
+            if self.path.startswith("/api/ws"):
+                from notemanager.web import ws_accept_handshake, ws_encode_event, ws_read_frame
+                if not ws_accept_handshake(self):
+                    return
                 trigger.wait(timeout=20)
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                body = 'event: build_complete\ndata: {"directory": "x", "project": 0}\n\n'
                 try:
-                    self.wfile.write(body.encode("utf-8"))
+                    self.wfile.write(ws_encode_event("build_complete", {"directory": "x", "project": 0}))
                     self.wfile.flush()
+                    ws_read_frame(self.rfile)
                 except Exception:
                     pass
+                self.close_connection = True
                 return
             if self.path == "/nm-trigger":
                 trigger.set()

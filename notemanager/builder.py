@@ -1999,6 +1999,7 @@ def _ensure_overview_assets(html_dir) -> None:
     if (
         ".nm-overview" not in css
         or "nmRevealSidebarDir" not in js
+        or "/api/ws" not in js
         or "Radial directory graph" not in overview_js
         or "nmOpenOverviewDir" not in overview_js
         or "backlinks / related documents" not in relations_js

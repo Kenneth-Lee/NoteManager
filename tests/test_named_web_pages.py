@@ -51,8 +51,7 @@ def daemon(tmp_path, monkeypatch):
     d._web_state_path = tmp_path / "web_state.json"
     d._main_id = None
     d._main_disconnected_since = None
-    d._web_sleeping = {}
-    d._web_pending = {}
+    d._web_grace = {}
     d._web_opening = {}
     yield d
     for client in list(broadcaster.list_clients()):
@@ -78,8 +77,13 @@ def test_invalid_named_page_is_rejected(daemon):
 
 def test_existing_named_page_is_reused(daemon, monkeypatch):
     import notemanager.daemon as daemon_mod
+    from types import SimpleNamespace
 
-    monkeypatch.setattr(daemon_mod.broadcaster, "get_client", lambda cid: object())
+    monkeypatch.setattr(
+        daemon_mod.broadcaster,
+        "get_client",
+        lambda cid: SimpleNamespace(supports_ack=False) if cid == "notes" else None,
+    )
     monkeypatch.setattr(daemon_mod.broadcaster, "send_to", lambda cid, event, payload: True)
     result = daemon._new_page_with_optional_id(
         {"new_id": "notes"}, "/p/0/a.html", "cli_view", {}
@@ -88,20 +92,36 @@ def test_existing_named_page_is_reused(daemon, monkeypatch):
     assert "new_client_id" not in result
 
 
-def test_sleeping_named_page_is_queued_instead_of_duplicated(daemon, monkeypatch):
-    """后台标签页不持有 SSE，连接表里看不到它；但页面转入后台前已登记，所以 --new ID 不能
-    再开一个同 id 的窗口，事件排队等它回前台（回归：两个标签页都叫 tmp）。"""
-    import notemanager.daemon as daemon_mod
+def test_grace_named_page_waits_for_reconnect_and_delivers(daemon):
+    """同标签页换页的百毫秒宽限期内执行 --new tmp，等待新页面重连后直接投递，不另开第二个 tmp。"""
+    import threading
+    import time
 
-    daemon.sleep_web_client("tmp", "/temp/ae8560430a01d5a3.html")
-    opened = []
-    monkeypatch.setattr(daemon_mod.broadcaster, "send_to", lambda cid, event, payload: opened.append(cid))
+    class _Buf:
+        def __init__(self):
+            self.data = b""
+        def write(self, b):
+            self.data += b
+        def flush(self):
+            pass
+
+    w1 = _Buf()
+    daemon.register_web_client(w1, "tmp", "/temp/a.html")
+    daemon.unregister_web_client(w1)
+    assert "tmp" in daemon._web_grace
+
+    w2 = _Buf()
+    def reconnect_soon():
+        time.sleep(0.06)
+        daemon.register_web_client(w2, "tmp", "/temp/a.html")
+
+    t = threading.Thread(target=reconnect_soon, daemon=True)
+    t.start()
     result = daemon._new_page_with_optional_id(
         {"new_id": "tmp"}, "/temp/b.html", "cli_view", {"url": "/temp/b.html"}
     )
-    assert result["queued"] is True and result["delivered"] is False
-    assert "new_client_id" not in result          # 没有另开一个叫 tmp 的窗口
+    t.join(timeout=1)
+    assert result["delivered"] is True
+    assert "new_client_id" not in result
     assert result["target_client"] == "tmp"
-    assert opened == []                           # 也没有往已断开的连接里写
-    (kind, data), = daemon._web_pending["tmp"]
-    assert kind == "cli_view" and data["url"] == "/temp/b.html"
+    assert b"/temp/b.html" in w2.data

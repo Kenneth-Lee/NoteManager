@@ -16,7 +16,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from notemanager.daemon import NoteManagerDaemon
-from notemanager.web import EventBroadcaster, broadcaster
+from notemanager.web import (
+    EventBroadcaster,
+    WS_OP_CLOSE,
+    WS_OP_PING,
+    WS_OP_PONG,
+    WS_OP_TEXT,
+    broadcaster,
+    ws_compute_accept,
+    ws_encode_frame,
+    ws_read_frame,
+)
 
 
 def _pair():
@@ -90,10 +100,55 @@ def test_bootstrap_closes_stream_on_pagehide():
     from notemanager.web_client_js import CLIENT_BOOTSTRAP_JS
 
     assert "pagehide" in CLIENT_BOOTSTRAP_JS
-    assert "openEventStream" in CLIENT_BOOTSTRAP_JS
-    assert "closeEventStream" in CLIENT_BOOTSTRAP_JS
+    assert "openSocket" in CLIENT_BOOTSTRAP_JS
+    assert "closeSocket" in CLIENT_BOOTSTRAP_JS
+    assert "/api/ws" in CLIENT_BOOTSTRAP_JS
     assert "cli_view" in CLIENT_BOOTSTRAP_JS
     assert "handleCliView" in CLIENT_BOOTSTRAP_JS
+
+
+def test_ws_framing_roundtrip_and_fragmentation():
+    import io
+
+    # RFC 6455 §1.3 test vector for Sec-WebSocket-Accept
+    assert (
+        ws_compute_accept("dGhlIHNhbXBsZSBub25jZQ==")
+        == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    )
+
+    # Masked client -> server extended payload (>125 bytes)
+    payload = ("你好 WebSocket! " * 30).encode("utf-8")
+    frame = ws_encode_frame(payload, WS_OP_TEXT, mask_key=b"\x12\x34\x56\x78")
+    op, decoded = ws_read_frame(io.BytesIO(frame))
+    assert op == WS_OP_TEXT and decoded == payload
+
+    # Fragmented text frames with an interleaved control Ping frame
+    part1 = bytes([0x00 | WS_OP_TEXT, 3]) + b"hel"
+    ping = ws_encode_frame(b"p", WS_OP_PING)
+    part2 = bytes([0x80 | 0x0, 2]) + b"lo"
+    ctrls = []
+    stream = io.BytesIO(part1 + ping + part2)
+    op, d = ws_read_frame(stream, on_control=lambda c_op, c_raw: ctrls.append((c_op, c_raw)))
+    assert ctrls == [(WS_OP_PING, b"p")]
+    assert (op, d) == (WS_OP_TEXT, b"hello")
+
+
+def test_broadcaster_pinger_sends_ping_and_drops_timed_out_socket():
+    import time
+
+    bus = EventBroadcaster(ping_interval=0.05, ping_timeout=0.18)
+    s1, c1, w1 = _pair()
+    try:
+        client = bus.add_client("nm-ping", w1, "/p/0/a.html", supports_ack=True)
+        c1.settimeout(1.0)
+        op, payload = ws_read_frame(c1.makefile("rb"))
+        assert op == WS_OP_PING and payload == b""
+        # Keep silent past ping_timeout -> pinger drops and shuts down the stream
+        client.last_seen = time.time() - 1.0
+        assert _closed(c1, timeout=1.5)
+        assert bus.get_client("nm-ping") is None
+    finally:
+        _close(s1, c1)
 
 
 def test_asset_version_is_stable_across_renders():
