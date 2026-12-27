@@ -12,6 +12,53 @@
                     '.yaml': 'yaml', '.yml': 'yaml', '.go': 'go', '.rs': null,   /* rust mode 依赖 simplemode addon，npm 包里不带，先用纯文本 */ '.json': {name: 'javascript', json: true}};
   'use strict';
 
+  var _CATALOG = {
+    'source_view.readonly': { zh: '只读', en: 'Read-only' },
+    'source_view.position': {
+      zh: '行 {line}，列 {col} / {total} 行',
+      en: 'Ln {line}, Col {col} / {total} lines'
+    },
+    'source_view.word_count': { zh: '{count} 字', en: '{count} words' },
+    'source_view.init_failed': { zh: '编辑器初始化失败：{msg}', en: 'Editor initialization failed: {msg}' },
+    'source_view.missing_json': {
+      zh: '页面缺少 nm-source-json（源码没有内嵌）',
+      en: 'Missing nm-source-json (source not embedded in page)'
+    },
+    'source_view.missing_cm': {
+      zh: 'CodeMirror 脚本未加载（_static/codemirror/lib/codemirror.js 请求失败或未拷贝）',
+      en: 'CodeMirror script failed to load (_static/codemirror/lib/codemirror.js)'
+    },
+    'source_view.vim_status': { zh: 'Vim 模式：:help 查看命令', en: 'Vim mode: :help for commands' },
+    'source_view.readonly_hint': {
+      zh: '当前页面不是通过 NoteManager 控制台打开（或无法访问 /p/… 路径），源文件以只读方式显示；编辑与保存需在本机使用 Web 控制台浏览工程。',
+      en: 'This page is not served via the NoteManager console (or /p/… is unavailable), so source is shown read-only; open the project through the local Web console to edit and save.'
+    },
+    'source_view.no_button': { zh: '当前没有可用的按钮: {id}', en: 'Button not available on this page: {id}' },
+    'source_view.no_cmd_core': { zh: '命令核心未加载', en: 'Command core not loaded' },
+    'source_view.no_split': { zh: '本页没有可分屏的源文件视图', en: 'No splittable source view on this page' },
+    'source_view.sync_needs_split': {
+      zh: '先分屏（:split）再开启同步滚动',
+      en: 'Enter split view (:split) before enabling synchronized scrolling'
+    },
+    'source_view.no_external': { zh: '本页不支持外部编辑', en: 'External editor is not supported on this page' },
+    'source_view.no_sidebar': { zh: '本页没有侧边栏', en: 'No sidebar on this page' },
+    'source_view.sidebar_usage': { zh: '切换侧边栏（:sidebar on|off）', en: 'Toggle sidebar (:sidebar on|off)' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   var VIM_LS = 'nm-editor-vim';
 
   function readVimPref() {
@@ -53,23 +100,30 @@
     var count = document.getElementById('nm-source-count');
     var ro = document.getElementById('nm-source-ro');
     if (ro) ro.hidden = !options.readOnly;
-    if (options.readOnly && status) status.textContent = '只读';
+    if (options.readOnly && status) status.textContent = _t('source_view.readonly');
     function updatePosition() {
       if (!position) return;
       var cursor = cm.getCursor();
-      position.textContent = '行 ' + (cursor.line + 1) + '，列 ' + (cursor.ch + 1) +
-        ' / ' + cm.lineCount() + ' 行';
+      position.textContent = _t('source_view.position', {
+        line: cursor.line + 1,
+        col: cursor.ch + 1,
+        total: cm.lineCount()
+      });
     }
     function updateCount() {
       if (!count) return;
-      count.textContent = wordCount(cm.getValue()) + ' 字';
+      count.textContent = _t('source_view.word_count', {count: wordCount(cm.getValue())});
     }
     function refresh() {
+      if (options.readOnly && status) status.textContent = _t('source_view.readonly');
       updatePosition();
       updateCount();
     }
     cm.on('cursorActivity', updatePosition);
     cm.on('change', updateCount);
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+      window.NmI18n.onChange(refresh);
+    }
     refresh();
     return {refresh: refresh};
   }
@@ -293,14 +347,15 @@
 
   /* 挂载失败的可见兜底：以前任何异常/依赖缺失都只是源码面板一片空白，用户无从反馈。 */
   function mountError(msg) {
+    var errText = _t('source_view.init_failed', {msg: msg});
     var mountEl = document.getElementById('nm-editor-mount');
     if (mountEl && !mountEl.querySelector('.nm-mount-error')) {
       var d = document.createElement('div');
       d.className = 'nm-mount-error';
-      d.textContent = '编辑器初始化失败：' + msg;
+      d.textContent = errText;
       mountEl.appendChild(d);
     }
-    if (window.__nmReportError) window.__nmReportError(new Error('编辑器初始化失败：' + msg), 'editor-mount');
+    if (window.__nmReportError) window.__nmReportError(new Error(errText), 'editor-mount');
     return null;
   }
   function capabilities() {
@@ -326,9 +381,9 @@
     if (opts.readOnly === undefined) opts.readOnly = capabilities().readOnly;
     var mountEl = document.getElementById('nm-editor-mount');
     var jsonEl = document.getElementById('nm-source-json');
-    if (mountEl && !jsonEl) return mountError('页面缺少 nm-source-json（源码没有内嵌）');
+    if (mountEl && !jsonEl) return mountError(_t('source_view.missing_json'));
     if (mountEl && typeof CodeMirror === 'undefined') {
-      return mountError('CodeMirror 脚本未加载（_static/codemirror/lib/codemirror.js 请求失败或未拷贝）');
+      return mountError(_t('source_view.missing_cm'));
     }
     if (!mountEl || !jsonEl) return null;
 
@@ -387,7 +442,7 @@
       /* 只读实例不写状态栏：那里由 installStatus 维护“只读”状态。 */
       if (on && !opts.readOnly) {
         var status = document.getElementById('nm-source-status');
-        if (status) status.textContent = 'Vim 模式：:help 查看命令';
+        if (status) status.textContent = _t('source_view.vim_status');
       }
     }
     applyVimKeyMap(readVimPref());
@@ -404,8 +459,8 @@
       if (tb) tb.style.display = 'none';
       var hint = document.createElement('div');
       hint.className = 'nm-source-readonly-hint';
-      hint.textContent =
-        '当前页面不是通过 NoteManager 控制台打开（或无法访问 /p/… 路径），源文件以只读方式显示；编辑与保存需在本机使用 Web 控制台浏览工程。';
+      hint.setAttribute('data-i18n', 'source_view.readonly_hint');
+      hint.textContent = _t('source_view.readonly_hint');
       mountEl.insertBefore(hint, mountEl.firstChild);
     }
 
@@ -511,7 +566,7 @@
   function clickSharedButton(id, unavailable) {
     var btn = document.getElementById(id);
     if (!btn || btn.disabled || btn.style.display === 'none' || btn.hidden) {
-      var msg = unavailable || '当前没有可用的按钮: ' + id;
+      var msg = unavailable || _t('source_view.no_button', {id: id});
       sharedStatus(msg, true);
       return {message: msg, error: true};
     }
@@ -537,7 +592,7 @@
       return window.NmCommands.define(view, names, run, opts);
     },
     run: function (view, text) {
-      if (!window.NmCommands) return {message: '命令核心未加载', error: true};
+      if (!window.NmCommands) return {message: _t('source_view.no_cmd_core'), error: true};
       var result = window.NmCommands.execute(text, view);
       if (result && result.message) sharedStatus(result.message, !!result.error);
       return result;
@@ -565,11 +620,11 @@
 
   var SHARED_EX_HANDLERS = [   // 只读页源码表的命令（也注册进 CodeMirror ex）
     {names: ['split'], run: function () {
-      return clickSharedButton('nm-split-btn', '本页没有可分屏的源文件视图');
+      return clickSharedButton('nm-split-btn', _t('source_view.no_split'));
     }},
     {names: ['sync'], run: function () {
       if (!document.body.classList.contains('nm-split')) {
-        var msg = '先分屏（:split）再开启同步滚动';
+        var msg = _t('source_view.sync_needs_split');
         sharedStatus(msg, true);
         return {message: msg, error: true};
       }
@@ -580,17 +635,17 @@
       return null;
     }},
     {names: ['external', 'ext'], run: function () {
-      return clickSharedButton('nm-open-external', '本页不支持外部编辑');
+      return clickSharedButton('nm-open-external', _t('source_view.no_external'));
     }}
   ];
   /* :sidebar / :sb：切换左侧文件树侧边栏（可带 on|off|toggle），所有视图可用 */
   function runSidebar(args) {
-    if (!window.nmToggleSidebar) return {message: '本页没有侧边栏', error: true};
+    if (!window.nmToggleSidebar) return {message: _t('source_view.no_sidebar'), error: true};
     var a = String(args || '').trim().toLowerCase();
     window.nmToggleSidebar(a === 'on' ? false : a === 'off' ? true : undefined);
     return null;
   }
-  NmEx.define('*', ['sidebar', 'sb'], runSidebar, {usage: '切换侧边栏（:sidebar on|off）', args: true});
+  NmEx.define('*', ['sidebar', 'sb'], runSidebar, {usage: _t('source_view.sidebar_usage'), args: true});
   SHARED_EX_HANDLERS.forEach(function (h) { NmEx.define('source', h.names, h.run); });
   /* 编辑器全量命令登记后覆盖这些名字；Vim 键位未开时编辑器委托回退到这里（导航类命令
      不该依赖 Vim）：按名字找只读实现。 */

@@ -1,12 +1,46 @@
 /* Deterministic backlinks / related documents panel. */
 (function () {
     'use strict';
+    var _CATALOG = {
+        'relations.count_fmt': { zh: '{title}（{count}）', en: '{title} ({count})' },
+        'relations.dir_title': {
+            zh: '回到项目主页并定位到当前目录（Alt+↑ 或 Ctrl/⌘+Alt+U）',
+            en: 'Return to project home at current directory (Alt+↑ or Ctrl/⌘+Alt+U)'
+        },
+        'relations.heading': { zh: '文档关系', en: 'Document Relations' },
+        'relations.orphan': { zh: '孤立文档', en: 'Orphan document' },
+        'relations.orphan_title': { zh: '没有入链，也没有出链', en: 'No incoming or outgoing links' },
+        'relations.same_dir': { zh: '同目录', en: 'Same Directory' },
+        'relations.same_dir_empty': { zh: '这个目录没有其他笔记', en: 'No other notes in this directory' },
+        'relations.backlinks': { zh: '被引用', en: 'Backlinks' },
+        'relations.backlinks_empty': { zh: '还没有其他文档链接到这里', en: 'No other documents link here yet' },
+        'relations.outgoing': { zh: '引用', en: 'Outgoing Links' },
+        'relations.outgoing_empty': { zh: '这篇文档没有内部链接', en: 'No internal links in this document' },
+        'relations.related': { zh: '相关文档', en: 'Related Documents' },
+        'relations.related_empty': { zh: '没有找到明显相关的文档', en: 'No closely related documents found' }
+    };
+    if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+        window.NmI18n.register(_CATALOG);
+    }
+    function _t(key, params) {
+        if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+        var e = _CATALOG[key];
+        var s = (e && (e.zh || e.en)) || key;
+        if (params) {
+            Object.keys(params).forEach(function (k) {
+                s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+            });
+        }
+        return s;
+    }
+
     /* 临时页没有 _index/relations.json，反向链接请求只会得到 404。 */
     if ((window.NM_PROFILE || {}).flavor === 'temp') return;
     var el = null;
     var src = '';
     var path = '';
     var prefix = '';
+    var lastDoc = null;
 
     /* 渲染面板局部刷新会把 #nm-related 整个换掉，所以每次加载都重新取节点和属性。 */
     function refreshRefs() {
@@ -56,12 +90,12 @@
         box.className = 'nm-related-col';
         var h = document.createElement('h3');
         var count = typeof total === 'number' ? total : items.length;
-        var label = title + '（' + count + '）';
+        var label = _t('relations.count_fmt', {title: title, count: count});
         if (titleHref) {
             var titleLink = document.createElement('a');
             titleLink.href = titleHref;
             titleLink.textContent = label;
-            titleLink.title = '回到项目主页并定位到当前目录（Alt+↑ 或 Ctrl/⌘+Alt+U）';
+            titleLink.title = _t('relations.dir_title');
             h.appendChild(titleLink);
         } else {
             h.textContent = label;
@@ -91,7 +125,9 @@
     }
 
     function renderDoc(doc) {
-        if (!doc) return;
+        lastDoc = doc || null;
+        if (!doc || !el) return;
+        el.innerHTML = '';
         var hasAny = (doc.same_dir || []).length ||
             (doc.backlinks || []).length || (doc.outgoing || []).length ||
             (doc.related || []).length;
@@ -102,27 +138,33 @@
         var heading = document.createElement('div');
         heading.className = 'nm-related-heading';
         var h2 = document.createElement('h2');
-        h2.textContent = '文档关系';
+        h2.textContent = _t('relations.heading');
         heading.appendChild(h2);
         if (doc.orphan) {
             var badge = document.createElement('span');
             badge.className = 'nm-related-orphan';
-            badge.textContent = '孤立文档';
-            badge.title = '没有入链，也没有出链';
+            badge.textContent = _t('relations.orphan');
+            badge.title = _t('relations.orphan_title');
             heading.appendChild(badge);
         }
         panel.appendChild(heading);
         var grid = document.createElement('div');
         grid.className = 'nm-related-grid';
         grid.appendChild(renderList(
-            '同目录', doc.same_dir || [], '这个目录没有其他笔记',
+            _t('relations.same_dir'), doc.same_dir || [], _t('relations.same_dir_empty'),
             doc.same_dir_count, directoryHref()
         ));
-        grid.appendChild(renderList('被引用', doc.backlinks || [], '还没有其他文档链接到这里', doc.backlink_count));
-        grid.appendChild(renderList('引用', doc.outgoing || [], '这篇文档没有内部链接', doc.outgoing_count));
-        grid.appendChild(renderList('相关文档', doc.related || [], '没有找到明显相关的文档', doc.related_count));
+        grid.appendChild(renderList(_t('relations.backlinks'), doc.backlinks || [], _t('relations.backlinks_empty'), doc.backlink_count));
+        grid.appendChild(renderList(_t('relations.outgoing'), doc.outgoing || [], _t('relations.outgoing_empty'), doc.outgoing_count));
+        grid.appendChild(renderList(_t('relations.related'), doc.related || [], _t('relations.related_empty'), doc.related_count));
         panel.appendChild(grid);
         el.appendChild(panel);
+    }
+
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+        window.NmI18n.onChange(function () {
+            if (lastDoc && refreshRefs()) renderDoc(lastDoc);
+        });
     }
 
     var loadSeq = 0;

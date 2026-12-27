@@ -2,6 +2,82 @@
 (function () {
     'use strict';
 
+    var _CATALOG = {
+        'cmd_palette.type.chapter': { zh: '章节', en: 'Section' },
+        'cmd_palette.type.label': { zh: '标签', en: 'Label' },
+        'cmd_palette.type.index': { zh: '索引', en: 'Index' },
+        'cmd_palette.type.dtag': { zh: '标记', en: 'Tag' },
+        'cmd_palette.type.grep': { zh: '全文', en: 'Text' },
+        'cmd_palette.type.dgrep': { zh: '目录全文', en: 'Dir Text' },
+        'cmd_palette.type.fname': { zh: '文件名', en: 'Filename' },
+        'cmd_palette.type.fn': { zh: '文件/目录', en: 'File/Dir' },
+        'cmd_palette.type.dir': { zh: '目录', en: 'Directory' },
+        'cmd_palette.prompt_view_name': { zh: '视图名称', en: 'View name' },
+        'cmd_palette.saved_views.heading': { zh: '快捷视图', en: 'Saved Views' },
+        'cmd_palette.saved_views.hint': { zh: 'Ctrl/⌘ K 搜索后可保存', en: 'Press Ctrl/⌘ K to search and save' },
+        'cmd_palette.saved_views.empty': { zh: '还没有保存的搜索视图。', en: 'No saved search views yet.' },
+        'cmd_palette.saved_views.delete': { zh: '删除视图', en: 'Delete view' },
+        'cmd_palette.item.view': { zh: '视图：{name}', en: 'View: {name}' },
+        'cmd_palette.item.temp_list': { zh: '所有临时页面', en: 'All Temporary Pages' },
+        'cmd_palette.item.home': { zh: '回到项目首页', en: 'Project Home' },
+        'cmd_palette.item.console': { zh: '返回控制台', en: 'Back to Console' },
+        'cmd_palette.item.copy': { zh: '复制当前页面链接', en: 'Copy Current Page URL' },
+        'cmd_palette.item.help': { zh: '打开应用帮助', en: 'Open Built-in Help' },
+        'cmd_palette.item.help_detail': {
+            zh: 'Vim、编辑器、对象和阅读说明',
+            en: 'Vim, editor, objects, and reading guide'
+        },
+        'cmd_palette.item.shortcuts': { zh: '快捷键帮助', en: 'Keyboard Shortcuts' },
+        'cmd_palette.item.save_view': { zh: '保存查询为视图', en: 'Save Query as View' },
+        'cmd_palette.item.save_view_detail': { zh: '“{query}”', en: '"{query}"' },
+        'cmd_palette.empty': { zh: '没有匹配项', en: 'No matching items' },
+        'cmd_palette.help.aria': { zh: '快捷键帮助', en: 'Keyboard Shortcuts' },
+        'cmd_palette.help.heading': { zh: '键盘快捷键', en: 'Keyboard Shortcuts' },
+        'cmd_palette.help.close': { zh: '关闭', en: 'Close' },
+        'cmd_palette.help.or': { zh: ' 或 ', en: ' or ' },
+        'cmd_palette.help.k_open': { zh: '打开/关闭命令面板', en: 'Open/close command palette' },
+        'cmd_palette.help.k_move': { zh: '在命令面板中选择', en: 'Navigate in command palette' },
+        'cmd_palette.help.k_enter': { zh: '打开选中的文档或执行命令', en: 'Open selected document or run command' },
+        'cmd_palette.help.k_esc': { zh: '关闭命令面板或本帮助', en: 'Close command palette or this help' },
+        'cmd_palette.help.k_tabs': { zh: '切换到渲染 / 源文件 / 诊断', en: 'Switch to Render / Source / Diagnostics' },
+        'cmd_palette.help.k_sidebar': { zh: '切换侧边栏目录 / 搜索结果', en: 'Switch sidebar TOC / Search Results' },
+        'cmd_palette.help.k_split': { zh: '切换分屏（文档页）', en: 'Toggle split view (note pages)' },
+        'cmd_palette.help.k_external': { zh: '用外部编辑器打开当前源文件', en: 'Open current source file in external editor' },
+        'cmd_palette.help.k_parent': { zh: '回到项目主页并定位当前目录', en: 'Return to project home at current directory' },
+        'cmd_palette.help.vim_dt': { zh: '渲染页 Vim', en: 'Render Vim' },
+        'cmd_palette.help.vim_dd': {
+            zh: '在编辑器为 Vim 模式的时候，渲染页也可以使用 Vim 键绑定进行移动，而且上述热键大部分可以不使用修饰键。',
+            en: 'When Vim mode is enabled, Vim navigation keys also work on the render page and most shortcuts above work without modifiers.'
+        },
+        'cmd_palette.help.note_html': {
+            zh: '命令面板可以搜索文档、打开页面、保存搜索视图。搜索框右侧的 <b>?</b> 可以查看搜索语法。',
+            en: 'Use the command palette to search documents, open pages, and save search views. Click <b>?</b> next to the search box for search syntax.'
+        },
+        'cmd_palette.dialog.aria': { zh: '命令面板', en: 'Command Palette' },
+        'cmd_palette.dialog.placeholder': { zh: '搜索文档，或输入命令…', en: 'Search documents or type a command…' },
+        'cmd_palette.dialog.hint': {
+            zh: '↑↓ 选择 · Enter 打开 · Esc 关闭 · 搜索后可保存视图',
+            en: '↑↓ select · Enter open · Esc close · Save search as view'
+        }
+    };
+    if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+        window.NmI18n.register(_CATALOG);
+    }
+    function _isEn() {
+        return !!(window.NmI18n && typeof window.NmI18n.lang === 'function' && window.NmI18n.lang() === 'en');
+    }
+    function _t(key, params) {
+        if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+        var e = _CATALOG[key];
+        var s = (e && (e.zh || e.en)) || key;
+        if (params) {
+            Object.keys(params).forEach(function (k) {
+                s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+            });
+        }
+        return s;
+    }
+
     var body = document.body;
     if (!body) return;
     var project = body.getAttribute('data-nm-project') || '';
@@ -13,10 +89,10 @@
        没有意义，所以统一放在一个 key 里；旧的按工程存的那些在首次加载时迁移过来。 */
     var VIEW_KEY = 'nm-views';
     var LEGACY_VIEW_PREFIX = 'nm-views:';
-    var TYPE_LABELS = {
-        chapter: '章节', label: '标签', index: '索引', dtag: '标记',
-        grep: '全文', dgrep: '目录全文', fname: '文件名', fn: '文件/目录', dir: '目录'
-    };
+    function typeLabel(type) {
+        var key = 'cmd_palette.type.' + type;
+        return _CATALOG[key] ? _t(key) : type;
+    }
 
     var views = loadViews();
     var overlay = null;
@@ -93,7 +169,7 @@
     function saveView(query) {
         query = String(query || '').trim();
         if (!query) return;
-        var name = window.prompt('视图名称', query);
+        var name = window.prompt(_t('cmd_palette.prompt_view_name'), query);
         if (name === null) return;
         name = String(name || '').trim() || query;
         var found = null;
@@ -122,17 +198,17 @@
         var head = document.createElement('div');
         head.className = 'nm-saved-views-heading';
         var h2 = document.createElement('h2');
-        h2.textContent = '快捷视图';
+        h2.textContent = _t('cmd_palette.saved_views.heading');
         head.appendChild(h2);
         var hint = document.createElement('span');
         hint.className = 'nm-saved-views-hint';
-        hint.textContent = 'Ctrl/⌘ K 搜索后可保存';
+        hint.textContent = _t('cmd_palette.saved_views.hint');
         head.appendChild(hint);
         host.appendChild(head);
         if (!views.length) {
             var empty = document.createElement('p');
             empty.className = 'nm-saved-views-empty';
-            empty.textContent = '还没有保存的搜索视图。';
+            empty.textContent = _t('cmd_palette.saved_views.empty');
             host.appendChild(empty);
             return;
         }
@@ -150,7 +226,7 @@
             btn.type = 'button';
             btn.className = 'nm-saved-view-del';
             btn.textContent = '×';
-            btn.title = '删除视图';
+            btn.title = _t('cmd_palette.saved_views.delete');
             btn.addEventListener('click', function (event) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -168,19 +244,19 @@
         if (!q) {
             views.forEach(function (view) {
                 out.push({
-                    kind: 'view', title: '视图：' + view.name,
+                    kind: 'view', title: _t('cmd_palette.item.view', {name: view.name}),
                     detail: view.query, view: view
                 });
             });
             if (isTemp) {
-                out.push({kind: 'action', title: '所有临时页面', detail: '/temp/', action: 'temp-list'});
+                out.push({kind: 'action', title: _t('cmd_palette.item.temp_list'), detail: '/temp/', action: 'temp-list'});
             } else {
-                out.push({kind: 'action', title: '回到项目首页', detail: 'Home', action: 'home'});
+                out.push({kind: 'action', title: _t('cmd_palette.item.home'), detail: 'Home', action: 'home'});
             }
-            out.push({kind: 'action', title: '返回控制台', detail: '/', action: 'console'});
-            out.push({kind: 'action', title: '复制当前页面链接', detail: location.href, action: 'copy'});
-            out.push({kind: 'action', title: '打开应用帮助', detail: 'Vim、编辑器、对象和阅读说明', action: 'builtin-help'});
-            out.push({kind: 'help', title: '快捷键帮助', detail: 'Ctrl/⌘ K · ↑/↓ · Enter · Esc'});
+            out.push({kind: 'action', title: _t('cmd_palette.item.console'), detail: '/', action: 'console'});
+            out.push({kind: 'action', title: _t('cmd_palette.item.copy'), detail: location.href, action: 'copy'});
+            out.push({kind: 'action', title: _t('cmd_palette.item.help'), detail: _t('cmd_palette.item.help_detail'), action: 'builtin-help'});
+            out.push({kind: 'help', title: _t('cmd_palette.item.shortcuts'), detail: 'Ctrl/⌘ K · ↑/↓ · Enter · Esc'});
             return out;
         }
         (docs || []).forEach(function (doc) {
@@ -191,7 +267,7 @@
             }
             out.push({
                 kind: 'doc', title: doc.title || doc.path,
-                detail: (TYPE_LABELS[doc.type] || doc.type) + ' · ' + (doc.path || ''),
+                detail: typeLabel(doc.type) + ' · ' + (doc.path || ''),
                 path: target
             });
         });
@@ -199,15 +275,15 @@
             if (view.name.toLowerCase().indexOf(q.toLowerCase()) >= 0 ||
                     view.query.toLowerCase().indexOf(q.toLowerCase()) >= 0) {
                 out.push({
-                    kind: 'view', title: '视图：' + view.name,
+                    kind: 'view', title: _t('cmd_palette.item.view', {name: view.name}),
                     detail: view.query, view: view
                 });
             }
         });
         if (!isTemp) {
             out.push({
-                kind: 'save', title: '保存查询为视图',
-                detail: '“' + q + '”', query: q
+                kind: 'save', title: _t('cmd_palette.item.save_view'),
+                detail: _t('cmd_palette.item.save_view_detail', {query: q}), query: q
             });
         }
         return out;
@@ -224,7 +300,7 @@
         if (!items.length) {
             var empty = document.createElement('div');
             empty.className = 'nm-cmd-empty';
-            empty.textContent = '没有匹配项';
+            empty.textContent = _t('cmd_palette.empty');
             list.appendChild(empty);
             return;
         }
@@ -281,23 +357,22 @@
         helpOverlay = document.createElement('div');
         helpOverlay.className = 'nm-help-overlay';
         helpOverlay.hidden = true;
-        helpOverlay.innerHTML = '<div class="nm-help-dialog" role="dialog" aria-label="快捷键帮助">' +
-            '<div class="nm-help-head"><h2>键盘快捷键</h2>' +
-            '<button type="button" class="nm-help-close" aria-label="关闭">×</button></div>' +
+        helpOverlay.innerHTML = '<div class="nm-help-dialog" role="dialog" aria-label="' + _t('cmd_palette.help.aria') + '">' +
+            '<div class="nm-help-head"><h2>' + _t('cmd_palette.help.heading') + '</h2>' +
+            '<button type="button" class="nm-help-close" aria-label="' + _t('cmd_palette.help.close') + '">×</button></div>' +
             '<dl class="nm-help-list">' +
-            '<div><dt><kbd>Ctrl/⌘ K</kbd></dt><dd>打开/关闭命令面板</dd></div>' +
-            '<div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>在命令面板中选择</dd></div>' +
-            '<div><dt><kbd>Enter</kbd></dt><dd>打开选中的文档或执行命令</dd></div>' +
-            '<div><dt><kbd>Esc</kbd></dt><dd>关闭命令面板或本帮助</dd></div>' +
-            '<div><dt><kbd>Ctrl/⌘+Alt+1/2/3</kbd> 或 <kbd>Ctrl/⌘+Alt+C</kbd></dt><dd>切换到渲染 / 源文件 / 诊断</dd></div>' +
-            '<div><dt><kbd>Ctrl/⌘+Alt+D</kbd> / <kbd>Ctrl/⌘+Alt+F</kbd></dt><dd>切换侧边栏目录 / 搜索结果</dd></div>' +
-            '<div><dt><kbd>Ctrl/⌘+Alt+S</kbd></dt><dd>切换分屏（文档页）</dd></div>' +
-            '<div><dt><kbd>Ctrl/⌘+Alt+E</kbd></dt><dd>用外部编辑器打开当前源文件</dd></div>' +
-            '<div><dt><kbd>Alt+↑ / Ctrl/⌘+Alt+U</kbd></dt><dd>回到项目主页并定位当前目录</dd></div>' +
-            '<div><dt><kbd>渲染页 Vim</kbd></dt><dd>在编辑器为 Vim 模式的时候，渲染页也可以使用 Vim 键绑定进行移动，而且上述热键大部分可以不使用修饰键。</dd></div>' +
+            '<div><dt><kbd>Ctrl/⌘ K</kbd></dt><dd>' + _t('cmd_palette.help.k_open') + '</dd></div>' +
+            '<div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>' + _t('cmd_palette.help.k_move') + '</dd></div>' +
+            '<div><dt><kbd>Enter</kbd></dt><dd>' + _t('cmd_palette.help.k_enter') + '</dd></div>' +
+            '<div><dt><kbd>Esc</kbd></dt><dd>' + _t('cmd_palette.help.k_esc') + '</dd></div>' +
+            '<div><dt><kbd>Ctrl/⌘+Alt+1/2/3</kbd>' + _t('cmd_palette.help.or') + '<kbd>Ctrl/⌘+Alt+C</kbd></dt><dd>' + _t('cmd_palette.help.k_tabs') + '</dd></div>' +
+            '<div><dt><kbd>Ctrl/⌘+Alt+D</kbd> / <kbd>Ctrl/⌘+Alt+F</kbd></dt><dd>' + _t('cmd_palette.help.k_sidebar') + '</dd></div>' +
+            '<div><dt><kbd>Ctrl/⌘+Alt+S</kbd></dt><dd>' + _t('cmd_palette.help.k_split') + '</dd></div>' +
+            '<div><dt><kbd>Ctrl/⌘+Alt+E</kbd></dt><dd>' + _t('cmd_palette.help.k_external') + '</dd></div>' +
+            '<div><dt><kbd>Alt+↑ / Ctrl/⌘+Alt+U</kbd></dt><dd>' + _t('cmd_palette.help.k_parent') + '</dd></div>' +
+            '<div><dt><kbd>' + _t('cmd_palette.help.vim_dt') + '</kbd></dt><dd>' + _t('cmd_palette.help.vim_dd') + '</dd></div>' +
             '</dl>' +
-            '<p class="nm-help-note">命令面板可以搜索文档、打开页面、保存搜索视图。' +
-            '搜索框右侧的 <b>?</b> 可以查看搜索语法。</p>' +
+            '<p class="nm-help-note">' + _t('cmd_palette.help.note_html') + '</p>' +
             '</div>';
         document.body.appendChild(helpOverlay);
         helpOverlay.addEventListener('mousedown', function (event) {
@@ -316,7 +391,7 @@
     /* 快捷键说明是一个主题查询：直达内置帮助的快捷键页，而不是帮助首页。 */
     function openShortcutsHelp() {
         if (window.nmHelp && typeof window.nmHelp.open === 'function') {
-            window.nmHelp.open('热键和命令');
+            window.nmHelp.open(_isEn() ? 'hotkey_cmd' : '热键和命令');
         } else {
             openHelp();
         }
@@ -333,11 +408,11 @@
         overlay = document.createElement('div');
         overlay.className = 'nm-cmd-overlay';
         overlay.hidden = true;
-        overlay.innerHTML = '<div class="nm-cmd-dialog" role="dialog" aria-label="命令面板">' +
+        overlay.innerHTML = '<div class="nm-cmd-dialog" role="dialog" aria-label="' + _t('cmd_palette.dialog.aria') + '" data-i18n-aria-label="cmd_palette.dialog.aria">' +
             '<input id="nm-cmd-input" type="text" autocomplete="off" spellcheck="false" ' +
-            'placeholder="搜索文档，或输入命令…">' +
+            'data-i18n-placeholder="cmd_palette.dialog.placeholder" placeholder="' + _t('cmd_palette.dialog.placeholder') + '">' +
             '<div id="nm-cmd-list" class="nm-cmd-list"></div>' +
-            '<div class="nm-cmd-hint">↑↓ 选择 · Enter 打开 · Esc 关闭 · 搜索后可保存视图</div>' +
+            '<div class="nm-cmd-hint" data-i18n="cmd_palette.dialog.hint">' + _t('cmd_palette.dialog.hint') + '</div>' +
             '</div>';
         document.body.appendChild(overlay);
         input = document.getElementById('nm-cmd-input');
@@ -430,4 +505,16 @@
     window.nmSaveView = function (query) { saveView(query); };
 
     renderHomeViews();
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+        window.NmI18n.onChange(function () {
+            renderHomeViews();
+            if (helpOverlay && helpOverlay.hidden) {
+                if (helpOverlay.parentNode) helpOverlay.parentNode.removeChild(helpOverlay);
+                helpOverlay = null;
+            }
+            if (overlay && !overlay.hidden && input) {
+                renderPalette(input.value, false);
+            }
+        });
+    }
 })();

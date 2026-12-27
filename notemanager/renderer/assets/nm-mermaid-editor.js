@@ -2,182 +2,283 @@
 (function () {
   'use strict';
 
+  var _CATALOG = {
+    'mermaid_ed.btn.title': {
+      zh: '编辑/插入 Mermaid：编辑光标处的图或插入新图',
+      en: 'Edit/Insert Mermaid: edit diagram at cursor or insert a new diagram'
+    },
+    'mermaid_ed.btn.aria': { zh: '编辑或插入 Mermaid', en: 'Edit or Insert Mermaid' },
+    'mermaid_ed.writable_only': {
+      zh: 'Mermaid 编辑器仅在可写的源文件页签可用',
+      en: 'Mermaid editor is only available in writable Source view'
+    },
+    'mermaid_ed.err.case_mismatch': {
+      zh: '第一行“{bad}”不是图类型：mermaid 区分大小写，应为“{good}”',
+      en: 'First line "{bad}" is not a diagram type: Mermaid is case-sensitive, did you mean "{good}"?'
+    },
+    'mermaid_ed.dialog_title': { zh: '编辑 Mermaid', en: 'Edit Mermaid' },
+    'mermaid_ed.close': { zh: '关闭', en: 'Close' },
+    'mermaid_ed.cancel': { zh: '取消', en: 'Cancel' },
+    'mermaid_ed.cancel_esc': { zh: '取消（Esc）', en: 'Cancel (Esc)' },
+    'mermaid_ed.template_label': { zh: '模板 ', en: 'Template ' },
+    'mermaid_ed.apply': { zh: '应用到源文件', en: 'Apply to Source' },
+    'mermaid_ed.param_dialog_aria': { zh: '插入 Mermaid 元素', en: 'Insert Mermaid Element' },
+    'mermaid_ed.generated_label': { zh: '生成的 Mermaid：', en: 'Generated Mermaid:' },
+    'mermaid_ed.diagram_label': { zh: '示意图：', en: 'Preview:' },
+    'mermaid_ed.insert': { zh: '插入', en: 'Insert' },
+    'mermaid_ed.diagram_empty': { zh: '示意图', en: 'Preview' },
+    'mermaid_ed.diagram_unavailable': { zh: '示意图不可用：{err}', en: 'Preview unavailable: {err}' },
+    'mermaid_ed.syntax_error': { zh: 'Mermaid 语法错误', en: 'Mermaid syntax error' },
+    'mermaid_ed.fill_required': { zh: '请填写：{fields}', en: 'Please fill in: {fields}' },
+    'mermaid_ed.cannot_generate': { zh: '无法生成 Mermaid 源码', en: 'Failed to generate Mermaid code' },
+    'mermaid_ed.elements_title': { zh: '{group}元素', en: '{group} Elements' },
+    'mermaid_ed.fill_params_hint': { zh: '填写参数', en: 'Configure parameters' },
+    'mermaid_ed.palette_btn_title': { zh: '{label}（{hint}）', en: '{label} ({hint})' },
+    'mermaid_ed.pie_show_data': { zh: ' 显示数值（showData）', en: ' Show values (showData)' },
+    'mermaid_ed.pie_title': { zh: '标题 ', en: 'Title ' },
+    'mermaid_ed.pie_title_placeholder': { zh: '可留空', en: 'Optional' },
+    'mermaid_ed.preview_empty': { zh: 'Mermaid 预览', en: 'Mermaid preview' },
+    'mermaid_ed.empty_error': { zh: 'Mermaid 源码不能为空', en: 'Mermaid source cannot be empty' },
+    'mermaid_ed.applied_stay': {
+      zh: 'Mermaid 已应用到源文件（编辑框仍打开；:wq 或“应用到源文件”关闭）',
+      en: 'Mermaid applied to source (editor remains open; use :wq or "Apply to Source" to close)'
+    },
+    'mermaid_ed.applied': {
+      zh: 'Mermaid 已应用到源文件；请继续编辑文本，完成后保存退出',
+      en: 'Mermaid applied to source; continue editing and save when done'
+    }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _isEn() {
+    return !!(window.NmI18n && typeof window.NmI18n.lang === 'function' && window.NmI18n.lang() === 'en');
+  }
+  function _L(zh, en) {
+    return _isEn() ? en : zh;
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   var TEMPLATES = [
-    {key: 'flow', label: '流程图', text: 'flowchart TD\n    A[开始] --> B{判断}\n    B -->|是| C[结束]\n    B -->|否| D[处理]\n    D --> B'},
-    {key: 'sequence', label: '时序图', text: 'sequenceDiagram\n    participant A as 客户端\n    participant B as 服务端\n    A->>B: 请求\n    B-->>A: 响应'},
-    {key: 'class', label: '类图', text: 'classDiagram\n    class Animal {\n        +String name\n        +move()\n    }\n    Animal <|-- Dog'},
-    {key: 'state', label: '状态图', text: 'stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running: start\n    Running --> Idle: stop\n    Idle --> [*]'},
-    {key: 'er', label: 'ER 图', text: 'erDiagram\n    USER ||--o{ ORDER : places\n    USER {\n        string name\n        string email\n    }\n    ORDER {\n        int id\n    }'},
-    {key: 'gantt', label: '甘特图', text: 'gantt\n    title 项目计划\n    dateFormat YYYY-MM-DD\n    section 设计\n    需求 :a1, 2026-01-01, 7d\n    实现 :after a1, 14d'},
-    {key: 'pie', label: '饼图', text: 'pie title 分布\n    "A" : 40\n    "B" : 35\n    "C" : 25'},
-    {key: 'git', label: 'Git 图', text: 'gitGraph\n    commit\n    branch feature\n    checkout feature\n    commit\n    checkout main\n    merge feature'}
+    {
+      key: 'flow', label: '流程图', enLabel: 'Flowchart',
+      text: 'flowchart TD\n    A[开始] --> B{判断}\n    B -->|是| C[结束]\n    B -->|否| D[处理]\n    D --> B',
+      enText: 'flowchart TD\n    A[Start] --> B{Decision}\n    B -->|Yes| C[End]\n    B -->|No| D[Process]\n    D --> B'
+    },
+    {
+      key: 'sequence', label: '时序图', enLabel: 'Sequence Diagram',
+      text: 'sequenceDiagram\n    participant A as 客户端\n    participant B as 服务端\n    A->>B: 请求\n    B-->>A: 响应',
+      enText: 'sequenceDiagram\n    participant A as Client\n    participant B as Server\n    A->>B: Request\n    B-->>A: Response'
+    },
+    {
+      key: 'class', label: '类图', enLabel: 'Class Diagram',
+      text: 'classDiagram\n    class Animal {\n        +String name\n        +move()\n    }\n    Animal <|-- Dog'
+    },
+    {
+      key: 'state', label: '状态图', enLabel: 'State Diagram',
+      text: 'stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running: start\n    Running --> Idle: stop\n    Idle --> [*]'
+    },
+    {
+      key: 'er', label: 'ER 图', enLabel: 'ER Diagram',
+      text: 'erDiagram\n    USER ||--o{ ORDER : places\n    USER {\n        string name\n        string email\n    }\n    ORDER {\n        int id\n    }'
+    },
+    {
+      key: 'gantt', label: '甘特图', enLabel: 'Gantt Chart',
+      text: 'gantt\n    title 项目计划\n    dateFormat YYYY-MM-DD\n    section 设计\n    需求 :a1, 2026-01-01, 7d\n    实现 :after a1, 14d',
+      enText: 'gantt\n    title Project Plan\n    dateFormat YYYY-MM-DD\n    section Design\n    Spec :a1, 2026-01-01, 7d\n    Build :after a1, 14d'
+    },
+    {
+      key: 'pie', label: '饼图', enLabel: 'Pie Chart',
+      text: 'pie title 分布\n    "A" : 40\n    "B" : 35\n    "C" : 25',
+      enText: 'pie title Distribution\n    "A" : 40\n    "B" : 35\n    "C" : 25'
+    },
+    {
+      key: 'git', label: 'Git 图', enLabel: 'Git Graph',
+      text: 'gitGraph\n    commit\n    branch feature\n    checkout feature\n    commit\n    checkout main\n    merge feature'
+    }
   ];
 
   var PALETTE = {
-    flow: {label: '流程图', items: [
-      {label: '矩形节点', params: [
-        {key: 'id', label: '节点 ID', placeholder: 'A', required: true},
-        {key: 'text', label: '显示文字', placeholder: '节点'}
+    flow: {label: '流程图', enLabel: 'Flowchart', items: [
+      {label: '矩形节点', enLabel: 'Rectangle Node', params: [
+        {key: 'id', label: '节点 ID', enLabel: 'Node ID', placeholder: 'A', required: true},
+        {key: 'text', label: '显示文字', enLabel: 'Label', placeholder: '节点', enPlaceholder: 'Node'}
       ], build: function (v) {
-        return (v.id || 'A') + '[' + (v.text || '节点') + ']';
+        return (v.id || 'A') + '[' + (v.text || _L('节点', 'Node')) + ']';
       }},
-      {label: '圆角节点', params: [
-        {key: 'id', label: '节点 ID', placeholder: 'A', required: true},
-        {key: 'text', label: '显示文字', placeholder: '节点'}
+      {label: '圆角节点', enLabel: 'Rounded Node', params: [
+        {key: 'id', label: '节点 ID', enLabel: 'Node ID', placeholder: 'A', required: true},
+        {key: 'text', label: '显示文字', enLabel: 'Label', placeholder: '节点', enPlaceholder: 'Node'}
       ], build: function (v) {
-        return (v.id || 'A') + '(' + (v.text || '节点') + ')';
+        return (v.id || 'A') + '(' + (v.text || _L('节点', 'Node')) + ')';
       }},
-      {label: '判断节点', params: [
-        {key: 'id', label: '节点 ID', placeholder: 'A', required: true},
-        {key: 'text', label: '显示文字', placeholder: '条件'}
+      {label: '判断节点', enLabel: 'Decision Node', params: [
+        {key: 'id', label: '节点 ID', enLabel: 'Node ID', placeholder: 'A', required: true},
+        {key: 'text', label: '显示文字', enLabel: 'Label', placeholder: '条件', enPlaceholder: 'Condition'}
       ], build: function (v) {
-        return (v.id || 'A') + '{' + (v.text || '条件') + '}';
+        return (v.id || 'A') + '{' + (v.text || _L('条件', 'Condition')) + '}';
       }},
-      {label: '圆形节点', params: [
-        {key: 'id', label: '节点 ID', placeholder: 'A', required: true},
-        {key: 'text', label: '显示文字', placeholder: '节点'}
+      {label: '圆形节点', enLabel: 'Circle Node', params: [
+        {key: 'id', label: '节点 ID', enLabel: 'Node ID', placeholder: 'A', required: true},
+        {key: 'text', label: '显示文字', enLabel: 'Label', placeholder: '节点', enPlaceholder: 'Node'}
       ], build: function (v) {
-        return (v.id || 'A') + '((' + (v.text || '节点') + '))';
+        return (v.id || 'A') + '((' + (v.text || _L('节点', 'Node')) + '))';
       }},
-      {label: '数据库节点', params: [
-        {key: 'id', label: '节点 ID', placeholder: 'A', required: true},
-        {key: 'text', label: '显示文字', placeholder: '数据库'}
+      {label: '数据库节点', enLabel: 'Database Node', params: [
+        {key: 'id', label: '节点 ID', enLabel: 'Node ID', placeholder: 'A', required: true},
+        {key: 'text', label: '显示文字', enLabel: 'Label', placeholder: '数据库', enPlaceholder: 'Database'}
       ], build: function (v) {
-        return (v.id || 'A') + '[(' + (v.text || '数据库') + ')]';
+        return (v.id || 'A') + '[(' + (v.text || _L('数据库', 'Database')) + ')]';
       }},
-      {label: '子流程', params: [
-        {key: 'id', label: '节点 ID', placeholder: 'A', required: true},
-        {key: 'text', label: '显示文字', placeholder: '子流程'}
+      {label: '子流程', enLabel: 'Subprocess', params: [
+        {key: 'id', label: '节点 ID', enLabel: 'Node ID', placeholder: 'A', required: true},
+        {key: 'text', label: '显示文字', enLabel: 'Label', placeholder: '子流程', enPlaceholder: 'Subprocess'}
       ], build: function (v) {
-        return (v.id || 'A') + '[[' + (v.text || '子流程') + ']]';
+        return (v.id || 'A') + '[[' + (v.text || _L('子流程', 'Subprocess')) + ']]';
       }},
-      {label: '箭头', params: [
-        {key: 'from', label: '起点', placeholder: 'A', required: true},
-        {key: 'to', label: '终点', placeholder: 'B', required: true},
-        {key: 'label', label: '箭头文字', placeholder: '可选'},
-        {key: 'style', label: '线型', type: 'select', options: [
-          {value: '-->', label: '实线箭头'}, {value: '-.->', label: '虚线箭头'},
-          {value: '==>', label: '粗箭头'}, {value: '---', label: '无箭头实线'}
+      {label: '箭头', enLabel: 'Arrow', params: [
+        {key: 'from', label: '起点', enLabel: 'From', placeholder: 'A', required: true},
+        {key: 'to', label: '终点', enLabel: 'To', placeholder: 'B', required: true},
+        {key: 'label', label: '箭头文字', enLabel: 'Edge label', placeholder: '可选', enPlaceholder: 'Optional'},
+        {key: 'style', label: '线型', enLabel: 'Line style', type: 'select', options: [
+          {value: '-->', label: '实线箭头', enLabel: 'Solid arrow'},
+          {value: '-.->', label: '虚线箭头', enLabel: 'Dotted arrow'},
+          {value: '==>', label: '粗箭头', enLabel: 'Thick arrow'},
+          {value: '---', label: '无箭头实线', enLabel: 'Solid line'}
         ]}
       ], build: function (v) {
         var label = v.label ? '|' + v.label + '|' : '';
         return (v.from || 'A') + ' ' + (v.style || '-->') + label + ' ' + (v.to || 'B');
       }},
-      {label: '子图', params: [
-        {key: 'name', label: '子图名称', placeholder: '名称', required: true}
+      {label: '子图', enLabel: 'Subgraph', params: [
+        {key: 'name', label: '子图名称', enLabel: 'Subgraph name', placeholder: '名称', enPlaceholder: 'Group', required: true}
       ], build: function (v) {
-        return 'subgraph ' + (v.name || '名称') + '\n    A --> B\nend';
+        return 'subgraph ' + (v.name || _L('名称', 'Group')) + '\n    A --> B\nend';
       }},
-      {label: '注释', params: [
-        {key: 'text', label: '注释内容', placeholder: '说明', required: true}
+      {label: '注释', enLabel: 'Comment', params: [
+        {key: 'text', label: '注释内容', enLabel: 'Comment text', placeholder: '说明', enPlaceholder: 'Comment', required: true}
       ], build: function (v) {
-        return '%% ' + (v.text || '说明');
+        return '%% ' + (v.text || _L('说明', 'Comment'));
       }}
     ]},
-    sequence: {label: '时序图', items: [
-      {label: '参与者', params: [
-        {key: 'alias', label: '别名', placeholder: 'A', required: true},
-        {key: 'name', label: '显示名称', placeholder: '名称'}
+    sequence: {label: '时序图', enLabel: 'Sequence Diagram', items: [
+      {label: '参与者', enLabel: 'Participant', params: [
+        {key: 'alias', label: '别名', enLabel: 'Alias', placeholder: 'A', required: true},
+        {key: 'name', label: '显示名称', enLabel: 'Display name', placeholder: '名称', enPlaceholder: 'Name'}
       ], build: function (v) {
         return 'participant ' + (v.alias || 'A') + (v.name ? ' as ' + v.name : '');
       }},
-      {label: '消息', params: [
-        {key: 'from', label: '发送方', placeholder: 'A', required: true},
-        {key: 'to', label: '接收方', placeholder: 'B', required: true},
-        {key: 'text', label: '消息', placeholder: '消息', required: true},
-        {key: 'arrow', label: '线型', type: 'select', options: [
-          {value: '->>', label: '实线箭头'}, {value: '-->>', label: '虚线箭头'},
-          {value: '-)', label: '开放箭头'}, {value: '--x', label: '叉号'}
+      {label: '消息', enLabel: 'Message', params: [
+        {key: 'from', label: '发送方', enLabel: 'From', placeholder: 'A', required: true},
+        {key: 'to', label: '接收方', enLabel: 'To', placeholder: 'B', required: true},
+        {key: 'text', label: '消息', enLabel: 'Message', placeholder: '消息', enPlaceholder: 'Message', required: true},
+        {key: 'arrow', label: '线型', enLabel: 'Arrow style', type: 'select', options: [
+          {value: '->>', label: '实线箭头', enLabel: 'Solid arrow'},
+          {value: '-->>', label: '虚线箭头', enLabel: 'Dotted arrow'},
+          {value: '-)', label: '开放箭头', enLabel: 'Open arrow'},
+          {value: '--x', label: '叉号', enLabel: 'Cross arrow'}
         ]}
       ], build: function (v) {
-        return (v.from || 'A') + (v.arrow || '->>') + (v.to || 'B') + ': ' + (v.text || '消息');
+        return (v.from || 'A') + (v.arrow || '->>') + (v.to || 'B') + ': ' + (v.text || _L('消息', 'Message'));
       }},
-      {label: '备注', params: [
-        {key: 'position', label: '位置', type: 'select', options: [
-          {value: 'over', label: '覆盖'}, {value: 'right of', label: '右侧'},
-          {value: 'left of', label: '左侧'}
+      {label: '备注', enLabel: 'Note', params: [
+        {key: 'position', label: '位置', enLabel: 'Position', type: 'select', options: [
+          {value: 'over', label: '覆盖', enLabel: 'Over'},
+          {value: 'right of', label: '右侧', enLabel: 'Right of'},
+          {value: 'left of', label: '左侧', enLabel: 'Left of'}
         ]},
-        {key: 'target', label: '对象', placeholder: 'A', required: true},
-        {key: 'text', label: '备注', placeholder: '说明', required: true}
+        {key: 'target', label: '对象', enLabel: 'Participant', placeholder: 'A', required: true},
+        {key: 'text', label: '备注', enLabel: 'Note text', placeholder: '说明', enPlaceholder: 'Note', required: true}
       ], build: function (v) {
-        return 'Note ' + (v.position || 'over') + ' ' + (v.target || 'A') + ': ' + (v.text || '说明');
+        return 'Note ' + (v.position || 'over') + ' ' + (v.target || 'A') + ': ' + (v.text || _L('说明', 'Note'));
       }},
-      {label: '循环', params: [
-        {key: 'condition', label: '条件', placeholder: '条件', required: true},
-        {key: 'from', label: '发送方', placeholder: 'A'},
-        {key: 'to', label: '接收方', placeholder: 'B'},
-        {key: 'text', label: '消息', placeholder: '消息'}
+      {label: '循环', enLabel: 'Loop', params: [
+        {key: 'condition', label: '条件', enLabel: 'Condition', placeholder: '条件', enPlaceholder: 'Condition', required: true},
+        {key: 'from', label: '发送方', enLabel: 'From', placeholder: 'A'},
+        {key: 'to', label: '接收方', enLabel: 'To', placeholder: 'B'},
+        {key: 'text', label: '消息', enLabel: 'Message', placeholder: '消息', enPlaceholder: 'Message'}
       ], build: function (v) {
-        return 'loop ' + (v.condition || '条件') + '\n    ' +
-          (v.from || 'A') + '->>' + (v.to || 'B') + ': ' + (v.text || '消息') + '\nend';
+        return 'loop ' + (v.condition || _L('条件', 'Condition')) + '\n    ' +
+          (v.from || 'A') + '->>' + (v.to || 'B') + ': ' + (v.text || _L('消息', 'Message')) + '\nend';
       }},
-      {label: '条件', params: [
-        {key: 'condition', label: '条件', placeholder: '条件', required: true},
-        {key: 'yes', label: '成立时消息', placeholder: '成立'},
-        {key: 'no', label: '否则消息', placeholder: '不成立'}
+      {label: '条件', enLabel: 'Alt / Else', params: [
+        {key: 'condition', label: '条件', enLabel: 'Condition', placeholder: '条件', enPlaceholder: 'Condition', required: true},
+        {key: 'yes', label: '成立时消息', enLabel: 'Then message', placeholder: '成立', enPlaceholder: 'Success'},
+        {key: 'no', label: '否则消息', enLabel: 'Else message', placeholder: '不成立', enPlaceholder: 'Failure'}
       ], build: function (v) {
-        return 'alt ' + (v.condition || '条件') + '\n    A->>B: ' + (v.yes || '成立') +
-          '\nelse 否则\n    A->>B: ' + (v.no || '不成立') + '\nend';
+        return 'alt ' + (v.condition || _L('条件', 'Condition')) + '\n    A->>B: ' + (v.yes || _L('成立', 'Success')) +
+          '\nelse ' + _L('否则', 'else') + '\n    A->>B: ' + (v.no || _L('不成立', 'Failure')) + '\nend';
       }},
-      {label: '激活', params: [
-        {key: 'participant', label: '参与者', placeholder: 'A', required: true}
+      {label: '激活', enLabel: 'Activate', params: [
+        {key: 'participant', label: '参与者', enLabel: 'Participant', placeholder: 'A', required: true}
       ], build: function (v) {
         return 'activate ' + (v.participant || 'A');
       }},
-      {label: '取消激活', params: [
-        {key: 'participant', label: '参与者', placeholder: 'A', required: true}
+      {label: '取消激活', enLabel: 'Deactivate', params: [
+        {key: 'participant', label: '参与者', enLabel: 'Participant', placeholder: 'A', required: true}
       ], build: function (v) {
         return 'deactivate ' + (v.participant || 'A');
       }}
     ]},
-    'class': {label: '类图', items: [
-      {label: '类', insert: 'class Name'},
-      {label: '属性', insert: '+String name'},
-      {label: '方法', insert: '+method()'},
-      {label: '继承', insert: 'A <|-- B'},
-      {label: '组合', insert: 'A *-- B'},
-      {label: '聚合', insert: 'A o-- B'},
-      {label: '关联', insert: 'A --> B'},
-      {label: '依赖', insert: 'A ..> B'},
-      {label: '注释', insert: 'note for A "说明"'}
+    'class': {label: '类图', enLabel: 'Class Diagram', items: [
+      {label: '类', enLabel: 'Class', insert: 'class Name'},
+      {label: '属性', enLabel: 'Attribute', insert: '+String name'},
+      {label: '方法', enLabel: 'Method', insert: '+method()'},
+      {label: '继承', enLabel: 'Inheritance', insert: 'A <|-- B'},
+      {label: '组合', enLabel: 'Composition', insert: 'A *-- B'},
+      {label: '聚合', enLabel: 'Aggregation', insert: 'A o-- B'},
+      {label: '关联', enLabel: 'Association', insert: 'A --> B'},
+      {label: '依赖', enLabel: 'Dependency', insert: 'A ..> B'},
+      {label: '注释', enLabel: 'Note', insert: 'note for A "说明"', enInsert: 'note for A "Note"'}
     ]},
-    state: {label: '状态图', items: [
-      {label: '开始', insert: '[*] --> State'},
-      {label: '结束', insert: 'State --> [*]'},
-      {label: '转移', insert: 'State --> State2 : event'},
-      {label: '复合状态', insert: 'state 复合状态 {\n    [*] --> A\n}'},
-      {label: '选择', insert: 'state 选择 <<choice>>'},
-      {label: '分叉', insert: 'state 分叉 <<fork>>'},
-      {label: '汇合', insert: 'state 汇合 <<join>>'},
-      {label: '备注', insert: 'note right of State : 说明'}
+    state: {label: '状态图', enLabel: 'State Diagram', items: [
+      {label: '开始', enLabel: 'Start', insert: '[*] --> State'},
+      {label: '结束', enLabel: 'End', insert: 'State --> [*]'},
+      {label: '转移', enLabel: 'Transition', insert: 'State --> State2 : event'},
+      {label: '复合状态', enLabel: 'Composite State', insert: 'state 复合状态 {\n    [*] --> A\n}', enInsert: 'state Composite {\n    [*] --> A\n}'},
+      {label: '选择', enLabel: 'Choice', insert: 'state 选择 <<choice>>', enInsert: 'state Choice <<choice>>'},
+      {label: '分叉', enLabel: 'Fork', insert: 'state 分叉 <<fork>>', enInsert: 'state Fork <<fork>>'},
+      {label: '汇合', enLabel: 'Join', insert: 'state 汇合 <<join>>', enInsert: 'state Join <<join>>'},
+      {label: '备注', enLabel: 'Note', insert: 'note right of State : 说明', enInsert: 'note right of State : Note'}
     ]},
-    er: {label: 'ER 图', items: [
-      {label: '实体', insert: 'ENTITY'},
-      {label: '实体字段', insert: 'ENTITY {\n    string name\n}'},
-      {label: '一对多', insert: 'A ||--o{ B : relation'},
-      {label: '一对一', insert: 'A ||--|| B : relation'},
-      {label: '多对多', insert: 'A }o--o{ B : relation'},
-      {label: '主键', insert: 'string id PK'},
-      {label: '外键', insert: 'int other_id FK'}
+    er: {label: 'ER 图', enLabel: 'ER Diagram', items: [
+      {label: '实体', enLabel: 'Entity', insert: 'ENTITY'},
+      {label: '实体字段', enLabel: 'Entity Fields', insert: 'ENTITY {\n    string name\n}'},
+      {label: '一对多', enLabel: 'One-to-Many', insert: 'A ||--o{ B : relation'},
+      {label: '一对一', enLabel: 'One-to-One', insert: 'A ||--|| B : relation'},
+      {label: '多对多', enLabel: 'Many-to-Many', insert: 'A }o--o{ B : relation'},
+      {label: '主键', enLabel: 'Primary Key', insert: 'string id PK'},
+      {label: '外键', enLabel: 'Foreign Key', insert: 'int other_id FK'}
     ]},
-    gantt: {label: '甘特图', items: [
-      {label: '分区', insert: 'section 名称'},
-      {label: '任务', insert: '任务 :a1, 2026-01-01, 7d'},
-      {label: '接续任务', insert: '任务 :after a1, 5d'},
-      {label: '里程碑', insert: '里程碑 :milestone, m1, 2026-01-10, 0d'},
-      {label: '完成状态', insert: '任务 :done, a2, 2026-01-01, 3d'},
-      {label: '进行中', insert: '任务 :active, a3, 2026-01-04, 3d'}
+    gantt: {label: '甘特图', enLabel: 'Gantt Chart', items: [
+      {label: '分区', enLabel: 'Section', insert: 'section 名称', enInsert: 'section Name'},
+      {label: '任务', enLabel: 'Task', insert: '任务 :a1, 2026-01-01, 7d', enInsert: 'Task :a1, 2026-01-01, 7d'},
+      {label: '接续任务', enLabel: 'After Task', insert: '任务 :after a1, 5d', enInsert: 'Task :after a1, 5d'},
+      {label: '里程碑', enLabel: 'Milestone', insert: '里程碑 :milestone, m1, 2026-01-10, 0d', enInsert: 'Milestone :milestone, m1, 2026-01-10, 0d'},
+      {label: '完成状态', enLabel: 'Done Task', insert: '任务 :done, a2, 2026-01-01, 3d', enInsert: 'Task :done, a2, 2026-01-01, 3d'},
+      {label: '进行中', enLabel: 'Active Task', insert: '任务 :active, a3, 2026-01-04, 3d', enInsert: 'Task :active, a3, 2026-01-04, 3d'}
     ]},
-    pie: {label: '饼图', items: [
-      {label: '数据项', insert: '"标签" : 40'}
+    pie: {label: '饼图', enLabel: 'Pie Chart', items: [
+      {label: '数据项', enLabel: 'Slice', insert: '"标签" : 40', enInsert: '"Label" : 40'}
     ]},
-    git: {label: 'Git 图', items: [
-      {label: '提交', params: [
-        {key: 'id', label: '提交 ID', placeholder: 'abc123'},
-        {key: 'tag', label: '标签', placeholder: 'v1.0'},
-        {key: 'type', label: '类型', type: 'select', options: [
-          {value: '', label: '普通'}, {value: 'HIGHLIGHT', label: '高亮'},
-          {value: 'REVERSE', label: '反向'}
+    git: {label: 'Git 图', enLabel: 'Git Graph', items: [
+      {label: '提交', enLabel: 'Commit', params: [
+        {key: 'id', label: '提交 ID', enLabel: 'Commit ID', placeholder: 'abc123'},
+        {key: 'tag', label: '标签', enLabel: 'Tag', placeholder: 'v1.0'},
+        {key: 'type', label: '类型', enLabel: 'Type', type: 'select', options: [
+          {value: '', label: '普通', enLabel: 'Normal'},
+          {value: 'HIGHLIGHT', label: '高亮', enLabel: 'Highlight'},
+          {value: 'REVERSE', label: '反向', enLabel: 'Reverse'}
         ]}
       ], build: function (v) {
         var out = 'commit';
@@ -186,24 +287,24 @@
         if (v.type) out += ' type: ' + v.type;
         return out;
       }},
-      {label: '分支', params: [
-        {key: 'name', label: '分支名', placeholder: 'feature', required: true}
+      {label: '分支', enLabel: 'Branch', params: [
+        {key: 'name', label: '分支名', enLabel: 'Branch name', placeholder: 'feature', required: true}
       ], build: function (v) { return 'branch ' + (v.name || 'feature'); }},
-      {label: '切换分支', params: [
-        {key: 'name', label: '分支名', placeholder: 'feature', required: true}
+      {label: '切换分支', enLabel: 'Checkout', params: [
+        {key: 'name', label: '分支名', enLabel: 'Branch name', placeholder: 'feature', required: true}
       ], build: function (v) { return 'checkout ' + (v.name || 'feature'); }},
-      {label: '合并', params: [
-        {key: 'name', label: '分支名', placeholder: 'feature', required: true},
-        {key: 'id', label: '合并提交 ID', placeholder: 'abc123'}
+      {label: '合并', enLabel: 'Merge', params: [
+        {key: 'name', label: '分支名', enLabel: 'Branch name', placeholder: 'feature', required: true},
+        {key: 'id', label: '合并提交 ID', enLabel: 'Merge commit ID', placeholder: 'abc123'}
       ], build: function (v) {
         return 'merge ' + (v.name || 'feature') +
           (v.id ? ' id: "' + String(v.id).replace(/"/g, '\\"') + '"' : '');
       }},
-      {label: '标签', params: [
-        {key: 'name', label: '标签名', placeholder: 'v1.0', required: true}
+      {label: '标签', enLabel: 'Tag', params: [
+        {key: 'name', label: '标签名', enLabel: 'Tag name', placeholder: 'v1.0', required: true}
       ], build: function (v) { return 'tag ' + (v.name || 'v1.0'); }},
-      {label: '樱桃采摘', params: [
-        {key: 'id', label: '提交 ID', placeholder: 'abc123', required: true}
+      {label: '樱桃采摘', enLabel: 'Cherry-pick', params: [
+        {key: 'id', label: '提交 ID', enLabel: 'Commit ID', placeholder: 'abc123', required: true}
       ], build: function (v) {
         return 'cherry-pick id: "' + String(v.id || 'abc123').replace(/"/g, '\\"') + '"';
       }}
@@ -359,9 +460,11 @@
     button.type = 'button';
     button.id = 'nm-source-mermaid';
     button.className = 'nm-source-secondary nm-icon-btn';
-    button.title = '编辑/插入 Mermaid：编辑光标处的图或插入新图';
-    button.setAttribute('aria-label', '编辑或插入 Mermaid');
-    if (window.NmIcons) window.NmIcons.set(button, 'mermaid', '编辑或插入 Mermaid', button.title);
+    button.title = _t('mermaid_ed.btn.title');
+    button.setAttribute('aria-label', _t('mermaid_ed.btn.aria'));
+    button.setAttribute('data-i18n-title', 'mermaid_ed.btn.title');
+    button.setAttribute('data-i18n-aria-label', 'mermaid_ed.btn.aria');
+    if (window.NmIcons) window.NmIcons.set(button, 'mermaid', _t('mermaid_ed.btn.aria'), button.title);
     button.style.display = 'none';
     var anchor = document.getElementById('nm-source-object') ||
       document.getElementById('nm-source-reference') || save;
@@ -373,7 +476,7 @@
     var cfg = readConfig();
     var cm = window.__nmCM;
     if (!cfg || !cm) {
-      setStatus('Mermaid 编辑器仅在可写的源文件页签可用', true);
+      setStatus(_t('mermaid_ed.writable_only'), true);
       return;
     }
     var ext = String(cfg.source_ext || '').toLowerCase();
@@ -456,21 +559,36 @@
       var lower = m[1].toLowerCase();
       var known = KNOWN_HEADS.filter(function (h) { return h.toLowerCase() === lower; })[0];
       if (known && known !== m[1]) {
-        return '第一行“' + m[1] + '”不是图类型：mermaid 区分大小写，应为“' + known + '”';
+        return _t('mermaid_ed.err.case_mismatch', {bad: m[1], good: known});
       }
     }
     return message;
+  }
+
+  function itemDisplayLabel(item) {
+    return (_isEn() && item.enLabel) ? item.enLabel : item.label;
+  }
+
+  function itemInsertText(item) {
+    return (_isEn() && item.enInsert) ? item.enInsert : item.insert;
+  }
+
+  function templateText(item) {
+    return (_isEn() && item.enText) ? item.enText : item.text;
   }
 
   function showDialog(cm, block) {
     var exists = !!block.start;
     var overlay = document.createElement('div');
     overlay.className = 'nm-note-overlay nm-mermaid-overlay';
+    var dlgTitle = _t('mermaid_ed.dialog_title');
+    var closeText = _t('mermaid_ed.close');
+    var applyText = _t('mermaid_ed.apply');
     overlay.innerHTML =
-      '<div class="nm-note-dialog nm-mermaid-dialog" role="dialog" aria-label="编辑 Mermaid">' +
-        '<div class="nm-note-head"><h2>编辑 Mermaid</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
-        (exists ? '' : '<div class="nm-mermaid-template"><label>模板 <select id="nm-mermaid-template"></select></label></div>') +
+      '<div class="nm-note-dialog nm-mermaid-dialog" role="dialog" aria-label="' + dlgTitle + '">' +
+        '<div class="nm-note-head"><h2>' + dlgTitle + '</h2>' +
+          '<button type="button" class="nm-note-close" aria-label="' + closeText + '" title="' + closeText + '">' + iconHtml('close') + '</button></div>' +
+        (exists ? '' : '<div class="nm-mermaid-template"><label>' + _t('mermaid_ed.template_label') + '<select id="nm-mermaid-template"></select></label></div>') +
         '<div class="nm-mermaid-palette">' +
           '<div class="nm-mermaid-palette-list" id="nm-mermaid-palette-list"></div>' +
           '<div class="nm-mermaid-properties" id="nm-mermaid-properties"></div>' +
@@ -480,8 +598,8 @@
           '<div class="nm-mermaid-preview" id="nm-mermaid-preview"></div>' +
         '</div>' +
         '<div class="nm-note-error" id="nm-mermaid-error" hidden></div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button>' +
-          '<button type="button" class="nm-note-primary" id="nm-mermaid-apply" title="应用到源文件" aria-label="应用到源文件">' + iconHtml('check') + '</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="' + _t('mermaid_ed.cancel_esc') + '" aria-label="' + _t('mermaid_ed.cancel') + '">' + iconHtml('close') + '</button>' +
+          '<button type="button" class="nm-note-primary" id="nm-mermaid-apply" title="' + applyText + '" aria-label="' + applyText + '">' + iconHtml('check') + '</button></div>' +
       '</div>';
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');
@@ -498,17 +616,17 @@
 
     if (template) {
       template.innerHTML = TEMPLATES.map(function (item) {
-        return '<option value="' + item.key + '">' + item.label + '</option>';
+        return '<option value="' + item.key + '">' + itemDisplayLabel(item) + '</option>';
       }).join('');
       template.value = activeCategory;
       if (!current) {
         var initial = TEMPLATES.filter(function (item) { return item.key === activeCategory; })[0] || TEMPLATES[0];
-        current = initial.text;
+        current = templateText(initial);
       }
       template.addEventListener('change', function () {
         var found = TEMPLATES.filter(function (item) { return item.key === template.value; })[0];
         if (found) {
-          editor.setValue(found.text);
+          editor.setValue(templateText(found));
           activeCategory = found.key;
           drawPalette();
           renderPreview();
@@ -520,32 +638,38 @@
     function showParams(item) {
       var pOverlay = document.createElement('div');
       pOverlay.className = 'nm-note-overlay nm-mermaid-param-overlay';
+      var en = _isEn();
       var fields = item.params.map(function (param) {
+        var pLabel = (en && param.enLabel) ? param.enLabel : param.label;
         if (param.type === 'select') {
-          return '<label class="nm-mermaid-param-field"><span>' + param.label + '</span>' +
+          return '<label class="nm-mermaid-param-field"><span>' + pLabel + '</span>' +
             '<select data-param="' + param.key + '">' +
             param.options.map(function (opt) {
+              var optLabel = (en && opt.enLabel) ? opt.enLabel : opt.label;
               return '<option value="' + opt.value + '"' +
-                (opt.value === (param.default || '') ? ' selected' : '') + '>' + opt.label + '</option>';
+                (opt.value === (param.default || '') ? ' selected' : '') + '>' + optLabel + '</option>';
             }).join('') + '</select></label>';
         }
-        return '<label class="nm-mermaid-param-field"><span>' + param.label +
+        var pHolder = (en && param.enPlaceholder) ? param.enPlaceholder : (param.placeholder || '');
+        return '<label class="nm-mermaid-param-field"><span>' + pLabel +
           (param.required ? ' *' : '') + '</span><input type="text" data-param="' + param.key +
-          '" placeholder="' + (param.placeholder || '') + '" value="' +
+          '" placeholder="' + pHolder + '" value="' +
           (param.default || '').replace(/"/g, '&quot;') + '"></label>';
       }).join('');
+      var pClose = _t('mermaid_ed.close');
+      var pInsert = _t('mermaid_ed.insert');
       pOverlay.innerHTML =
-        '<div class="nm-note-dialog nm-mermaid-param-dialog" role="dialog" aria-label="插入 Mermaid 元素">' +
-          '<div class="nm-note-head"><h2>' + item.label + '</h2>' +
-            '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
+        '<div class="nm-note-dialog nm-mermaid-param-dialog" role="dialog" aria-label="' + _t('mermaid_ed.param_dialog_aria') + '">' +
+          '<div class="nm-note-head"><h2>' + itemDisplayLabel(item) + '</h2>' +
+            '<button type="button" class="nm-note-close" aria-label="' + pClose + '" title="' + pClose + '">' + iconHtml('close') + '</button></div>' +
           '<div class="nm-mermaid-param-fields">' + fields + '</div>' +
           '<div class="nm-note-error" id="nm-mermaid-param-error" hidden></div>' +
-          '<div class="nm-mermaid-param-preview-label">生成的 Mermaid：</div>' +
+          '<div class="nm-mermaid-param-preview-label">' + _t('mermaid_ed.generated_label') + '</div>' +
           '<pre class="nm-mermaid-param-preview" id="nm-mermaid-param-preview"></pre>' +
-          '<div class="nm-mermaid-param-preview-label">示意图：</div>' +
+          '<div class="nm-mermaid-param-preview-label">' + _t('mermaid_ed.diagram_label') + '</div>' +
           '<div class="nm-mermaid-param-diagram" id="nm-mermaid-param-diagram"></div>' +
-          '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button>' +
-            '<button type="button" class="nm-note-primary" id="nm-mermaid-param-insert" title="插入" aria-label="插入">' + iconHtml('plus') + '</button></div>' +
+          '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="' + _t('mermaid_ed.cancel_esc') + '" aria-label="' + _t('mermaid_ed.cancel') + '">' + iconHtml('close') + '</button>' +
+            '<button type="button" class="nm-note-primary" id="nm-mermaid-param-insert" title="' + pInsert + '" aria-label="' + pInsert + '">' + iconHtml('plus') + '</button></div>' +
         '</div>';
       document.body.appendChild(pOverlay);
       var error = pOverlay.querySelector('#nm-mermaid-param-error');
@@ -564,7 +688,7 @@
 
       function generated() {
         try {
-          return item.build ? item.build(collect()) : (item.insert || '');
+          return item.build ? item.build(collect()) : (itemInsertText(item) || '');
         } catch (e) {
           return '';
         }
@@ -575,7 +699,7 @@
         clearTimeout(diagramTimer);
         diagramTimer = setTimeout(function () {
           if (!diagram || !code.trim()) {
-            if (diagram) diagram.textContent = '示意图';
+            if (diagram) diagram.textContent = _t('mermaid_ed.diagram_empty');
             return;
           }
           if (typeof window.mermaid === 'undefined') {
@@ -595,10 +719,14 @@
               diagram.innerHTML = (result && (result.svg || result)) || '';
             }).catch(function (err) {
               if (seq !== diagramSeq) return;
-              diagram.textContent = '示意图不可用：' + ((err && err.message) || 'Mermaid 语法错误');
+              diagram.textContent = _t('mermaid_ed.diagram_unavailable', {
+                err: (err && err.message) || _t('mermaid_ed.syntax_error')
+              });
             });
           } catch (err) {
-            diagram.textContent = '示意图不可用：' + ((err && err.message) || 'Mermaid 语法错误');
+            diagram.textContent = _t('mermaid_ed.diagram_unavailable', {
+              err: (err && err.message) || _t('mermaid_ed.syntax_error')
+            });
           }
         }, 220);
       }
@@ -632,13 +760,18 @@
           return param.required && !values[param.key];
         });
         if (missing.length) {
-          error.textContent = '请填写：' + missing.map(function (param) { return param.label; }).join('、');
+          var sep = _isEn() ? ', ' : '、';
+          error.textContent = _t('mermaid_ed.fill_required', {
+            fields: missing.map(function (param) {
+              return (_isEn() && param.enLabel) ? param.enLabel : param.label;
+            }).join(sep)
+          });
           error.hidden = false;
           return;
         }
         var text = generated();
         if (!text) {
-          error.textContent = '无法生成 Mermaid 源码';
+          error.textContent = _t('mermaid_ed.cannot_generate');
           error.hidden = false;
           return;
         }
@@ -658,14 +791,17 @@
       var props = overlay.querySelector('#nm-mermaid-properties');
       if (!list) return;
       var group = PALETTE[activeCategory] || PALETTE.flow;
-      list.innerHTML = '<span class="nm-mermaid-palette-title">' + group.label + '元素</span>' +
+      var gLabel = itemDisplayLabel(group);
+      list.innerHTML = '<span class="nm-mermaid-palette-title">' + _t('mermaid_ed.elements_title', {group: gLabel}) + '</span>' +
         group.items.map(function (item, index) {
           var hasParams = !!(item.params && item.params.length);
-          var hint = hasParams ? '填写参数' : String(item.insert).replace(/"/g, '&quot;');
+          var dispLabel = itemDisplayLabel(item);
+          var hint = hasParams ? _t('mermaid_ed.fill_params_hint') : String(itemInsertText(item)).replace(/"/g, '&quot;');
+          var btnTitle = _t('mermaid_ed.palette_btn_title', {label: dispLabel, hint: hint});
           return '<button type="button" data-mermaid-palette="' + index + '" ' +
-            'data-mermaid-palette-label="' + item.label.replace(/"/g, '&quot;') + '" ' +
-            'aria-label="' + item.label.replace(/"/g, '&quot;') + '" ' +
-            'title="' + item.label.replace(/"/g, '&quot;') + '（' + hint + '）">' +
+            'data-mermaid-palette-label="' + dispLabel.replace(/"/g, '&quot;') + '" ' +
+            'aria-label="' + dispLabel.replace(/"/g, '&quot;') + '" ' +
+            'title="' + btnTitle.replace(/"/g, '&quot;') + '">' +
             iconHtml(paletteIcon(item.label)) + '</button>';
         }).join('');
       list.querySelectorAll('[data-mermaid-palette]').forEach(function (button) {
@@ -676,7 +812,7 @@
           if (item.params && item.params.length) {
             showParams(item);
           } else if (item.insert) {
-            editor.insertStandalone(item.insert);
+            editor.insertStandalone(itemInsertText(item));
             editor.focus();
             renderPreview();
           }
@@ -695,15 +831,15 @@
           setPieShowData(cb.checked);
         });
         label.appendChild(cb);
-        label.appendChild(document.createTextNode(' 显示数值（showData）'));
+        label.appendChild(document.createTextNode(_t('mermaid_ed.pie_show_data')));
         props.appendChild(label);
         var titleLabel = document.createElement('label');
         titleLabel.className = 'nm-mermaid-property';
-        titleLabel.appendChild(document.createTextNode('标题 '));
+        titleLabel.appendChild(document.createTextNode(_t('mermaid_ed.pie_title')));
         var titleInput = document.createElement('input');
         titleInput.type = 'text';
         titleInput.value = pieTitle();
-        titleInput.placeholder = '可留空';
+        titleInput.placeholder = _t('mermaid_ed.pie_title_placeholder');
         titleInput.addEventListener('change', function () {
           setPieTitle(titleInput.value);
         });
@@ -762,7 +898,7 @@
       error.hidden = true;
       preview.innerHTML = '';
       if (!text) {
-        preview.textContent = 'Mermaid 预览';
+        preview.textContent = _t('mermaid_ed.preview_empty');
         return;
       }
       if (typeof window.mermaid === 'undefined') {
@@ -777,11 +913,11 @@
         }).catch(function (err) {
           if (seq !== renderSeq) return;
           preview.textContent = '';
-          error.textContent = explainMermaidError(text, (err && err.message) || 'Mermaid 语法错误');
+          error.textContent = explainMermaidError(text, (err && err.message) || _t('mermaid_ed.syntax_error'));
           error.hidden = false;
         });
       } catch (err) {
-        error.textContent = explainMermaidError(text, (err && err.message) || 'Mermaid 语法错误');
+        error.textContent = explainMermaidError(text, (err && err.message) || _t('mermaid_ed.syntax_error'));
         error.hidden = false;
       }
     }
@@ -814,7 +950,7 @@
     function apply(opts) {
       var text = editor.getValue().trim();
       if (!text) {
-        error.textContent = 'Mermaid 源码不能为空';
+        error.textContent = _t('mermaid_ed.empty_error');
         error.hidden = false;
         return;
       }
@@ -838,13 +974,13 @@
       }
       if (opts && opts.stay) {
         error.hidden = true;
-        setStatus('Mermaid 已应用到源文件（编辑框仍打开；:wq 或“应用到源文件”关闭）');
+        setStatus(_t('mermaid_ed.applied_stay'));
         editor.focus();
         return;
       }
       close();
       cm.focus();
-      setStatus('Mermaid 已应用到源文件；请继续编辑文本，完成后保存退出');
+      setStatus(_t('mermaid_ed.applied'));
     }
 
     overlay.querySelector('#nm-mermaid-apply').addEventListener('click', apply);

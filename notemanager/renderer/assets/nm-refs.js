@@ -2,6 +2,47 @@
 (function () {
   'use strict';
 
+  var _CATALOG = {
+    'refs.dialog_title': { zh: '选择引用目标', en: 'Select Reference Target' },
+    'refs.close': { zh: '关闭', en: 'Close' },
+    'refs.cancel': { zh: '取消', en: 'Cancel' },
+    'refs.default_hint': {
+      zh: '这个标签在多个文档中存在，请选择要打开的目标。',
+      en: 'This label exists in multiple documents. Select a target to open.'
+    },
+    'refs.keyword_multi': {
+      zh: '关键字 “{query}” 匹配多个文档，请选择要打开的目标。',
+      en: 'Keyword "{query}" matches multiple documents. Select a target to open.'
+    },
+    'refs.keyword_none': {
+      zh: '没有找到关键字 “{query}” 对应的文档。',
+      en: 'No documents found for keyword "{query}".'
+    },
+    'refs.index_failed': {
+      zh: '无法加载搜索索引：{err}',
+      en: 'Failed to load search index: {err}'
+    },
+    'refs.multi_targets': {
+      zh: '“{label}”{query}有 {count} 个目标，请选择要打开的。',
+      en: '"{label}"{query} matches {count} targets. Select one to open.'
+    },
+    'refs.copied': { zh: '已复制: {value}', en: 'Copied: {value}' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   /* 临时页没有 _index 目录，引用搜索只会得到 404。 */
   if ((window.NM_PROFILE || {}).flavor === 'temp') return;
 
@@ -12,15 +53,15 @@
     var overlay = document.createElement('div');
     overlay.className = 'nm-note-overlay';
     overlay.dataset.kind = 'ref-choice';
-    overlay.innerHTML = '<div class="nm-note-dialog" role="dialog" aria-label="选择引用目标">' +
-      '<div class="nm-note-head"><h2>选择引用目标</h2>' +
-      '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+    var titleText = _t('refs.dialog_title');
+    overlay.innerHTML = '<div class="nm-note-dialog" role="dialog" aria-label="' + titleText + '">' +
+      '<div class="nm-note-head"><h2>' + titleText + '</h2>' +
+      '<button type="button" class="nm-note-close" aria-label="' + _t('refs.close') + '">×</button></div>' +
       '<p class="nm-import-hint"></p>' +
       '<div class="nm-ref-choice-list"></div>' +
-      '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">取消</button></div>' +
+      '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">' + _t('refs.cancel') + '</button></div>' +
       '</div>';
-    overlay.querySelector('.nm-import-hint').textContent = message ||
-      '这个标签在多个文档中存在，请选择要打开的目标。';
+    overlay.querySelector('.nm-import-hint').textContent = message || _t('refs.default_hint');
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');
     var list = overlay.querySelector('.nm-ref-choice-list');
@@ -117,12 +158,12 @@
         if (candidates.length === 1) {
           window.location.href = candidates[0].path;
         } else if (candidates.length > 1) {
-          openChooser(link, candidates, '关键字 “' + query + '” 匹配多个文档，请选择要打开的目标。');
+          openChooser(link, candidates, _t('refs.keyword_multi', {query: query}));
         } else {
-          openChooser(link, [], '没有找到关键字 “' + query + '” 对应的文档。');
+          openChooser(link, [], _t('refs.keyword_none', {query: query}));
         }
       }).catch(function (err) {
-        openChooser(link, [], '无法加载搜索索引：' + (err && err.message ? err.message : err));
+        openChooser(link, [], _t('refs.index_failed', {err: err && err.message ? err.message : err}));
       });
       return;
     }
@@ -138,8 +179,12 @@
     event.preventDefault();
     /* 关键字在标题里说一次，列表只列目标（dtag/chapter 的候选标题都是同一个词） */
     var query = link.getAttribute('data-nm-ref-query') || '';
-    openChooser(link, candidates, '“' + (link.textContent || '').trim() + '”' +
-      (query ? '（' + query + '）' : '') + '有 ' + candidates.length + ' 个目标，请选择要打开的。');
+    var qSuffix = query ? ((window.NmI18n && window.NmI18n.lang() === 'en') ? ' (' + query + ')' : '（' + query + '）') : '';
+    openChooser(link, candidates, _t('refs.multi_targets', {
+      label: (link.textContent || '').trim(),
+      query: qSuffix,
+      count: candidates.length
+    }));
   });
 })();
 
@@ -173,7 +218,10 @@
       if (!value) return;
       copyText(value).then(function () {
         el.classList.add('copied');
-        el.textContent = '已复制: ' + value;
+        var copiedMsg = (window.NmI18n && typeof window.NmI18n.t === 'function')
+          ? window.NmI18n.t('refs.copied', {value: value})
+          : ('已复制: ' + value);
+        el.textContent = copiedMsg;
         setTimeout(function () {
           el.textContent = el.getAttribute('data-nm-copy-label') || value;
           el.classList.remove('copied');

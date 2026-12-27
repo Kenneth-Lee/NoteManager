@@ -2,6 +2,95 @@
 (function () {
   'use strict';
 
+  var _CATALOG = {
+    'obj_ed.missing_btn': { zh: '当前编辑器缺少对应按钮: {id}', en: 'Editor is missing button: {id}' },
+    'obj_ed.new_title': { zh: '新建对象', en: 'New Object' },
+    'obj_ed.close': { zh: '关闭', en: 'Close' },
+    'obj_ed.cancel': { zh: '取消', en: 'Cancel' },
+    'obj_ed.cancel_esc': { zh: '取消（Esc）', en: 'Cancel (Esc)' },
+    'obj_ed.new_hint': {
+      zh: '光标处没有识别到可编辑的表格、公式、Mermaid 图或图片，请选择新建类型。',
+      en: 'No editable table, formula, Mermaid diagram, or image detected at cursor. Choose an object type to create.'
+    },
+    'obj_ed.choice.table': { zh: '新建表格', en: 'New Table' },
+    'obj_ed.choice.table_desc': { zh: '两行两列，可增删行列', en: '2×2 table, add/remove rows and columns' },
+    'obj_ed.choice.math': { zh: '新建公式', en: 'New Formula' },
+    'obj_ed.choice.math_desc': { zh: '行内或行间，KaTeX 实时预览', en: 'Inline or display, live KaTeX preview' },
+    'obj_ed.choice.mermaid': { zh: '新建 Mermaid 图', en: 'New Mermaid Diagram' },
+    'obj_ed.choice.mermaid_desc': { zh: '流程图、时序图、类图等模板', en: 'Flowchart, sequence, class, and more templates' },
+    'obj_ed.choice.image': { zh: '新建图片对象', en: 'New Image Object' },
+    'obj_ed.choice.image_desc': { zh: 'PNG / JPG / SVG / draw.io 空白模板', en: 'Blank PNG / JPG / SVG / draw.io template' },
+    'obj_ed.writable_only': {
+      zh: '对象编辑器仅在可写的源文件页签可用',
+      en: 'Object editor is only available in writable Source view'
+    },
+    'obj_ed.detecting': { zh: '识别光标处的图片、表格或公式…', en: 'Detecting image, table, or formula at cursor…' },
+    'obj_ed.table_unsupported': {
+      zh: '当前表格暂不支持图形编辑，请继续在源码中编辑',
+      en: 'This table is not supported by the visual editor; edit it directly in source'
+    },
+    'obj_ed.no_image_at_cursor': {
+      zh: '当前光标处没有图片引用，不能使用 :object {mode}',
+      en: 'No image reference at cursor; cannot use :object {mode}'
+    },
+    'obj_ed.kind_mismatch': {
+      zh: '当前图片不是 {kind}：{image}',
+      en: 'Image at cursor is not {kind}: {image}'
+    },
+    'obj_ed.internal_svg_only': { zh: 'internal 只适用于 SVG 图片', en: 'internal mode only applies to SVG images' },
+    'obj_ed.drawio_no_annotate': {
+      zh: 'drawio 图不支持图片标注，请使用外部编辑',
+      en: 'draw.io diagrams do not support image annotation; use external editor'
+    },
+    'obj_ed.open_mode_failed': {
+      zh: '无法按 {mode} 打开当前图片：{image}',
+      en: 'Cannot open image in {mode} mode: {image}'
+    },
+    'obj_ed.too_many_args': {
+      zh: 'object 最多指定类型和编辑方式，例如 :object svg annotate',
+      en: 'object accepts at most type and edit mode, e.g. :object svg annotate'
+    },
+    'obj_ed.extra_args': {
+      zh: 'object {mode} 后面不能再跟参数',
+      en: 'object {mode} takes no additional arguments'
+    },
+    'obj_ed.unknown_kind': {
+      zh: '不认识的 object 类型或编辑方式: {arg}（类型 tab / math / mermaid / image / png / jpg / svg / drawio；图片编辑方式 annotate / external / internal）',
+      en: 'Unknown object type or edit mode: {arg} (types: tab / math / mermaid / image / png / jpg / svg / drawio; modes: annotate / external / internal)'
+    },
+    'obj_ed.unknown_mode': {
+      zh: '不认识的 object 子命令: {arg}（可选 annotate / external / internal）',
+      en: 'Unknown object subcommand: {arg} (choose annotate / external / internal)'
+    },
+    'obj_ed.mode_image_only': {
+      zh: '编辑方式只适用于图片对象: {kind}',
+      en: 'Edit modes only apply to image objects: {kind}'
+    },
+    'obj_ed.no_template_entry': {
+      zh: '当前编辑器没有可用的图片对象创建入口',
+      en: 'Template image creation is unavailable in current editor'
+    },
+    'obj_ed.btn.title': {
+      zh: '编辑/插入对象：自动识别光标处的 Mermaid/表格/公式/图片；图片可选标注，SVG 还可内置示意图编辑',
+      en: 'Edit/Insert Object: auto-detect Mermaid, table, formula, or image at cursor'
+    },
+    'obj_ed.btn.aria': { zh: '编辑或插入对象', en: 'Edit or Insert Object' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   function iconHtml(name) {
     return window.NmIcons ? window.NmIcons.html(name) : '';
   }
@@ -27,7 +116,7 @@
   function clickButton(id) {
     var button = document.getElementById(id);
     if (!button) {
-      setStatus('当前编辑器缺少对应按钮: ' + id, true);
+      setStatus(_t('obj_ed.missing_btn', {id: id}), true);
       return;
     }
     button.click();
@@ -120,22 +209,24 @@
   function showCreateChooser() {
     var overlay = document.createElement('div');
     overlay.className = 'nm-note-overlay';
+    var titleText = _t('obj_ed.new_title');
+    var closeText = _t('obj_ed.close');
     overlay.innerHTML =
-      '<div class="nm-note-dialog" role="dialog" aria-label="新建对象">' +
-        '<div class="nm-note-head"><h2>新建对象</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
-        '<p class="nm-import-hint">光标处没有识别到可编辑的表格、公式、Mermaid 图或图片，请选择新建类型。</p>' +
+      '<div class="nm-note-dialog" role="dialog" aria-label="' + titleText + '">' +
+        '<div class="nm-note-head"><h2>' + titleText + '</h2>' +
+          '<button type="button" class="nm-note-close" aria-label="' + closeText + '" title="' + closeText + '">' + iconHtml('close') + '</button></div>' +
+        '<p class="nm-import-hint">' + _t('obj_ed.new_hint') + '</p>' +
         '<div class="nm-object-create-choices">' +
           '<button type="button" class="nm-object-create" data-object="table">' +
-            '<strong>新建表格</strong><span>两行两列，可增删行列</span></button>' +
+            '<strong>' + _t('obj_ed.choice.table') + '</strong><span>' + _t('obj_ed.choice.table_desc') + '</span></button>' +
           '<button type="button" class="nm-object-create" data-object="math">' +
-            '<strong>新建公式</strong><span>行内或行间，KaTeX 实时预览</span></button>' +
+            '<strong>' + _t('obj_ed.choice.math') + '</strong><span>' + _t('obj_ed.choice.math_desc') + '</span></button>' +
           '<button type="button" class="nm-object-create" data-object="mermaid">' +
-            '<strong>新建 Mermaid 图</strong><span>流程图、时序图、类图等模板</span></button>' +
+            '<strong>' + _t('obj_ed.choice.mermaid') + '</strong><span>' + _t('obj_ed.choice.mermaid_desc') + '</span></button>' +
           '<button type="button" class="nm-object-create" data-object="image">' +
-            '<strong>新建图片对象</strong><span>PNG / JPG / SVG / draw.io 空白模板</span></button>' +
+            '<strong>' + _t('obj_ed.choice.image') + '</strong><span>' + _t('obj_ed.choice.image_desc') + '</span></button>' +
         '</div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="' + _t('obj_ed.cancel_esc') + '" aria-label="' + _t('obj_ed.cancel') + '">' + iconHtml('close') + '</button></div>' +
       '</div>';
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');
@@ -172,7 +263,7 @@
     var cfg = readConfig();
     var cm = window.__nmCM;
     if (!cfg || !cm) {
-      setStatus('对象编辑器仅在可写的源文件页签可用', true);
+      setStatus(_t('obj_ed.writable_only'), true);
       return;
     }
     var mermaid = window.nmMermaidEditor &&
@@ -188,7 +279,7 @@
       setStatus('');
       return;
     }
-    setStatus('识别光标处的图片、表格或公式…');
+    setStatus(_t('obj_ed.detecting'));
     tableStatus(cfg, cm).then(function (table) {
       if (table.status === 'ok') {
         setStatus('');
@@ -196,7 +287,7 @@
         return;
       }
       if (table.status === 'unsupported') {
-        setStatus(table.message || '当前表格暂不支持图形编辑，请继续在源码中编辑', true);
+        setStatus(table.message || _t('obj_ed.table_unsupported'), true);
         return;
       }
       var formula = window.nmMathEditor &&
@@ -253,35 +344,35 @@
     var cfg = readConfig();
     var cm = window.__nmCM;
     if (!cfg || !cm) {
-      var unavailable = '对象编辑器仅在可写的源文件页签可用';
+      var unavailable = _t('obj_ed.writable_only');
       setStatus(unavailable, true);
       return {message: unavailable, error: true};
     }
     var image = findImageAtCursor(cfg, cm);
     if (!image) {
-      var missingImage = '当前光标处没有图片引用，不能使用 :object ' + mode;
+      var missingImage = _t('obj_ed.no_image_at_cursor', {mode: mode});
       setStatus(missingImage, true);
       return {message: missingImage, error: true};
     }
     if (kind && !imageKindMatches(kind, image)) {
-      var mismatch = '当前图片不是 ' + kind + '：' + image;
+      var mismatch = _t('obj_ed.kind_mismatch', {kind: kind, image: image});
       setStatus(mismatch, true);
       return {message: mismatch, error: true};
     }
     var path = String(image).replace(/[?#].*$/, '').toLowerCase();
     if (mode === 'internal' && !/\.svg$/.test(path)) {
-      var notSvg = 'internal 只适用于 SVG 图片';
+      var notSvg = _t('obj_ed.internal_svg_only');
       setStatus(notSvg, true);
       return {message: notSvg, error: true};
     }
     if (mode === 'annotate' && /\.drawio$/.test(path)) {
-      var noAnnotate = 'drawio 图不支持图片标注，请使用外部编辑';
+      var noAnnotate = _t('obj_ed.drawio_no_annotate');
       setStatus(noAnnotate, true);
       return {message: noAnnotate, error: true};
     }
     if (typeof window.nmOpenImageEditorByRef !== 'function' ||
         !window.nmOpenImageEditorByRef(image, mode)) {
-      var failed = '无法按 ' + mode + ' 打开当前图片：' + image;
+      var failed = _t('obj_ed.open_mode_failed', {mode: mode, image: image});
       setStatus(failed, true);
       return {message: failed, error: true};
     }
@@ -297,7 +388,7 @@
     }
     var parts = raw.split(/\s+/);
     if (parts.length > 2) {
-      var tooMany = 'object 最多指定类型和编辑方式，例如 :object svg annotate';
+      var tooMany = _t('obj_ed.too_many_args');
       setStatus(tooMany, true);
       return {message: tooMany, error: true};
     }
@@ -306,28 +397,26 @@
     var kind = null;
     if (mode) {
       if (parts.length > 1) {
-        var extra = 'object ' + requested + ' 后面不能再跟参数';
+        var extra = _t('obj_ed.extra_args', {mode: requested});
         setStatus(extra, true);
         return {message: extra, error: true};
       }
     } else {
       kind = OBJECT_KIND_ALIASES[requested];
       if (!kind) {
-        var err = '不认识的 object 类型或编辑方式: ' + requested +
-          '（类型 tab / math / mermaid / image / png / jpg / svg / drawio；图片编辑方式 annotate / external / internal）';
+        var err = _t('obj_ed.unknown_kind', {arg: requested});
         setStatus(err, true);
         return {message: err, error: true};
       }
       if (parts.length === 2) {
         mode = imageEditMode(parts[1]);
         if (!mode) {
-          var badMode = '不认识的 object 子命令: ' + parts[1] +
-            '（可选 annotate / external / internal）';
+          var badMode = _t('obj_ed.unknown_mode', {arg: parts[1]});
           setStatus(badMode, true);
           return {message: badMode, error: true};
         }
         if (!isImageKind(kind)) {
-          var nonImage = '编辑方式只适用于图片对象: ' + requested;
+          var nonImage = _t('obj_ed.mode_image_only', {kind: requested});
           setStatus(nonImage, true);
           return {message: nonImage, error: true};
         }
@@ -340,7 +429,7 @@
     }
     if (kind === 'png' || kind === 'jpg' || kind === 'svg' || kind === 'drawio') {
       if (typeof window.nmCreateTemplateImage !== 'function') {
-        var missing = '当前编辑器没有可用的图片对象创建入口';
+        var missing = _t('obj_ed.no_template_entry');
         setStatus(missing, true);
         return {message: missing, error: true};
       }
@@ -370,9 +459,11 @@
     button.type = 'button';
     button.id = 'nm-source-object';
     button.className = 'nm-source-secondary nm-icon-btn';
-    button.title = '编辑/插入对象：自动识别光标处的 Mermaid/表格/公式/图片；图片可选标注，SVG 还可内置示意图编辑';
-    button.setAttribute('aria-label', '编辑或插入对象');
-    if (window.NmIcons) window.NmIcons.set(button, 'object', '编辑或插入对象', button.title);
+    button.title = _t('obj_ed.btn.title');
+    button.setAttribute('aria-label', _t('obj_ed.btn.aria'));
+    button.setAttribute('data-i18n-title', 'obj_ed.btn.title');
+    button.setAttribute('data-i18n-aria-label', 'obj_ed.btn.aria');
+    if (window.NmIcons) window.NmIcons.set(button, 'object', _t('obj_ed.btn.aria'), button.title);
     anchor.insertAdjacentElement('afterend', button);
     button.addEventListener('click', openObjectEditor);
   }

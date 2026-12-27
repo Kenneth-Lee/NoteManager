@@ -2,6 +2,27 @@
 (function () {
   'use strict';
 
+  var _CATALOG = {
+    'render_vim.q_usage': { zh: '关闭本页面，回到项目首页', en: 'Close this page and return to project home' },
+    'render_vim.no_split': { zh: '本页没有可分屏的源文件视图', en: 'No splittable source view on this page' },
+    'render_vim.split_usage': { zh: '进入渲染分屏（渲染 + 源码）', en: 'Enter split view (Render + Source)' },
+    'render_vim.no_diag': { zh: '本页没有诊断视图', en: 'No diagnostics view on this page' },
+    'render_vim.diag_usage': { zh: '打开诊断分屏（源码 + 诊断），可带行号', en: 'Open diagnostics split (Source + Diagnostics), optional line number' },
+    'render_vim.no_external': { zh: '本页不支持外部编辑', en: 'External editor is not supported on this page' },
+    'render_vim.external_usage': { zh: '用外部编辑器打开本页源文件', en: 'Open current source file in external editor' },
+    'render_vim.search_placeholder': { zh: '查找…', en: 'Find…' },
+    'render_vim.search_next': { zh: '下一个', en: 'Next' },
+    'render_vim.search_close': { zh: '关闭', en: 'Close' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key);
+    var e = _CATALOG[key];
+    return (e && (e.zh || e.en)) || key;
+  }
+
   var VIM_LS = 'nm-editor-vim';
   var panel = document.getElementById('nm-panel-render');
   var warningsPanel = document.getElementById('nm-panel-warnings');
@@ -99,13 +120,13 @@
       }
       goParentDirectory();
       return null;
-    }, {usage: '关闭本页面，回到项目首页'});
+    }, {usage: _t('render_vim.q_usage')});
     NmEx.define('render', ['split'], function () {
-      return clickButton('nm-split-btn', '本页没有可分屏的源文件视图');
-    }, {usage: '进入渲染分屏（渲染 + 源码）'});
+      return clickButton('nm-split-btn', _t('render_vim.no_split'));
+    }, {usage: _t('render_vim.split_usage')});
     var openDiag = function (args) {
       var line = parseInt(args, 10) || 0;
-      if (!window.nmSetDiagSplit) return {message: '本页没有诊断视图', error: true};
+      if (!window.nmSetDiagSplit) return {message: _t('render_vim.no_diag'), error: true};
       var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
       if (tab) tab.click();
       window.nmSetDiagSplit(true);
@@ -113,11 +134,11 @@
       return null;
     };
     /* 渲染表与源码表都有 :diag：从源码视图也能直接开诊断分屏 */
-    NmEx.define('render', ['diag'], openDiag, {usage: '打开诊断分屏（源码 + 诊断），可带行号', args: true});
-    NmEx.define('source', ['diag'], openDiag, {usage: '打开诊断分屏（源码 + 诊断），可带行号', args: true});
+    NmEx.define('render', ['diag'], openDiag, {usage: _t('render_vim.diag_usage'), args: true});
+    NmEx.define('source', ['diag'], openDiag, {usage: _t('render_vim.diag_usage'), args: true});
     NmEx.define('render', ['external', 'ext'], function () {
-      return clickButton('nm-open-external', '本页不支持外部编辑');
-    }, {usage: '用外部编辑器打开本页源文件'});
+      return clickButton('nm-open-external', _t('render_vim.no_external'));
+    }, {usage: _t('render_vim.external_usage')});
   }
 
   function openCmdline() {
@@ -474,9 +495,9 @@
       searchBox = document.createElement('div');
       searchBox.className = 'nm-vim-search';
       searchBox.innerHTML =
-        '<input type="text" class="nm-vim-search-input" placeholder="查找…" autocomplete="off">' +
-        '<button type="button" class="nm-vim-search-next" title="下一个">↓</button>' +
-        '<button type="button" class="nm-vim-search-close" title="关闭">×</button>';
+        '<input type="text" class="nm-vim-search-input" data-i18n-placeholder="render_vim.search_placeholder" placeholder="' + _t('render_vim.search_placeholder') + '" autocomplete="off">' +
+        '<button type="button" class="nm-vim-search-next" data-i18n-title="render_vim.search_next" title="' + _t('render_vim.search_next') + '">↓</button>' +
+        '<button type="button" class="nm-vim-search-close" data-i18n-title="render_vim.search_close" title="' + _t('render_vim.search_close') + '">×</button>';
       document.body.appendChild(searchBox);
       searchInput = searchBox.querySelector('.nm-vim-search-input');
       searchInput.addEventListener('keydown', function (event) {

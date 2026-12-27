@@ -386,3 +386,129 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert r_home["readAsNote"] == "Open as Note →"
     assert "internal links" in r_home["projectStats"]
 
+
+def test_export_mobile_html_zip_english_chrome_preserves_chinese_note_content(tmp_path):
+    """Offline `.html.zip` exported with `lang='en'` uses English UI chrome & progress messages
+    while preserving Chinese user note titles and bodies."""
+    import zipfile
+    from notemanager.export_bundle import export_mobile_html_zip_bytes
+
+    proj = tmp_path / "exp-notes"
+    proj.mkdir()
+    (proj / "note.md").write_text("# 中文导出标题\n\n中文导出正文段落。\n", encoding="utf-8")
+
+    progress_msgs: list[str] = []
+    zip_bytes, filename = export_mobile_html_zip_bytes(
+        proj,
+        progress=progress_msgs.append,
+        lang="en",
+    )
+    assert filename == "exp-notes.html.zip"
+    assert progress_msgs
+    for msg in progress_msgs:
+        assert not _CJK_RE.search(msg), f"Unexpected CJK in English export progress: {msg}"
+
+    with zipfile.ZipFile(BytesIO(zip_bytes)) as zf:
+        index_html = zf.read("index.html").decode("utf-8")
+        note_html = zf.read("note.html").decode("utf-8")
+
+    assert '<html lang="en">' in index_html
+    assert '<html lang="en">' in note_html
+    assert "中文导出标题" in index_html
+    assert "中文导出标题" in note_html
+    assert "中文导出正文段落" in note_html
+
+    # Strip user note title/body and check that exported UI chrome has zero CJK
+    index_chrome = _visible_text(index_html).replace("中文导出标题", "")
+    note_chrome = (
+        _visible_text(note_html)
+        .replace("中文导出标题", "")
+        .replace("中文导出正文段落。", "")
+        .replace("中文导出正文段落", "")
+    )
+    assert not _CJK_RE.search(index_chrome), f"Unexpected CJK in export index chrome: {index_chrome}"
+    assert not _CJK_RE.search(note_chrome), f"Unexpected CJK in export note chrome: {note_chrome}"
+
+
+def test_browser_english_interactive_modules(tmp_path):
+    """Real headless Chromium test: shortcuts modal, image action buttons & edit-choice dialog,
+    and command-line feedback render in English when `NM_LANG='en'`."""
+    import base64
+    import sys
+    from pathlib import Path
+    from notemanager import builder
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+
+    png_1x1 = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    proj = tmp_path / "interactive-en"
+    proj.mkdir()
+    (proj / "pic.png").write_bytes(png_1x1)
+    (proj / "note.md").write_text(
+        "# 交互测试笔记\n\n![示意图](pic.png)\n\n用户中文内容。\n",
+        encoding="utf-8",
+    )
+    builder.full_build(proj)
+    ui = proj / ".NoteManager" / "html"
+    note_page = ui / "note.html"
+    note_page.write_text(
+        web._inject_html_lang_and_boot(note_page.read_text(encoding="utf-8"), lang="en"),
+        encoding="utf-8",
+    )
+
+    script = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.imgBtns = Array.from(document.querySelectorAll('.nm-annotated-media .nm-image-actions button'))
+      .filter(function (b) { return b.style.display !== 'none'; })
+      .map(function (b) { return b.textContent.trim(); });
+    var editBtn = document.querySelector('.nm-image-edit-btn');
+    if (editBtn) editBtn.click();
+    var choiceDlg = document.querySelector('.nm-edit-choice-dialog');
+    out.choiceTitle = choiceDlg ? choiceDlg.querySelector('h2').textContent.trim() : '';
+    out.choiceBtns = choiceDlg
+      ? Array.from(choiceDlg.querySelectorAll('.nm-export-actions button')).map(function (b) { return b.textContent.trim(); })
+      : [];
+    if (choiceDlg) {
+      var annBtn = choiceDlg.querySelector('.nm-edit-annotate');
+      if (annBtn) annBtn.click();
+    }
+    var editorDlg = document.querySelector('.nm-annotate-dialog');
+    out.annTitle = editorDlg ? editorDlg.querySelector('h2').textContent.trim() : '';
+    out.annEditBtns = editorDlg
+      ? Array.from(editorDlg.querySelectorAll('.nm-diagram-edit-toolbar button.nm-annotate-action'))
+          .map(function (b) { return b.textContent.trim(); })
+          .filter(Boolean)
+      : [];
+    if (editorDlg) editorDlg.querySelector('.nm-annotate-close').click();
+
+    if (window.NmEx && typeof window.NmEx.run === 'function') {
+      out.exReject = window.NmEx.run(window.NmEx.currentView(), 'w');
+    }
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    var cmdDlg = document.querySelector('.nm-cmd-overlay');
+    out.cmdPlaceholder = cmdDlg ? (cmdDlg.querySelector('input') || {}).placeholder || '' : '';
+    out.cmdText = cmdDlg ? cmdDlg.textContent : '';
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1200); });
+</script>"""
+    res = _run_browser(note_page, script, url_path="/p/0/", budget_ms=10000)
+    assert "error" not in res, res
+    assert res["imgBtns"] == ["Annotate", "Zoom", "Edit", "Delete"]
+    assert res["choiceTitle"] == "Edit Image"
+    assert res["choiceBtns"] == ["Annotate Image", "External Editor"]
+    assert res["annTitle"] == "Image Annotation"
+    assert res["annEditBtns"][:5] == ["Undo", "Redo", "Copy", "Cut", "Paste"]
+    assert res["exReject"] and res["exReject"].get("error") is True
+    assert res["exReject"].get("message")
+    assert not _CJK_RE.search(res["exReject"]["message"]), res["exReject"]
+    assert not _CJK_RE.search(res["cmdPlaceholder"]), res["cmdPlaceholder"]
+    assert not _CJK_RE.search(res["cmdText"]), res["cmdText"]
+
+

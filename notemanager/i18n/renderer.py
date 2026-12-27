@@ -83,4 +83,80 @@ MESSAGES: dict[str, dict[str, str]] = {
         "zh": "其他",
         "en": "Other",
     },
+    "export.progress.scanned": {
+        "zh": "  已扫描 {count} 个源文件",
+        "en": "  Scanned {count} source files",
+    },
+    "export.progress.converting": {
+        "zh": "  语法转换 {done}/{total}…",
+        "en": "  Converting {done}/{total}…",
+    },
+    "export.progress.converted": {
+        "zh": "  语法转换完成 ({count} 个文件)",
+        "en": "  Converted {count} files",
+    },
+    "export.progress.refs": {
+        "zh": "  解析标签与交叉引用…",
+        "en": "  Resolving labels and cross-references…",
+    },
+    "export.progress.index": {
+        "zh": "  构建搜索索引…",
+        "en": "  Building search index…",
+    },
+    "export.progress.static": {
+        "zh": "  写入导出静态资源…",
+        "en": "  Writing exported static assets…",
+    },
+    "export.progress.assets": {
+        "zh": "  同步工程内图片等资源…",
+        "en": "  Copying project assets…",
+    },
+    "export.err.dir_not_found": {
+        "zh": "工程目录不存在: {root}",
+        "en": "Project directory does not exist: {root}",
+    },
+    "export.index.lead_html": {
+        "zh": "打开一篇笔记后，屏幕只显示该篇内容。若要<strong>再次查找其他笔记</strong>，请点笔记页顶栏的<strong>首页</strong>回到本页。",
+        "en": "When a note is opened, only that note is shown. To <strong>search for other notes</strong>, tap <strong>Home</strong> in the top bar.",
+    },
+    "export.index.search_title": {
+        "zh": "查找",
+        "en": "Search",
+    },
+    "export.index.search_hint_html": {
+        "zh": "支持 <code>chapter:</code> / <code>label:</code> / <code>index:</code> / <code>dtag:</code> / <code>fname:</code> / <code>grep:</code>。",
+        "en": "Supports <code>chapter:</code> / <code>label:</code> / <code>index:</code> / <code>dtag:</code> / <code>fname:</code> / <code>grep:</code>.",
+    },
+    "export.index.search_placeholder": {
+        "zh": "关键词 或 chapter: / label: / dtag: / index: / grep:",
+        "en": "Keywords or chapter: / label: / dtag: / index: / grep:",
+    },
+    "export.index.grep_cancel": {
+        "zh": "中止 grep",
+        "en": "Cancel grep",
+    },
+    "export.index.docs_title": {
+        "zh": "文档列表",
+        "en": "Documents",
+    },
+    "export.note.toc_summary": {
+        "zh": "本页目录",
+        "en": "On this page",
+    },
+    "export.note.home": {
+        "zh": "首页",
+        "en": "Home",
+    },
+    "export.mermaid.parse_err": {
+        "zh": "Mermaid 解析错误",
+        "en": "Mermaid parse error",
+    },
+    "export.mermaid.runtime_err": {
+        "zh": "Mermaid 运行错误",
+        "en": "Mermaid runtime error",
+    },
+    "export.mermaid.syntax_err": {
+        "zh": "Mermaid 语法错误",
+        "en": "Mermaid syntax error",
+    },
 }

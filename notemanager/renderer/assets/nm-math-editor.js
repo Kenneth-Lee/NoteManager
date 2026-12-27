@@ -2,6 +2,46 @@
 (function () {
   'use strict';
 
+  var _CATALOG = {
+    'math_ed.btn.title': {
+      zh: '编辑/插入公式：编辑光标处的数学公式或插入新公式',
+      en: 'Edit/Insert Formula: edit math formula at cursor or insert a new one'
+    },
+    'math_ed.btn.aria': { zh: '编辑或插入公式', en: 'Edit or Insert Formula' },
+    'math_ed.writable_only': {
+      zh: '公式编辑器仅在可写的源文件页签可用',
+      en: 'Formula editor is only available in writable Source view'
+    },
+    'math_ed.dialog_title': { zh: '编辑数学公式', en: 'Edit Math Formula' },
+    'math_ed.close': { zh: '关闭', en: 'Close' },
+    'math_ed.cancel': { zh: '取消', en: 'Cancel' },
+    'math_ed.cancel_esc': { zh: '取消（Esc）', en: 'Cancel (Esc)' },
+    'math_ed.mode_label': { zh: '显示方式 ', en: 'Display mode ' },
+    'math_ed.mode_inline': { zh: '行内公式', en: 'Inline formula' },
+    'math_ed.mode_display': { zh: '行间公式', en: 'Display formula' },
+    'math_ed.palette_aria': { zh: '公式模板和符号', en: 'Formula templates and symbols' },
+    'math_ed.placeholder': { zh: '例如：\\frac{a}{b} + \\sqrt{x}', en: 'e.g. \\frac{a}{b} + \\sqrt{x}' },
+    'math_ed.apply': { zh: '应用公式', en: 'Apply Formula' },
+    'math_ed.preview_empty': { zh: '公式预览', en: 'Formula preview' },
+    'math_ed.syntax_error': { zh: '公式语法错误', en: 'Formula syntax error' },
+    'math_ed.empty_error': { zh: '公式不能为空', en: 'Formula cannot be empty' },
+    'math_ed.applied': {
+      zh: '公式已应用到源文件；请继续编辑文本，完成后保存退出',
+      en: 'Formula applied to source; continue editing and save when done'
+    }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _isEn() {
+    return !!(window.NmI18n && typeof window.NmI18n.lang === 'function' && window.NmI18n.lang() === 'en');
+  }
+  function _t(key) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key);
+    var e = _CATALOG[key];
+    return (e && (e.zh || e.en)) || key;
+  }
+
   function iconHtml(name) {
     return window.NmIcons ? window.NmIcons.html(name) : '';
   }
@@ -46,89 +86,89 @@
   }
 
   var MATH_PALETTE = [
-    {key: 'basic', label: '结构', items: [
-      {tex: String.raw`\frac{a}{b}`, title: '分数'},
-      {tex: String.raw`\sqrt{x}`, title: '平方根'},
-      {tex: String.raw`\sqrt[n]{x}`, title: 'n 次根'},
-      {tex: String.raw`x^{n}`, title: '上标'},
-      {tex: String.raw`x_{i}`, title: '下标'},
-      {tex: String.raw`\left( x \right)`, title: '括号'},
-      {tex: String.raw`\left| x \right|`, title: '绝对值'},
-      {tex: String.raw`\lceil x \rceil`, title: '上取整'},
-      {tex: String.raw`\lfloor x \rfloor`, title: '下取整'},
-      {tex: String.raw`\overline{x}`, title: '上划线'},
-      {tex: String.raw`\underline{x}`, title: '下划线'}
+    {key: 'basic', label: '结构', enLabel: 'Structures', items: [
+      {tex: String.raw`\frac{a}{b}`, title: '分数', enTitle: 'Fraction'},
+      {tex: String.raw`\sqrt{x}`, title: '平方根', enTitle: 'Square root'},
+      {tex: String.raw`\sqrt[n]{x}`, title: 'n 次根', enTitle: 'nth root'},
+      {tex: String.raw`x^{n}`, title: '上标', enTitle: 'Superscript'},
+      {tex: String.raw`x_{i}`, title: '下标', enTitle: 'Subscript'},
+      {tex: String.raw`\left( x \right)`, title: '括号', enTitle: 'Parentheses'},
+      {tex: String.raw`\left| x \right|`, title: '绝对值', enTitle: 'Absolute value'},
+      {tex: String.raw`\lceil x \rceil`, title: '上取整', enTitle: 'Ceiling'},
+      {tex: String.raw`\lfloor x \rfloor`, title: '下取整', enTitle: 'Floor'},
+      {tex: String.raw`\overline{x}`, title: '上划线', enTitle: 'Overline'},
+      {tex: String.raw`\underline{x}`, title: '下划线', enTitle: 'Underline'}
     ]},
-    {key: 'derive', label: '推导', items: [
-      {tex: String.raw`\Rightarrow`, title: '推出'},
-      {tex: String.raw`\Leftarrow`, title: '反向推出'},
-      {tex: String.raw`\Leftrightarrow`, title: '等价'},
-      {tex: String.raw`\implies`, title: '蕴含'},
-      {tex: String.raw`\iff`, title: '当且仅当'},
-      {tex: String.raw`\therefore`, title: '所以'},
-      {tex: String.raw`\because`, title: '因为'},
-      {tex: String.raw`\vdash`, title: '可证明'},
-      {tex: String.raw`\models`, title: '满足'},
-      {tex: String.raw`\Vdash`, title: '强制'},
-      {tex: String.raw`\equiv`, title: '恒等'},
-      {tex: String.raw`\approx`, title: '约等于'},
-      {tex: String.raw`\sim`, title: '相似'},
-      {tex: String.raw`\propto`, title: '正比'},
-      {tex: String.raw`\ne`, title: '不等于'},
-      {tex: String.raw`\le`, title: '小于等于'},
-      {tex: String.raw`\ge`, title: '大于等于'},
-      {tex: String.raw`\forall`, title: '任意'},
-      {tex: String.raw`\exists`, title: '存在'},
-      {tex: String.raw`\neg`, title: '非'},
-      {tex: String.raw`\land`, title: '且'},
-      {tex: String.raw`\lor`, title: '或'}
+    {key: 'derive', label: '推导', enLabel: 'Logic & Proof', items: [
+      {tex: String.raw`\Rightarrow`, title: '推出', enTitle: 'Implies (⇒)'},
+      {tex: String.raw`\Leftarrow`, title: '反向推出', enTitle: 'Implied by (⇐)'},
+      {tex: String.raw`\Leftrightarrow`, title: '等价', enTitle: 'Equivalent (⇔)'},
+      {tex: String.raw`\implies`, title: '蕴含', enTitle: 'Implies'},
+      {tex: String.raw`\iff`, title: '当且仅当', enTitle: 'If and only if'},
+      {tex: String.raw`\therefore`, title: '所以', enTitle: 'Therefore'},
+      {tex: String.raw`\because`, title: '因为', enTitle: 'Because'},
+      {tex: String.raw`\vdash`, title: '可证明', enTitle: 'Proves'},
+      {tex: String.raw`\models`, title: '满足', enTitle: 'Models'},
+      {tex: String.raw`\Vdash`, title: '强制', enTitle: 'Forces'},
+      {tex: String.raw`\equiv`, title: '恒等', enTitle: 'Congruent / Identical'},
+      {tex: String.raw`\approx`, title: '约等于', enTitle: 'Approximately equal'},
+      {tex: String.raw`\sim`, title: '相似', enTitle: 'Similar'},
+      {tex: String.raw`\propto`, title: '正比', enTitle: 'Proportional to'},
+      {tex: String.raw`\ne`, title: '不等于', enTitle: 'Not equal'},
+      {tex: String.raw`\le`, title: '小于等于', enTitle: 'Less than or equal'},
+      {tex: String.raw`\ge`, title: '大于等于', enTitle: 'Greater than or equal'},
+      {tex: String.raw`\forall`, title: '任意', enTitle: 'For all'},
+      {tex: String.raw`\exists`, title: '存在', enTitle: 'Exists'},
+      {tex: String.raw`\neg`, title: '非', enTitle: 'Logical NOT'},
+      {tex: String.raw`\land`, title: '且', enTitle: 'Logical AND'},
+      {tex: String.raw`\lor`, title: '或', enTitle: 'Logical OR'}
     ]},
-    {key: 'sets', label: '集合', items: [
-      {tex: String.raw`\cup`, title: '并集'},
-      {tex: String.raw`\cap`, title: '交集'},
-      {tex: String.raw`\setminus`, title: '差集'},
-      {tex: String.raw`\subseteq`, title: '子集等于'},
-      {tex: String.raw`\subset`, title: '真子集'},
-      {tex: String.raw`\supseteq`, title: '超集等于'},
-      {tex: String.raw`\supset`, title: '真超集'},
-      {tex: String.raw`\in`, title: '属于'},
-      {tex: String.raw`\notin`, title: '不属于'},
-      {tex: String.raw`\emptyset`, title: '空集'},
-      {tex: String.raw`\mathbb{R}`, title: '实数集'},
-      {tex: String.raw`\mathbb{N}`, title: '自然数集'},
-      {tex: String.raw`\{x \mid P(x)\}`, title: '集合构造式'},
-      {tex: String.raw`\complement`, title: '补集'},
-      {tex: String.raw`A \times B`, title: '笛卡尔积'}
+    {key: 'sets', label: '集合', enLabel: 'Sets', items: [
+      {tex: String.raw`\cup`, title: '并集', enTitle: 'Union'},
+      {tex: String.raw`\cap`, title: '交集', enTitle: 'Intersection'},
+      {tex: String.raw`\setminus`, title: '差集', enTitle: 'Set difference'},
+      {tex: String.raw`\subseteq`, title: '子集等于', enTitle: 'Subset or equal'},
+      {tex: String.raw`\subset`, title: '真子集', enTitle: 'Proper subset'},
+      {tex: String.raw`\supseteq`, title: '超集等于', enTitle: 'Superset or equal'},
+      {tex: String.raw`\supset`, title: '真超集', enTitle: 'Proper superset'},
+      {tex: String.raw`\in`, title: '属于', enTitle: 'Element of'},
+      {tex: String.raw`\notin`, title: '不属于', enTitle: 'Not an element of'},
+      {tex: String.raw`\emptyset`, title: '空集', enTitle: 'Empty set'},
+      {tex: String.raw`\mathbb{R}`, title: '实数集', enTitle: 'Real numbers'},
+      {tex: String.raw`\mathbb{N}`, title: '自然数集', enTitle: 'Natural numbers'},
+      {tex: String.raw`\{x \mid P(x)\}`, title: '集合构造式', enTitle: 'Set-builder'},
+      {tex: String.raw`\complement`, title: '补集', enTitle: 'Complement'},
+      {tex: String.raw`A \times B`, title: '笛卡尔积', enTitle: 'Cartesian product'}
     ]},
-    {key: 'calculus', label: '微积分', items: [
-      {tex: String.raw`\sum_{i=1}^{n}`, title: '求和'},
-      {tex: String.raw`\prod_{i=1}^{n}`, title: '连乘'},
-      {tex: String.raw`\int_{a}^{b}`, title: '定积分'},
-      {tex: String.raw`\iint`, title: '二重积分'},
-      {tex: String.raw`\oint`, title: '环路积分'},
-      {tex: String.raw`\lim_{x \to 0}`, title: '极限'},
-      {tex: String.raw`\frac{d}{dx}`, title: '导数'},
-      {tex: String.raw`\frac{\partial f}{\partial x}`, title: '偏导'},
-      {tex: String.raw`\nabla`, title: '梯度'},
-      {tex: String.raw`\infty`, title: '无穷'},
-      {tex: String.raw`\Delta`, title: '增量'},
-      {tex: String.raw`\varepsilon`, title: '任意小量'}
+    {key: 'calculus', label: '微积分', enLabel: 'Calculus', items: [
+      {tex: String.raw`\sum_{i=1}^{n}`, title: '求和', enTitle: 'Summation'},
+      {tex: String.raw`\prod_{i=1}^{n}`, title: '连乘', enTitle: 'Product'},
+      {tex: String.raw`\int_{a}^{b}`, title: '定积分', enTitle: 'Definite integral'},
+      {tex: String.raw`\iint`, title: '二重积分', enTitle: 'Double integral'},
+      {tex: String.raw`\oint`, title: '环路积分', enTitle: 'Contour integral'},
+      {tex: String.raw`\lim_{x \to 0}`, title: '极限', enTitle: 'Limit'},
+      {tex: String.raw`\frac{d}{dx}`, title: '导数', enTitle: 'Derivative'},
+      {tex: String.raw`\frac{\partial f}{\partial x}`, title: '偏导', enTitle: 'Partial derivative'},
+      {tex: String.raw`\nabla`, title: '梯度', enTitle: 'Gradient / Nabla'},
+      {tex: String.raw`\infty`, title: '无穷', enTitle: 'Infinity'},
+      {tex: String.raw`\Delta`, title: '增量', enTitle: 'Delta'},
+      {tex: String.raw`\varepsilon`, title: '任意小量', enTitle: 'Epsilon'}
     ]},
-    {key: 'linear', label: '线性代数', items: [
-      {tex: String.raw`\begin{matrix} a & b \\ c & d \end{matrix}`, title: '矩阵'},
-      {tex: String.raw`\begin{pmatrix} a & b \\ c & d \end{pmatrix}`, title: '圆括号矩阵'},
-      {tex: String.raw`\begin{bmatrix} a & b \\ c & d \end{bmatrix}`, title: '方括号矩阵'},
-      {tex: String.raw`\begin{vmatrix} a & b \\ c & d \end{vmatrix}`, title: '行列式'},
-      {tex: String.raw`A^{T}`, title: '转置'},
-      {tex: String.raw`\vec{v}`, title: '向量'},
-      {tex: String.raw`\lVert x \rVert`, title: '范数'},
-      {tex: String.raw`\langle x, y \rangle`, title: '内积'},
-      {tex: String.raw`\mathbb{R}^{n}`, title: 'n 维实空间'},
-      {tex: String.raw`\operatorname{rank}`, title: '秩'},
-      {tex: String.raw`\dim`, title: '维数'},
-      {tex: String.raw`\ker`, title: '核'}
+    {key: 'linear', label: '线性代数', enLabel: 'Linear Algebra', items: [
+      {tex: String.raw`\begin{matrix} a & b \\ c & d \end{matrix}`, title: '矩阵', enTitle: 'Matrix'},
+      {tex: String.raw`\begin{pmatrix} a & b \\ c & d \end{pmatrix}`, title: '圆括号矩阵', enTitle: 'Parenthesized matrix'},
+      {tex: String.raw`\begin{bmatrix} a & b \\ c & d \end{bmatrix}`, title: '方括号矩阵', enTitle: 'Bracketed matrix'},
+      {tex: String.raw`\begin{vmatrix} a & b \\ c & d \end{vmatrix}`, title: '行列式', enTitle: 'Determinant'},
+      {tex: String.raw`A^{T}`, title: '转置', enTitle: 'Transpose'},
+      {tex: String.raw`\vec{v}`, title: '向量', enTitle: 'Vector'},
+      {tex: String.raw`\lVert x \rVert`, title: '范数', enTitle: 'Norm'},
+      {tex: String.raw`\langle x, y \rangle`, title: '内积', enTitle: 'Inner product'},
+      {tex: String.raw`\mathbb{R}^{n}`, title: 'n 维实空间', enTitle: 'n-dimensional real space'},
+      {tex: String.raw`\operatorname{rank}`, title: '秩', enTitle: 'Rank'},
+      {tex: String.raw`\dim`, title: '维数', enTitle: 'Dimension'},
+      {tex: String.raw`\ker`, title: '核', enTitle: 'Kernel'}
     ]},
-    {key: 'greek', label: '希腊字母', items: [
+    {key: 'greek', label: '希腊字母', enLabel: 'Greek Letters', items: [
       {tex: String.raw`\alpha`, title: 'alpha'}, {tex: String.raw`\beta`, title: 'beta'},
       {tex: String.raw`\gamma`, title: 'gamma'}, {tex: String.raw`\delta`, title: 'delta'},
       {tex: String.raw`\epsilon`, title: 'epsilon'}, {tex: String.raw`\zeta`, title: 'zeta'},
@@ -144,12 +184,15 @@
       {tex: String.raw`\Sigma`, title: 'Sigma'}, {tex: String.raw`\Phi`, title: 'Phi'},
       {tex: String.raw`\Omega`, title: 'Omega'}
     ]},
-    {key: 'arrows', label: '箭头', items: [
-      {tex: String.raw`\to`, title: '到'}, {tex: String.raw`\mapsto`, title: '映射到'},
-      {tex: String.raw`\longrightarrow`, title: '长右箭头'},
-      {tex: String.raw`\uparrow`, title: '上箭头'}, {tex: String.raw`\downarrow`, title: '下箭头'},
-      {tex: String.raw`\rightleftharpoons`, title: '可逆反应'},
-      {tex: String.raw`\nearrow`, title: '右上箭头'}, {tex: String.raw`\searrow`, title: '右下箭头'}
+    {key: 'arrows', label: '箭头', enLabel: 'Arrows', items: [
+      {tex: String.raw`\to`, title: '到', enTitle: 'To'},
+      {tex: String.raw`\mapsto`, title: '映射到', enTitle: 'Maps to'},
+      {tex: String.raw`\longrightarrow`, title: '长右箭头', enTitle: 'Long right arrow'},
+      {tex: String.raw`\uparrow`, title: '上箭头', enTitle: 'Up arrow'},
+      {tex: String.raw`\downarrow`, title: '下箭头', enTitle: 'Down arrow'},
+      {tex: String.raw`\rightleftharpoons`, title: '可逆反应', enTitle: 'Equilibrium arrows'},
+      {tex: String.raw`\nearrow`, title: '右上箭头', enTitle: 'Northeast arrow'},
+      {tex: String.raw`\searrow`, title: '右下箭头', enTitle: 'Southeast arrow'}
     ]}
   ];
 
@@ -165,14 +208,17 @@
     if (!tabs || !list) return;
     var active = MATH_PALETTE[0].key;
     function draw() {
+      var en = _isEn();
       tabs.innerHTML = MATH_PALETTE.map(function (cat) {
+        var catText = (en && cat.enLabel) ? cat.enLabel : cat.label;
         return '<button type="button" data-math-cat="' + cat.key + '"' +
-          (cat.key === active ? ' class="active"' : '') + '>' + escAttr(cat.label) + '</button>';
+          (cat.key === active ? ' class="active"' : '') + '>' + escAttr(catText) + '</button>';
       }).join('');
       var cat = MATH_PALETTE.filter(function (c) { return c.key === active; })[0] || MATH_PALETTE[0];
       list.innerHTML = cat.items.map(function (item) {
+        var itemTitle = (en && item.enTitle) ? item.enTitle : item.title;
         return '<button type="button" class="nm-math-symbol-btn" title="' +
-          escAttr(item.title) + '" data-math-tex="' + escAttr(item.tex) + '">' +
+          escAttr(itemTitle) + '" data-math-tex="' + escAttr(item.tex) + '">' +
           '<span class="nm-math-icon" data-math-icon="' + escAttr(item.tex) + '"></span></button>';
       }).join('');
       list.querySelectorAll('.nm-math-icon').forEach(function (span) {
@@ -383,9 +429,11 @@
     btn.type = 'button';
     btn.id = 'nm-source-math';
     btn.className = 'nm-source-secondary nm-icon-btn';
-    btn.title = '编辑/插入公式：编辑光标处的数学公式或插入新公式';
-    btn.setAttribute('aria-label', '编辑或插入公式');
-    if (window.NmIcons) window.NmIcons.set(btn, 'math', '编辑或插入公式', btn.title);
+    btn.title = _t('math_ed.btn.title');
+    btn.setAttribute('aria-label', _t('math_ed.btn.aria'));
+    btn.setAttribute('data-i18n-title', 'math_ed.btn.title');
+    btn.setAttribute('data-i18n-aria-label', 'math_ed.btn.aria');
+    if (window.NmIcons) window.NmIcons.set(btn, 'math', _t('math_ed.btn.aria'), btn.title);
     var anchor = document.getElementById('nm-source-table') ||
       document.getElementById('nm-source-reference') || save;
     anchor.insertAdjacentElement('afterend', btn);
@@ -396,7 +444,7 @@
     var cfg = readConfig();
     var cm = window.__nmCM;
     if (!cfg || !cm) {
-      setStatus('公式编辑器仅在可写的源文件页签可用', true);
+      setStatus(_t('math_ed.writable_only'), true);
       return;
     }
     var ext = String(cfg.source_ext || '').toLowerCase();
@@ -411,26 +459,29 @@
     var existing = !!block.start;
     var overlay = document.createElement('div');
     overlay.className = 'nm-note-overlay nm-math-overlay';
+    var dlgTitle = _t('math_ed.dialog_title');
+    var closeText = _t('math_ed.close');
+    var applyText = _t('math_ed.apply');
     overlay.innerHTML =
-      '<div class="nm-note-dialog nm-math-dialog" role="dialog" aria-label="编辑数学公式">' +
-        '<div class="nm-note-head"><h2>编辑数学公式</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
-        '<div class="nm-math-mode"><label>显示方式 ' +
+      '<div class="nm-note-dialog nm-math-dialog" role="dialog" aria-label="' + dlgTitle + '">' +
+        '<div class="nm-note-head"><h2>' + dlgTitle + '</h2>' +
+          '<button type="button" class="nm-note-close" aria-label="' + closeText + '" title="' + closeText + '">' + iconHtml('close') + '</button></div>' +
+        '<div class="nm-math-mode"><label>' + _t('math_ed.mode_label') +
           '<select id="nm-math-display">' +
-            '<option value="inline">行内公式</option>' +
-            '<option value="display">行间公式</option>' +
+            '<option value="inline">' + _t('math_ed.mode_inline') + '</option>' +
+            '<option value="display">' + _t('math_ed.mode_display') + '</option>' +
           '</select></label>' +
           '<span class="nm-math-format">' + (block.format === 'rst' ? 'reST' : 'Markdown') + '</span>' +
         '</div>' +
-        '<div class="nm-math-palette" aria-label="公式模板和符号">' +
+        '<div class="nm-math-palette" aria-label="' + _t('math_ed.palette_aria') + '">' +
           '<div class="nm-math-palette-tabs" id="nm-math-palette-tabs"></div>' +
           '<div class="nm-math-palette-list" id="nm-math-palette-list"></div>' +
         '</div>' +
-        '<textarea id="nm-math-input" rows="6" spellcheck="false" placeholder="例如：\\frac{a}{b} + \\sqrt{x}"></textarea>' +
+        '<textarea id="nm-math-input" rows="6" spellcheck="false" placeholder="' + escAttr(_t('math_ed.placeholder')) + '"></textarea>' +
         '<div class="nm-math-preview" id="nm-math-preview" aria-live="polite"></div>' +
         '<div class="nm-note-error" id="nm-math-error" hidden></div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="取消（Esc）" aria-label="取消">' + iconHtml('close') + '</button>' +
-          '<button type="button" class="nm-note-primary" id="nm-math-apply" title="应用公式" aria-label="应用公式">' + iconHtml('check') + '</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel" title="' + _t('math_ed.cancel_esc') + '" aria-label="' + _t('math_ed.cancel') + '">' + iconHtml('close') + '</button>' +
+          '<button type="button" class="nm-note-primary" id="nm-math-apply" title="' + applyText + '" aria-label="' + applyText + '">' + iconHtml('check') + '</button></div>' +
       '</div>';
     document.body.appendChild(overlay);
     document.body.classList.add('nm-note-open');
@@ -438,7 +489,6 @@
     var display = overlay.querySelector('#nm-math-display');
     var preview = overlay.querySelector('#nm-math-preview');
     var error = overlay.querySelector('#nm-math-error');
-    var status = overlay.querySelector('#nm-math-error');
 
     input.value = block.text || '';
     display.value = block.display ? 'display' : 'inline';
@@ -449,7 +499,7 @@
       error.hidden = true;
       preview.textContent = '';
       if (!text) {
-        preview.textContent = '公式预览';
+        preview.textContent = _t('math_ed.preview_empty');
         return;
       }
       if (typeof window.katex === 'undefined') {
@@ -464,7 +514,7 @@
         });
       } catch (e) {
         preview.textContent = '';
-        error.textContent = e && e.message ? e.message : '公式语法错误';
+        error.textContent = e && e.message ? e.message : _t('math_ed.syntax_error');
         error.hidden = false;
       }
     }
@@ -490,7 +540,7 @@
     overlay.querySelector('#nm-math-apply').addEventListener('click', function () {
       var text = input.value.trim();
       if (!text) {
-        error.textContent = '公式不能为空';
+        error.textContent = _t('math_ed.empty_error');
         error.hidden = false;
         return;
       }
@@ -512,7 +562,7 @@
       }
       close();
       cm.focus();
-      setStatus('公式已应用到源文件；请继续编辑文本，完成后保存退出');
+      setStatus(_t('math_ed.applied'));
     });
 
     renderPreview();

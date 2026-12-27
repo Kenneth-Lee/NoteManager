@@ -118,8 +118,8 @@ for (const [k, entry] of Object.entries(cat)) {{
   if (!entry || typeof entry.zh !== 'string' || !entry.zh.trim() || typeof entry.en !== 'string' || !entry.en.trim()) {{
     throw new Error('Incomplete JS catalog entry: ' + k);
   }}
-  const zhPh = [...entry.zh.matchAll(phRe)].map(m => m[1]).sort().join(',');
-  const enPh = [...entry.en.matchAll(phRe)].map(m => m[1]).sort().join(',');
+  const zhPh = [...new Set([...entry.zh.matchAll(phRe)].map(m => m[1]))].sort().join(',');
+  const enPh = [...new Set([...entry.en.matchAll(phRe)].map(m => m[1]))].sort().join(',');
   if (zhPh !== enPh) throw new Error('Placeholder mismatch in JS catalog: ' + k);
 }}
 
@@ -156,6 +156,139 @@ console.log(JSON.stringify(out));
         "greetEn": "Hello NMR",
         "events": ["en"],
     }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_all_frontend_js_module_catalogs_complete_and_placeholders_match():
+    """机械校验所有前端交互模块（nm-*.js）注册到 NmI18n 的词条完备且占位符一致。"""
+    assets_dir = Path("notemanager/renderer/assets").resolve()
+    # nm-overview.js keys live directly in nm-i18n.js base catalog
+    skip = {"nm-i18n.js", "nm-icons.js", "nm-table-rich.js", "nm-overview.js"}
+    module_files = sorted(
+        p for p in assets_dir.glob("nm-*.js") if p.name not in skip
+    )
+    assert len(module_files) == 20
+
+    probe = f"""
+const fs = require('fs');
+const vm = require('vm');
+const assetsDir = {json.dumps(str(assets_dir))};
+const files = {json.dumps([p.name for p in module_files])};
+
+function makeEl() {{
+  return new Proxy({{
+    style: {{}},
+    classList: {{ add(){{}}, remove(){{}}, toggle(){{}}, contains(){{ return false; }} }},
+    dataset: {{}},
+    children: [],
+    childNodes: [],
+    textContent: '',
+    innerHTML: '',
+    getAttribute(k) {{ return k === 'lang' ? 'en' : null; }},
+    setAttribute() {{}},
+    removeAttribute() {{}},
+    hasAttribute() {{ return false; }},
+    appendChild(c) {{ return c; }},
+    removeChild() {{}},
+    insertBefore(c) {{ return c; }},
+    addEventListener() {{}},
+    removeEventListener() {{}},
+    querySelector() {{ return null; }},
+    querySelectorAll() {{ return []; }},
+    closest() {{ return null; }},
+    focus() {{}},
+    select() {{}},
+    click() {{}},
+    getBoundingClientRect() {{ return {{ left: 0, top: 0, width: 100, height: 20, right: 100, bottom: 20 }}; }}
+  }}, {{
+    get(t, p) {{ return p in t ? t[p] : () => null; }}
+  }});
+}}
+
+const docEl = makeEl();
+const doc = {{
+  readyState: 'loading',
+  documentElement: docEl,
+  body: makeEl(),
+  head: makeEl(),
+  createElement: () => makeEl(),
+  createElementNS: () => makeEl(),
+  createTextNode: (s) => ({{ textContent: s }}),
+  createDocumentFragment: () => makeEl(),
+  getElementById: () => null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {{}},
+  removeEventListener: () => {{}},
+}};
+const win = {{
+  NM_LANG: 'en',
+  NM_PROFILE: {{ flavor: 'project', project_num: 0 }},
+  document: doc,
+  navigator: {{ language: 'en-US', clipboard: {{ writeText: () => Promise.resolve() }} }},
+  location: {{ href: 'http://127.0.0.1:19833/p/0/index.html', origin: 'http://127.0.0.1:19833', pathname: '/p/0/index.html', search: '', hash: '', reload() {{}} }},
+  localStorage: {{ getItem: () => null, setItem: () => {{}}, removeItem: () => {{}} }},
+  sessionStorage: {{ getItem: () => null, setItem: () => {{}}, removeItem: () => {{}} }},
+  history: {{ pushState(){{}}, replaceState(){{}} }},
+  addEventListener: () => {{}},
+  removeEventListener: () => {{}},
+  setTimeout: () => 0,
+  clearTimeout: () => {{}},
+  setInterval: () => 0,
+  clearInterval: () => {{}},
+  requestAnimationFrame: () => 0,
+  getComputedStyle: () => ({{}}),
+  matchMedia: () => ({{ matches: false, addEventListener(){{}}, addListener(){{}} }}),
+  MutationObserver: function() {{ this.observe = () => {{}}; this.disconnect = () => {{}}; }},
+  ResizeObserver: function() {{ this.observe = () => {{}}; this.disconnect = () => {{}}; }},
+  DOMParser: function() {{ this.parseFromString = () => ({{ documentElement: makeEl() }}); }},
+  URL: URL,
+  Element: function() {{}},
+  Node: {{ ELEMENT_NODE: 1, TEXT_NODE: 3 }},
+  CustomEvent: function(t, o) {{ this.type = t; this.detail = o && o.detail; }},
+  Event: function(t) {{ this.type = t; }},
+  Image: function() {{}},
+  fetch: () => Promise.resolve({{ ok: false, status: 404, json: () => Promise.resolve({{}}), text: () => Promise.resolve('') }}),
+  alert: () => {{}},
+  confirm: () => false,
+  prompt: () => null,
+}};
+win.window = win;
+win.self = win;
+const ctx = vm.createContext(Object.assign({{ console, Math, Date, JSON, Object, Array, String, Number, Boolean, RegExp, Error, TypeError, Promise, Map, Set, WeakMap, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent }}, win));
+
+vm.runInContext(fs.readFileSync(assetsDir + '/nm-i18n.js', 'utf8'), ctx, {{ filename: 'nm-i18n.js' }});
+const baseCount = Object.keys(win.NmI18n.catalog).length;
+const perFile = {{}};
+for (const f of files) {{
+  const before = Object.keys(win.NmI18n.catalog).length;
+  vm.runInContext(fs.readFileSync(assetsDir + '/' + f, 'utf8'), ctx, {{ filename: f }});
+  const after = Object.keys(win.NmI18n.catalog).length;
+  perFile[f] = after - before;
+  if (after <= before) {{
+    throw new Error('Module did not register any i18n keys: ' + f);
+  }}
+}}
+
+const cat = win.NmI18n.catalog;
+const phRe = /\\{{([a-zA-Z_][a-zA-Z0-9_]*)\\}}/g;
+for (const [k, entry] of Object.entries(cat)) {{
+  if (!entry || typeof entry.zh !== 'string' || !entry.zh.trim() || typeof entry.en !== 'string' || !entry.en.trim()) {{
+    throw new Error('Incomplete JS catalog entry: ' + k);
+  }}
+  const zhPh = [...new Set([...entry.zh.matchAll(phRe)].map(m => m[1]))].sort().join(',');
+  const enPh = [...new Set([...entry.en.matchAll(phRe)].map(m => m[1]))].sort().join(',');
+  if (zhPh !== enPh) {{
+    throw new Error(`Placeholder mismatch in JS catalog ${{k}}: zh=[${{zhPh}}] vs en=[${{enPh}}]`);
+  }}
+}}
+console.log(JSON.stringify({{ baseCount, totalCount: Object.keys(cat).length, filesChecked: files.length }}));
+"""
+    proc = subprocess.run(["node", "-e", probe], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    summary = json.loads(proc.stdout.strip())
+    assert summary["filesChecked"] == len(module_files)
+    assert summary["totalCount"] > summary["baseCount"] + 350
 
 
 def test_config_validation_and_live_language_broadcast(config_home, monkeypatch):

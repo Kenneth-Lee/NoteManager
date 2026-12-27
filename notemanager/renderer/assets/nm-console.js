@@ -10,6 +10,66 @@
 (function () {
   'use strict';
 
+  var _CATALOG = {
+    'console_cmd.aria': { zh: '命令行', en: 'Command line' },
+    'console_cmd.usage': {
+      zh: [
+        '控制台可用的命令（和笔记页的 `:` 命令行同一种输入方式）：',
+        '  help [主题]            打开帮助（主题省略时列出控制台命令）',
+        '  nmr <子命令> [参数…]   运行 nmr 子命令，例如：nmr status / nmr add ~/notes / nmr rebuild -p 0',
+        '  nmr temp list|clean|delete P|clear  查看/清理临时页面记录',
+        '  q                      关闭当前浏览器窗口（浏览器允许时）',
+        '  to [目标]              切换操作对象，例如 to $notes/dir 或 to dir/note',
+        '  config                 打开配置文件页',
+        '命令行的当前目录是用户主目录（控制台没有工程目录）。Esc 关闭，↑/↓ 翻历史。'
+      ].join('\n'),
+      en: [
+        'Available console commands (same `:` command-line style as note pages):',
+        '  help [topic]           Open built-in help (lists console commands when omitted)',
+        '  nmr <subcmd> [args…]   Run an nmr subcommand, e.g. nmr status / nmr add ~/notes / nmr rebuild -p 0',
+        '  nmr temp list|clean|delete P|clear  Inspect or clean temporary page entries',
+        '  q                      Close current browser window (when allowed by browser)',
+        '  to [target]            Switch target note/project, e.g. to $notes/dir or to dir/note',
+        '  config                 Open configuration page',
+        'Working directory is your home folder. Press Esc to close, ↑/↓ for history.'
+      ].join('\n')
+    },
+    'console_cmd.help_tip': {
+      zh: '提示：`:help 语法` 打开帮助窗口并搜索。',
+      en: 'Tip: `:help syntax` opens the help window and searches for a topic.'
+    },
+    'console_cmd.help_opened': { zh: '已打开帮助', en: 'Opened help' },
+    'console_cmd.help_opened_topic': { zh: '已打开帮助：{topic}', en: 'Opened help: {topic}' },
+    'console_cmd.unknown_line': {
+      zh: '不认识的命令：{cmd}（按 :help 看可用命令）',
+      en: 'Unknown command: {cmd} (type :help for available commands)'
+    },
+    'console_cmd.unknown_status': { zh: '未知命令', en: 'Unknown command' },
+    'console_cmd.unavailable_status': { zh: '命令不可用', en: 'Command unavailable' },
+    'console_cmd.done': { zh: '完成', en: 'Done' },
+    'console_cmd.cannot_run': { zh: '无法运行', en: 'Failed to run' },
+    'console_cmd.running': { zh: '运行中… {args}', en: 'Running… {args}' },
+    'console_cmd.running_job': { zh: '运行中…（job {job}）', en: 'Running… (job {job})' },
+    'console_cmd.run_failed': { zh: '无法运行 nmr：{err}', en: 'Failed to run nmr: {err}' },
+    'console_cmd.killed': { zh: '已终止', en: 'Terminated' },
+    'console_cmd.exit_code': { zh: '退出码 {code}', en: 'Exit code {code}' },
+    'console_cmd.exit_code_line': { zh: '（退出码 {code}）', en: '(Exit code {code})' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   var HIST_KEY = 'nm-console-cmd-history';
   var MAX_HIST = 50;
   var state = { open: false, job: null, hist: [], hpos: -1 };
@@ -54,7 +114,7 @@
     wrap.innerHTML =
       '<div class="nm-cc-panel">' +
       '  <div class="nm-cc-row"><span class="nm-cc-prompt">:</span>' +
-      '    <input type="text" autocomplete="off" spellcheck="false" aria-label="命令行">' +
+      '    <input type="text" autocomplete="off" spellcheck="false" aria-label="' + _t('console_cmd.aria') + '" data-i18n-aria-label="console_cmd.aria">' +
       '    <span class="nm-cc-status"></span></div>' +
       '  <pre class="nm-cc-out"></pre>' +
       '</div>';
@@ -215,17 +275,6 @@
     if (w && w.focus) w.focus();
   }
 
-  var USAGE = [
-    '控制台可用的命令（和笔记页的 `:` 命令行同一种输入方式）：',
-    '  help [主题]            打开帮助（主题省略时列出控制台命令）',
-    '  nmr <子命令> [参数…]   运行 nmr 子命令，例如：nmr status / nmr add ~/notes / nmr rebuild -p 0',
-    '  nmr temp list|clean|delete P|clear  查看/清理临时页面记录',
-    '  q                      关闭当前浏览器窗口（浏览器允许时）',
-    '  to [目标]              切换操作对象，例如 to $notes/dir 或 to dir/note',
-    '  config                 打开配置文件页',
-    '命令行的当前目录是用户主目录（控制台没有工程目录）。Esc 关闭，↑/↓ 翻历史。',
-  ];
-
   function run(text) {
     var trimmed = String(text || '').trim();
     if (!trimmed) return;
@@ -236,10 +285,10 @@
 
     if (cmd === 'help' || cmd === 'h') {
       if (!rest.length) {
-        appendLine(USAGE.join('\n'));
-        appendLine('提示：`:help 语法` 打开帮助窗口并搜索。', false);
+        appendLine(_t('console_cmd.usage'));
+        appendLine(_t('console_cmd.help_tip'), false);
         helpWindow('');
-        setStatus('已打开帮助');
+        setStatus(_t('console_cmd.help_opened'));
         return;
       }
       if (window.NmCommands) {
@@ -247,31 +296,31 @@
       } else {
         helpWindow(rest.join(' '));
       }
-      setStatus('已打开帮助：' + rest.join(' '));
+      setStatus(_t('console_cmd.help_opened_topic', {topic: rest.join(' ')}));
       return;
     }
     if (cmd === 'nmr' && !rest.length) {
-      appendLine(USAGE.join('\n'));
+      appendLine(_t('console_cmd.usage'));
       return;
     }
     if (window.NmCommands) {
       var result = window.NmCommands.execute(trimmed);
       if (result && result.error) {
         if (result.code === 'unknown') {
-          appendLine('不认识的命令：' + cmd + '（按 :help 看可用命令）', true);
-          setStatus('未知命令', true);
+          appendLine(_t('console_cmd.unknown_line', {cmd: cmd}), true);
+          setStatus(_t('console_cmd.unknown_status'), true);
         } else {
           appendLine(result.message, true);
-          setStatus('命令不可用', true);
+          setStatus(_t('console_cmd.unavailable_status'), true);
         }
       } else if (result && result.message) {
         appendLine(result.message, false);
-        setStatus('完成');
+        setStatus(_t('console_cmd.done'));
       }
       return;
     }
     if (cmd === 'nmr') {
-      if (!rest.length) { appendLine(USAGE.join('\n')); return; }
+      if (!rest.length) { appendLine(_t('console_cmd.usage')); return; }
       if (window.NmCommands) {
         window.NmCommands.execute(trimmed);
       } else {
@@ -279,13 +328,13 @@
       }
       return;
     }
-    appendLine('不认识的命令：' + cmd + '（按 :help 看可用命令）', true);
-    setStatus('未知命令', true);
+    appendLine(_t('console_cmd.unknown_line', {cmd: cmd}), true);
+    setStatus(_t('console_cmd.unknown_status'), true);
   }
 
   function nmrUnavailable(msg) {
     appendLine(msg, true);
-    setStatus('无法运行', true);
+    setStatus(_t('console_cmd.cannot_run'), true);
   }
 
   function runNmr(args) {
@@ -297,12 +346,12 @@
     if (window.NmCommands && window.NmCommands.expandNmrPlaceholders) {
       var ex = window.NmCommands.expandNmrPlaceholders(argv.slice(1));
       if (!ex.ok) {
-        setStatus('命令不可用', true);
+        setStatus(_t('console_cmd.unavailable_status'), true);
         return {message: ex.error, error: true};
       }
       argv = ['nmr'].concat(ex.argv);
     }
-    setStatus('运行中… ' + argv.slice(1).join(' '));
+    setStatus(_t('console_cmd.running', {args: argv.slice(1).join(' ')}));
     state.job = null;
     fetch('/api/cli', {
       method: 'POST',
@@ -315,9 +364,9 @@
       });
     }).then(function (d) {
       state.job = d.job;
-      setStatus('运行中…（job ' + d.job + '）');
+      setStatus(_t('console_cmd.running_job', {job: d.job}));
     }).catch(function (e) {
-      nmrUnavailable('无法运行 nmr：' + (e && e.message ? e.message : e));
+      nmrUnavailable(_t('console_cmd.run_failed', {err: e && e.message ? e.message : e}));
     });
   }
 
@@ -339,10 +388,10 @@
       try { data = JSON.parse(e.data || '{}'); } catch (err) { return; }
       if (state.job == null || data.job !== state.job) return;
       var code = data.code;
-      if (data.killed) setStatus('已终止', true);
-      else if (code === 0) setStatus('完成');
-      else setStatus('退出码 ' + code, true);
-      if (code !== 0 && !data.killed) appendLine('（退出码 ' + code + '）', true);
+      if (data.killed) setStatus(_t('console_cmd.killed'), true);
+      else if (code === 0) setStatus(_t('console_cmd.done'));
+      else setStatus(_t('console_cmd.exit_code', {code: code}), true);
+      if (code !== 0 && !data.killed) appendLine(_t('console_cmd.exit_code_line', {code: code}), true);
       state.job = null;
     });
   }

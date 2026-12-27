@@ -11,6 +11,7 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
+from notemanager import i18n
 from notemanager.builder import (
     _build_dtag_index,
     _merge_dtag_lists,
@@ -108,28 +109,40 @@ def _build_landing_tree(documents: list[dict]) -> str:
     return _render_tree(tree, 0, interactive=False)
 
 
+def _resolve_export_lang(lang: str | None) -> str:
+    if lang:
+        mode = i18n.normalize_lang_mode(lang)
+        if mode in i18n.SUPPORTED_LANGS:
+            return mode
+    return i18n.get_language()
+
+
 def _write_export_pages(
     project_root: Path,
     html_dir: Path,
     progress: Callable[[str], None] | None,
+    *,
+    lang: str | None = None,
 ) -> None:
+    active_lang = _resolve_export_lang(lang)
+
     def p(msg: str) -> None:
         if progress:
             progress(msg)
 
     files = scan_directory(project_root)
     n = len(files)
-    p(f"  已扫描 {n} 个源文件")
+    p(i18n.t("export.progress.scanned", lang=active_lang, count=n))
 
     rendered = {}
     for i, fi in enumerate(files, 1):
         rendered[fi.rel_path] = _render_file(fi, with_review=False)
         if i == 1 or i % 50 == 0 or i == n:
-            p(f"  语法转换 {i}/{n}…")
+            p(i18n.t("export.progress.converting", lang=active_lang, done=i, total=n))
     if n:
-        p(f"  语法转换完成 ({n} 个文件)")
+        p(i18n.t("export.progress.converted", lang=active_lang, count=n))
 
-    p("  解析标签与交叉引用…")
+    p(i18n.t("export.progress.refs", lang=active_lang))
     ref_labels, ref_candidates = extract_labels(
         project_root, files, with_candidates=True
     )
@@ -171,6 +184,7 @@ def _write_export_pages(
             r_out["title"],
             str(html_rel),
             toc=r_out.get("toc", "") or "",
+            lang=active_lang,
         )
         out_path = html_dir / html_rel
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -187,7 +201,7 @@ def _write_export_pages(
     index_dir = html_dir / "_index"
     index_dir.mkdir(parents=True, exist_ok=True)
 
-    p("  构建搜索索引…")
+    p(i18n.t("export.progress.index", lang=active_lang))
     build_index(
         documents,
         index_dir,
@@ -206,7 +220,7 @@ def _write_export_pages(
     )
 
     static_dir = html_dir / "_static"
-    p("  写入导出静态资源…")
+    p(i18n.t("export.progress.static", lang=active_lang))
     _copy_export_static(static_dir)
     # file:// pages cannot fetch() a sibling JSON file in mobile browsers.
     # Emit the index as an external script so search also works from a zip
@@ -220,11 +234,11 @@ def _write_export_pages(
         (index_dir / "search_index.json").unlink()
     except OSError:
         pass
-    p("  同步工程内图片等资源…")
+    p(i18n.t("export.progress.assets", lang=active_lang))
     _copy_project_assets(project_root, html_dir)
 
     tree_html = _build_landing_tree(documents)
-    landing = wrap_export_index_html(project_root.name, tree_html)
+    landing = wrap_export_index_html(project_root.name, tree_html, lang=active_lang)
     (html_dir / "index.html").write_text(landing, encoding="utf-8")
 
 
@@ -252,14 +266,16 @@ def export_mobile_html_zip(
     output_path: Path | None = None,
     *,
     progress: Callable[[str], None] | None = None,
+    lang: str | None = None,
 ) -> Path:
     """Render into a temp tree and write ``<项目名>.html.zip``.
 
     Does not read or write ``工程/.NoteManager/html``.
     """
+    active_lang = _resolve_export_lang(lang)
     root = Path(project_root).resolve()
     if not root.is_dir():
-        raise FileNotFoundError(f"工程目录不存在: {root}")
+        raise FileNotFoundError(i18n.t("export.err.dir_not_found", lang=active_lang, root=root))
 
     out = output_path or (Path.cwd() / f"{root.name}.html.zip")
     out = Path(out).expanduser().resolve()
@@ -267,7 +283,7 @@ def export_mobile_html_zip(
     with tempfile.TemporaryDirectory(prefix="nm-export-") as td:
         html_dir = Path(td)
         html_dir.mkdir(parents=True, exist_ok=True)
-        _write_export_pages(root, html_dir, progress)
+        _write_export_pages(root, html_dir, progress, lang=active_lang)
         _zip_html_dir(html_dir, out)
 
     logger.info("已导出: %s -> %s", root, out)
@@ -278,14 +294,16 @@ def export_mobile_html_zip_bytes(
     project_root: str | Path,
     *,
     progress: Callable[[str], None] | None = None,
+    lang: str | None = None,
 ) -> tuple[bytes, str]:
     """Same as export zip but return bytes and suggested filename ``name.html.zip``."""
+    active_lang = _resolve_export_lang(lang)
     root = Path(project_root).resolve()
     if not root.is_dir():
-        raise FileNotFoundError(f"工程目录不存在: {root}")
+        raise FileNotFoundError(i18n.t("export.err.dir_not_found", lang=active_lang, root=root))
     with tempfile.TemporaryDirectory(prefix="nm-export-") as td:
         html_dir = Path(td)
         html_dir.mkdir(parents=True, exist_ok=True)
-        _write_export_pages(root, html_dir, progress)
+        _write_export_pages(root, html_dir, progress, lang=active_lang)
         data = _zip_html_dir_to_bytes(html_dir)
     return data, f"{root.name}.html.zip"

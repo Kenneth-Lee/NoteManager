@@ -2,6 +2,7 @@
 
 import json
 
+from notemanager import i18n
 from notemanager.renderer.template import _static_prefix
 
 
@@ -14,11 +15,27 @@ def _escape(text: str) -> str:
     )
 
 
-def wrap_export_index_html(title: str, tree_html: str) -> str:
+def _resolve_export_lang(lang: str | None) -> str:
+    if lang:
+        mode = i18n.normalize_lang_mode(lang)
+        if mode in i18n.SUPPORTED_LANGS:
+            return mode
+    return i18n.get_language()
+
+
+def wrap_export_index_html(title: str, tree_html: str, *, lang: str | None = None) -> str:
     """首页：唯一提供全局查找与文档树；无弹层、无 KaTeX（首页无公式正文）。"""
+    active_lang = _resolve_export_lang(lang)
+    html_lang = i18n.html_lang_attr(active_lang)
     title_esc = _escape(title)
+    lead_html = i18n.t("export.index.lead_html", lang=active_lang)
+    search_title = _escape(i18n.t("export.index.search_title", lang=active_lang))
+    search_hint_html = i18n.t("export.index.search_hint_html", lang=active_lang)
+    search_ph = _escape(i18n.t("export.index.search_placeholder", lang=active_lang))
+    grep_cancel = _escape(i18n.t("export.index.grep_cancel", lang=active_lang))
+    docs_title = _escape(i18n.t("export.index.docs_title", lang=active_lang))
     return f"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -30,17 +47,17 @@ def wrap_export_index_html(title: str, tree_html: str) -> str:
   <span class="nm-exp-title">{title_esc}</span>
 </header>
 <main class="nm-exp-main nm-exp-index-main">
-  <p class="nm-exp-index-lead">打开一篇笔记后，屏幕只显示该篇内容。若要<strong>再次查找其他笔记</strong>，请点笔记页顶栏的<strong>首页</strong>回到本页。</p>
+  <p class="nm-exp-index-lead">{lead_html}</p>
   <section class="nm-exp-block" aria-labelledby="nm-h-search">
-    <h2 id="nm-h-search" class="nm-exp-block-title">查找</h2>
-    <p class="nm-exp-muted">支持 <code>chapter:</code> / <code>label:</code> / <code>index:</code> / <code>dtag:</code> / <code>fname:</code> / <code>grep:</code>。</p>
-    <input type="search" id="nm-export-search-input" class="nm-exp-search-input" placeholder="关键词 或 chapter: / label: / dtag: / index: / grep:" autocomplete="off">
+    <h2 id="nm-h-search" class="nm-exp-block-title">{search_title}</h2>
+    <p class="nm-exp-muted">{search_hint_html}</p>
+    <input type="search" id="nm-export-search-input" class="nm-exp-search-input" placeholder="{search_ph}" autocomplete="off">
     <div id="nm-export-grep-status" class="nm-exp-grep-status"></div>
-    <button type="button" id="nm-export-grep-cancel" class="nm-exp-grep-cancel" hidden>中止 grep</button>
+    <button type="button" id="nm-export-grep-cancel" class="nm-exp-grep-cancel" hidden>{grep_cancel}</button>
     <div id="nm-export-search-results" class="nm-exp-search-results"></div>
   </section>
   <section class="nm-exp-block" aria-labelledby="nm-h-tree">
-    <h2 id="nm-h-tree" class="nm-exp-block-title">文档列表</h2>
+    <h2 id="nm-h-tree" class="nm-exp-block-title">{docs_title}</h2>
     <div class="nm-exp-tree-wrap">{tree_html}</div>
   </section>
 </main>
@@ -58,24 +75,32 @@ def wrap_export_note_html(
     html_rel_path: str,
     *,
     toc: str = "",
+    lang: str | None = None,
 ) -> str:
     """笔记页：仅顶栏「首页」+ 标题；本页目录用 details 内联；无查找、无弹层。
 
     ``id="nm-panel-render"`` 供 ``build_index`` 使用。
     """
+    active_lang = _resolve_export_lang(lang)
+    html_lang = i18n.html_lang_attr(active_lang)
     prefix = _static_prefix(html_rel_path)
     title_esc = _escape(title)
     meta = json.dumps({"rel_path": html_rel_path.replace("\\", "/")}, ensure_ascii=False)
+    toc_summary = _escape(i18n.t("export.note.toc_summary", lang=active_lang))
+    home_label = _escape(i18n.t("export.note.home", lang=active_lang))
+    mermaid_parse_err = json.dumps(i18n.t("export.mermaid.parse_err", lang=active_lang), ensure_ascii=False)
+    mermaid_runtime_err = json.dumps(i18n.t("export.mermaid.runtime_err", lang=active_lang), ensure_ascii=False)
+    mermaid_syntax_err = json.dumps(i18n.t("export.mermaid.syntax_err", lang=active_lang), ensure_ascii=False)
     toc_block = ""
     if toc.strip():
         toc_block = f"""<details class="nm-exp-toc-details">
-<summary class="nm-exp-toc-summary">本页目录</summary>
+<summary class="nm-exp-toc-summary">{toc_summary}</summary>
 <div class="nm-exp-toc-inner">{toc}</div>
 </details>
 """
 
     return f"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -86,7 +111,7 @@ def wrap_export_note_html(
 </head>
 <body class="nm-export nm-export-note">
 <header class="nm-exp-header">
-  <a class="nm-exp-home" href="{prefix}index.html">首页</a>
+  <a class="nm-exp-home" href="{prefix}index.html">{home_label}</a>
   <span class="nm-exp-title">{title_esc}</span>
 </header>
 <main class="nm-exp-main">
@@ -112,7 +137,7 @@ if(typeof mermaid!=="undefined"){{
         var node = document.querySelector('pre.mermaid[data-mermaid-hash="' + (hash || '') + '"]');
         if(node) {{
             var msg = err && err.message ? err.message : String(err || 'Mermaid parse error');
-            nmRenderMermaidError(node, 'Mermaid 解析错误', msg);
+            nmRenderMermaidError(node, {mermaid_parse_err}, msg);
         }}
     }};
     document.addEventListener('DOMContentLoaded', function() {{
@@ -125,11 +150,11 @@ if(typeof mermaid!=="undefined"){{
                     return mermaid.run({{nodes:[node]}});
                 }}).catch(function(e) {{
                     var msg = e && e.message ? e.message : String(e || 'Mermaid render error');
-                    nmRenderMermaidError(node, 'Mermaid 运行错误', msg);
+                    nmRenderMermaidError(node, {mermaid_runtime_err}, msg);
                 }});
             }} catch (e) {{
                 var msg = e && e.message ? e.message : String(e || 'Mermaid render error');
-                nmRenderMermaidError(node, 'Mermaid 语法错误', msg);
+                nmRenderMermaidError(node, {mermaid_syntax_err}, msg);
             }}
         }});
     }});

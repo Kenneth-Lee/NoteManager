@@ -15,14 +15,27 @@
   var latestQuery = "";
   var STATE_KEY = "nm_export_index_state_v1";
 
-  var TYPE_LABELS = {
-    chapter: "章节",
-    label: "标签",
-    index: "索引",
-    dtag: "标记",
-    grep: "全文",
-    fname: "文件名",
-  };
+  var isEn = /^en\b/i.test(
+    (document.documentElement && document.documentElement.getAttribute("lang")) || ""
+  );
+
+  var TYPE_LABELS = isEn
+    ? {
+        chapter: "Section",
+        label: "Label",
+        index: "Index",
+        dtag: "Tag",
+        grep: "Text",
+        fname: "Filename",
+      }
+    : {
+        chapter: "章节",
+        label: "标签",
+        index: "索引",
+        dtag: "标记",
+        grep: "全文",
+        fname: "文件名",
+      };
 
   function escapeHtml(s) {
     return String(s || "")
@@ -168,11 +181,13 @@
     if (!results.length) {
       return (
         '<div class="nm-exp-no-results">' +
-        escapeHtml(extraTip || "无搜索结果") +
+        escapeHtml(extraTip || (isEn ? "No results found" : "无搜索结果")) +
         "</div>"
       );
     }
-    var html = '<div class="nm-exp-result-count">找到 ' + results.length + " 条 · 点击打开整页笔记</div>";
+    var html = isEn
+      ? '<div class="nm-exp-result-count">' + results.length + " results · Tap to open note</div>"
+      : '<div class="nm-exp-result-count">找到 ' + results.length + " 条 · 点击打开整页笔记</div>";
     var re = buildRegex(query || "");
     for (var i = 0; i < results.length; i++) {
       var doc = results[i];
@@ -336,7 +351,7 @@
 
     for (var j = 0; j < candidates.length; j++) {
       if (token !== grepRun.token) {
-        setGrepStatus("grep 已中止");
+        setGrepStatus(isEn ? "grep cancelled" : "grep 已中止");
         if (grepCancel) grepCancel.hidden = true;
         return { cancelled: true, results: results };
       }
@@ -361,11 +376,12 @@
         });
       }
       scanned += 1;
-      setGrepStatus("grep 扫描中: " + scanned + "/" + total);
+      var scanLabel = (isEn ? "grep scanning: " : "grep 扫描中: ") + scanned + "/" + total;
+      setGrepStatus(scanLabel);
       searchResults.innerHTML = renderResults(
         queryForRender,
         results,
-        "grep 扫描中: " + scanned + "/" + total
+        scanLabel
       );
       latestResults = results.slice();
       latestQuery = queryForRender;
@@ -374,7 +390,7 @@
     }
 
     if (token === grepRun.token) {
-      setGrepStatus("grep 完成: " + scanned + "/" + total);
+      setGrepStatus((isEn ? "grep done: " : "grep 完成: ") + scanned + "/" + total);
       if (grepCancel) grepCancel.hidden = true;
     }
     return { cancelled: false, results: results };
@@ -412,7 +428,7 @@
   if (grepCancel) {
     grepCancel.addEventListener("click", function () {
       stopGrep();
-      setGrepStatus("grep 已中止");
+      setGrepStatus(isEn ? "grep cancelled" : "grep 已中止");
       persistState();
     });
   }
@@ -437,7 +453,9 @@
         .catch(function () {
           setGrepStatus("");
           searchResults.innerHTML =
-            '<div class="nm-exp-no-results">无法加载搜索索引</div>';
+            '<div class="nm-exp-no-results">' +
+            (isEn ? "Failed to load search index" : "无法加载搜索索引") +
+            "</div>";
           latestResults = [];
           persistState();
         });
@@ -457,7 +475,9 @@
       .catch(function () {
         setGrepStatus("");
         searchResults.innerHTML =
-          '<div class="nm-exp-no-results">无法加载搜索索引</div>';
+          '<div class="nm-exp-no-results">' +
+          (isEn ? "Failed to load search index" : "无法加载搜索索引") +
+          "</div>";
       });
   });
 

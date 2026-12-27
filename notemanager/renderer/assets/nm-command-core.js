@@ -14,6 +14,92 @@
 (function () {
   'use strict';
 
+  var _CATALOG = {
+    'cmd_core.err.need_note': {
+      zh: '参数 % 需要当前笔记；控制台或只读页面没有当前笔记',
+      en: 'Placeholder % requires an active note; console or read-only pages have no active note'
+    },
+    'cmd_core.err.need_window': {
+      zh: '参数 # 需要当前窗口 id',
+      en: 'Placeholder # requires a current window ID'
+    },
+    'cmd_core.view.render': { zh: '渲染', en: 'Render' },
+    'cmd_core.view.source': { zh: '源码', en: 'Source' },
+    'cmd_core.view.warnings': { zh: '诊断', en: 'Diagnostics' },
+    'cmd_core.view.split': { zh: '分屏', en: 'Split' },
+    'cmd_core.err.missing_name': { zh: '命令缺少 name', en: 'Command is missing name' },
+    'cmd_core.reason.source': { zh: '需要可写/可读的源码编辑器', en: 'requires a source editor' },
+    'cmd_core.reason.warnings': { zh: '需要在诊断/quickfix 上下文中使用', en: 'requires diagnostics/quickfix context' },
+    'cmd_core.reason.render': { zh: '需要在渲染视图中使用', en: 'requires render view' },
+    'cmd_core.reason.unsupported': { zh: '当前上下文不支持', en: 'not supported in current context' },
+    'cmd_core.reason.no_source_panel': { zh: '当前页面没有源码面板', en: 'current page has no source panel' },
+    'cmd_core.reason.readonly': {
+      zh: '当前页面是只读的，编辑器命令不可用',
+      en: 'current page is read-only; editor commands are unavailable'
+    },
+    'cmd_core.reason.in_source': { zh: '需要在源码视图中使用', en: 'requires source view' },
+    'cmd_core.reason.no_closeable': { zh: '当前页面没有可关闭的信息窗口', en: 'current page has no closeable info view' },
+    'cmd_core.reason.no_split': { zh: '当前页面没有可分屏的源码视图', en: 'current page has no splittable source view' },
+    'cmd_core.reason.no_diag': { zh: '当前页面没有诊断视图', en: 'current page has no diagnostics view' },
+    'cmd_core.reason.not_split': { zh: '当前页面没有分屏', en: 'current page is not in split view' },
+    'cmd_core.reason.no_external': { zh: '当前页面没有可外部编辑的源文件', en: 'current page has no externally editable source file' },
+    'cmd_core.reason.no_sidebar': { zh: '当前页面没有侧边栏', en: 'current page has no sidebar' },
+    'cmd_core.reason.no_qf': { zh: '当前上下文没有诊断/quickfix 记录', en: 'no diagnostics/quickfix items in current context' },
+    'cmd_core.err.no_cmd_reason': {
+      zh: '{view}视图没有命令 {name}（{reason}）',
+      en: 'No command "{name}" in {view} view ({reason})'
+    },
+    'cmd_core.err.no_cmd_help': {
+      zh: '{view}视图没有命令 {name}（:help 查看各视图命令）',
+      en: 'No command "{name}" in {view} view (:help to list commands)'
+    },
+    'cmd_core.err.e488': { zh: 'E488: 多余的尾部字符：{extra}', en: 'E488: Trailing characters: {extra}' },
+    'cmd_core.help.usage': { zh: '打开内置帮助，可带主题', en: 'Open built-in help, optionally for a topic' },
+    'cmd_core.nmr.usage': { zh: '运行 nmr 子命令', en: 'Run an nmr subcommand' },
+    'cmd_core.nmr.not_ready': { zh: 'nmr 子命令通道未就绪', en: 'nmr subcommand channel is not ready' },
+    'cmd_core.to.dialog_aria': { zh: '选择切换目标', en: 'Select Target' },
+    'cmd_core.to.dialog_head': { zh: '选择操作对象', en: 'Select Target' },
+    'cmd_core.to.match_count': { zh: ' · 共 {count} 个匹配', en: ' · {count} matches' },
+    'cmd_core.to.hint_truncated': {
+      zh: '只显示前 {shown} 项，请继续输入更精确的路径',
+      en: 'Showing first {shown} items; enter a more specific path'
+    },
+    'cmd_core.to.hint_keys': {
+      zh: '↑↓ / j k 选择 · Enter 打开 · Esc 取消',
+      en: '↑↓ / j k select · Enter open · Esc cancel'
+    },
+    'cmd_core.to.usage': {
+      zh: '切换操作对象：:to、:to $$、:to $工程名/路径、:to $#编号/路径、:to 路径；精确优先，未命中则按路径包含查找',
+      en: 'Switch target: :to, :to $$, :to $project/path, :to $#num/path, :to path'
+    },
+    'cmd_core.to.failed': { zh: '无法切换: {err}', en: 'Cannot switch target: {err}' },
+    'cmd_core.to.unknown_err': { zh: '未知错误', en: 'Unknown error' },
+    'cmd_core.to.switching': { zh: '正在切换操作对象…', en: 'Switching target…' },
+    'cmd_core.q.usage': {
+      zh: '关闭当前浏览器窗口（浏览器不允许时保持原样）',
+      en: 'Close current browser window (no-op if disallowed by browser)'
+    },
+    'cmd_core.config.usage': { zh: '打开配置文件页', en: 'Open configuration page' },
+    'cmd_core.help_title': { zh: '命令 {cmd}', en: 'Command {cmd}' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _isEn() {
+    return !!(window.NmI18n && typeof window.NmI18n.lang === 'function' && window.NmI18n.lang() === 'en');
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   var commands = [];
   var seq = 0;
 
@@ -96,13 +182,20 @@
         out.push(token);
       }
     }
-    if (needNote) return {ok: false, error: '参数 % 需要当前笔记；控制台或只读页面没有当前笔记'};
-    if (needWindow) return {ok: false, error: '参数 # 需要当前窗口 id'};
+    if (needNote) return {ok: false, error: _t('cmd_core.err.need_note')};
+    if (needWindow) return {ok: false, error: _t('cmd_core.err.need_window')};
     return {ok: true, argv: out};
   }
 
   function label(view) {
-    return {render: '渲染', source: '源码', warnings: '诊断', split: '分屏'}[normalizeView(view)] || view;
+    var v = normalizeView(view);
+    var key = {
+      render: 'cmd_core.view.render',
+      source: 'cmd_core.view.source',
+      warnings: 'cmd_core.view.warnings',
+      split: 'cmd_core.view.split'
+    }[v];
+    return key ? _t(key) : view;
   }
 
   function viewMatches(view, ctx) {
@@ -143,7 +236,7 @@
     if (spec && typeof spec === 'object' && !Array.isArray(spec)) {
       var aliases = spec.aliases || (spec.names ? spec.names.slice(1) : []);
       var allNames = [spec.name].concat(aliases).filter(Boolean);
-      if (!allNames.length) throw new Error('命令缺少 name');
+      if (!allNames.length) throw new Error(_t('cmd_core.err.missing_name'));
       var cmd = {
         names: allNames,
         run: spec.run,
@@ -158,7 +251,7 @@
       commands.push(cmd);
       return cmd;
     }
-    if (!Array.isArray(names) || !names.length) throw new Error('命令缺少名字');
+    if (!Array.isArray(names) || !names.length) throw new Error(_t('cmd_core.err.missing_name'));
     var legacy = {
       names: names.slice(),
       run: run,
@@ -198,10 +291,10 @@
         if (r) return String(r);
       } catch (e) {}
     }
-    if (cmd.view === 'source') return '需要可写/可读的源码编辑器';
-    if (cmd.view === 'warnings') return '需要在诊断/quickfix 上下文中使用';
-    if (cmd.view === 'render') return '需要在渲染视图中使用';
-    return '当前上下文不支持';
+    if (cmd.view === 'source') return _t('cmd_core.reason.source');
+    if (cmd.view === 'warnings') return _t('cmd_core.reason.warnings');
+    if (cmd.view === 'render') return _t('cmd_core.reason.render');
+    return _t('cmd_core.reason.unsupported');
   }
 
   var EDITOR_COMMAND_NAMES = {
@@ -214,47 +307,48 @@
   };
   function editorCommandUnavailable(name, ctx) {
     if (!EDITOR_COMMAND_NAMES[name]) return '';
-    if (!ctx.hasSource) return '当前页面没有源码面板';
-    if (!ctx.editable) return '当前页面是只读的，编辑器命令不可用';
-    return '需要在源码视图中使用';
+    if (!ctx.hasSource) return _t('cmd_core.reason.no_source_panel');
+    if (!ctx.editable) return _t('cmd_core.reason.readonly');
+    return _t('cmd_core.reason.in_source');
   }
 
-  var PAGE_COMMAND_REASONS = {
-    q: '当前页面没有可关闭的信息窗口',
-    quit: '当前页面没有可关闭的信息窗口',
-    split: '当前页面没有可分屏的源码视图',
-    diag: '当前页面没有诊断视图',
-    sync: '当前页面没有分屏',
-    external: '当前页面没有可外部编辑的源文件',
-    ext: '当前页面没有可外部编辑的源文件',
-    sidebar: '当前页面没有侧边栏',
-    sb: '当前页面没有侧边栏',
-    next: '当前上下文没有诊断/quickfix 记录',
-    cn: '当前上下文没有诊断/quickfix 记录',
-    prev: '当前上下文没有诊断/quickfix 记录',
-    cp: '当前上下文没有诊断/quickfix 记录',
-    first: '当前上下文没有诊断/quickfix 记录',
-    cfirst: '当前上下文没有诊断/quickfix 记录',
-    last: '当前上下文没有诊断/quickfix 记录',
-    clast: '当前上下文没有诊断/quickfix 记录',
-    goto: '当前上下文没有诊断/quickfix 记录',
-    cc: '当前上下文没有诊断/quickfix 记录',
-    filter: '当前上下文没有诊断/quickfix 记录',
-    abandon: '当前上下文没有诊断/quickfix 记录',
-    qa: '当前上下文没有诊断/quickfix 记录',
+  var PAGE_COMMAND_REASON_KEYS = {
+    q: 'cmd_core.reason.no_closeable',
+    quit: 'cmd_core.reason.no_closeable',
+    split: 'cmd_core.reason.no_split',
+    diag: 'cmd_core.reason.no_diag',
+    sync: 'cmd_core.reason.not_split',
+    external: 'cmd_core.reason.no_external',
+    ext: 'cmd_core.reason.no_external',
+    sidebar: 'cmd_core.reason.no_sidebar',
+    sb: 'cmd_core.reason.no_sidebar',
+    next: 'cmd_core.reason.no_qf',
+    cn: 'cmd_core.reason.no_qf',
+    prev: 'cmd_core.reason.no_qf',
+    cp: 'cmd_core.reason.no_qf',
+    first: 'cmd_core.reason.no_qf',
+    cfirst: 'cmd_core.reason.no_qf',
+    last: 'cmd_core.reason.no_qf',
+    clast: 'cmd_core.reason.no_qf',
+    goto: 'cmd_core.reason.no_qf',
+    cc: 'cmd_core.reason.no_qf',
+    filter: 'cmd_core.reason.no_qf',
+    abandon: 'cmd_core.reason.no_qf',
+    qa: 'cmd_core.reason.no_qf',
   };
 
   function unavailableReason(name, ctx) {
     var found = candidates(name);
     if (!found.length) {
-      return editorCommandUnavailable(name, ctx) || PAGE_COMMAND_REASONS[name] || '';
+      var rk = PAGE_COMMAND_REASON_KEYS[name];
+      return editorCommandUnavailable(name, ctx) || (rk ? _t(rk) : '');
     }
     var reasons = [];
     found.forEach(function (cmd) {
       var r = reasonFor(cmd, ctx);
       if (r && reasons.indexOf(r) < 0) reasons.push(r);
     });
-    return reasons.join('；');
+    return reasons.join(_isEn() ? '; ' : '；');
   }
 
   function targetLabel(view) { return label(view || currentView()); }
@@ -269,12 +363,13 @@
     var cmd = pick(name, ctx);
     if (!cmd) {
       var reason = unavailableReason(name, ctx);
-      var msg = targetLabel(ctx.view) + '视图没有命令 ' + name +
-        (reason ? '（' + reason + '）' : '（:help 查看各视图命令）');
+      var msg = reason
+        ? _t('cmd_core.err.no_cmd_reason', {view: targetLabel(ctx.view), name: name, reason: reason})
+        : _t('cmd_core.err.no_cmd_help', {view: targetLabel(ctx.view), name: name});
       return {message: msg, error: true, code: reason ? 'unavailable' : 'unknown'};
     }
     if (!cmd.args && args.trim()) {
-      return {message: 'E488: 多余的尾部字符：' + args.trim(), error: true, code: 'E488'};
+      return {message: _t('cmd_core.err.e488', {extra: args.trim()}), error: true, code: 'E488'};
     }
     try {
       return cmd.run(args, name, ctx) || null;
@@ -358,7 +453,7 @@
     name: 'help',
     aliases: ['h', 'vimhelp'],
     args: true,
-    usage: '打开内置帮助，可带主题',
+    usage: _t('cmd_core.help.usage'),
     run: function (args) {
       var topic = String(args || '').trim();
       /* 解析与跳转统一走本文件下方的 window.nmHelp（含命名窗口 nm-help 复用与未命中时的
@@ -370,12 +465,12 @@
   define({
     name: 'nmr',
     args: true,
-    usage: '运行 nmr 子命令',
+    usage: _t('cmd_core.nmr.usage'),
     run: function (args) {
       if (typeof window.__nmNmrCommand === 'function') {
         return window.__nmNmrCommand(String(args || '').trim());
       }
-      return {message: 'nmr 子命令通道未就绪', error: true};
+      return {message: _t('cmd_core.nmr.not_ready'), error: true};
     },
   });
 
@@ -399,7 +494,7 @@
     var overlay = document.createElement('div');
     overlay.className = 'nm-to-picker';
     overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-label', '选择切换目标');
+    overlay.setAttribute('aria-label', _t('cmd_core.to.dialog_aria'));
     overlay.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(20,20,30,.42);' +
       'display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;' +
       'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
@@ -409,19 +504,19 @@
       'border-radius:10px;box-shadow:0 10px 38px rgba(0,0,0,.28);display:flex;flex-direction:column;overflow:hidden;';
     var head = document.createElement('div');
     head.style.cssText = 'padding:12px 16px;border-bottom:1px solid #e5e9ed;font-size:14px;font-weight:600;';
-    head.textContent = '选择操作对象';
+    head.textContent = _t('cmd_core.to.dialog_head');
     var sub = document.createElement('div');
     sub.style.cssText = 'padding:7px 16px;background:#f7f9fa;border-bottom:1px solid #e5e9ed;color:#607d8b;font-size:11px;';
     sub.textContent = ':to ' + String(info && info.target || '') +
-      (info && info.count ? ' · 共 ' + info.count + ' 个匹配' : '');
+      (info && info.count ? _t('cmd_core.to.match_count', {count: info.count}) : '');
     var list = document.createElement('div');
     list.className = 'nm-to-picker-list';
     list.style.cssText = 'overflow-y:auto;padding:4px 0;';
     var hint = document.createElement('div');
     hint.style.cssText = 'border-top:1px solid #eee;padding:7px 16px;color:#90a4ae;font-size:11px;';
     hint.textContent = info && info.truncated
-      ? '只显示前 ' + candidates.length + ' 项，请继续输入更精确的路径'
-      : '↑↓ / j k 选择 · Enter 打开 · Esc 取消';
+      ? _t('cmd_core.to.hint_truncated', {shown: candidates.length})
+      : _t('cmd_core.to.hint_keys');
     dialog.appendChild(head);
     dialog.appendChild(sub);
     dialog.appendChild(list);
@@ -500,7 +595,7 @@
     name: 'to',
     aliases: [],
     args: true,
-    usage: '切换操作对象：:to、:to $$、:to $工程名/路径、:to $#编号/路径、:to 路径；精确优先，未命中则按路径包含查找',
+    usage: _t('cmd_core.to.usage'),
     run: function (args) {
       var target = String(args || '').trim();
       if (target === '$$') {
@@ -513,7 +608,7 @@
         body: JSON.stringify({target: target}),
       }).then(function (r) { return r.json(); }).then(function (d) {
         if (!d || !d.ok) {
-          window.alert('无法切换: ' + ((d && d.error) || '未知错误'));
+          window.alert(_t('cmd_core.to.failed', {err: (d && d.error) || _t('cmd_core.to.unknown_err')}));
           return;
         }
         if (d.candidates && d.candidates.length) {
@@ -528,11 +623,11 @@
           window.location.href = d.url;
           return;
         }
-        window.alert('无法切换: 未知错误');
+        window.alert(_t('cmd_core.to.failed', {err: _t('cmd_core.to.unknown_err')}));
       }).catch(function (e) {
-        window.alert('无法切换: ' + (e && e.message ? e.message : e));
+        window.alert(_t('cmd_core.to.failed', {err: e && e.message ? e.message : e}));
       });
-      return {message: '正在切换操作对象…'};
+      return {message: _t('cmd_core.to.switching')};
     },
   });
 
@@ -541,7 +636,7 @@
     aliases: ['quit'],
     args: false,
     when: consoleOnly(),
-    usage: '关闭当前浏览器窗口（浏览器不允许时保持原样）',
+    usage: _t('cmd_core.q.usage'),
     run: function () {
       try { window.close(); } catch (e) {}
       return null;
@@ -553,7 +648,7 @@
   function consoleOnly() { return function (ctx) { return ctx.page === 'console'; }; }
   define({
     name: 'config', args: false,
-    usage: '打开配置文件页',
+    usage: _t('cmd_core.config.usage'),
     run: function () { window.location.href = '/config'; return null; }
   });
 
@@ -653,7 +748,7 @@
     if (key === 'nmr' && parts.length > 1) key = 'nmr-' + parts[1];
     var path = COMMAND_HELP_PATHS[key];
     if (!path) return null;
-    return {path: path, title: '命令 ' + s};
+    return {path: path, title: _t('cmd_core.help_title', {cmd: s})};
   }
 
   window.nmCommandHelp = {path: commandHelpTopic};

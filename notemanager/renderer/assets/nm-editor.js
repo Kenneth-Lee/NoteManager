@@ -3,6 +3,273 @@
    this file is the editable superset: save, dirty tracking, formatting, Vim
    extensions, paste image, unsaved-leave guards. */
 (function () {
+  var _CATALOG = {
+    'editor.btn.new_title': { zh: '在与当前笔记相同的目录下新建文件', en: 'Create a new note in the same directory' },
+    'editor.btn.new': { zh: '新建笔记', en: 'New Note' },
+    'editor.btn.paste_title': {
+      zh: '把剪贴板中的图片粘贴到当前笔记目录的 _static',
+      en: 'Paste image from clipboard into _static of current directory'
+    },
+    'editor.btn.paste': { zh: '粘贴图片', en: 'Paste Image' },
+    'editor.btn.import_title': {
+      zh: '把本地文件或 URL 导入当前笔记目录的 _static',
+      en: 'Import local file or URL into _static of current directory'
+    },
+    'editor.btn.import': { zh: '导入资源', en: 'Import Asset' },
+    'editor.btn.template_title': {
+      zh: '在当前笔记目录创建空白模板图片并插入引用',
+      en: 'Create a blank template image in current directory and insert reference'
+    },
+    'editor.btn.template': { zh: '插入模板图片', en: 'Insert Template Image' },
+    'editor.btn.ref_title': {
+      zh: '从工程已有资源中选择并插入当前笔记',
+      en: 'Choose from existing project assets and insert reference'
+    },
+    'editor.btn.ref': { zh: '引用资源', en: 'Reference Asset' },
+    'editor.btn.rename_title': { zh: '重命名当前笔记文件', en: 'Rename current note file' },
+    'editor.btn.rename': { zh: '重命名', en: 'Rename' },
+    'editor.btn.delete_title': { zh: '删除磁盘上的当前源文件', en: 'Move current source file to trash' },
+    'editor.btn.delete': { zh: '删除当前笔记', en: 'Delete Current Note' },
+    'editor.btn.format_title': {
+      zh: '按 tw 格式化当前选区或当前行（Ctrl/⌘+Alt+G）',
+      en: 'Format selection or current line using tw (Ctrl/⌘+Alt+G)'
+    },
+    'editor.btn.format': { zh: '格式化选区', en: 'Format Selection' },
+    'editor.btn.settings_title': {
+      zh: '设置 tw/sw/ai 和文本缩写（Ctrl/⌘+Alt+,）',
+      en: 'Configure tw/sw/ai and text abbreviations (Ctrl/⌘+Alt+,)'
+    },
+    'editor.btn.settings': { zh: '编辑设置', en: 'Editor Settings' },
+    'editor.tab.render': { zh: '渲染', en: 'Render' },
+    'editor.tab.warnings': { zh: '诊断', en: 'Diagnostics' },
+    'editor.unsaved.switch_to': { zh: '切换到「{tab}」', en: 'switching to "{tab}"' },
+    'editor.unsaved.return_to': { zh: '返回「{tab}」', en: 'returning to "{tab}"' },
+    'editor.unsaved.leave': { zh: '离开源文件', en: 'leaving the source view' },
+    'editor.unsaved.aria': { zh: '未保存的修改', en: 'Unsaved Changes' },
+    'editor.unsaved.heading': { zh: '有未保存的修改', en: 'Unsaved Changes' },
+    'editor.unsaved.hint': {
+      zh: '{action}前需要处理当前修改。',
+      en: 'You have unsaved changes before {action}.'
+    },
+    'editor.unsaved.discard': { zh: '不保存退出', en: 'Discard & Leave' },
+    'editor.unsaved.save': { zh: '保存并退出', en: 'Save & Leave' },
+    'editor.common.close': { zh: '关闭', en: 'Close' },
+    'editor.common.cancel': { zh: '取消', en: 'Cancel' },
+    'editor.common.save': { zh: '保存', en: 'Save' },
+    'editor.common.apply': { zh: '应用', en: 'Apply' },
+    'editor.common.loading': { zh: '正在加载…', en: 'Loading…' },
+    'editor.common.load_failed': { zh: '加载失败', en: 'Failed to load' },
+    'editor.common.net_err': { zh: '网络错误', en: 'Network error' },
+    'editor.common.unknown_err': { zh: '未知错误', en: 'Unknown error' },
+    'editor.status.bg_build_failed': { zh: '后台更新失败', en: 'Background update failed' },
+    'editor.status.saved': { zh: '已保存', en: 'Saved' },
+    'editor.status.sync_failed': { zh: '渲染同步失败: {msg}', en: 'Render sync failed: {msg}' },
+    'editor.status.saving': { zh: '保存中…', en: 'Saving…' },
+    'editor.status.saved_updating': { zh: '已保存，正在更新渲染…', en: 'Saved, updating render…' },
+    'editor.status.refresh_failed': {
+      zh: '渲染面板刷新失败，可切到渲染页手动刷新',
+      en: 'Failed to refresh render panel; switch to Render tab to reload manually'
+    },
+    'editor.status.save_failed': { zh: '保存失败', en: 'Save failed' },
+    'editor.asset.no_snippet': { zh: '服务端没有返回插入片段', en: 'Server did not return an insertion snippet' },
+    'editor.asset.inserted': { zh: '已插入资源引用，请保存退出', en: 'Asset reference inserted; save when done' },
+    'editor.paste.temp_unsupported': {
+      zh: '临时页面不支持粘贴图片；图片可直接用外部编辑器放进源文件旁边',
+      en: 'Pasting images is not supported on temporary pages; place images next to the source file directly'
+    },
+    'editor.paste.uploading': { zh: '上传图片…', en: 'Uploading image…' },
+    'editor.paste.inserted': { zh: '图片已插入，请保存退出', en: 'Image inserted; save when done' },
+    'editor.paste.failed': { zh: '上传图片失败', en: 'Failed to upload image' },
+    'editor.paste.no_clipboard_api': {
+      zh: '浏览器不支持从剪贴板读取，请在编辑区按 Ctrl+V',
+      en: 'Browser clipboard read is unavailable; press Ctrl+V inside the editor'
+    },
+    'editor.paste.reading': { zh: '读取剪贴板…', en: 'Reading clipboard…' },
+    'editor.paste.no_image': { zh: '剪贴板里没有图片', en: 'No image found in clipboard' },
+    'editor.paste.read_failed': {
+      zh: '无法读取剪贴板，请在编辑区按 Ctrl+V 或使用「导入资源」',
+      en: 'Cannot read clipboard; press Ctrl+V in the editor or use "Import Asset"'
+    },
+    'editor.import.hint_html': {
+      zh: '资源会保存到当前笔记目录的 <code>_static/</code>，并插入引用。',
+      en: 'The asset will be saved into <code>_static/</code> of the current note directory and referenced at cursor.'
+    },
+    'editor.import.local_file': { zh: '本地文件', en: 'Local file' },
+    'editor.import.or_url': { zh: '或资源 URL', en: 'Or asset URL' },
+    'editor.import.url_btn': { zh: '导入 URL', en: 'Import URL' },
+    'editor.import.failed': { zh: '导入失败', en: 'Import failed' },
+    'editor.import.importing': { zh: '导入资源…', en: 'Importing asset…' },
+    'editor.import.enter_url': { zh: '请输入资源 URL', en: 'Please enter an asset URL' },
+    'editor.import.downloading': { zh: '下载资源…', en: 'Downloading asset…' },
+    'editor.import.url_failed': { zh: '导入 URL 失败', en: 'Failed to import URL' },
+    'editor.template.hint_html': {
+      zh: '在当前笔记目录的 <code>_static/</code> 创建一张空白模板图并插入引用。保存源码后，在渲染页点击图片上的“编辑”按钮，用外部编辑器继续绘制。',
+      en: 'Create a blank template image in <code>_static/</code> and insert its reference. After saving, click "Edit" on the image in Render view to draw.'
+    },
+    'editor.template.kind_label': { zh: '图片类型', en: 'Image type' },
+    'editor.template.kind_png': { zh: 'PNG 图片（.png）', en: 'PNG Image (.png)' },
+    'editor.template.kind_jpg': { zh: 'JPG 图片（.jpg）', en: 'JPG Image (.jpg)' },
+    'editor.template.kind_svg': { zh: 'SVG 矢量图（.svg）', en: 'SVG Vector (.svg)' },
+    'editor.template.kind_drawio': { zh: 'draw.io 图纸（.drawio）', en: 'draw.io Diagram (.drawio)' },
+    'editor.template.create_btn': { zh: '创建并插入', en: 'Create & Insert' },
+    'editor.template.no_source': {
+      zh: '当前页面缺少可用的源文件，无法创建模板图片',
+      en: 'No writable source file on this page; cannot create template image'
+    },
+    'editor.template.creating': { zh: '创建模板图片…', en: 'Creating template image…' },
+    'editor.template.inserted': {
+      zh: '模板图片已插入，请保存源码；保存后可点击图片上的“编辑”绘制',
+      en: 'Template image inserted; save source and click "Edit" on the rendered image to draw'
+    },
+    'editor.template.failed': { zh: '创建模板图片失败', en: 'Failed to create template image' },
+    'editor.ref.empty': { zh: '没有匹配的资源。', en: 'No matching assets.' },
+    'editor.ref.refs_count': { zh: '引用 {count} 篇', en: 'Referenced by {count}' },
+    'editor.ref.unreferenced': { zh: '未引用', en: 'Unreferenced' },
+    'editor.ref.summary': {
+      zh: '可选 {count} 张 · 当前目录 _static 优先',
+      en: '{count} available · current directory _static prioritized'
+    },
+    'editor.ref.only_md_rst': {
+      zh: '只有 Markdown/reST 笔记可以插入图片引用',
+      en: 'Image references can only be inserted into Markdown/reST notes'
+    },
+    'editor.ref.hint': {
+      zh: '从工程已有资源中选择；插入后会变成当前笔记的图片引用。',
+      en: 'Select from existing project assets to insert image references into the current note.'
+    },
+    'editor.ref.scope_static': { zh: '当前目录 _static', en: 'Current directory _static' },
+    'editor.ref.scope_subtree': { zh: '当前目录及子目录', en: 'Current directory & subdirectories' },
+    'editor.ref.scope_orphan': { zh: '未引用资源', en: 'Unreferenced assets' },
+    'editor.ref.scope_all': { zh: '全部资源', en: 'All assets' },
+    'editor.ref.search_placeholder': {
+      zh: '过滤路径（支持 *.png / *.[jpg|png] / *.{jpg,png}）',
+      en: 'Filter paths (supports *.png / *.[jpg|png] / *.{jpg,png})'
+    },
+    'editor.ref.insert_btn': { zh: '确定（插入引用）', en: 'Insert Selected' },
+    'editor.ref.load_unavailable': { zh: '无法加载资源。', en: 'Could not load assets.' },
+    'editor.ref.inserted_count': {
+      zh: '已插入 {count} 条图片引用，请保存退出',
+      en: 'Inserted {count} image references; save when done'
+    },
+    'editor.ex.no_pipe': {
+      zh: '不支持 :{name} !{命令}（把缓冲区送给外部命令）；写文件请用 :{name} <文件名>',
+      en: ':{name} !<cmd> (piping buffer to shell) is not supported; use :{name} <filename> to write a file'
+    },
+    'editor.ex.e488': { zh: 'E488: 多余的尾部字符：{extra}', en: 'E488: Trailing characters: {extra}' },
+    'editor.mermaid_ex.no_file': {
+      zh: 'Mermaid 编辑框中不可用：:{name} <文件名>',
+      en: 'Not available in Mermaid editor: :{name} <filename>'
+    },
+    'editor.mermaid_ex.help': {
+      zh: 'Mermaid 编辑框：:w 应用到源文件（不关闭），:wq 应用并关闭，:q 放弃并关闭',
+      en: 'Mermaid editor: :w apply without closing, :wq apply & close, :q discard & close'
+    },
+    'editor.mermaid_ex.unavailable': {
+      zh: 'Mermaid 编辑框中不可用：:{name}',
+      en: 'Not available in Mermaid editor: :{name}'
+    },
+    'editor.gq.kind.paragraph': { zh: '普通段落', en: 'Paragraph' },
+    'editor.gq.kind.list': { zh: '列表', en: 'List' },
+    'editor.gq.kind.quote': { zh: '引用', en: 'Blockquote' },
+    'editor.gq.kind.line-block': { zh: '行块', en: 'Line block' },
+    'editor.gq.kind.literal': { zh: '裸文本', en: 'Literal block' },
+    'editor.gq.kind.table': { zh: '表格', en: 'Table' },
+    'editor.gq.kind.keep': { zh: '保持原样', en: 'Keep unchanged' },
+    'editor.gq.same': { zh: '（与原文相同）', en: ' (unchanged)' },
+    'editor.gq.dialog_title': { zh: '选择格式化方式', en: 'Choose Formatting Style' },
+    'editor.gq.dialog_hint': {
+      zh: '源文本有歧义，请选择目标格式（与原文相同的那个就是保持不变）。',
+      en: 'The selected text is ambiguous; choose a target format (items marked unchanged keep the original text).'
+    },
+    'editor.gq.original': { zh: '原始', en: 'Original' },
+    'editor.gq.formatted': { zh: '格式化', en: 'Formatted' },
+    'editor.gq.formatted_as': { zh: 'gq: 已格式化 {kind}', en: 'gq: formatted as {kind}' },
+    'editor.gq.no_change': { zh: 'gq: 无需修改', en: 'gq: no changes needed' },
+    'editor.gq.empty': { zh: 'gq: 没有可格式化的内容', en: 'gq: nothing to format' },
+    'editor.gq.unsuitable': { zh: 'gq: 当前内容不适合自动格式化', en: 'gq: selection is not suitable for automatic formatting' },
+    'editor.gq.already_formatted': { zh: 'gq: 无需格式化', en: 'gq: already formatted' },
+    'editor.abbrev.none': { zh: '没有缩写', en: 'No abbreviations' },
+    'editor.abbrev.undefined': { zh: '未定义', en: 'undefined' },
+    'editor.abbrev.cleared': { zh: '已清除所有 Vim 缩写', en: 'Cleared all Vim abbreviations' },
+    'editor.abbrev.deleted': { zh: '已删除缩写 {name}', en: 'Removed abbreviation {name}' },
+    'editor.fold.title': { zh: '折叠 {start}–{end} 行', en: 'Folded lines {start}–{end}' },
+    'editor.settings.colorscheme': { zh: '配色 ', en: 'Colorscheme ' },
+    'editor.settings.morning': { zh: 'morning（明亮）', en: 'morning (light)' },
+    'editor.settings.afternoon': { zh: 'afternoon（一般）', en: 'afternoon (medium)' },
+    'editor.settings.evening': { zh: 'evening（深色）', en: 'evening (dark)' },
+    'editor.settings.tw': { zh: 'gq 宽度 tw ', en: 'gq width (tw) ' },
+    'editor.settings.sw': { zh: '缩进宽度 sw ', en: 'Indent width (sw) ' },
+    'editor.settings.ai': { zh: ' 智能缩进 ai', en: ' Auto-indent (ai)' },
+    'editor.settings.abbr_label': {
+      zh: '文本缩写（每行：缩写 全文；<CR> 表示换行）',
+      en: 'Abbreviations (one per line: abbr expansion; <CR> for newline)'
+    },
+    'editor.settings.invalid': { zh: '设置值无效', en: 'Invalid setting values' },
+    'editor.settings.saved': { zh: '编辑设置已保存', en: 'Editor settings saved' },
+    'editor.ex.need_vim': {
+      zh: '编辑器命令需要先开启 Vim 键位（源文件工具栏「Vim 键位」）',
+      en: 'Editor commands require Vim mode (enable "Vim" in the source toolbar)'
+    },
+    'editor.colo.unknown': { zh: '未知配色: {name}', en: 'Unknown colorscheme: {name}' },
+    'editor.colo.current': { zh: '配色: {name}', en: 'Colorscheme: {name}' },
+    'editor.set.invalid': { zh: '无效设置: {arg}', en: 'Invalid option: {arg}' },
+    'editor.write.writing': { zh: '写入 {path}…', en: 'Writing {path}…' },
+    'editor.write.written': { zh: '"{path}" {lines} 行已写入', en: '"{path}" {lines}L written' },
+    'editor.write.failed': { zh: '写入失败', en: 'Write failed' },
+    'editor.no_button': { zh: '当前没有可用的按钮: {id}', en: 'Button not available: {id}' },
+    'editor.confirm_lose_unsaved': {
+      zh: '当前笔记有未保存的修改；继续「{action}」将放弃这些修改（不会写入当前文件）。\n\n确定继续吗？',
+      en: 'Current note has unsaved changes; continuing with "{action}" will discard them.\n\nContinue?'
+    },
+    'editor.new.prompt': {
+      zh: '请输入新文件名（与当前笔记在同一目录）。\n使用 .md 或 .rst；不写后缀则与当前笔记类型相同。',
+      en: 'Enter new filename (in the same directory as current note).\nUse .md or .rst; omit extension to use current note format.'
+    },
+    'editor.new.empty': { zh: '未输入文件名', en: 'No filename entered' },
+    'editor.new.creating': { zh: '创建中…', en: 'Creating…' },
+    'editor.new.failed': { zh: '创建失败', en: 'Failed to create note' },
+    'editor.new.no_url': {
+      zh: '创建成功，但没有返回可打开的地址',
+      en: 'Created, but server did not return an openable URL'
+    },
+    'editor.rename.save_first': {
+      zh: '请先保存当前修改，再重命名文件',
+      en: 'Save current changes before renaming the file'
+    },
+    'editor.rename.prompt': {
+      zh: '新的文件名（可以只写主文件名）',
+      en: 'New filename (extension optional)'
+    },
+    'editor.rename.renaming': { zh: '正在重命名…', en: 'Renaming…' },
+    'editor.rename.no_url': { zh: '服务端没有返回新文件地址', en: 'Server did not return new file URL' },
+    'editor.rename.failed': { zh: '重命名失败', en: 'Rename failed' },
+    'editor.delete.confirm': {
+      zh: '确定删除当前笔记吗？源文件将移到工程回收站（.NoteManager/trash），生成的 HTML 会从站点移除。',
+      en: 'Delete current note? The source file will be moved to project trash (.NoteManager/trash) and removed from the site.'
+    },
+    'editor.delete.dirty_prefix': {
+      zh: '当前有未保存的修改（删除后不会保存到磁盘）。\n\n',
+      en: 'You have unsaved changes (they will not be saved if deleted).\n\n'
+    },
+    'editor.delete.deleting': { zh: '删除中…', en: 'Deleting…' },
+    'editor.delete.failed': { zh: '删除失败', en: 'Delete failed' },
+    'editor.init_failed': { zh: '编辑器初始化失败：{msg}', en: 'Editor initialization failed: {msg}' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   /* 旧版缓存的整页 HTML 可能没有这两个按钮；注入后只需更新 _static/nm-editor.js 即可生效 */
   var NM_BTN_STYLE =
     'padding:6px 8px;border-radius:4px;cursor:pointer;font-size:15px;font-family:inherit;';
@@ -19,9 +286,16 @@
     var save = document.getElementById('nm-source-save');
     if (!save) return;
     var after = save;
-    function add(id, title, text, style) {
-      if (document.getElementById(id)) {
-        after = document.getElementById(id);
+    function add(id, titleKey, textKey, style) {
+      var title = _t(titleKey);
+      var text = _t(textKey);
+      var existing = document.getElementById(id);
+      if (existing) {
+        existing.setAttribute('data-i18n-title', titleKey);
+        existing.setAttribute('data-i18n-aria-label', textKey);
+        existing.title = title;
+        existing.setAttribute('aria-label', text);
+        after = existing;
         return;
       }
       var icons = {
@@ -36,19 +310,21 @@
       btn.className = 'nm-source-secondary nm-icon-btn';
       btn.title = title;
       btn.setAttribute('aria-label', text);
+      btn.setAttribute('data-i18n-title', titleKey);
+      btn.setAttribute('data-i18n-aria-label', textKey);
       if (window.NmIcons) window.NmIcons.set(btn, icons[id] || 'new', text, title);
       else btn.textContent = text;
       btn.style.cssText = style || NM_NEW_STYLE;
       after.insertAdjacentElement('afterend', btn);
       after = btn;
     }
-    add('nm-source-new', '在与当前笔记相同的目录下新建文件', '新建笔记', NM_NEW_STYLE);
-    add('nm-source-paste-image', '把剪贴板中的图片粘贴到当前笔记目录的 _static', '粘贴图片', NM_NEW_STYLE);
-    add('nm-source-import', '把本地文件或 URL 导入当前笔记目录的 _static', '导入资源', NM_NEW_STYLE);
-    add('nm-source-template-image', '在当前笔记目录创建空白模板图片并插入引用', '插入模板图片', NM_NEW_STYLE);
-    add('nm-source-reference', '从工程已有资源中选择并插入当前笔记', '引用资源', NM_NEW_STYLE);
-    add('nm-source-rename', '重命名当前笔记文件', '重命名', NM_NEW_STYLE);
-    add('nm-source-delete', '删除磁盘上的当前源文件', '删除当前笔记', NM_DEL_STYLE);
+    add('nm-source-new', 'editor.btn.new_title', 'editor.btn.new', NM_NEW_STYLE);
+    add('nm-source-paste-image', 'editor.btn.paste_title', 'editor.btn.paste', NM_NEW_STYLE);
+    add('nm-source-import', 'editor.btn.import_title', 'editor.btn.import', NM_NEW_STYLE);
+    add('nm-source-template-image', 'editor.btn.template_title', 'editor.btn.template', NM_NEW_STYLE);
+    add('nm-source-reference', 'editor.btn.ref_title', 'editor.btn.ref', NM_NEW_STYLE);
+    add('nm-source-rename', 'editor.btn.rename_title', 'editor.btn.rename', NM_NEW_STYLE);
+    add('nm-source-delete', 'editor.btn.delete_title', 'editor.btn.delete', NM_DEL_STYLE);
   }
 
   /* RST 装饰行判定（标题下划线等）与模式、gq、标题折叠共用核心实现；
@@ -210,7 +486,9 @@
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
-          askUnsaved('切换到「' + (name === 'render' ? '渲染' : name === 'warnings' ? '诊断' : name) + '」').then(function (choice) {
+          var tabLabel = name === 'render' ? _t('editor.tab.render')
+            : (name === 'warnings' ? _t('editor.tab.warnings') : name);
+          askUnsaved(_t('editor.unsaved.switch_to', {tab: tabLabel})).then(function (choice) {
             if (choice === 'save') {
               saveSource();
             } else if (choice === 'discard') {
@@ -284,7 +562,7 @@
     }
     window.addEventListener('resize', placeRenderNotice);
     document.addEventListener('nm-build-failed', function (e) {
-      var msg = (e && e.detail) || '后台更新失败';
+      var msg = (e && e.detail) || _t('editor.status.bg_build_failed');
       showRenderNotice(msg, true, 12000);
     });
 
@@ -297,14 +575,16 @@
           // 由 daemon 日志定位；否则用户会以为当前渲染一直不是最新的。
           window.__nmSaveNoticeActive = false;
           window.__nmSelfSaveRenderDone = true;
-          setStatus('已保存');
-          showRenderNotice('已保存', false, 1200);
+          var savedText = _t('editor.status.saved');
+          setStatus(savedText);
+          showRenderNotice(savedText, false, 1200);
         }
       } else {
         window.__nmSaveNoticeActive = false;
-        var msg = (d && d.error) || '未知错误';
-        setStatus('渲染同步失败: ' + msg, true);
-        showRenderNotice('渲染同步失败：' + msg, true, 8000);
+        var msg = (d && d.error) || _t('editor.common.unknown_err');
+        var failMsg = _t('editor.status.sync_failed', {msg: msg});
+        setStatus(failMsg, true);
+        showRenderNotice(failMsg, true, 8000);
       }
     });
 
@@ -313,15 +593,14 @@
         var overlay = document.createElement('div');
         overlay.className = 'nm-note-overlay';
         overlay.innerHTML =
-          '<div class="nm-note-dialog" role="dialog" aria-label="未保存的修改">' +
-            '<div class="nm-note-head"><h2>有未保存的修改</h2>' +
-              '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
-            '<p class="nm-import-hint">' + (action || '离开源文件') +
-              '前需要处理当前修改。</p>' +
+          '<div class="nm-note-dialog" role="dialog" aria-label="' + _t('editor.unsaved.aria') + '">' +
+            '<div class="nm-note-head"><h2>' + _t('editor.unsaved.heading') + '</h2>' +
+              '<button type="button" class="nm-note-close" aria-label="' + _t('editor.common.close') + '">×</button></div>' +
+            '<p class="nm-import-hint">' + _t('editor.unsaved.hint', {action: action || _t('editor.unsaved.leave')}) + '</p>' +
             '<div class="nm-note-actions">' +
-              '<button type="button" class="nm-note-cancel">取消</button>' +
-              '<button type="button" class="nm-note-danger" data-unsaved="discard">不保存退出</button>' +
-              '<button type="button" class="nm-note-primary" data-unsaved="save">保存并退出</button>' +
+              '<button type="button" class="nm-note-cancel">' + _t('editor.common.cancel') + '</button>' +
+              '<button type="button" class="nm-note-danger" data-unsaved="discard">' + _t('editor.unsaved.discard') + '</button>' +
+              '<button type="button" class="nm-note-primary" data-unsaved="save">' + _t('editor.unsaved.save') + '</button>' +
             '</div>' +
           '</div>';
         document.body.appendChild(overlay);
@@ -379,8 +658,9 @@
       window.__nmSelfSaveGlobalsPending = true;
       window.__nmSaveNoticeActive = true;
       window.__nmSelfSaveRenderDone = false;
-      setStatus('保存中…');
-      showRenderNotice('保存中…', false, 0);
+      var savingMsg = _t('editor.status.saving');
+      setStatus(savingMsg);
+      showRenderNotice(savingMsg, false, 0);
       var saveUrl = isTemp ? '/api/save_temp_source' : '/api/save_source';
       var saveBody = isTemp
         ? {temp_key: cfg.temp_key, content: cm.getValue() + (initial.endsWith('\n') ? '\n' : '')}
@@ -412,8 +692,9 @@
                build_complete 已经先到并处理过了，再挂 10 分钟会误伤后面的外部构建。 */
             window.__nmSelfSaveBuildUntil = pending ? Date.now() + 600000 : 0;
             if (options.stay) {
-              setStatus('已保存，正在更新渲染…');
-              showRenderNotice('已保存，正在更新渲染…', false, 0);
+              var updMsg = _t('editor.status.saved_updating');
+              setStatus(updMsg);
+              showRenderNotice(updMsg, false, 0);
               try { cm.focus(); } catch (e) {}
               // 分屏时页面阶段已经写好当前页 HTML，立即局部刷新渲染面板；
               // 不能等后台 build_complete，否则源码和渲染会短暂/长时间不同步。
@@ -423,7 +704,7 @@
               } catch (e) {}
               if (!stayRefreshed) {
                 window.__nmSaveNoticeActive = false;
-                showRenderNotice('渲染面板刷新失败，可切到渲染页手动刷新', true, 8000);
+                showRenderNotice(_t('editor.status.refresh_failed'), true, 8000);
               }
               // 后台全局阶段完成前保持源码页签不整页 reload；其余事件仍走
               // __nmSelfSaveBuildUntil 的窗口判断。
@@ -435,8 +716,9 @@
             window.__nmSuppressBuildReload = false;
             if (options.quit && window.nmExitSplit) window.nmExitSplit();
             switchToRenderTab();
-            setStatus('已保存，正在更新渲染…');
-            showRenderNotice('已保存，正在更新渲染…', false, 0);
+            var updMsg2 = _t('editor.status.saved_updating');
+            setStatus(updMsg2);
+            showRenderNotice(updMsg2, false, 0);
             /* 保存后不整页 reload：直接取回新产物换掉渲染面板（和分屏保存同一条路）。
                整页 reload 偶发拿到浏览器的旧副本（Firefox 下反复出现“保存后渲染没变”），
                局部刷新走 fetch(cache: 'reload') 不经过页面缓存；失败再退回 reload。 */
@@ -452,8 +734,9 @@
             window.__nmSaveNoticeActive = false;
             window.__nmSelfSaveRenderDone = false;
             window.__nmSuppressBuildReload = false;
-            setStatus(d.error || '保存失败', true);
-            showRenderNotice(d.error || '保存失败', true, 8000);
+            var saveFailMsg = d.error || _t('editor.status.save_failed');
+            setStatus(saveFailMsg, true);
+            showRenderNotice(saveFailMsg, true, 8000);
           }
         })
         .catch(function (err) {
@@ -463,7 +746,7 @@
           window.__nmSelfSaveRenderDone = false;
           window.__nmSuppressBuildReload = false;
           try { sessionStorage.removeItem('nm-split-restore'); } catch (e) {}
-          var msg = err && err.message ? err.message : '网络错误';
+          var msg = err && err.message ? err.message : _t('editor.common.net_err');
           setStatus(msg, true);
           showRenderNotice(msg, true, 8000);
         });
@@ -480,12 +763,12 @@
     function insertAssetResult(d) {
       var line = ext === '.rst' ? d.insert_rst : d.insert_markdown;
       if (!line) {
-        setStatus('服务端没有返回插入片段', true);
+        setStatus(_t('editor.asset.no_snippet'), true);
         return false;
       }
       cm.replaceSelection(line + '\n');
       recomputeDirty();
-      setStatus('已插入资源引用，请保存退出');
+      setStatus(_t('editor.asset.inserted'));
       return true;
     }
 
@@ -512,14 +795,14 @@
 
     function uploadPasteFile(file) {
       if (isTemp) {
-        setStatus('临时页面不支持粘贴图片；图片可直接用外部编辑器放进源文件旁边', true);
+        setStatus(_t('editor.paste.temp_unsupported'), true);
         return;
       }
       var fd = new FormData();
       fd.append('project', String(project));
       fd.append('source_rel_path', cfg.source_rel);
       fd.append('file', file, file.name || 'paste.png');
-      setStatus('上传图片…');
+      setStatus(_t('editor.paste.uploading'));
       suppressBuildReloadWhile(function () { return fetch('/api/paste_image', { method: 'POST', body: fd }); })
         .then(function (r) {
           return r.json().then(function (d) {
@@ -528,19 +811,19 @@
           });
         })
         .then(function (d) {
-          if (insertAssetResult(d)) setStatus('图片已插入，请保存退出');
+          if (insertAssetResult(d)) setStatus(_t('editor.paste.inserted'));
         })
         .catch(function (err) {
-          setStatus(err && err.message ? err.message : '上传图片失败', true);
+          setStatus(err && err.message ? err.message : _t('editor.paste.failed'), true);
         });
     }
 
     function pasteImageFromClipboard() {
       if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
-        setStatus('浏览器不支持从剪贴板读取，请在编辑区按 Ctrl+V', true);
+        setStatus(_t('editor.paste.no_clipboard_api'), true);
         return;
       }
-      setStatus('读取剪贴板…');
+      setStatus(_t('editor.paste.reading'));
       navigator.clipboard.read().then(function (items) {
         for (var i = 0; i < items.length; i++) {
           var types = items[i].types || [];
@@ -554,9 +837,9 @@
             });
           }
         }
-        setStatus('剪贴板里没有图片', true);
-      }).catch(function (err) {
-        setStatus('无法读取剪贴板，请在编辑区按 Ctrl+V 或使用「导入资源」', true);
+        setStatus(_t('editor.paste.no_image'), true);
+      }).catch(function () {
+        setStatus(_t('editor.paste.read_failed'), true);
       });
     }
 
@@ -565,17 +848,18 @@
       importOverlay = document.createElement('div');
       importOverlay.className = 'nm-note-overlay';
       importOverlay.hidden = true;
-      importOverlay.innerHTML = '<div class="nm-note-dialog" role="dialog" aria-label="导入资源">' +
-        '<div class="nm-note-head"><h2>导入资源</h2>' +
-        '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
-        '<p class="nm-import-hint">资源会保存到当前笔记目录的 <code>_static/</code>，并插入引用。</p>' +
-        '<div class="nm-note-field"><label>本地文件</label>' +
+      var importTitle = _t('editor.btn.import');
+      importOverlay.innerHTML = '<div class="nm-note-dialog" role="dialog" aria-label="' + importTitle + '">' +
+        '<div class="nm-note-head"><h2>' + importTitle + '</h2>' +
+        '<button type="button" class="nm-note-close" aria-label="' + _t('editor.common.close') + '">×</button></div>' +
+        '<p class="nm-import-hint">' + _t('editor.import.hint_html') + '</p>' +
+        '<div class="nm-note-field"><label>' + _t('editor.import.local_file') + '</label>' +
         '<input type="file" id="nm-import-file"></div>' +
-        '<div class="nm-note-field"><label for="nm-import-url">或资源 URL</label>' +
+        '<div class="nm-note-field"><label for="nm-import-url">' + _t('editor.import.or_url') + '</label>' +
         '<input type="url" id="nm-import-url" placeholder="https://example.com/image.png" autocomplete="off"></div>' +
         '<div class="nm-note-error" id="nm-import-error" hidden></div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">取消</button>' +
-        '<button type="button" class="nm-note-primary" id="nm-import-url-btn">导入 URL</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">' + _t('editor.common.cancel') + '</button>' +
+        '<button type="button" class="nm-note-primary" id="nm-import-url-btn">' + _t('editor.import.url_btn') + '</button></div>' +
         '</div>';
       document.body.appendChild(importOverlay);
       importOverlay.addEventListener('mousedown', function (event) {
@@ -627,20 +911,21 @@
       templateOverlay = document.createElement('div');
       templateOverlay.className = 'nm-note-overlay';
       templateOverlay.hidden = true;
-      templateOverlay.innerHTML = '<div class="nm-note-dialog" role="dialog" aria-label="插入模板图片">' +
-        '<div class="nm-note-head"><h2>插入模板图片</h2>' +
-        '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
-        '<p class="nm-import-hint">在当前笔记目录的 <code>_static/</code> 创建一张空白模板图并插入引用。保存源码后，在渲染页点击图片上的“编辑”按钮，用外部编辑器继续绘制。</p>' +
-        '<div class="nm-note-field"><label for="nm-template-kind">图片类型</label>' +
+      var tplTitle = _t('editor.btn.template');
+      templateOverlay.innerHTML = '<div class="nm-note-dialog" role="dialog" aria-label="' + tplTitle + '">' +
+        '<div class="nm-note-head"><h2>' + tplTitle + '</h2>' +
+        '<button type="button" class="nm-note-close" aria-label="' + _t('editor.common.close') + '">×</button></div>' +
+        '<p class="nm-import-hint">' + _t('editor.template.hint_html') + '</p>' +
+        '<div class="nm-note-field"><label for="nm-template-kind">' + _t('editor.template.kind_label') + '</label>' +
         '<select id="nm-template-kind">' +
-        '<option value="png">PNG 图片（.png）</option>' +
-        '<option value="jpg">JPG 图片（.jpg）</option>' +
-        '<option value="svg">SVG 矢量图（.svg）</option>' +
-        '<option value="drawio">draw.io 图纸（.drawio）</option>' +
+        '<option value="png">' + _t('editor.template.kind_png') + '</option>' +
+        '<option value="jpg">' + _t('editor.template.kind_jpg') + '</option>' +
+        '<option value="svg">' + _t('editor.template.kind_svg') + '</option>' +
+        '<option value="drawio">' + _t('editor.template.kind_drawio') + '</option>' +
         '</select></div>' +
         '<div class="nm-note-error" id="nm-template-error" hidden></div>' +
-        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">取消</button>' +
-        '<button type="button" class="nm-note-primary" id="nm-template-create">创建并插入</button></div>' +
+        '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">' + _t('editor.common.cancel') + '</button>' +
+        '<button type="button" class="nm-note-primary" id="nm-template-create">' + _t('editor.template.create_btn') + '</button></div>' +
         '</div>';
       document.body.appendChild(templateOverlay);
       templateOverlay.addEventListener('mousedown', function (event) {
@@ -672,7 +957,7 @@
 
     function openTemplateDialog() {
       if ((!isTemp && project < 0) || (isTemp && !cfg.source_path)) {
-        setStatus('当前页面缺少可用的源文件，无法创建模板图片', true);
+        setStatus(_t('editor.template.no_source'), true);
         return;
       }
       ensureTemplateDialog();
@@ -693,7 +978,7 @@
       var btn = templateOverlay ? templateOverlay.querySelector('#nm-template-create') : null;
       if (btn) btn.disabled = true;
       if (templateOverlay) setTemplateError('');
-      setStatus('创建模板图片…');
+      setStatus(_t('editor.template.creating'));
       suppressBuildReloadWhile(function () {
         return fetch(isTemp ? '/api/temp_template_image' : '/api/template_image', {
           method: 'POST',
@@ -715,10 +1000,10 @@
       }).then(function (d) {
         if (insertAssetResult(d)) {
           if (templateOverlay && !templateOverlay.hidden) closeTemplateDialog();
-          setStatus('模板图片已插入，请保存源码；保存后可点击图片上的“编辑”绘制');
+          setStatus(_t('editor.template.inserted'));
         }
       }).catch(function (err) {
-        var msg = err && err.message ? err.message : '创建模板图片失败';
+        var msg = err && err.message ? err.message : _t('editor.template.failed');
         if (templateOverlay) setTemplateError(msg);
         setStatus(msg, true);
       }).finally(function () {
@@ -830,7 +1115,7 @@
         return referenceScope(item) && referenceGlobMatch(item.path, query);
       });
       if (!visible.length) {
-        list.textContent = '没有匹配的资源。';
+        list.textContent = _t('editor.ref.empty');
         list.className = 'nm-reference-list nm-assets-empty';
       } else {
         list.className = 'nm-reference-list';
@@ -855,7 +1140,7 @@
         var meta = document.createElement('div');
         meta.className = 'nm-asset-size';
         var refs = Number(item.reference_count || 0);
-        meta.textContent = (refs ? '引用 ' + refs + ' 篇' : '未引用') +
+        meta.textContent = (refs ? _t('editor.ref.refs_count', {count: refs}) : _t('editor.ref.unreferenced')) +
           ' · ' + refFormatSize(item.size || 0);
         main.appendChild(path);
         main.appendChild(meta);
@@ -865,7 +1150,7 @@
         list.appendChild(row);
       });
       var n = list.querySelectorAll('.nm-reference-check').length;
-      summary.textContent = '可选 ' + n + ' 张 · 当前目录 _static 优先';
+      summary.textContent = _t('editor.ref.summary', {count: n});
       insert.disabled = n === 0;
     }
 
@@ -877,31 +1162,32 @@
 
     function openReferenceDialog() {
       if (ext !== '.md' && ext !== '.rst') {
-        setStatus('只有 Markdown/reST 笔记可以插入图片引用', true);
+        setStatus(_t('editor.ref.only_md_rst'), true);
         return;
       }
       if (!referenceOverlay) {
         referenceOverlay = document.createElement('div');
         referenceOverlay.className = 'nm-note-overlay';
         referenceOverlay.hidden = true;
-        referenceOverlay.innerHTML = '<div class="nm-note-dialog nm-reference-dialog" role="dialog" aria-label="引用资源">' +
-          '<div class="nm-note-head"><h2>引用资源</h2>' +
-          '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
-          '<p class="nm-import-hint">从工程已有资源中选择；插入后会变成当前笔记的图片引用。</p>' +
+        var refTitle = _t('editor.btn.ref');
+        referenceOverlay.innerHTML = '<div class="nm-note-dialog nm-reference-dialog" role="dialog" aria-label="' + refTitle + '">' +
+          '<div class="nm-note-head"><h2>' + refTitle + '</h2>' +
+          '<button type="button" class="nm-note-close" aria-label="' + _t('editor.common.close') + '">×</button></div>' +
+          '<p class="nm-import-hint">' + _t('editor.ref.hint') + '</p>' +
           '<div class="nm-reference-filters">' +
           '<select id="nm-reference-scope">' +
-          '<option value="static">当前目录 _static</option>' +
-          '<option value="subtree">当前目录及子目录</option>' +
-          '<option value="orphan">未引用资源</option>' +
-          '<option value="all">全部资源</option>' +
+          '<option value="static">' + _t('editor.ref.scope_static') + '</option>' +
+          '<option value="subtree">' + _t('editor.ref.scope_subtree') + '</option>' +
+          '<option value="orphan">' + _t('editor.ref.scope_orphan') + '</option>' +
+          '<option value="all">' + _t('editor.ref.scope_all') + '</option>' +
           '</select>' +
-          '<input id="nm-reference-search" type="search" placeholder="过滤路径（支持 *.png / *.[jpg|png] / *.{jpg,png}）" autocomplete="off">' +
+          '<input id="nm-reference-search" type="search" placeholder="' + _t('editor.ref.search_placeholder') + '" autocomplete="off">' +
           '</div>' +
           '<div class="nm-assets-summary" id="nm-reference-summary"></div>' +
-          '<div class="nm-reference-list" id="nm-reference-list">正在加载…</div>' +
+          '<div class="nm-reference-list" id="nm-reference-list">' + _t('editor.common.loading') + '</div>' +
           '<div class="nm-note-error" id="nm-reference-error" hidden></div>' +
-          '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">取消</button>' +
-          '<button type="button" class="nm-note-primary" id="nm-reference-insert" disabled>确定（插入引用）</button></div>' +
+          '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">' + _t('editor.common.cancel') + '</button>' +
+          '<button type="button" class="nm-note-primary" id="nm-reference-insert" disabled>' + _t('editor.ref.insert_btn') + '</button></div>' +
           '</div>';
         document.body.appendChild(referenceOverlay);
         referenceOverlay.addEventListener('mousedown', function (event) {
@@ -918,7 +1204,7 @@
       var list = referenceOverlay.querySelector('#nm-reference-list');
       var err = referenceOverlay.querySelector('#nm-reference-error');
       err.hidden = true;
-      list.textContent = '正在加载…';
+      list.textContent = _t('editor.common.loading');
       fetch('/api/list_assets', {
         method: 'POST',
         headers: {'Content-Type': 'application/json; charset=utf-8'},
@@ -932,8 +1218,8 @@
         referenceItems = (data.items || []).slice();
         renderReferenceList();
       }).catch(function (e) {
-        list.textContent = '无法加载资源。';
-        err.textContent = e && e.message ? e.message : '加载失败';
+        list.textContent = _t('editor.ref.load_unavailable');
+        err.textContent = e && e.message ? e.message : _t('editor.common.load_failed');
         err.hidden = false;
       });
     }
@@ -951,16 +1237,16 @@
       cm.replaceSelection(blocks.join('\n\n') + '\n');
       recomputeDirty();
       closeReferenceDialog();
-      setStatus('已插入 ' + blocks.length + ' 条图片引用，请保存退出');
+      setStatus(_t('editor.ref.inserted_count', {count: blocks.length}));
     }
 
     function finishImport(d) {
       if (!d.ok) {
-        setImportError(d.error || '导入失败');
+        setImportError(d.error || _t('editor.import.failed'));
         return;
       }
       if (!insertAssetResult(d)) {
-        setImportError('服务端没有返回插入片段');
+        setImportError(_t('editor.asset.no_snippet'));
         return;
       }
       closeImportDialog();
@@ -973,7 +1259,7 @@
       fd.append('project', String(project));
       fd.append('source_rel_path', cfg.source_rel);
       fd.append('file', file, file.name || 'resource');
-      setStatus('导入资源…');
+      setStatus(_t('editor.import.importing'));
       suppressBuildReloadWhile(function () { return fetch('/api/import_asset', { method: 'POST', body: fd }); })
         .then(function (r) {
           return r.json().then(function (d) {
@@ -983,7 +1269,7 @@
         })
         .then(finishImport)
         .catch(function (err) {
-          setImportError(err && err.message ? err.message : '导入失败');
+          setImportError(err && err.message ? err.message : _t('editor.import.failed'));
         });
     }
 
@@ -992,14 +1278,14 @@
       if (!urlInput) return;
       var url = String(urlInput.value || '').trim();
       if (!url) {
-        setImportError('请输入资源 URL');
+        setImportError(_t('editor.import.enter_url'));
         urlInput.focus();
         return;
       }
       setImportError('');
       var btn = importOverlay.querySelector('#nm-import-url-btn');
       btn.disabled = true;
-      setStatus('下载资源…');
+      setStatus(_t('editor.import.downloading'));
       suppressBuildReloadWhile(function () { return fetch('/api/import_url', {
         method: 'POST',
         headers: {'Content-Type': 'application/json; charset=utf-8'},
@@ -1017,7 +1303,7 @@
         })
         .then(finishImport)
         .catch(function (err) {
-          setImportError(err && err.message ? err.message : '导入 URL 失败');
+          setImportError(err && err.message ? err.message : _t('editor.import.url_failed'));
         })
         .finally(function () { btn.disabled = false; });
     }
@@ -1071,7 +1357,8 @@
         leaveSourceView();
         return;
       }
-      askUnsaved(inDiagSplit() ? '返回「诊断」' : '返回「渲染」').then(function (choice) {
+      var targetTab = inDiagSplit() ? _t('editor.tab.warnings') : _t('editor.tab.render');
+      askUnsaved(_t('editor.unsaved.return_to', {tab: targetTab})).then(function (choice) {
         if (choice === 'save') {
           saveSource();
         } else if (choice === 'discard') {
@@ -1093,7 +1380,7 @@
       return {bang: bang, pipe: pipe, rest: s};
     }
     function nmRejectPipe(name) {
-      setStatus('不支持 :' + name + ' !{命令}（把缓冲区送给外部命令）；写文件请用 :' + name + ' <文件名>', true);
+      setStatus(_t('editor.ex.no_pipe', {name: name}), true);
     }
     /* :w <文件名> 的文件名：Vim 里空格写成 "\ "，vim.js 不做这个反转义，这里补上
        （只动反斜杠+空格；Windows 路径里的反斜杠后面不是空格，不受影响） */
@@ -1122,7 +1409,7 @@
           return nmOriginalDefineEx.call(CodeMirror.Vim, name, prefix, function (cm, params) {
             var arg = nmExArgs(params);
             if (!NM_EX_TAKES_ARGS[name] && arg.rest) {
-              setStatus('E488: 多余的尾部字符：' + arg.rest, true);
+              setStatus(_t('editor.ex.e488', {extra: arg.rest}), true);
               return;
             }
             var local = cm && cm.__nmMermaidEditor;
@@ -1134,20 +1421,20 @@
               if (name === 'write') {
                 /* 以前走 vim.js 内置 write → commands.save → apply({stay})；现在 write 被这里接管，
                    嵌套编辑框的 :w 仍只应用到源文件、留在编辑框。带文件名没有意义。 */
-                if (arg.rest) { local.message('Mermaid 编辑框中不可用：:w <文件名>'); return; }
+                if (arg.rest) { local.message(_t('editor.mermaid_ex.no_file', {name: 'w'})); return; }
                 local.apply({stay: true});
                 return;
               }
               if (name === 'wq' || name === 'x') {
-                if (arg.rest) { local.message('Mermaid 编辑框中不可用：:' + name + ' <文件名>'); return; }
+                if (arg.rest) { local.message(_t('editor.mermaid_ex.no_file', {name: name})); return; }
                 local.apply();
                 return;
               }
               if (name === 'help' || name === 'vimhelp') {
-                local.message('Mermaid 编辑框：:w 应用到源文件（不关闭），:wq 应用并关闭，:q 放弃并关闭');
+                local.message(_t('editor.mermaid_ex.help'));
                 return;
               }
-              local.message('Mermaid 编辑框中不可用：:' + (prefix || name));
+              local.message(_t('editor.mermaid_ex.unavailable', {name: prefix || name}));
               return;
             }
             return func.apply(this, arguments);
@@ -1262,15 +1549,10 @@
         flush();
         return out.join('\n');
       }
-      var GQ_KIND_LABELS = {
-        paragraph: '普通段落',
-        list: '列表',
-        quote: '引用',
-        'line-block': '行块',
-        literal: '裸文本',
-        table: '表格',
-        keep: '保持原样'
-      };
+      function gqKindLabel(kind) {
+        var k = 'editor.gq.kind.' + kind;
+        return _CATALOG[k] ? _t(k) : kind;
+      }
 
       function gqSplitLines(text) {
         return String(text || '').replace(/\r\n?/g, '\n').split('\n');
@@ -1671,21 +1953,22 @@
           var same = gqFormatAs(text, kind, vimSettings.tw) === text;
           return '<button type="button" class="nm-gq-choice" data-kind="' + kind +
             '" data-index="' + index + '">' + (index + 1) + '. ' +
-            (GQ_KIND_LABELS[kind] || kind) + (same ? '（与原文相同）' : '') + '</button>';
+            gqKindLabel(kind) + (same ? _t('editor.gq.same') : '') + '</button>';
         }).join('');
+        var dlgTitle = _t('editor.gq.dialog_title');
         overlay.innerHTML =
-          '<div class="nm-note-dialog nm-gq-dialog" role="dialog" aria-label="选择格式化方式">' +
-            '<div class="nm-note-head"><h2>选择格式化方式</h2>' +
-              '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
-            '<p class="nm-import-hint">源文本有歧义，请选择目标格式（与原文相同的那个就是保持不变）。</p>' +
+          '<div class="nm-note-dialog nm-gq-dialog" role="dialog" aria-label="' + dlgTitle + '">' +
+            '<div class="nm-note-head"><h2>' + dlgTitle + '</h2>' +
+              '<button type="button" class="nm-note-close" aria-label="' + _t('editor.common.close') + '">×</button></div>' +
+            '<p class="nm-import-hint">' + _t('editor.gq.dialog_hint') + '</p>' +
             '<div class="nm-gq-choices">' + labels + '</div>' +
             '<div class="nm-gq-preview">' +
-              '<div><h3>原始</h3><pre class="nm-gq-original"></pre></div>' +
-              '<div><h3>格式化</h3><pre class="nm-gq-result"></pre></div>' +
+              '<div><h3>' + _t('editor.gq.original') + '</h3><pre class="nm-gq-original"></pre></div>' +
+              '<div><h3>' + _t('editor.gq.formatted') + '</h3><pre class="nm-gq-result"></pre></div>' +
             '</div>' +
             '<div class="nm-note-actions">' +
-              '<button type="button" class="nm-note-cancel">取消</button>' +
-              '<button type="button" class="nm-note-primary" id="nm-gq-apply" disabled>应用</button>' +
+              '<button type="button" class="nm-note-cancel">' + _t('editor.common.cancel') + '</button>' +
+              '<button type="button" class="nm-note-primary" id="nm-gq-apply" disabled>' + _t('editor.common.apply') + '</button>' +
             '</div>' +
           '</div>';
         document.body.appendChild(overlay);
@@ -1740,9 +2023,9 @@
           var result = gqFormatAs(text, selected, vimSettings.tw);
           if (result !== text) {
             cm.replaceRange(result, from, to);
-            setStatus('gq: 已格式化 ' + (GQ_KIND_LABELS[selected] || selected));
+            setStatus(_t('editor.gq.formatted_as', {kind: gqKindLabel(selected)}));
           } else {
-            setStatus('gq: 无需修改');
+            setStatus(_t('editor.gq.no_change'));
           }
           close();
         });
@@ -1783,12 +2066,12 @@
       function runGq(editor, from, to, forceDialog) {
         var text = editor.getRange(from, to);
         if (!text.trim()) {
-          setStatus('gq: 没有可格式化的内容', true);
+          setStatus(_t('editor.gq.empty'), true);
           return;
         }
         var info = gqClassify(text);
         if (!forceDialog && info.kind === 'keep') {
-          setStatus('gq: 当前内容不适合自动格式化', true);
+          setStatus(_t('editor.gq.unsuitable'), true);
           return;
         }
         var candidates = info.candidates.slice();
@@ -1807,21 +2090,21 @@
         if (!forceDialog && distinct.length <= 1) {
           var only = distinct.length ? distinct[0] : text;
           if (only === text) {
-            setStatus('gq: 无需格式化', true);
+            setStatus(_t('editor.gq.already_formatted'), true);
             return;
           }
           editor.replaceRange(only, from, to);
-          setStatus('gq: 已格式化 ' + (GQ_KIND_LABELS[info.kind] || info.kind));
+          setStatus(_t('editor.gq.formatted_as', {kind: gqKindLabel(info.kind)}));
           return;
         }
         if (!forceDialog && !info.ambiguous) {
           var formatted = gqFormatAs(text, info.kind, vimSettings.tw);
           if (formatted === text) {
-            setStatus('gq: 无需格式化', true);
+            setStatus(_t('editor.gq.already_formatted'), true);
             return;
           }
           editor.replaceRange(formatted, from, to);
-          setStatus('gq: 已格式化 ' + (GQ_KIND_LABELS[info.kind] || info.kind));
+          setStatus(_t('editor.gq.formatted_as', {kind: gqKindLabel(info.kind)}));
           return;
         }
         gqShowDialog(from, to, text, candidates);
@@ -1935,7 +2218,7 @@
           ? 'ab: ' + keys.map(function (k) {
               return k + ' → ' + displayAbbreviation(abbreviations[k]);
             }).join('; ')
-          : '没有缩写');
+          : _t('editor.abbrev.none'));
       }
       if (!CodeMirror.Vim.__nmAbbrevHooked) {
         CodeMirror.Vim.defineEx('abbreviate', 'ab', function (cm, params) {
@@ -1945,7 +2228,7 @@
           var rhs = args.slice(1).join(' ');
           if (!rhs) {
             setStatus('ab ' + lhs + ' → ' +
-              (abbreviations[lhs] ? displayAbbreviation(abbreviations[lhs]) : '未定义'));
+              (abbreviations[lhs] ? displayAbbreviation(abbreviations[lhs]) : _t('editor.abbrev.undefined')));
             return;
           }
           rhs = decodeAbbreviation(rhs);
@@ -1958,12 +2241,12 @@
           if (!args.length) {
             abbreviations = {};
             persistAbbreviations();
-            setStatus('已清除所有 Vim 缩写');
+            setStatus(_t('editor.abbrev.cleared'));
             return;
           }
           delete abbreviations[args[0]];
           persistAbbreviations();
-          setStatus('已删除缩写 ' + args[0]);
+          setStatus(_t('editor.abbrev.deleted', {name: args[0]}));
         });
         CodeMirror.Vim.__nmAbbrevHooked = true;
       }
@@ -2022,7 +2305,7 @@
         var widget = document.createElement('span');
         widget.className = 'nm-fold-marker';
         widget.textContent = '…';
-        widget.title = '折叠 ' + (startLine + 1) + '–' + (endLine + 1) + ' 行';
+        widget.title = _t('editor.fold.title', {start: startLine + 1, end: endLine + 1});
         var mark = editor.markText(
           {line: startLine, ch: 0},
           {line: endLine, ch: editor.getLine(endLine).length},
@@ -2239,24 +2522,26 @@
         var abbrText = Object.keys(abbreviations).sort().map(function (k) {
           return k + ' ' + displayAbbreviation(abbreviations[k]);
         }).join('\n');
+        var setTitle = _t('editor.btn.settings');
+        var abbrLabelEsc = _t('editor.settings.abbr_label').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         overlay.innerHTML =
-          '<div class="nm-note-dialog nm-vim-settings-dialog" role="dialog" aria-label="编辑设置">' +
-            '<div class="nm-note-head"><h2>编辑设置</h2>' +
-              '<button type="button" class="nm-note-close" aria-label="关闭">×</button></div>' +
+          '<div class="nm-note-dialog nm-vim-settings-dialog" role="dialog" aria-label="' + setTitle + '">' +
+            '<div class="nm-note-head"><h2>' + setTitle + '</h2>' +
+              '<button type="button" class="nm-note-close" aria-label="' + _t('editor.common.close') + '">×</button></div>' +
             '<div class="nm-vim-settings-fields">' +
-              '<label>配色 <select id="nm-vim-colorscheme">' +
-                '<option value="morning">morning（明亮）</option>' +
-                '<option value="afternoon">afternoon（一般）</option>' +
-                '<option value="evening">evening（深色）</option>' +
+              '<label>' + _t('editor.settings.colorscheme') + '<select id="nm-vim-colorscheme">' +
+                '<option value="morning">' + _t('editor.settings.morning') + '</option>' +
+                '<option value="afternoon">' + _t('editor.settings.afternoon') + '</option>' +
+                '<option value="evening">' + _t('editor.settings.evening') + '</option>' +
               '</select></label>' +
-              '<label>gq 宽度 tw <input id="nm-vim-tw" type="number" min="10" value="' + vimSettings.tw + '"></label>' +
-              '<label>缩进宽度 sw <input id="nm-vim-sw" type="number" min="1" value="' + vimSettings.sw + '"></label>' +
-              '<label><input id="nm-vim-ai" type="checkbox"' + (vimSettings.ai ? ' checked' : '') + '> 智能缩进 ai</label>' +
+              '<label>' + _t('editor.settings.tw') + '<input id="nm-vim-tw" type="number" min="10" value="' + vimSettings.tw + '"></label>' +
+              '<label>' + _t('editor.settings.sw') + '<input id="nm-vim-sw" type="number" min="1" value="' + vimSettings.sw + '"></label>' +
+              '<label><input id="nm-vim-ai" type="checkbox"' + (vimSettings.ai ? ' checked' : '') + '>' + _t('editor.settings.ai') + '</label>' +
             '</div>' +
-            '<div class="nm-vim-settings-abbr"><label>文本缩写（每行：缩写 全文；&lt;CR&gt; 表示换行）</label>' +
+            '<div class="nm-vim-settings-abbr"><label>' + abbrLabelEsc + '</label>' +
               '<textarea id="nm-vim-abbr-input" rows="6" spellcheck="false"></textarea></div>' +
-            '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">取消</button>' +
-              '<button type="button" class="nm-note-primary" id="nm-vim-settings-save">保存</button></div>' +
+            '<div class="nm-note-actions"><button type="button" class="nm-note-cancel">' + _t('editor.common.cancel') + '</button>' +
+              '<button type="button" class="nm-note-primary" id="nm-vim-settings-save">' + _t('editor.common.save') + '</button></div>' +
           '</div>';
         document.body.appendChild(overlay);
         document.body.classList.add('nm-note-open');
@@ -2278,7 +2563,7 @@
           var tw = parseInt(overlay.querySelector('#nm-vim-tw').value, 10);
           var sw = parseInt(overlay.querySelector('#nm-vim-sw').value, 10);
           if (!(tw >= 10) || !(sw >= 1)) {
-            setStatus('设置值无效', true);
+            setStatus(_t('editor.settings.invalid'), true);
             return;
           }
           vimSettings.tw = tw;
@@ -2297,7 +2582,7 @@
           persistVimSettings();
           persistAbbreviations();
           close();
-          setStatus('编辑设置已保存');
+          setStatus(_t('editor.settings.saved'));
         });
         overlay.querySelector('#nm-vim-tw').focus();
         overlay.querySelector('#nm-vim-tw').select();
@@ -2331,7 +2616,7 @@
             if (fb !== null && fb !== undefined) return fb;
             var nav = {q: 1, quit: 1, split: 1, sync: 1, external: 1, ext: 1, help: 1, vimhelp: 1};
             if (nav[name]) return null;   // 回退实现已执行（无返回值）
-            return {message: '编辑器命令需要先开启 Vim 键位（源文件工具栏「Vim 键位」）', error: true};
+            return {message: _t('editor.ex.need_vim'), error: true};
           }
           CodeMirror.Vim.handleEx(cm, name + (args ? ' ' + args : ''));
           return null;
@@ -2340,15 +2625,21 @@
         window.__nmRegisterDiagEx(cm);
       }
 
-      function addEditorActionButton(id, text, title, handler) {
+      function addEditorActionButton(id, textKey, titleKey, handler) {
         if (document.getElementById(id)) return;
         var toolbar = document.querySelector('.nm-source-toolbar');
         var anchor = document.getElementById('nm-source-save');
         if (!toolbar || !anchor) return;
+        var text = _t(textKey);
+        var title = _t(titleKey);
         var button = document.createElement('button');
         button.type = 'button';
         button.id = id;
         button.className = 'nm-source-secondary nm-icon-btn';
+        button.setAttribute('data-i18n-title', titleKey);
+        button.setAttribute('data-i18n-aria-label', textKey);
+        button.title = title;
+        button.setAttribute('aria-label', text);
         if (window.NmIcons) {
           window.NmIcons.set(button, id === 'nm-source-format' ? 'format' : 'settings', text, title);
         } else {
@@ -2358,12 +2649,12 @@
         anchor.insertAdjacentElement('afterend', button);
         button.addEventListener('click', handler);
       }
-      addEditorActionButton('nm-source-format', '格式化选区',
-        '按 tw 格式化当前选区或当前行（Ctrl/⌘+Alt+G）', function () {
+      addEditorActionButton('nm-source-format', 'editor.btn.format',
+        'editor.btn.format_title', function () {
           formatCurrentOrSelection(false);
         });
-      addEditorActionButton('nm-source-settings', '编辑设置',
-        '设置 tw/sw/ai 和文本缩写（Ctrl/⌘+Alt+,）', openEditorSettings);
+      addEditorActionButton('nm-source-settings', 'editor.btn.settings',
+        'editor.btn.settings_title', openEditorSettings);
       document.addEventListener('keydown', function (event) {
         if (!(event.ctrlKey || event.metaKey) || !event.altKey) return;
         var target = event.target;
@@ -2383,19 +2674,19 @@
       function applyEditorColorscheme(name) {
         name = String(name || '').trim().toLowerCase();
         if (['morning', 'afternoon', 'evening'].indexOf(name) < 0) {
-          setStatus('未知配色: ' + name, true);
+          setStatus(_t('editor.colo.unknown', {name: name}), true);
           return false;
         }
         vimSettings.colorscheme = name;
         applyVimSettings(cm);
         persistVimSettings();
-        setStatus('配色: ' + name);
+        setStatus(_t('editor.colo.current', {name: name}));
         return true;
       }
       CodeMirror.Vim.defineEx('colorscheme', 'colo', function (cm, params) {
         var args = (params && params.args) || [];
         if (!args.length) {
-          setStatus('配色: ' + vimSettings.colorscheme);
+          setStatus(_t('editor.colo.current', {name: vimSettings.colorscheme}));
           return;
         }
         applyEditorColorscheme(args[0]);
@@ -2444,7 +2735,7 @@
             } else {
               var n = parseInt(value, 10);
               if (isNaN(n) || (name === 'tw' && n < 10) || (name === 'sw' && n < 1)) {
-                setStatus('无效设置: ' + arg, true);
+                setStatus(_t('editor.set.invalid', {arg: arg}), true);
                 return;
               }
               vimSettings[name] = n;
@@ -2517,7 +2808,7 @@
          目标就是当前笔记自己时改走普通保存（那条路会触发重建）。quit 为真时成功后离开编辑器。 */
       function nmWriteBufferToFile(path, force, opts, done) {
         var content = cm.getValue() + (initial.endsWith('\n') ? '\n' : '');
-        setStatus('写入 ' + path + '…');
+        setStatus(_t('editor.write.writing', {path: path}));
         fetch('/api/write_file', {
           method: 'POST',
           headers: {'Content-Type': 'application/json; charset=utf-8'},
@@ -2535,7 +2826,7 @@
             return d;
           });
         }).then(function (d) {
-          setStatus('"' + d.path + '" ' + cm.lineCount() + ' 行已写入');
+          setStatus(_t('editor.write.written', {path: d.path, lines: cm.lineCount()}));
           if (done) done(true);
         }).catch(function (e) {
           if (e && e.sameFile) {
@@ -2543,7 +2834,7 @@
             saveSource({stay: !opts.quit, quit: !!opts.quit});
             return;
           }
-          setStatus(e && e.message ? e.message : '写入失败', true);
+          setStatus(e && e.message ? e.message : _t('editor.write.failed'), true);
           if (done) done(false);
         });
       }
@@ -2552,7 +2843,7 @@
     function clickSourceButton(id) {
       var button = document.getElementById(id);
       if (!button) {
-        setStatus('当前没有可用的按钮: ' + id, true);
+        setStatus(_t('editor.no_button', {id: id}), true);
         return false;
       }
       button.click();
@@ -2645,28 +2936,21 @@
 
     function warnLoseUnsaved(action) {
       if (!window.__nmDirty) return true;
-      return window.confirm(
-        '当前笔记有未保存的修改；继续「' +
-          action +
-          '」将放弃这些修改（不会写入当前文件）。\n\n确定继续吗？'
-      );
+      return window.confirm(_t('editor.confirm_lose_unsaved', {action: action}));
     }
 
     if (newBtn) {
       newBtn.addEventListener('click', function () {
-        if (!warnLoseUnsaved('新建笔记')) return;
+        if (!warnLoseUnsaved(_t('editor.btn.new'))) return;
         var sugg = 'untitled' + ext;
-        var name = window.prompt(
-          '请输入新文件名（与当前笔记在同一目录）。\n使用 .md 或 .rst；不写后缀则与当前笔记类型相同。',
-          sugg
-        );
+        var name = window.prompt(_t('editor.new.prompt'), sugg);
         if (name === null) return;
         name = (name || '').trim();
         if (!name) {
-          setStatus('未输入文件名', true);
+          setStatus(_t('editor.new.empty'), true);
           return;
         }
-        setStatus('创建中…');
+        setStatus(_t('editor.new.creating'));
         window.__nmSuppressBuildReload = true;
         fetch('/api/create_note', {
           method: 'POST',
@@ -2688,7 +2972,7 @@
           })
           .then(function (d) {
             if (!d.ok) {
-              setStatus(d.error || '创建失败', true);
+              setStatus(d.error || _t('editor.new.failed'), true);
               return;
             }
             var hr = d.html_rel_path ||
@@ -2696,14 +2980,14 @@
             var target = d.open_url || (hr ? '/p/' + project + '/' + encodeHtmlRel(hr) : '');
             if (!target) {
               window.__nmSuppressBuildReload = false;
-              setStatus('创建成功，但没有返回可打开的地址', true);
+              setStatus(_t('editor.new.no_url'), true);
               return;
             }
             window.location.assign(target);
           })
           .catch(function (err) {
             window.__nmSuppressBuildReload = false;
-            setStatus(err && err.message ? err.message : '网络错误', true);
+            setStatus(err && err.message ? err.message : _t('editor.common.net_err'), true);
           });
       });
     }
@@ -2714,15 +2998,15 @@
         var oldName = String(cfg.source_rel || '').split('/').pop();
         if (!oldName) return;
         if (window.__nmDirty) {
-          setStatus('请先保存当前修改，再重命名文件', true);
+          setStatus(_t('editor.rename.save_first'), true);
           return;
         }
-        var name = window.prompt('新的文件名（可以只写主文件名）', oldName);
+        var name = window.prompt(_t('editor.rename.prompt'), oldName);
         if (name === null) return;
         name = String(name).trim();
         if (!name || name === oldName) return;
         renameBtn.disabled = true;
-        setStatus('正在重命名…');
+        setStatus(_t('editor.rename.renaming'));
         window.__nmSuppressBuildReload = true;
         fetch('/api/rename_note', {
           method: 'POST',
@@ -2741,25 +3025,24 @@
           var target = d.open_url || (d.html_rel_path
             ? '/p/' + project + '/' + d.html_rel_path.replace(/[#?]/g, encodeURIComponent)
             : '');
-          if (!target) throw new Error('服务端没有返回新文件地址');
+          if (!target) throw new Error(_t('editor.rename.no_url'));
           window.location.assign(target);
         }).catch(function (err) {
           window.__nmSuppressBuildReload = false;
           renameBtn.disabled = false;
-          setStatus(err && err.message ? err.message : '重命名失败', true);
+          setStatus(err && err.message ? err.message : _t('editor.rename.failed'), true);
         });
       });
     }
 
     if (delBtn) {
       delBtn.addEventListener('click', function () {
-        var msg =
-          '确定删除当前笔记吗？源文件将移到工程回收站（.NoteManager/trash），生成的 HTML 会从站点移除。';
+        var msg = _t('editor.delete.confirm');
         if (window.__nmDirty) {
-          msg = '当前有未保存的修改（删除后不会保存到磁盘）。\n\n' + msg;
+          msg = _t('editor.delete.dirty_prefix') + msg;
         }
         if (!window.confirm(msg)) return;
-        setStatus('删除中…');
+        setStatus(_t('editor.delete.deleting'));
         window.__nmSuppressBuildReload = true;
         fetch('/api/delete_note', {
           method: 'POST',
@@ -2779,7 +3062,7 @@
           })
           .then(function (d) {
             if (!d.ok) {
-              setStatus(d.error || '删除失败', true);
+              setStatus(d.error || _t('editor.delete.failed'), true);
               return;
             }
             var red = d.redirect_html || 'index.html';
@@ -2787,8 +3070,25 @@
           })
           .catch(function (err) {
             window.__nmSuppressBuildReload = false;
-            setStatus(err && err.message ? err.message : '网络错误', true);
+            setStatus(err && err.message ? err.message : _t('editor.common.net_err'), true);
           });
+      });
+    }
+
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+      window.NmI18n.onChange(function () {
+        if (importOverlay && importOverlay.hidden) {
+          if (importOverlay.parentNode) importOverlay.parentNode.removeChild(importOverlay);
+          importOverlay = null;
+        }
+        if (templateOverlay && templateOverlay.hidden) {
+          if (templateOverlay.parentNode) templateOverlay.parentNode.removeChild(templateOverlay);
+          templateOverlay = null;
+        }
+        if (referenceOverlay && referenceOverlay.hidden) {
+          if (referenceOverlay.parentNode) referenceOverlay.parentNode.removeChild(referenceOverlay);
+          referenceOverlay = null;
+        }
       });
     }
 
@@ -2808,7 +3108,12 @@
     } catch (e) {
       /* 初始化失败要看得见：写进源码面板并上报，而不是留一片空白 */
       var el = document.getElementById('nm-editor-mount');
-      if (el) { var d = document.createElement('div'); d.className = 'nm-mount-error'; d.textContent = '编辑器初始化失败：' + (e && e.message || e); el.appendChild(d); }
+      if (el) {
+        var d = document.createElement('div');
+        d.className = 'nm-mount-error';
+        d.textContent = _t('editor.init_failed', {msg: e && e.message || e});
+        el.appendChild(d);
+      }
       if (window.__nmReportError) window.__nmReportError(e, 'nm-editor');
       else console.error(e);
     }

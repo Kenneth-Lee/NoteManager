@@ -14,6 +14,408 @@
         return window.NmIcons ? window.NmIcons.html(name) : '';
     }
 
+    var _CATALOG = {
+        'ann.ext.default_app': { zh: '系统程序', en: 'system default app' },
+        'ann.ext.opened': {
+            zh: '已用 {editor} 打开，保存后页面自动刷新',
+            en: 'Opened in {editor}; page refreshes automatically after saving'
+        },
+        'ann.ext.failed': { zh: '打开失败：{err}', en: 'Failed to open: {err}' },
+        'ann.ext.net_err': { zh: '打开失败：网络错误', en: 'Failed to open: network error' },
+        'ann.choice.title_svg': { zh: '编辑 SVG', en: 'Edit SVG' },
+        'ann.choice.title_img': { zh: '编辑图片', en: 'Edit Image' },
+        'ann.choice.desc_svg': {
+            zh: '这个 SVG 可以用内置示意图编辑器、添加图片标注，或用外部编辑器编辑。',
+            en: 'Edit this SVG with the built-in diagram editor, add image annotations, or open it in an external editor.'
+        },
+        'ann.choice.desc_img': {
+            zh: '这个图片可以添加图片标注，或用外部编辑器编辑。',
+            en: 'Add annotations to this image or open it in an external editor.'
+        },
+        'ann.choice.desc_drawio': {
+            zh: '这个 draw.io 图请用外部编辑器编辑。',
+            en: 'Edit this draw.io diagram in an external editor.'
+        },
+        'ann.choice.btn_annotate': { zh: '图片标注', en: 'Annotate Image' },
+        'ann.choice.btn_external': { zh: '外部编辑', en: 'External Editor' },
+        'ann.choice.btn_internal': { zh: '内置示意图编辑', en: 'Built-in Diagram Editor' },
+        'ann.common.close': { zh: '关闭', en: 'Close' },
+        'ann.common.cancel': { zh: '取消', en: 'Cancel' },
+        'ann.common.apply': { zh: '应用', en: 'Apply' },
+        'ann.common.delete': { zh: '删除', en: 'Delete' },
+        'ann.common.copy': { zh: '复制', en: 'Copy' },
+        'ann.common.copied': { zh: '已复制', en: 'Copied' },
+        'ann.btn.edit': { zh: '编辑', en: 'Edit' },
+        'ann.btn.edit_title': {
+            zh: '编辑文件；可添加图片标注，SVG 还可选择示意图编辑器或外部编辑器',
+            en: 'Edit file; add image annotations, or for SVG choose the diagram editor or an external editor'
+        },
+        'ann.svg.open_err': { zh: '无法打开 SVG 文件：{err}', en: 'Cannot open SVG file: {err}' },
+        'ann.btn.svg_edit': { zh: '示意图编辑', en: 'Edit Diagram' },
+        'ann.btn.svg_edit_title': {
+            zh: '用内置示意图编辑器编辑这个 SVG 文件（复杂 SVG 仍可使用外部“编辑”）',
+            en: 'Edit this SVG file with the built-in diagram editor (use external "Edit" for complex SVGs)'
+        },
+        'ann.shape.rect': { zh: '框', en: 'Rectangle' },
+        'ann.shape.ellipse': { zh: '圈', en: 'Ellipse' },
+        'ann.shape.line': { zh: '线', en: 'Line' },
+        'ann.shape.arrow': { zh: '箭头', en: 'Arrow' },
+        'ann.shape.polyline': { zh: '折线', en: 'Polyline' },
+        'ann.shape.bezier': { zh: '曲线', en: 'Curve' },
+        'ann.shape.text': { zh: '文字', en: 'Text' },
+        'ann.shape.callout': { zh: '标注', en: 'Callout' },
+        'ann.shape.group': { zh: '组合', en: 'Group' },
+        'ann.shape.class': { zh: '类', en: 'Class' },
+        'ann.shape.interface': { zh: '接口', en: 'Interface' },
+        'ann.shape.change_arrow': { zh: '示意箭头', en: 'Block Arrow' },
+        'ann.iface.provider': { zh: '提供', en: 'Provided' },
+        'ann.iface.consumer': { zh: '使用', en: 'Required' },
+        'ann.iface.both': { zh: '提供+使用', en: 'Provided+Required' },
+        'ann.iface.mode_fmt': { zh: '{name}（{mode}）', en: '{name} ({mode})' },
+        'ann.zoom.width': { zh: '宽度', en: 'Width' },
+        'ann.zoom.fit': { zh: '适应窗口', en: 'Fit to window' },
+        'ann.zoom.orig': { zh: '原始大小', en: 'Original size' },
+        'ann.zoom.write': { zh: '写入源文件', en: 'Write to source file' },
+        'ann.zoom.copy_md': { zh: '复制 Markdown 引用', en: 'Copy Markdown reference' },
+        'ann.zoom.copy_rst': { zh: '复制 reST 引用', en: 'Copy reST reference' },
+        'ann.zoom.note_default': { zh: '滚轮缩放、拖拽平移；', en: 'Scroll to zoom, drag to pan;' },
+        'ann.zoom.dirty_err': {
+            zh: '源码有未保存修改，请先保存后再改图片宽度。',
+            en: 'Source has unsaved changes; please save before updating image width.'
+        },
+        'ann.zoom.writing': { zh: '正在写入源文件…', en: 'Writing to source file…' },
+        'ann.zoom.title_img': { zh: '图片缩放', en: 'Image Zoom' },
+        'ann.zoom.wrote': {
+            zh: '已写入 {path}，刷新页面查看结果…',
+            en: 'Wrote to {path}, refreshing page…'
+        },
+        'ann.zoom.write_failed': { zh: '写入失败', en: 'Write failed' },
+        'ann.zoom.note_writable': {
+            zh: '滚轮缩放、拖拽平移。只预览显示宽度，不会修改源文件；“写入源文件”或复制代码后即可固定该尺寸。',
+            en: 'Scroll to zoom, drag to pan. Previews display width without modifying source; click "Write to source file" or copy the snippet to persist.'
+        },
+        'ann.zoom.note_readonly': {
+            zh: '滚轮缩放、拖拽平移；关闭即恢复。',
+            en: 'Scroll to zoom, drag to pan; close to restore.'
+        },
+        'ann.zoom.title_mermaid': { zh: '图缩放（Mermaid）', en: 'Diagram Zoom (Mermaid)' },
+        'ann.zoom.note_mermaid': {
+            zh: '滚轮缩放、拖拽平移；矢量图放多大都清晰。关闭即恢复。',
+            en: 'Scroll to zoom, drag to pan; vector diagram stays crisp at any scale. Close to restore.'
+        },
+        'ann.btn.zoom': { zh: '缩放', en: 'Zoom' },
+        'ann.btn.zoom_mermaid_title': {
+            zh: '在新窗口里放大细看这张图（滚轮缩放、拖拽平移）',
+            en: 'Inspect this diagram enlarged (scroll to zoom, drag to pan)'
+        },
+        'ann.btn.zoom_img_title': {
+            zh: '预览图片显示宽度，并查看 Markdown/reST 写法',
+            en: 'Preview image display width and view Markdown/reST syntax'
+        },
+        'ann.btn.delete_title': {
+            zh: '删除图片引用，可选择同时删除图片文件',
+            en: 'Delete image reference, optionally deleting the image file'
+        },
+        'ann.del.dirty_err': {
+            zh: '源码有未保存修改，请先保存后再删除图片引用。',
+            en: 'Source has unsaved changes; please save before deleting an image reference.'
+        },
+        'ann.del.title': { zh: '删除图片引用', en: 'Delete Image Reference' },
+        'ann.del.desc_html': {
+            zh: '将从 <code>{source}</code> 中删除这一处图片引用：<code>{image}</code>。',
+            en: 'Remove this image reference from <code>{source}</code>: <code>{image}</code>.'
+        },
+        'ann.del.also_file': { zh: '同时删除图片文件', en: 'Also delete image file' },
+        'ann.del.shared_note': {
+            zh: '如果图片仍被其他笔记或本文其他位置引用，只会删除当前引用，图片文件会保留。',
+            en: 'If the image is still referenced elsewhere in this note or in other notes, only this reference is removed and the file is kept.'
+        },
+        'ann.del.deleting': { zh: '正在删除…', en: 'Deleting…' },
+        'ann.del.failed': { zh: '删除失败', en: 'Delete failed' },
+        'ann.btn.annotate': { zh: '标注', en: 'Annotate' },
+        'ann.btn.annotate_title': {
+            zh: '在图片上添加圈注、箭头、直线和文字',
+            en: 'Add circles, arrows, lines, and text annotations onto the image'
+        },
+        'ann.tool.select': { zh: '选择', en: 'Select' },
+        'ann.tool.select_tip': { zh: '选择图元；拖动手柄调整关键节点', en: 'Select shapes; drag handles to adjust control points' },
+        'ann.tool.ellipse': { zh: '圈', en: 'Ellipse' },
+        'ann.tool.ellipse_tip': { zh: '拖动绘制椭圆', en: 'Drag to draw an ellipse' },
+        'ann.tool.rect': { zh: '框', en: 'Rectangle' },
+        'ann.tool.rect_tip': { zh: '拖动绘制矩形', en: 'Drag to draw a rectangle' },
+        'ann.tool.line': { zh: '线条', en: 'Line' },
+        'ann.tool.line_tip': {
+            zh: '点击添加节点，双击或 Enter 完成；可设置两端 marker 和曲线',
+            en: 'Click to add points, double-click or press Enter to finish; supports start/end markers and curves'
+        },
+        'ann.tool.change_arrow': { zh: '示意箭头', en: 'Block Arrow' },
+        'ann.tool.change_arrow_tip': {
+            zh: '拖动绘制粗箭头；可调弯曲度和箭身宽度',
+            en: 'Drag to draw a block arrow; adjustable curvature and shaft width'
+        },
+        'ann.tool.callout': { zh: '标注', en: 'Callout' },
+        'ann.tool.callout_tip': {
+            zh: '从要标注的位置拖到空白处，生成云状文字标注',
+            en: 'Drag from target point to blank space to create a cloud text callout'
+        },
+        'ann.tool.text': { zh: '文字', en: 'Text' },
+        'ann.tool.text_tip': { zh: '点击位置输入文字', en: 'Click to insert text' },
+        'ann.tool.class': { zh: '类', en: 'Class' },
+        'ann.tool.class_tip': {
+            zh: '插入类对象，可填写类名、类型、属性和方法',
+            en: 'Insert a class box with name, stereotype, attributes, and methods'
+        },
+        'ann.tool.interface': { zh: '接口', en: 'Interface' },
+        'ann.tool.interface_tip': {
+            zh: '插入 UML 接口符号（提供/使用/组合）',
+            en: 'Insert a UML interface symbol (provided / required / combined)'
+        },
+        'ann.tool.hotkey_fmt': { zh: '{tip}（{key}）', en: '{tip} ({key})' },
+        'ann.prop.id': { zh: '对象 ID', en: 'Object ID' },
+        'ann.prop.id_tip': {
+            zh: '对象 ID（修改后所有引用它的对象会同步更新）',
+            en: 'Object ID (renaming updates all references to it)'
+        },
+        'ann.prop.show_id_check': { zh: '显示 ID', en: 'Show ID' },
+        'ann.prop.show_id_tip': { zh: '选中对象上方是否显示 ID', en: 'Whether to show ID badge above selected object' },
+        'ann.prop.show_id': { zh: '上方 ID 标注', en: 'Top ID Badge' },
+        'ann.prop.color': { zh: '颜色', en: 'Color' },
+        'ann.prop.width': { zh: '线宽', en: 'Stroke Width' },
+        'ann.prop.dash': { zh: '线型', en: 'Line Style' },
+        'ann.prop.dash_solid': { zh: '实线', en: 'Solid' },
+        'ann.prop.dash_dashed': { zh: '虚线', en: 'Dashed' },
+        'ann.marker.none': { zh: '无箭头', en: 'None' },
+        'ann.marker.arrow': { zh: '实心箭头', en: 'Filled Arrow' },
+        'ann.marker.open': { zh: '开放箭头', en: 'Open Arrow' },
+        'ann.marker.triangle': { zh: '空心三角（继承）', en: 'Hollow Triangle (Inherit)' },
+        'ann.marker.diamond': { zh: '实心菱形（组合）', en: 'Filled Diamond (Compose)' },
+        'ann.marker.odiamond': { zh: '空心菱形（聚合）', en: 'Hollow Diamond (Aggregate)' },
+        'ann.marker.dot': { zh: '圆点', en: 'Dot' },
+        'ann.marker.bar': { zh: '竖线', en: 'Bar' },
+        'ann.prop.marker_start_tip': { zh: '起点箭头/marker', en: 'Start arrow / marker' },
+        'ann.prop.marker_end_tip': { zh: '终点箭头/marker', en: 'End arrow / marker' },
+        'ann.prop.marker_start': { zh: '起点箭头', en: 'Start Arrow' },
+        'ann.prop.marker_end': { zh: '终点箭头', en: 'End Arrow' },
+        'ann.prop.curve': { zh: '曲线', en: 'Curve' },
+        'ann.prop.curve_tip': { zh: '新绘制的线条使用曲线', en: 'Draw smooth curves for lines' },
+        'ann.prop.closed': { zh: '闭合', en: 'Closed' },
+        'ann.prop.closed_tip': { zh: '首尾相连（闭合后可填充）', en: 'Connect end to start (fillable once closed)' },
+        'ann.prop.bind_start_tip': { zh: '起点关联对象', en: 'Start bound object' },
+        'ann.prop.bind_end_tip': { zh: '终点关联对象', en: 'End bound object' },
+        'ann.prop.bind_callout_tip': { zh: '标注关联对象', en: 'Callout target object' },
+        'ann.prop.bind_start': { zh: '起点关联', en: 'Start Target' },
+        'ann.prop.bind_end': { zh: '终点关联', en: 'End Target' },
+        'ann.prop.bind_callout': { zh: '标注关联', en: 'Callout Target' },
+        'ann.prop.unbound': { zh: '未关联', en: 'Unbound' },
+        'ann.prop.iface_mode': { zh: '接口角色', en: 'Interface Role' },
+        'ann.prop.iface_provider_opt': { zh: '提供接口（圆）', en: 'Provided (Lollipop)' },
+        'ann.prop.iface_consumer_opt': { zh: '使用接口（半圆）', en: 'Required (Socket)' },
+        'ann.prop.iface_both_opt': { zh: '提供+使用（组合）', en: 'Provided + Required' },
+        'ann.prop.iface_provider': { zh: '提供方对象', en: 'Provider Object' },
+        'ann.prop.iface_consumer': { zh: '使用方对象', en: 'Consumer Object' },
+        'ann.prop.iface_size_tip': { zh: '接口符号大小', en: 'Interface symbol size' },
+        'ann.prop.iface_size': { zh: '接口大小', en: 'Interface Size' },
+        'ann.prop.bend': { zh: '弯曲度', en: 'Curvature' },
+        'ann.prop.thickness': { zh: '箭身宽度', en: 'Shaft Width' },
+        'ann.prop.font_size': { zh: '文字大小', en: 'Font Size' },
+        'ann.prop.rotation_tip': { zh: '旋转角度（度）', en: 'Rotation angle (degrees)' },
+        'ann.prop.rotation': { zh: '旋转角度', en: 'Rotation' },
+        'ann.prop.class_name_size': { zh: '类名字号', en: 'Class Name Size' },
+        'ann.prop.class_body_size_tip': {
+            zh: '类正文（类型、属性、方法）字号',
+            en: 'Class body (stereotype, attributes, methods) font size'
+        },
+        'ann.prop.class_body_size': { zh: '类正文字号', en: 'Body Font Size' },
+        'ann.prop.class_stereotype_tip': { zh: '类型（显示为 <<type>>）', en: 'Stereotype (shown as <<type>>)' },
+        'ann.prop.class_stereotype': { zh: '类型', en: 'Stereotype' },
+        'ann.prop.class_attrs_tip': { zh: '类属性', en: 'Class attributes' },
+        'ann.prop.class_attrs_ph': { zh: '每行一个属性', en: 'One attribute per line' },
+        'ann.prop.class_attrs': { zh: '属性', en: 'Attributes' },
+        'ann.prop.class_methods_tip': { zh: '类方法', en: 'Class methods' },
+        'ann.prop.class_methods_ph': { zh: '每行一个方法', en: 'One method per line' },
+        'ann.prop.class_methods': { zh: '方法', en: 'Methods' },
+        'ann.prop.class_name': { zh: '类名', en: 'Class Name' },
+        'ann.prop.text': { zh: '文本内容', en: 'Text Content' },
+        'ann.prop.text_width_tip': { zh: '文本宽度（自动换行）', en: 'Text width (auto-wrap)' },
+        'ann.prop.text_width': { zh: '文本宽度', en: 'Text Width' },
+        'ann.prop.fill_color': { zh: '填充颜色', en: 'Fill Color' },
+        'ann.prop.fill': { zh: '填充', en: 'Fill' },
+        'ann.prop.fill_opacity': { zh: '填充透明度', en: 'Fill Opacity' },
+        'ann.info.multi': { zh: '已选：{count} 个图元', en: 'Selected: {count} shapes' },
+        'ann.info.default_style': { zh: '新建对象默认样式', en: 'Default style for new shapes' },
+        'ann.info.closed_prefix': { zh: '闭合{name}', en: 'Closed {name}' },
+        'ann.info.single': { zh: '已选：{name}{dims}', en: 'Selected: {name}{dims}' },
+        'ann.act.undo': { zh: '撤销', en: 'Undo' },
+        'ann.act.undo_tip': { zh: '撤销（Ctrl/⌘+Z）', en: 'Undo (Ctrl/⌘+Z)' },
+        'ann.act.redo': { zh: '重做', en: 'Redo' },
+        'ann.act.redo_tip': { zh: '重做（Ctrl/⌘+Shift+Z）', en: 'Redo (Ctrl/⌘+Shift+Z)' },
+        'ann.act.copy_tip': { zh: '复制选中的对象（Ctrl/⌘+C）', en: 'Copy selected shapes (Ctrl/⌘+C)' },
+        'ann.act.cut': { zh: '剪切', en: 'Cut' },
+        'ann.act.cut_tip': { zh: '剪切选中的对象（Ctrl/⌘+X）', en: 'Cut selected shapes (Ctrl/⌘+X)' },
+        'ann.act.paste': { zh: '粘贴', en: 'Paste' },
+        'ann.act.paste_tip': { zh: '粘贴对象（Ctrl/⌘+V）', en: 'Paste shapes (Ctrl/⌘+V)' },
+        'ann.act.delete_tip': { zh: '删除选中图元（Delete / Backspace）', en: 'Delete selected shapes (Delete / Backspace)' },
+        'ann.act.clear_canvas_tip': { zh: '清空画布对象（锁定对象保留，X）', en: 'Clear canvas shapes (locked shapes kept, X)' },
+        'ann.act.clear_ann_tip': { zh: '清空所有标注（锁定对象保留，X）', en: 'Clear all annotations (locked shapes kept, X)' },
+        'ann.act.clear_canvas': { zh: '清空画布对象', en: 'Clear canvas shapes' },
+        'ann.act.clear_ann': { zh: '清空标注层', en: 'Clear annotation layer' },
+        'ann.act.clear_canvas_confirm': {
+            zh: '清空画布对象？锁定的对象会保留。',
+            en: 'Clear all canvas shapes? Locked shapes will be kept.'
+        },
+        'ann.act.clear_ann_confirm': {
+            zh: '清空所有标注？锁定的对象会保留。',
+            en: 'Clear all annotations? Locked shapes will be kept.'
+        },
+        'ann.align.tip': { zh: '对齐选中的对象', en: 'Align selected shapes' },
+        'ann.align.placeholder': { zh: '对齐…', en: 'Align…' },
+        'ann.align.left': { zh: '左对齐', en: 'Align Left' },
+        'ann.align.hcenter': { zh: '水平居中', en: 'Align Center' },
+        'ann.align.right': { zh: '右对齐', en: 'Align Right' },
+        'ann.align.top': { zh: '顶对齐', en: 'Align Top' },
+        'ann.align.vcenter': { zh: '垂直居中', en: 'Align Middle' },
+        'ann.align.bottom': { zh: '底对齐', en: 'Align Bottom' },
+        'ann.act.zoom_out': { zh: '缩小', en: 'Zoom Out' },
+        'ann.act.zoom_out_tip': {
+            zh: '缩小视图（不改变画板）；Ctrl+滚轮缩放，按住中键拖动平移',
+            en: 'Zoom out view (canvas size unchanged); Ctrl+wheel to zoom, middle-drag to pan'
+        },
+        'ann.act.zoom_in': { zh: '放大', en: 'Zoom In' },
+        'ann.act.zoom_in_tip': {
+            zh: '放大视图（不改变画板）；Ctrl+滚轮缩放，按住中键拖动平移',
+            en: 'Zoom in view (canvas size unchanged); Ctrl+wheel to zoom, middle-drag to pan'
+        },
+        'ann.act.fit': { zh: '适应', en: 'Fit' },
+        'ann.act.fit_tip': { zh: '视图适应窗口并重置缩放', en: 'Fit view to window and reset zoom' },
+        'ann.act.snap': { zh: '吸附', en: 'Snap' },
+        'ann.act.snap_tip': { zh: '移动和绘制时吸附到 40px 网格', en: 'Snap to 40px grid while moving and drawing' },
+        'ann.status.snap_on': { zh: '网格吸附已开启（40px）', en: 'Grid snap enabled (40px)' },
+        'ann.status.snap_off': { zh: '网格吸附已关闭', en: 'Grid snap disabled' },
+        'ann.act.group': { zh: '组合', en: 'Group' },
+        'ann.act.group_tip': { zh: '组合选中的对象（Ctrl/⌘+G）', en: 'Group selected shapes (Ctrl/⌘+G)' },
+        'ann.act.ungroup': { zh: '取消组合', en: 'Ungroup' },
+        'ann.act.ungroup_tip': { zh: '取消组合（Ctrl/⌘+Shift+G）', en: 'Ungroup selected group (Ctrl/⌘+Shift+G)' },
+        'ann.act.lock': { zh: '锁定', en: 'Lock' },
+        'ann.act.lock_tip': {
+            zh: '锁定选中的对象，使其暂时不能选择或移动',
+            en: 'Lock selected shapes so they cannot be selected or moved'
+        },
+        'ann.act.unlock_all': { zh: '解除全部锁定', en: 'Unlock All' },
+        'ann.act.unlock_all_tip': { zh: '解除当前画布中全部对象的锁定', en: 'Unlock all locked shapes on the canvas' },
+        'ann.act.canvas_resize': { zh: '画板缩放…', en: 'Resize Canvas…' },
+        'ann.act.canvas_resize_tip': { zh: '缩放画板和全部内容', en: 'Resize canvas and scale all contents' },
+        'ann.editor.title_svg': { zh: '示意图编辑', en: 'Diagram Editor' },
+        'ann.editor.title_ann': { zh: '图片标注', en: 'Image Annotation' },
+        'ann.editor.export_tip': { zh: '导出 SVG（G）', en: 'Export SVG (G)' },
+        'ann.editor.export_aria': { zh: '导出 SVG', en: 'Export SVG' },
+        'ann.editor.save_ann_tip': { zh: '保存标注（S）', en: 'Save Annotation (S)' },
+        'ann.editor.save_ann_aria': { zh: '保存标注', en: 'Save Annotation' },
+        'ann.editor.save_svg_tip': { zh: '保存 SVG（S）', en: 'Save SVG (S)' },
+        'ann.editor.save_svg_aria': { zh: '保存 SVG', en: 'Save SVG' },
+        'ann.editor.close_tip': { zh: '关闭（Esc）', en: 'Close (Esc)' },
+        'ann.editor.object_tools': { zh: '对象工具箱', en: 'Shape Toolbox' },
+        'ann.editor.edit_tools': { zh: '编辑工具箱', en: 'Edit Toolbar' },
+        'ann.editor.prop_tools': { zh: '对象属性修改工具箱', en: 'Properties Panel' },
+        'ann.status.min_3_pts': { zh: '至少需要 3 个点才能闭合', en: 'At least 3 points are required to close a shape' },
+        'ann.class.dialog_aria': { zh: '编辑类对象', en: 'Edit Class Object' },
+        'ann.class.edit_iface': { zh: '编辑接口', en: 'Edit Interface' },
+        'ann.class.edit_class': { zh: '编辑类', en: 'Edit Class' },
+        'ann.class.stereotype_html': {
+            zh: '类型（显示为 &lt;&lt;type&gt;&gt;）',
+            en: 'Stereotype (shown as &lt;&lt;type&gt;&gt;)'
+        },
+        'ann.status.id_empty': { zh: '对象 ID 不能为空', en: 'Object ID cannot be empty' },
+        'ann.status.id_invalid': {
+            zh: '对象 ID 只能包含字母、数字、汉字、下划线、点、冒号、连字符',
+            en: 'Object ID may only contain letters, digits, CJK characters, underscores, dots, colons, and hyphens'
+        },
+        'ann.status.id_exists': { zh: '对象 ID 已存在：{id}', en: 'Object ID already exists: {id}' },
+        'ann.status.id_renamed': { zh: '对象 ID 已修改：{id}', en: 'Object ID updated: {id}' },
+        'ann.inline.placeholder': { zh: '输入文字', en: 'Enter text' },
+        'ann.inline.aria': { zh: '在画布中编辑文字', en: 'Edit text on canvas' },
+        'ann.status.callout_edit_hint': {
+            zh: '拖四角改大小，拖箭头尖改指向；双击或「改文字」编辑文字',
+            en: 'Drag corners to resize, drag pointer tip to retarget; double-click to edit text'
+        },
+        'ann.status.pen_hint': {
+            zh: '点击继续加点；点击起点闭合；双击或 Enter 完成，Esc 取消',
+            en: 'Click to add points; click start point to close; double-click or Enter to finish, Esc to cancel'
+        },
+        'ann.status.pen_closed_hint': {
+            zh: '已闭合；勾选「填充」即可填充',
+            en: 'Shape closed; check "Fill" to fill interior'
+        },
+        'ann.status.callout_drag_more': {
+            zh: '请从要标注的位置拖到空白处',
+            en: 'Drag from the point to annotate out to blank space'
+        },
+        'ann.status.callout_release_hint': {
+            zh: '拖到空白处再松开；箭头会指回起点',
+            en: 'Drag to blank space and release; the arrow points back to the start'
+        },
+        'ann.canvas.range_err': {
+            zh: '画板尺寸需要在 50 到 5000 之间',
+            en: 'Canvas dimensions must be between 50 and 5000'
+        },
+        'ann.canvas.resized': {
+            zh: '画板已缩放为 {w}×{h}（显示时自动适配窗口）',
+            en: 'Canvas resized to {w}×{h} (auto-fits window when displayed)'
+        },
+        'ann.canvas.title': { zh: '缩放画板', en: 'Resize Canvas' },
+        'ann.canvas.desc': {
+            zh: '当前画板 {w} × {h} 像素。缩放会同时缩放画板上的全部内容；锁定比例时，修改宽、高或比例会联动。窗口显示会自动适配画板大小。',
+            en: 'Current canvas is {w} × {h} px. Resizing scales all canvas contents together; when aspect ratio is locked, width, height, and scale stay linked.'
+        },
+        'ann.canvas.width_px': { zh: '宽度（px）', en: 'Width (px)' },
+        'ann.canvas.height_px': { zh: '高度（px）', en: 'Height (px)' },
+        'ann.canvas.scale_pct': { zh: '比例（%）', en: 'Scale (%)' },
+        'ann.canvas.lock_ratio': { zh: '锁定比例', en: 'Lock aspect ratio' },
+        'ann.canvas.wh_range_err': {
+            zh: '宽高需要在 50 到 5000 之间',
+            en: 'Width and height must be between 50 and 5000'
+        },
+        'ann.export.title': { zh: '导出带标注 SVG', en: 'Export Annotated SVG' },
+        'ann.export.ref_hint': { zh: '如果需要引用该图片，参考：', en: 'To reference the exported SVG:' },
+        'ann.export.warning': {
+            zh: '“删除原图和标注”会删除原图片和 .ann.svg；源文件中旧的图片引用需要你手动改成上面的 SVG。',
+            en: '"Delete original image & annotation" removes both the original image and .ann.svg; update old image references in your note manually to the SVG above.'
+        },
+        'ann.export.keep_tip': { zh: '确定（保留原图和标注）', en: 'Confirm (keep original image & annotation)' },
+        'ann.export.keep_aria': { zh: '确定，保留原图和标注', en: 'Confirm, keep original image and annotation' },
+        'ann.export.del_tip': { zh: '确定（删除原图和标注）', en: 'Confirm (delete original image & annotation)' },
+        'ann.export.del_aria': { zh: '确定，删除原图和标注', en: 'Confirm, delete original image and annotation' },
+        'ann.export.merge_desc': {
+            zh: '将把 {src} 和它的标注合并成 {out}。',
+            en: 'Merge {src} and its annotations into {out}.'
+        },
+        'ann.export.exporting': { zh: '正在导出 SVG…', en: 'Exporting SVG…' },
+        'ann.export.exported': { zh: '已导出: {path}', en: 'Exported: {path}' },
+        'ann.export.failed': { zh: '导出失败', en: 'Export failed' },
+        'ann.save.saving': { zh: '保存中…', en: 'Saving…' },
+        'ann.save.failed': { zh: '保存失败', en: 'Save failed' },
+        'ann.close.title': { zh: '有未保存的修改', en: 'Unsaved Changes' },
+        'ann.close.desc': { zh: '关闭前要保存这次修改吗？', en: 'Save your changes before closing?' },
+        'ann.close.discard': { zh: '放弃修改', en: 'Discard Changes' },
+        'ann.close.save_close': { zh: '保存并关闭', en: 'Save & Close' },
+        'ann.close.saving': { zh: '正在保存…', en: 'Saving…' }
+    };
+    if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+        window.NmI18n.register(_CATALOG);
+    }
+    function _t(key, params) {
+        if (window.NmI18n && typeof window.NmI18n.t === 'function') {
+            return window.NmI18n.t(key, params);
+        }
+        var entry = _CATALOG[key];
+        var text = entry ? entry.zh : key;
+        if (params) {
+            text = text.replace(/\{(\w+)\}/g, function (_, k) {
+                return params[k] != null ? String(params[k]) : '';
+            });
+        }
+        return text;
+    }
+
     function readShowIdBadgePreference() {
         try {
             var stored = window.localStorage.getItem('nm_show_id_badge');
@@ -87,14 +489,16 @@
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 if (statusEl) {
-                    statusEl.textContent = data.ok ? ('已用 ' + (data.editor || '系统程序') + ' 打开，保存后页面自动刷新') : ('打开失败：' + (data.error || ''));
+                    statusEl.textContent = data.ok
+                        ? _t('ann.ext.opened', { editor: data.editor || _t('ann.ext.default_app') })
+                        : _t('ann.ext.failed', { err: data.error || '' });
                     statusEl.style.display = 'inline-block';
                     setTimeout(function () { statusEl.textContent = ''; statusEl.style.display = 'none'; }, 4000);
                 }
             })
             .catch(function () {
                 if (statusEl) {
-                    statusEl.textContent = '打开失败：网络错误';
+                    statusEl.textContent = _t('ann.ext.net_err');
                     statusEl.style.display = 'inline-block';
                 }
             });
@@ -159,25 +563,26 @@
         var rel = String((info && info.rel) || '');
         var isSvg = /\.svg$/i.test(rel);
         var canAnnotate = !isDrawioImage(info);
-        var title = isSvg ? '编辑 SVG' : '编辑图片';
+        var title = isSvg ? _t('ann.choice.title_svg') : _t('ann.choice.title_img');
         var desc = isSvg
-            ? '这个 SVG 可以用内置示意图编辑器、添加图片标注，或用外部编辑器编辑。'
-            : (canAnnotate ? '这个图片可以添加图片标注，或用外部编辑器编辑。'
-                           : '这个 draw.io 图请用外部编辑器编辑。');
+            ? _t('ann.choice.desc_svg')
+            : (canAnnotate ? _t('ann.choice.desc_img')
+                           : _t('ann.choice.desc_drawio'));
         var buttons = '';
         if (canAnnotate) {
-            buttons += '<button type="button" class="nm-annotate-cancel nm-edit-annotate">图片标注</button>';
+            buttons += '<button type="button" class="nm-annotate-cancel nm-edit-annotate">' + _t('ann.choice.btn_annotate') + '</button>';
         }
         buttons += '<button type="button" class="' + (isSvg ? 'nm-annotate-cancel' : 'nm-annotate-save') +
-            ' nm-edit-external">外部编辑</button>';
+            ' nm-edit-external">' + _t('ann.choice.btn_external') + '</button>';
         if (isSvg) {
-            buttons += '<button type="button" class="nm-annotate-save nm-edit-internal">内置示意图编辑</button>';
+            buttons += '<button type="button" class="nm-annotate-save nm-edit-internal">' + _t('ann.choice.btn_internal') + '</button>';
         }
+        var closeText = _t('ann.common.close');
         var overlay = document.createElement('div');
         overlay.className = 'nm-zoom-overlay nm-edit-choice-overlay';
         overlay.innerHTML = '<div class="nm-zoom-dialog nm-edit-choice-dialog" role="dialog" aria-label="' + title + '">' +
             '<div class="nm-zoom-head"><h2>' + title + '</h2>' +
-            '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
+            '<button type="button" class="nm-zoom-close" aria-label="' + closeText + '" title="' + closeText + '">×</button></div>' +
             '<p class="nm-export-desc">' + desc + '</p>' +
             '<div class="nm-export-actions">' + buttons + '</div></div>';
         document.body.appendChild(overlay);
@@ -222,8 +627,10 @@
         var edit = document.createElement('button');
         edit.type = 'button';
         edit.className = 'nm-annotate-btn nm-image-edit-btn';
-        edit.textContent = '编辑';
-        edit.title = '编辑文件；可添加图片标注，SVG 还可选择示意图编辑器或外部编辑器';
+        edit.textContent = _t('ann.btn.edit');
+        edit.title = _t('ann.btn.edit_title');
+        edit.setAttribute('data-i18n', 'ann.btn.edit');
+        edit.setAttribute('data-i18n-title', 'ann.btn.edit_title');
         edit.style.display = (info.rel || info.tempAsset) ? '' : 'none';
         actions.appendChild(edit);
         var status = document.createElement('span');
@@ -311,7 +718,7 @@
                 openEditor(img, next, null);
             })
             .catch(function (error) {
-                window.alert('无法打开 SVG 文件：' + (error && error.message ? error.message : error));
+                window.alert(_t('ann.svg.open_err', { err: error && error.message ? error.message : error }));
             });
     }
 
@@ -321,8 +728,10 @@
         button.type = 'button';
         button.className = 'nm-annotate-btn nm-svg-file-edit-btn';
         button.style.display = 'none';
-        button.textContent = '示意图编辑';
-        button.title = '用内置示意图编辑器编辑这个 SVG 文件（复杂 SVG 仍可使用外部“编辑”）';
+        button.textContent = _t('ann.btn.svg_edit');
+        button.title = _t('ann.btn.svg_edit_title');
+        button.setAttribute('data-i18n', 'ann.btn.svg_edit');
+        button.setAttribute('data-i18n-title', 'ann.btn.svg_edit_title');
         button.addEventListener('click', function (event) {
             event.preventDefault();
             event.stopPropagation();
@@ -444,10 +853,13 @@
     function bindingTargetLabel(node, withId) {
         var kind = shapeKind(node);
         var names = {
-            rect: '框', ellipse: '圈', line: '线', arrow: '箭头', polyline: '折线',
-            bezier: '曲线', text: '文字', callout: '标注', group: '组合',
-            'class': '类', interface: '接口', 'uml-interface': '接口',
-            'change-arrow': '示意箭头'
+            rect: _t('ann.shape.rect'), ellipse: _t('ann.shape.ellipse'),
+            line: _t('ann.shape.line'), arrow: _t('ann.shape.arrow'),
+            polyline: _t('ann.shape.polyline'), bezier: _t('ann.shape.bezier'),
+            text: _t('ann.shape.text'), callout: _t('ann.shape.callout'),
+            group: _t('ann.shape.group'), 'class': _t('ann.shape.class'),
+            interface: _t('ann.shape.interface'), 'uml-interface': _t('ann.shape.interface'),
+            'change-arrow': _t('ann.shape.change_arrow')
         };
         var name = names[kind] || kind || node.nodeName.toLowerCase();
         if (kind === 'class' || kind === 'interface') {
@@ -455,7 +867,12 @@
             if (cls) name = name + ' ' + cls;
         } else if (kind === 'uml-interface') {
             var mode = node.getAttribute('data-nm-interface-mode') || 'provider';
-            name = name + '（' + ({provider: '提供', consumer: '使用', both: '提供+使用'}[mode] || mode) + '）';
+            var modeLabel = ({
+                provider: _t('ann.iface.provider'),
+                consumer: _t('ann.iface.consumer'),
+                both: _t('ann.iface.both')
+            }[mode] || mode);
+            name = _t('ann.iface.mode_fmt', { name: name, mode: modeLabel });
         } else if (kind === 'text') {
             name = name + ' ' + String(textSource(node) || '').slice(0, 20);
         }
@@ -674,22 +1091,28 @@
         var natural = opts.natural || 0;
         var current = opts.current || natural || 600;
         var maxW = Math.max(opts.min || 2400, Math.round((natural || current) * 4));
+        var closeText = _t('ann.common.close');
+        var fitText = _t('ann.zoom.fit');
+        var origText = _t('ann.zoom.orig');
+        var writeText = _t('ann.zoom.write');
+        var copyMdText = _t('ann.zoom.copy_md');
+        var copyRstText = _t('ann.zoom.copy_rst');
         zoomDialog = document.createElement('div');
         zoomDialog.className = 'nm-zoom-overlay';
         zoomDialog.innerHTML = '<div class="nm-zoom-dialog nm-zoom-figure" role="dialog" aria-label="' + opts.title + '">' +
-            '<div class="nm-zoom-head"><h2>' + opts.title + '</h2><button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
-            '<div class="nm-zoom-controls"><label>宽度</label><input type="range" min="40" max="' + maxW + '" step="10" value="' + current + '">' +
+            '<div class="nm-zoom-head"><h2>' + opts.title + '</h2><button type="button" class="nm-zoom-close" aria-label="' + closeText + '" title="' + closeText + '">' + iconHtml('close') + '</button></div>' +
+            '<div class="nm-zoom-controls"><label>' + _t('ann.zoom.width') + '</label><input type="range" min="40" max="' + maxW + '" step="10" value="' + current + '">' +
             '<span class="nm-zoom-value">' + current + 'px</span>' +
-            '<button type="button" class="nm-zoom-fit" title="适应窗口" aria-label="适应窗口">' + iconHtml('zoom-fit') + '</button>' +
-            (natural ? '<button type="button" class="nm-zoom-orig" title="原始大小" aria-label="原始大小">' + iconHtml('zoom-orig') + '</button>' : '') +
-            (opts.write ? '<button type="button" class="nm-zoom-apply" title="写入源文件" aria-label="写入源文件">' + iconHtml('check') + '</button>' : '') + '</div>' +
+            '<button type="button" class="nm-zoom-fit" title="' + fitText + '" aria-label="' + fitText + '">' + iconHtml('zoom-fit') + '</button>' +
+            (natural ? '<button type="button" class="nm-zoom-orig" title="' + origText + '" aria-label="' + origText + '">' + iconHtml('zoom-orig') + '</button>' : '') +
+            (opts.write ? '<button type="button" class="nm-zoom-apply" title="' + writeText + '" aria-label="' + writeText + '">' + iconHtml('check') + '</button>' : '') + '</div>' +
             '<div class="nm-zoom-apply-status"></div>' +
             '<div class="nm-zoom-stage"><div class="nm-zoom-stage-inner"></div></div>' +
             (opts.code ? '<div class="nm-zoom-code"><label>Markdown</label><pre class="nm-zoom-md"></pre>' +
-            '<button type="button" class="nm-zoom-copy" data-kind="md" title="复制 Markdown 引用" aria-label="复制 Markdown 引用">' + iconHtml('copy') + '</button></div>' +
+            '<button type="button" class="nm-zoom-copy" data-kind="md" title="' + copyMdText + '" aria-label="' + copyMdText + '">' + iconHtml('copy') + '</button></div>' +
             '<div class="nm-zoom-code"><label>reST</label><pre class="nm-zoom-rst"></pre>' +
-            '<button type="button" class="nm-zoom-copy" data-kind="rst" title="复制 reST 引用" aria-label="复制 reST 引用">' + iconHtml('copy') + '</button></div>' : '') +
-            '<p class="nm-zoom-note">' + (opts.note || '滚轮缩放、拖拽平移；') + '</p>' +
+            '<button type="button" class="nm-zoom-copy" data-kind="rst" title="' + copyRstText + '" aria-label="' + copyRstText + '">' + iconHtml('copy') + '</button></div>' : '') +
+            '<p class="nm-zoom-note">' + (opts.note || _t('ann.zoom.note_default')) + '</p>' +
             '</div>';
         document.body.appendChild(zoomDialog);
         document.body.classList.add('nm-note-open');
@@ -779,8 +1202,8 @@
             btn.addEventListener('click', function () {
                 var text = btn.dataset.kind === 'rst' ? rstPre.textContent : mdPre.textContent;
                 if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () {
-                    btn.textContent = '已复制';
-                    setTimeout(function () { btn.textContent = '复制'; }, 1200);
+                    btn.textContent = _t('ann.common.copied');
+                    setTimeout(function () { btn.textContent = _t('ann.common.copy'); }, 1200);
                 }).catch(function () {});
             });
         });
@@ -789,12 +1212,12 @@
         if (applyBtn && opts.write) {
             applyBtn.addEventListener('click', function () {
                 if (window.__nmDirty) {
-                    applyStatus.textContent = '源码有未保存修改，请先保存后再改图片宽度。';
+                    applyStatus.textContent = _t('ann.zoom.dirty_err');
                     return;
                 }
                 var w = px();
                 applyBtn.disabled = true;
-                applyStatus.textContent = '正在写入源文件…';
+                applyStatus.textContent = _t('ann.zoom.writing');
                 opts.write(w, applyStatus, function () { applyBtn.disabled = false; });
             });
         }
@@ -809,7 +1232,7 @@
         var noteSource = pageSourceInfo();
         var canWrite = !!(noteSource && info.rel);
         openFigureZoom({
-            title: '图片缩放',
+            title: _t('ann.zoom.title_img'),
             font: getComputedStyle(img),
             natural: natural,
             current: current,
@@ -844,16 +1267,16 @@
                     });
                 }).then(function (d) {
                     img.style.width = w + 'px';
-                    status.textContent = '已写入 ' + d.source_rel_path + '，刷新页面查看结果…';
+                    status.textContent = _t('ann.zoom.wrote', { path: d.source_rel_path });
                     setTimeout(function () { window.location.reload(); }, 500);
                 }).catch(function (e) {
                     done();
-                    status.textContent = e && e.message ? e.message : '写入失败';
+                    status.textContent = e && e.message ? e.message : _t('ann.zoom.write_failed');
                 });
             } : null,
             note: canWrite
-                ? '滚轮缩放、拖拽平移。只预览显示宽度，不会修改源文件；“写入源文件”或复制代码后即可固定该尺寸。'
-                : '滚轮缩放、拖拽平移；关闭即恢复。'
+                ? _t('ann.zoom.note_writable')
+                : _t('ann.zoom.note_readonly')
         });
     }
 
@@ -866,7 +1289,7 @@
         var natural = vb.length === 4 && vb[2] > 0 ? Math.round(vb[2]) : Math.round(svg.getBoundingClientRect().width || 600);
         var current = Math.round(svg.getBoundingClientRect().width || natural);
         openFigureZoom({
-            title: '图缩放（Mermaid）',
+            title: _t('ann.zoom.title_mermaid'),
             font: getComputedStyle(svg),
             natural: natural,
             current: current,
@@ -887,7 +1310,7 @@
                 holder.appendChild(clone);
                 return holder;
             },
-            note: '滚轮缩放、拖拽平移；矢量图放多大都清晰。关闭即恢复。'
+            note: _t('ann.zoom.note_mermaid')
         });
     }
 
@@ -901,8 +1324,10 @@
             var zoomBtn = document.createElement('button');
             zoomBtn.type = 'button';
             zoomBtn.className = 'nm-annotate-btn nm-image-zoom-btn';
-            zoomBtn.textContent = '缩放';
-            zoomBtn.title = '在新窗口里放大细看这张图（滚轮缩放、拖拽平移）';
+            zoomBtn.textContent = _t('ann.btn.zoom');
+            zoomBtn.title = _t('ann.btn.zoom_mermaid_title');
+            zoomBtn.setAttribute('data-i18n', 'ann.btn.zoom');
+            zoomBtn.setAttribute('data-i18n-title', 'ann.btn.zoom_mermaid_title');
             zoomBtn.addEventListener('click', function (event) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -947,8 +1372,10 @@
         var button = document.createElement('button');
         button.type = 'button';
         button.className = 'nm-annotate-btn nm-image-delete-btn';
-        button.textContent = '删除';
-        button.title = '删除图片引用，可选择同时删除图片文件';
+        button.textContent = _t('ann.common.delete');
+        button.title = _t('ann.btn.delete_title');
+        button.setAttribute('data-i18n', 'ann.common.delete');
+        button.setAttribute('data-i18n-title', 'ann.btn.delete_title');
         button.addEventListener('click', function (event) {
             event.preventDefault();
             event.stopPropagation();
@@ -961,21 +1388,22 @@
         var source = pageSourceInfo();
         if (!source || !info || !info.rel) return;
         if (window.__nmDirty) {
-            window.alert('源码有未保存修改，请先保存后再删除图片引用。');
+            window.alert(_t('ann.del.dirty_err'));
             return;
         }
+        var delTitle = _t('ann.del.title');
+        var closeText = _t('ann.common.close');
         var overlay = document.createElement('div');
         overlay.className = 'nm-zoom-overlay nm-image-delete-overlay';
-        overlay.innerHTML = '<div class="nm-zoom-dialog nm-image-delete-dialog" role="dialog" aria-label="删除图片引用">' +
-            '<div class="nm-zoom-head"><h2>删除图片引用</h2>' +
-            '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
-            '<p class="nm-export-desc">将从 <code>' + source.rel + '</code> 中删除这一处图片引用：<code>' +
-            info.rel + '</code>。</p>' +
-            '<label class="nm-annotate-check"><input type="checkbox" checked class="nm-image-delete-asset"> 同时删除图片文件</label>' +
-            '<p class="nm-export-desc">如果图片仍被其他笔记或本文其他位置引用，只会删除当前引用，图片文件会保留。</p>' +
+        overlay.innerHTML = '<div class="nm-zoom-dialog nm-image-delete-dialog" role="dialog" aria-label="' + delTitle + '">' +
+            '<div class="nm-zoom-head"><h2>' + delTitle + '</h2>' +
+            '<button type="button" class="nm-zoom-close" aria-label="' + closeText + '" title="' + closeText + '">×</button></div>' +
+            '<p class="nm-export-desc">' + _t('ann.del.desc_html', { source: source.rel, image: info.rel }) + '</p>' +
+            '<label class="nm-annotate-check"><input type="checkbox" checked class="nm-image-delete-asset"> ' + _t('ann.del.also_file') + '</label>' +
+            '<p class="nm-export-desc">' + _t('ann.del.shared_note') + '</p>' +
             '<div class="nm-image-delete-status"></div>' +
-            '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-image-delete-cancel">取消</button>' +
-            '<button type="button" class="nm-note-danger nm-image-delete-confirm">删除</button></div></div>';
+            '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-image-delete-cancel">' + _t('ann.common.cancel') + '</button>' +
+            '<button type="button" class="nm-note-danger nm-image-delete-confirm">' + _t('ann.common.delete') + '</button></div></div>';
         document.body.appendChild(overlay);
         var status = overlay.querySelector('.nm-image-delete-status');
         var checkbox = overlay.querySelector('.nm-image-delete-asset');
@@ -995,7 +1423,7 @@
         overlay.querySelector('.nm-image-delete-confirm').addEventListener('click', function () {
             var buttons = overlay.querySelectorAll('button');
             buttons.forEach(function (b) { b.disabled = true; });
-            status.textContent = '正在删除…';
+            status.textContent = _t('ann.del.deleting');
             fetch('/api/delete_image_reference', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json; charset=utf-8'},
@@ -1016,7 +1444,7 @@
                 window.location.reload();
             }).catch(function (error) {
                 buttons.forEach(function (b) { b.disabled = false; });
-                status.textContent = error && error.message ? error.message : '删除失败';
+                status.textContent = error && error.message ? error.message : _t('ann.del.failed');
             });
         });
         checkbox.focus();
@@ -1068,14 +1496,18 @@
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'nm-annotate-btn';
-        btn.textContent = '标注';
-        btn.title = '在图片上添加圈注、箭头、直线和文字';
+        btn.textContent = _t('ann.btn.annotate');
+        btn.title = _t('ann.btn.annotate_title');
+        btn.setAttribute('data-i18n', 'ann.btn.annotate');
+        btn.setAttribute('data-i18n-title', 'ann.btn.annotate_title');
         actions.appendChild(btn);
         var zoomBtn = document.createElement('button');
         zoomBtn.type = 'button';
         zoomBtn.className = 'nm-annotate-btn nm-image-zoom-btn';
-        zoomBtn.textContent = '缩放';
-        zoomBtn.title = '预览图片显示宽度，并查看 Markdown/reST 写法';
+        zoomBtn.textContent = _t('ann.btn.zoom');
+        zoomBtn.title = _t('ann.btn.zoom_img_title');
+        zoomBtn.setAttribute('data-i18n', 'ann.btn.zoom');
+        zoomBtn.setAttribute('data-i18n-title', 'ann.btn.zoom_img_title');
         actions.appendChild(zoomBtn);
         wrap.appendChild(actions);
 
@@ -1110,15 +1542,15 @@
 
     function createToolbar(dialog, state) {
         var tools = [
-            ['select', '选择', '选择图元；拖动手柄调整关键节点'],
-            ['ellipse', '圈', '拖动绘制椭圆'],
-            ['rect', '框', '拖动绘制矩形'],
-            ['line', '线条', '点击添加节点，双击或 Enter 完成；可设置两端 marker 和曲线'],
-            ['change-arrow', '示意箭头', '拖动绘制粗箭头；可调弯曲度和箭身宽度'],
-            ['callout', '标注', '从要标注的位置拖到空白处，生成云状文字标注'],
-            ['text', '文字', '点击位置输入文字'],
-            ['class', '类', '插入类对象，可填写类名、类型、属性和方法'],
-            ['interface', '接口', '插入 UML 接口符号（提供/使用/组合）']
+            ['select', _t('ann.tool.select'), _t('ann.tool.select_tip')],
+            ['ellipse', _t('ann.tool.ellipse'), _t('ann.tool.ellipse_tip')],
+            ['rect', _t('ann.tool.rect'), _t('ann.tool.rect_tip')],
+            ['line', _t('ann.tool.line'), _t('ann.tool.line_tip')],
+            ['change-arrow', _t('ann.tool.change_arrow'), _t('ann.tool.change_arrow_tip')],
+            ['callout', _t('ann.tool.callout'), _t('ann.tool.callout_tip')],
+            ['text', _t('ann.tool.text'), _t('ann.tool.text_tip')],
+            ['class', _t('ann.tool.class'), _t('ann.tool.class_tip')],
+            ['interface', _t('ann.tool.interface'), _t('ann.tool.interface_tip')]
         ];
         var toolsBar = document.createElement('div');
         toolsBar.className = 'nm-annotate-toolbar nm-diagram-object-toolbar';
@@ -1149,7 +1581,7 @@
             b.innerHTML = iconHtml(toolIcons[pair[0]] || 'select');
             b.setAttribute('aria-label', pair[1]);
             var hotkey = toolHotkeys[pair[0]] || '';
-            b.title = pair[2] + (hotkey ? '（' + hotkey + '）' : '');
+            b.title = hotkey ? _t('ann.tool.hotkey_fmt', { tip: pair[2], key: hotkey }) : pair[2];
             if (hotkey) b.setAttribute('aria-keyshortcuts', hotkey);
             if (pair[0] === 'select') b.classList.add('active');
             b.addEventListener('click', function () {
@@ -1176,8 +1608,8 @@
         var idInput = document.createElement('input');
         idInput.type = 'text';
         idInput.className = 'nm-annotate-width';
-        idInput.title = '对象 ID（修改后所有引用它的对象会同步更新）';
-        idInput.placeholder = '对象 ID';
+        idInput.title = _t('ann.prop.id_tip');
+        idInput.placeholder = _t('ann.prop.id');
         idInput.addEventListener('change', function () {
             if (!state.selected) return;
             if (!state.renameShapeId || !state.renameShapeId(state.selected, idInput.value)) {
@@ -1185,12 +1617,12 @@
             }
         });
         propsBar.appendChild(idInput);
-        wrapProp('id', '对象 ID', idInput);
+        wrapProp('id', _t('ann.prop.id'), idInput);
         var showIdLabel = document.createElement('label');
         showIdLabel.className = 'nm-annotate-check';
         var showIdToggle = document.createElement('input');
         showIdToggle.type = 'checkbox';
-        showIdToggle.title = '选中对象上方是否显示 ID';
+        showIdToggle.title = _t('ann.prop.show_id_tip');
         showIdToggle.checked = state.showIdBadge !== false;
         showIdToggle.addEventListener('change', function () {
             state.showIdBadge = showIdToggle.checked;
@@ -1198,15 +1630,15 @@
             if (state.refreshSelectionBadge) state.refreshSelectionBadge();
         });
         showIdLabel.appendChild(showIdToggle);
-        showIdLabel.appendChild(document.createTextNode('显示 ID'));
+        showIdLabel.appendChild(document.createTextNode(_t('ann.prop.show_id_check')));
         propsBar.appendChild(showIdLabel);
-        wrapProp('showId', '上方 ID 标注', showIdLabel);
+        wrapProp('showId', _t('ann.prop.show_id'), showIdLabel);
 
         var color = document.createElement('input');
         color.type = 'color';
         color.value = '#e53935';
         color.className = 'nm-annotate-color';
-        color.title = '颜色';
+        color.title = _t('ann.prop.color');
         color.addEventListener('input', function () {
             state.color = color.value;
             state.applyStyle();
@@ -1215,7 +1647,7 @@
 
         var width = document.createElement('select');
         width.className = 'nm-annotate-width';
-        width.title = '线宽';
+        width.title = _t('ann.prop.width');
         [1, 2, 3, 5, 8, 12, 16, 24, 32].forEach(function (w) {
             var o = document.createElement('option');
             o.value = String(w);
@@ -1231,8 +1663,8 @@
 
         var dash = document.createElement('select');
         dash.className = 'nm-annotate-width';
-        dash.title = '线型';
-        [['solid', '实线'], ['dashed', '虚线']].forEach(function (pair) {
+        dash.title = _t('ann.prop.dash');
+        [['solid', _t('ann.prop.dash_solid')], ['dashed', _t('ann.prop.dash_dashed')]].forEach(function (pair) {
             var o = document.createElement('option');
             o.value = pair[0];
             o.textContent = pair[1];
@@ -1248,9 +1680,9 @@
             var select = document.createElement('select');
             select.className = 'nm-annotate-width';
             select.title = title;
-            [['', '无箭头'], ['arrow', '实心箭头'], ['open', '开放箭头'],
-             ['triangle', '空心三角（继承）'], ['diamond', '实心菱形（组合）'],
-             ['odiamond', '空心菱形（聚合）'], ['dot', '圆点'], ['bar', '竖线']].forEach(function (pair) {
+            [['', _t('ann.marker.none')], ['arrow', _t('ann.marker.arrow')], ['open', _t('ann.marker.open')],
+             ['triangle', _t('ann.marker.triangle')], ['diamond', _t('ann.marker.diamond')],
+             ['odiamond', _t('ann.marker.odiamond')], ['dot', _t('ann.marker.dot')], ['bar', _t('ann.marker.bar')]].forEach(function (pair) {
                 var option = document.createElement('option');
                 option.value = pair[0];
                 option.textContent = pair[1];
@@ -1259,8 +1691,8 @@
             propsBar.appendChild(select);
             return select;
         }
-        var markerStart = markerSelect('起点箭头/marker');
-        var markerEnd = markerSelect('终点箭头/marker');
+        var markerStart = markerSelect(_t('ann.prop.marker_start_tip'));
+        var markerEnd = markerSelect(_t('ann.prop.marker_end_tip'));
         markerStart.addEventListener('change', function () {
             state.markerStart = markerStart.value;
             state.applyStyle();
@@ -1273,7 +1705,7 @@
         curveLabel.className = 'nm-annotate-check';
         var curveToggle = document.createElement('input');
         curveToggle.type = 'checkbox';
-        curveToggle.title = '新绘制的线条使用曲线';
+        curveToggle.title = _t('ann.prop.curve_tip');
         curveToggle.addEventListener('change', function () {
             state.lineCurve = curveToggle.checked;
             if (state.selected && lineLike(state.selected) && state.convertLineKind) {
@@ -1287,7 +1719,7 @@
         closedLabel.className = 'nm-annotate-check';
         var closedToggle = document.createElement('input');
         closedToggle.type = 'checkbox';
-        closedToggle.title = '首尾相连（闭合后可填充）';
+        closedToggle.title = _t('ann.prop.closed_tip');
         closedToggle.addEventListener('change', function () {
             if (state.selected && state.setLineClosed) {
                 state.setLineClosed(state.selected, closedToggle.checked);
@@ -1305,9 +1737,9 @@
             propsBar.appendChild(select);
             return select;
         }
-        var bindStart = bindingSelect('起点关联对象');
-        var bindEnd = bindingSelect('终点关联对象');
-        var calloutBind = bindingSelect('标注关联对象');
+        var bindStart = bindingSelect(_t('ann.prop.bind_start_tip'));
+        var bindEnd = bindingSelect(_t('ann.prop.bind_end_tip'));
+        var calloutBind = bindingSelect(_t('ann.prop.bind_callout_tip'));
         bindStart.addEventListener('change', function () {
             if (state.selected && lineLike(state.selected)) {
                 state.bindLineEndpoint(state.selected, 'start', bindStart.value);
@@ -1325,9 +1757,9 @@
         });
         var interfaceMode = document.createElement('select');
         interfaceMode.className = 'nm-annotate-width';
-        interfaceMode.title = '接口角色';
-        [['provider', '提供接口（圆）'], ['consumer', '使用接口（半圆）'],
-         ['both', '提供+使用（组合）']].forEach(function (pair) {
+        interfaceMode.title = _t('ann.prop.iface_mode');
+        [['provider', _t('ann.prop.iface_provider_opt')], ['consumer', _t('ann.prop.iface_consumer_opt')],
+         ['both', _t('ann.prop.iface_both_opt')]].forEach(function (pair) {
             var option = document.createElement('option');
             option.value = pair[0];
             option.textContent = pair[1];
@@ -1339,8 +1771,8 @@
                 state.setInterfaceMode(state.selected, interfaceMode.value);
             }
         });
-        var interfaceProvider = bindingSelect('提供方对象');
-        var interfaceConsumer = bindingSelect('使用方对象');
+        var interfaceProvider = bindingSelect(_t('ann.prop.iface_provider'));
+        var interfaceConsumer = bindingSelect(_t('ann.prop.iface_consumer'));
         interfaceProvider.addEventListener('change', function () {
             if (state.selected && shapeKind(state.selected) === 'uml-interface') {
                 state.bindInterfaceTarget(state.selected, 'provider', interfaceProvider.value);
@@ -1353,7 +1785,7 @@
         });
         var interfaceSize = document.createElement('select');
         interfaceSize.className = 'nm-annotate-width';
-        interfaceSize.title = '接口符号大小';
+        interfaceSize.title = _t('ann.prop.iface_size_tip');
         [12, 16, 20, 24, 28, 32, 40, 48, 64].forEach(function (size) {
             var option = document.createElement('option');
             option.value = String(size);
@@ -1374,7 +1806,7 @@
         changeBend.step = '5';
         changeBend.value = String(state.changeBend == null ? 20 : state.changeBend);
         changeBend.className = 'nm-annotate-opacity';
-        changeBend.title = '弯曲度';
+        changeBend.title = _t('ann.prop.bend');
         var changeBendValue = document.createElement('span');
         changeBendValue.className = 'nm-annotate-opacity-value';
         changeBendValue.textContent = changeBend.value;
@@ -1392,7 +1824,7 @@
         propsBar.appendChild(changeBendWrap);
         var changeThickness = document.createElement('select');
         changeThickness.className = 'nm-annotate-width';
-        changeThickness.title = '箭身宽度';
+        changeThickness.title = _t('ann.prop.thickness');
         [12, 16, 20, 24, 28, 32, 40, 48, 64].forEach(function (size) {
             var option = document.createElement('option');
             option.value = String(size);
@@ -1410,7 +1842,7 @@
 
         var fontSize = document.createElement('select');
         fontSize.className = 'nm-annotate-width';
-        fontSize.title = '文字大小';
+        fontSize.title = _t('ann.prop.font_size');
         [12, 16, 20, 24, 28, 36, 48, 64, 80, 96].forEach(function (size) {
             var o = document.createElement('option');
             o.value = String(size);
@@ -1431,7 +1863,7 @@
         rotation.step = '1';
         rotation.value = '0';
         rotation.className = 'nm-annotate-width';
-        rotation.title = '旋转角度（度）';
+        rotation.title = _t('ann.prop.rotation_tip');
         rotation.addEventListener('change', function () {
             state.setRotation(rotation.value);
         });
@@ -1439,7 +1871,7 @@
 
         var classNameSize = document.createElement('select');
         classNameSize.className = 'nm-annotate-width';
-        classNameSize.title = '类名字号';
+        classNameSize.title = _t('ann.prop.class_name_size');
         [12, 16, 20, 24, 28, 32, 40, 48].forEach(function (size) {
             var option = document.createElement('option');
             option.value = String(size);
@@ -1454,7 +1886,7 @@
         propsBar.appendChild(classNameSize);
         var classBodySize = document.createElement('select');
         classBodySize.className = 'nm-annotate-width';
-        classBodySize.title = '类正文（类型、属性、方法）字号';
+        classBodySize.title = _t('ann.prop.class_body_size_tip');
         [10, 12, 14, 16, 18, 20, 24].forEach(function (size) {
             var option = document.createElement('option');
             option.value = String(size);
@@ -1471,7 +1903,7 @@
         var classStereotype = document.createElement('input');
         classStereotype.type = 'text';
         classStereotype.className = 'nm-annotate-width';
-        classStereotype.title = '类型（显示为 <<type>>）';
+        classStereotype.title = _t('ann.prop.class_stereotype_tip');
         classStereotype.addEventListener('input', function () {
             if (state.selected && state.applyClassField) state.applyClassField(state.selected, 'stereotype', classStereotype.value);
         });
@@ -1480,8 +1912,8 @@
         var classAttributes = document.createElement('textarea');
         classAttributes.className = 'nm-prop-text';
         classAttributes.rows = 2;
-        classAttributes.title = '类属性';
-        classAttributes.placeholder = '每行一个属性';
+        classAttributes.title = _t('ann.prop.class_attrs_tip');
+        classAttributes.placeholder = _t('ann.prop.class_attrs_ph');
         classAttributes.addEventListener('input', function () {
             if (state.selected && state.applyClassField) state.applyClassField(state.selected, 'attributes', classAttributes.value);
         });
@@ -1490,8 +1922,8 @@
         var classMethods = document.createElement('textarea');
         classMethods.className = 'nm-prop-text';
         classMethods.rows = 2;
-        classMethods.title = '类方法';
-        classMethods.placeholder = '每行一个方法';
+        classMethods.title = _t('ann.prop.class_methods_tip');
+        classMethods.placeholder = _t('ann.prop.class_methods_ph');
         classMethods.addEventListener('input', function () {
             if (state.selected && state.applyClassField) state.applyClassField(state.selected, 'methods', classMethods.value);
         });
@@ -1501,8 +1933,8 @@
         var textEdit = document.createElement('textarea');
         textEdit.className = 'nm-prop-text';
         textEdit.rows = 2;
-        textEdit.title = '文本内容';
-        textEdit.placeholder = '文本内容';
+        textEdit.title = _t('ann.prop.text');
+        textEdit.placeholder = _t('ann.prop.text');
         textEdit.addEventListener('input', function () {
             if (state.selected && state.applyTextEdit) {
                 state.applyTextEdit(state.selected, textEdit.value);
@@ -1517,8 +1949,8 @@
         textWidth.min = '20';
         textWidth.step = '10';
         textWidth.className = 'nm-annotate-width';
-        textWidth.title = '文本宽度（自动换行）';
-        textWidth.placeholder = '宽度';
+        textWidth.title = _t('ann.prop.text_width_tip');
+        textWidth.placeholder = _t('ann.zoom.width');
         textWidth.addEventListener('input', function () {
             if (state.selected && shapeKind(state.selected) === 'text') {
                 state.setTextWidth(state.selected, textWidth.value);
@@ -1531,7 +1963,7 @@
         fillColor.type = 'color';
         fillColor.value = '#ffeb3b';
         fillColor.className = 'nm-annotate-color';
-        fillColor.title = '填充颜色';
+        fillColor.title = _t('ann.prop.fill_color');
         fillColor.addEventListener('input', function () {
             state.fillColor = fillColor.value;
             state.fillEnabled = true;
@@ -1558,7 +1990,7 @@
         fillOpacity.step = '5';
         fillOpacity.value = '30';
         fillOpacity.className = 'nm-annotate-opacity';
-        fillOpacity.title = '填充透明度';
+        fillOpacity.title = _t('ann.prop.fill_opacity');
         var fillOpacityValue = document.createElement('span');
         fillOpacityValue.className = 'nm-annotate-opacity-value';
         fillOpacityValue.textContent = '30%';
@@ -1575,34 +2007,34 @@
         fillOpacityWrap.appendChild(fillOpacityValue);
         propsBar.appendChild(fillOpacityWrap);
 
-        wrapProp('color', '颜色', color);
-        wrapProp('width', '线宽', width);
-        wrapProp('dash', '线型', dash);
-        wrapProp('markerStart', '起点箭头', markerStart);
-        wrapProp('markerEnd', '终点箭头', markerEnd);
-        wrapProp('curve', '曲线', curveLabel);
-        wrapProp('closed', '闭合', closedLabel);
-        wrapProp('bindStart', '起点关联', bindStart);
-        wrapProp('bindEnd', '终点关联', bindEnd);
-        wrapProp('calloutBind', '标注关联', calloutBind);
-        wrapProp('interfaceMode', '接口角色', interfaceMode);
-        wrapProp('interfaceProvider', '提供方对象', interfaceProvider);
-        wrapProp('interfaceConsumer', '使用方对象', interfaceConsumer);
-        wrapProp('interfaceSize', '接口大小', interfaceSize);
-        wrapProp('changeBend', '弯曲度', changeBendWrap);
-        wrapProp('changeThickness', '箭身宽度', changeThickness);
-        wrapProp('fontSize', '文字大小', fontSize);
-        wrapProp('rotation', '旋转角度', rotation);
-        wrapProp('classNameSize', '类名字号', classNameSize);
-        wrapProp('classBodySize', '类正文字号', classBodySize);
-        wrapProp('classStereotype', '类型', classStereotype);
-        wrapProp('classAttributes', '属性', classAttributes);
-        wrapProp('classMethods', '方法', classMethods);
-        wrapProp('text', '文本内容', textEdit);
-        wrapProp('textWidth', '文本宽度', textWidth);
-        wrapProp('fillColor', '填充颜色', fillColor);
-        wrapProp('fillToggle', '填充', fillToggleLabel);
-        wrapProp('fillOpacity', '填充透明度', fillOpacityWrap);
+        wrapProp('color', _t('ann.prop.color'), color);
+        wrapProp('width', _t('ann.prop.width'), width);
+        wrapProp('dash', _t('ann.prop.dash'), dash);
+        wrapProp('markerStart', _t('ann.prop.marker_start'), markerStart);
+        wrapProp('markerEnd', _t('ann.prop.marker_end'), markerEnd);
+        wrapProp('curve', _t('ann.prop.curve'), curveLabel);
+        wrapProp('closed', _t('ann.prop.closed'), closedLabel);
+        wrapProp('bindStart', _t('ann.prop.bind_start'), bindStart);
+        wrapProp('bindEnd', _t('ann.prop.bind_end'), bindEnd);
+        wrapProp('calloutBind', _t('ann.prop.bind_callout'), calloutBind);
+        wrapProp('interfaceMode', _t('ann.prop.iface_mode'), interfaceMode);
+        wrapProp('interfaceProvider', _t('ann.prop.iface_provider'), interfaceProvider);
+        wrapProp('interfaceConsumer', _t('ann.prop.iface_consumer'), interfaceConsumer);
+        wrapProp('interfaceSize', _t('ann.prop.iface_size'), interfaceSize);
+        wrapProp('changeBend', _t('ann.prop.bend'), changeBendWrap);
+        wrapProp('changeThickness', _t('ann.prop.thickness'), changeThickness);
+        wrapProp('fontSize', _t('ann.prop.font_size'), fontSize);
+        wrapProp('rotation', _t('ann.prop.rotation'), rotation);
+        wrapProp('classNameSize', _t('ann.prop.class_name_size'), classNameSize);
+        wrapProp('classBodySize', _t('ann.prop.class_body_size'), classBodySize);
+        wrapProp('classStereotype', _t('ann.prop.class_stereotype'), classStereotype);
+        wrapProp('classAttributes', _t('ann.prop.class_attrs'), classAttributes);
+        wrapProp('classMethods', _t('ann.prop.class_methods'), classMethods);
+        wrapProp('text', _t('ann.prop.text'), textEdit);
+        wrapProp('textWidth', _t('ann.prop.text_width'), textWidth);
+        wrapProp('fillColor', _t('ann.prop.fill_color'), fillColor);
+        wrapProp('fillToggle', _t('ann.prop.fill'), fillToggleLabel);
+        wrapProp('fillOpacity', _t('ann.prop.fill_opacity'), fillOpacityWrap);
 
         var info = document.createElement('span');
         info.className = 'nm-annotate-info';
@@ -1626,19 +2058,19 @@
 
         function updateInfo() {
             if (state.selection.length > 1) {
-                info.textContent = '已选：' + state.selection.length + ' 个图元';
+                info.textContent = _t('ann.info.multi', { count: state.selection.length });
                 return;
             }
             var node = state.selection.length === 1 ? state.selected : null;
             if (!node) {
-                info.textContent = '新建对象默认样式';
+                info.textContent = _t('ann.info.default_style');
                 return;
             }
             var kind = shapeKind(node);
             var name = bindingTargetLabel(node);
             if ((kind === 'polyline' || kind === 'bezier') &&
                 node.getAttribute('data-nm-closed') === '1') {
-                name = '闭合' + name;
+                name = _t('ann.info.closed_prefix', { name: name });
             }
             var box = null;
             if (kind === 'callout' || kind === 'class' || kind === 'interface') {
@@ -1653,7 +2085,7 @@
                 try { box = node.getBBox(); } catch (e) { box = null; }
             }
             var dims = box ? ' ' + Math.round(box.width) + '×' + Math.round(box.height) : '';
-            info.textContent = '已选：' + name + dims;
+            info.textContent = _t('ann.info.single', { name: name, dims: dims });
         }
 
         state.updateInfo = updateInfo;
@@ -1661,7 +2093,7 @@
             select.textContent = '';
             var empty = document.createElement('option');
             empty.value = '';
-            empty.textContent = '未关联';
+            empty.textContent = _t('ann.prop.unbound');
             select.appendChild(empty);
             if (!node || !lineLike(node)) {
                 select.disabled = true;
@@ -1699,7 +2131,7 @@
             if (!node || shapeKind(node) !== 'callout') {
                 var empty = document.createElement('option');
                 empty.value = '';
-                empty.textContent = '未关联';
+                empty.textContent = _t('ann.prop.unbound');
                 select.appendChild(empty);
                 select.disabled = true;
                 select.value = '';
@@ -1707,7 +2139,7 @@
             }
             var blank = document.createElement('option');
             blank.value = '';
-            blank.textContent = '未关联';
+            blank.textContent = _t('ann.prop.unbound');
             select.appendChild(blank);
             select.disabled = false;
             var current = node.getAttribute('data-nm-target-ref') || '';
@@ -1825,7 +2257,7 @@
             select.textContent = '';
             var blank = document.createElement('option');
             blank.value = '';
-            blank.textContent = '未关联';
+            blank.textContent = _t('ann.prop.unbound');
             select.appendChild(blank);
             if (!node || shapeKind(node) !== 'uml-interface') {
                 select.disabled = true;
@@ -1921,7 +2353,7 @@
             var isClass = kind === 'class' || kind === 'interface';
             var isLine = kind === 'line' || kind === 'polyline' || kind === 'bezier';
             var textLabel = propRows.text ? propRows.text.querySelector('.nm-prop-label') : null;
-            if (textLabel) textLabel.textContent = isClass ? '类名' : '文本内容';
+            if (textLabel) textLabel.textContent = isClass ? _t('ann.prop.class_name') : _t('ann.prop.text');
             if (isText) {
                 textEdit.value = textSource(node);
                 textWidth.disabled = false;
@@ -2062,22 +2494,22 @@
             editBar.appendChild(button);
             return button;
         }
-        var undoButton = editAction('撤销', '撤销（Ctrl/⌘+Z）', function () { state.undo(); });
-        var redoButton = editAction('重做', '重做（Ctrl/⌘+Shift+Z）', function () { state.redo(); });
+        var undoButton = editAction(_t('ann.act.undo'), _t('ann.act.undo_tip'), function () { state.undo(); });
+        var redoButton = editAction(_t('ann.act.redo'), _t('ann.act.redo_tip'), function () { state.redo(); });
         undoButton.disabled = true;
         redoButton.disabled = true;
         state.undoButton = undoButton;
         state.redoButton = redoButton;
-        editAction('复制', '复制选中的对象（Ctrl/⌘+C）', function () { state.copySelection(); });
-        editAction('剪切', '剪切选中的对象（Ctrl/⌘+X）', function () { state.cutSelection(); });
-        editAction('粘贴', '粘贴对象（Ctrl/⌘+V）', function () { state.pasteSelection(); });
+        editAction(_t('ann.common.copy'), _t('ann.act.copy_tip'), function () { state.copySelection(); });
+        editAction(_t('ann.act.cut'), _t('ann.act.cut_tip'), function () { state.cutSelection(); });
+        editAction(_t('ann.act.paste'), _t('ann.act.paste_tip'), function () { state.pasteSelection(); });
 
         var del = document.createElement('button');
         del.type = 'button';
         del.className = 'nm-annotate-action';
         del.innerHTML = iconHtml('delete');
-        del.title = '删除选中图元（Delete / Backspace）';
-        del.setAttribute('aria-label', '删除');
+        del.title = _t('ann.act.delete_tip');
+        del.setAttribute('aria-label', _t('ann.common.delete'));
         del.setAttribute('aria-keyshortcuts', 'Delete Backspace');
         del.addEventListener('click', function () { state.deleteSelected(); });
 
@@ -2085,20 +2517,19 @@
         clear.type = 'button';
         clear.className = 'nm-annotate-action';
         clear.innerHTML = iconHtml('clear');
-        clear.title = state.standalone ? '清空画布对象（锁定对象保留，X）' :
-            '清空所有标注（锁定对象保留，X）';
-        clear.setAttribute('aria-label', state.standalone ? '清空画布对象' : '清空标注层');
+        clear.title = state.standalone ? _t('ann.act.clear_canvas_tip') : _t('ann.act.clear_ann_tip');
+        clear.setAttribute('aria-label', state.standalone ? _t('ann.act.clear_canvas') : _t('ann.act.clear_ann'));
         clear.setAttribute('aria-keyshortcuts', 'X');
         clear.addEventListener('click', function () {
             if (!state.shapes.length || window.confirm(state.standalone ?
-                '清空画布对象？锁定的对象会保留。' :
-                '清空所有标注？锁定的对象会保留。')) state.clear();
+                _t('ann.act.clear_canvas_confirm') :
+                _t('ann.act.clear_ann_confirm'))) state.clear();
         });
         var alignSelect = document.createElement('select');
         alignSelect.className = 'nm-annotate-width';
-        alignSelect.title = '对齐选中的对象';
-        [['', '对齐…'], ['left', '左对齐'], ['hcenter', '水平居中'], ['right', '右对齐'],
-         ['top', '顶对齐'], ['vcenter', '垂直居中'], ['bottom', '底对齐']].forEach(function (pair) {
+        alignSelect.title = _t('ann.align.tip');
+        [['', _t('ann.align.placeholder')], ['left', _t('ann.align.left')], ['hcenter', _t('ann.align.hcenter')], ['right', _t('ann.align.right')],
+         ['top', _t('ann.align.top')], ['vcenter', _t('ann.align.vcenter')], ['bottom', _t('ann.align.bottom')]].forEach(function (pair) {
             var option = document.createElement('option');
             option.value = pair[0];
             option.textContent = pair[1];
@@ -2109,46 +2540,46 @@
             alignSelect.value = '';
         });
         editBar.appendChild(alignSelect);
-        editAction('缩小', '缩小视图（不改变画板）；Ctrl+滚轮缩放，按住中键拖动平移', function () {
+        editAction(_t('ann.act.zoom_out'), _t('ann.act.zoom_out_tip'), function () {
             state.zoomView(0.9);
         });
-        editAction('放大', '放大视图（不改变画板）；Ctrl+滚轮缩放，按住中键拖动平移', function () {
+        editAction(_t('ann.act.zoom_in'), _t('ann.act.zoom_in_tip'), function () {
             state.zoomView(1.1);
         });
-        editAction('适应', '视图适应窗口并重置缩放', function () {
+        editAction(_t('ann.act.fit'), _t('ann.act.fit_tip'), function () {
             state.resetView();
         });
         var snapToggleLabel = document.createElement('label');
         snapToggleLabel.className = 'nm-annotate-check';
         var snapToggle = document.createElement('input');
         snapToggle.type = 'checkbox';
-        snapToggle.title = '移动和绘制时吸附到 40px 网格';
+        snapToggle.title = _t('ann.act.snap_tip');
         snapToggle.addEventListener('change', function () {
             state.snapGrid = snapToggle.checked;
             if (state.setStatus) {
-                state.setStatus(state.snapGrid ? '网格吸附已开启（40px）' : '网格吸附已关闭');
+                state.setStatus(state.snapGrid ? _t('ann.status.snap_on') : _t('ann.status.snap_off'));
             }
         });
         snapToggleLabel.appendChild(snapToggle);
-        snapToggleLabel.appendChild(document.createTextNode('吸附'));
+        snapToggleLabel.appendChild(document.createTextNode(_t('ann.act.snap')));
         editBar.appendChild(snapToggleLabel);
 
-        editAction('组合', '组合选中的对象（Ctrl/⌘+G）', function () {
+        editAction(_t('ann.act.group'), _t('ann.act.group_tip'), function () {
             state.groupSelection();
         });
-        editAction('取消组合', '取消组合（Ctrl/⌘+Shift+G）', function () {
+        editAction(_t('ann.act.ungroup'), _t('ann.act.ungroup_tip'), function () {
             state.ungroupSelection();
         });
-        var lockButton = editAction('锁定', '锁定选中的对象，使其暂时不能选择或移动', function () {
+        var lockButton = editAction(_t('ann.act.lock'), _t('ann.act.lock_tip'), function () {
             state.lockSelection();
         });
-        var unlockButton = editAction('解除全部锁定', '解除当前画布中全部对象的锁定', function () {
+        var unlockButton = editAction(_t('ann.act.unlock_all'), _t('ann.act.unlock_all_tip'), function () {
             state.unlockAll();
         });
         state.lockButton = lockButton;
         state.unlockButton = unlockButton;
         if (state.standalone) {
-            editAction('画板缩放…', '缩放画板和全部内容', function () {
+            editAction(_t('ann.act.canvas_resize'), _t('ann.act.canvas_resize_tip'), function () {
                 state.openCanvasDialog();
             });
         }
@@ -2186,25 +2617,25 @@
         }
         var standalone = info && info.mode === 'svg';
         var initialSvg = standalone ? String(info.initialSvg || '') : '';
-        var editorTitle = standalone ? '示意图编辑' : '图片标注';
+        var editorTitle = standalone ? _t('ann.editor.title_svg') : _t('ann.editor.title_ann');
         editor = document.createElement('div');
         editor.className = 'nm-annotate-overlay';
         editor.innerHTML = '<div class="nm-annotate-dialog nm-diagram-dialog" role="dialog" aria-label="' + editorTitle + '">' +
             '<div class="nm-annotate-head nm-diagram-head"><h2>' + editorTitle + '</h2>' +
             '<span class="nm-annotate-status" id="nm-annotate-status"></span>' +
             '<div class="nm-diagram-head-actions">' +
-            '<button type="button" class="nm-annotate-export-btn nm-annotate-action" title="导出 SVG（G）" aria-label="导出 SVG" aria-keyshortcuts="G">' + iconHtml('export') + '</button>' +
-            '<button type="button" class="nm-annotate-save" title="保存标注（S）" aria-label="保存标注" aria-keyshortcuts="S">' + iconHtml('save') + '</button>' +
-            '<button type="button" class="nm-annotate-close nm-annotate-cancel" title="关闭（Esc）" aria-label="关闭" aria-keyshortcuts="Escape">' + iconHtml('close') + '</button></div></div>' +
+            '<button type="button" class="nm-annotate-export-btn nm-annotate-action" title="' + _t('ann.editor.export_tip') + '" aria-label="' + _t('ann.editor.export_aria') + '" aria-keyshortcuts="G">' + iconHtml('export') + '</button>' +
+            '<button type="button" class="nm-annotate-save" title="' + _t('ann.editor.save_ann_tip') + '" aria-label="' + _t('ann.editor.save_ann_aria') + '" aria-keyshortcuts="S">' + iconHtml('save') + '</button>' +
+            '<button type="button" class="nm-annotate-close nm-annotate-cancel" title="' + _t('ann.editor.close_tip') + '" aria-label="' + _t('ann.common.close') + '" aria-keyshortcuts="Escape">' + iconHtml('close') + '</button></div></div>' +
             '<div class="nm-diagram-workspace">' +
-                '<div class="nm-diagram-object-tools" aria-label="对象工具箱"></div>' +
+                '<div class="nm-diagram-object-tools" aria-label="' + _t('ann.editor.object_tools') + '"></div>' +
                 '<div class="nm-diagram-center">' +
-                    '<div class="nm-diagram-edit-tools" aria-label="编辑工具箱"></div>' +
+                    '<div class="nm-diagram-edit-tools" aria-label="' + _t('ann.editor.edit_tools') + '"></div>' +
                     '<div class="nm-annotate-stage"><div class="nm-annotate-canvas">' +
                     '<img class="nm-annotate-image" alt="">' +
                     '<svg class="nm-annotate-svg" xmlns="http://www.w3.org/2000/svg"></svg></div></div>' +
                 '</div>' +
-                '<div class="nm-diagram-property-tools" aria-label="对象属性修改工具箱"></div>' +
+                '<div class="nm-diagram-property-tools" aria-label="' + _t('ann.editor.prop_tools') + '"></div>' +
             '</div>' +
             '</div>';
         document.body.appendChild(editor);
@@ -2220,8 +2651,8 @@
         var exportHeadButton = editor.querySelector('.nm-annotate-export-btn');
         if (exportHeadButton && standalone) exportHeadButton.style.display = 'none';
         if (saveHeadButton) {
-            saveHeadButton.title = standalone ? '保存 SVG（S）' : '保存标注（S）';
-            saveHeadButton.setAttribute('aria-label', standalone ? '保存 SVG' : '保存标注');
+            saveHeadButton.title = standalone ? _t('ann.editor.save_svg_tip') : _t('ann.editor.save_ann_tip');
+            saveHeadButton.setAttribute('aria-label', standalone ? _t('ann.editor.save_svg_aria') : _t('ann.editor.save_ann_aria'));
         }
         var shapeSeq = 0;
         var state = {
@@ -2687,7 +3118,7 @@
             var kind = shapeKind(node);
             if (kind !== 'polyline' && kind !== 'bezier') return;
             if (closed && state.linePointCount(node) < 3) {
-                if (state.setStatus) state.setStatus('至少需要 3 个点才能闭合');
+                if (state.setStatus) state.setStatus(_t('ann.status.min_3_pts'));
                 if (state.syncControls) state.syncControls();
                 return;
             }
@@ -3643,7 +4074,7 @@
                 h: height,
                 tx: target.x,
                 ty: target.y,
-                text: text == null ? '文字' : text
+                text: text == null ? _t('ann.shape.text') : text
             };
             var group = makeSvg('g', {
                 'data-nm-shape': '1',
@@ -3903,21 +4334,22 @@
         function openClassDialog(node) {
             if (!node) return;
             var info = classInfo(node);
+            var closeText = _t('ann.common.close');
             var overlay = document.createElement('div');
             overlay.className = 'nm-zoom-overlay nm-class-dialog-overlay';
-            overlay.innerHTML = '<div class="nm-zoom-dialog nm-class-dialog" role="dialog" aria-label="编辑类对象">' +
-                '<div class="nm-zoom-head"><h2>' + (shapeKind(node) === 'interface' ? '编辑接口' : '编辑类') + '</h2>' +
-                '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
+            overlay.innerHTML = '<div class="nm-zoom-dialog nm-class-dialog" role="dialog" aria-label="' + _t('ann.class.dialog_aria') + '">' +
+                '<div class="nm-zoom-head"><h2>' + (shapeKind(node) === 'interface' ? _t('ann.class.edit_iface') : _t('ann.class.edit_class')) + '</h2>' +
+                '<button type="button" class="nm-zoom-close" aria-label="' + closeText + '" title="' + closeText + '">×</button></div>' +
                 '<div class="nm-class-fields">' +
-                '<label class="nm-class-field">类名<input class="nm-class-name" type="text" value="' +
+                '<label class="nm-class-field">' + _t('ann.prop.class_name') + '<input class="nm-class-name" type="text" value="' +
                 String(info.name).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"></label>' +
-                '<label class="nm-class-field">类型（显示为 &lt;&lt;type&gt;&gt;）<input class="nm-class-stereotype" type="text" value="' +
+                '<label class="nm-class-field">' + _t('ann.class.stereotype_html') + '<input class="nm-class-stereotype" type="text" value="' +
                 String(info.stereotype).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"></label>' +
-                '<label class="nm-class-field">属性<textarea class="nm-class-attributes" rows="3"></textarea></label>' +
-                '<label class="nm-class-field">方法<textarea class="nm-class-methods" rows="3"></textarea></label>' +
+                '<label class="nm-class-field">' + _t('ann.prop.class_attrs') + '<textarea class="nm-class-attributes" rows="3"></textarea></label>' +
+                '<label class="nm-class-field">' + _t('ann.prop.class_methods') + '<textarea class="nm-class-methods" rows="3"></textarea></label>' +
                 '</div>' +
-                '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-class-cancel">取消</button>' +
-                '<button type="button" class="nm-note-primary nm-class-save">应用</button></div></div>';
+                '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-class-cancel">' + _t('ann.common.cancel') + '</button>' +
+                '<button type="button" class="nm-note-primary nm-class-save">' + _t('ann.common.apply') + '</button></div></div>';
             editor.appendChild(overlay);
             var name = overlay.querySelector('.nm-class-name');
             var stereotype = overlay.querySelector('.nm-class-stereotype');
@@ -3971,12 +4403,12 @@
             var oldId = node.getAttribute('data-nm-id') || '';
             var newId = String(rawId == null ? '' : rawId).trim();
             if (!newId) {
-                setStatus('对象 ID 不能为空');
+                setStatus(_t('ann.status.id_empty'));
                 return false;
             }
             if (newId === oldId) return true;
             if (!/^[A-Za-z0-9_.:\-\u4e00-\u9fff]+$/.test(newId)) {
-                setStatus('对象 ID 只能包含字母、数字、汉字、下划线、点、冒号、连字符');
+                setStatus(_t('ann.status.id_invalid'));
                 return false;
             }
             var duplicate = false;
@@ -3984,7 +4416,7 @@
                 if (el !== node && el.getAttribute('data-nm-id') === newId) duplicate = true;
             });
             if (duplicate) {
-                setStatus('对象 ID 已存在：' + newId);
+                setStatus(_t('ann.status.id_exists', { id: newId }));
                 return false;
             }
             node.setAttribute('data-nm-id', newId);
@@ -4003,7 +4435,7 @@
             if (state.syncControls) state.syncControls();
             updateBoundLines(state.shapes);
             if (state.history) state.history.commit();
-            setStatus('对象 ID 已修改：' + newId);
+            setStatus(_t('ann.status.id_renamed', { id: newId }));
             return true;
         }
         state.renameShapeId = renameShapeId;
@@ -4443,7 +4875,7 @@
             var input = document.createElement('textarea');
             input.className = 'nm-inline-text-editor';
             input.value = value;
-            input.placeholder = '输入文字';
+            input.placeholder = _t('ann.inline.placeholder');
             input.style.left = left + 'px';
             input.style.top = top + 'px';
             input.style.width = width + 'px';
@@ -4459,7 +4891,7 @@
             } else {
                 input.style.color = options.color || state.color;
             }
-            input.setAttribute('aria-label', '在画布中编辑文字');
+            input.setAttribute('aria-label', _t('ann.inline.aria'));
             var hidden = [];
             if (target) {
                 var hideNode = kind === 'callout' && textPart ? textPart : target;
@@ -4492,7 +4924,7 @@
                     return;
                 }
                 if (kind === 'callout') {
-                    if (!textValue) textValue = '文字';
+                    if (!textValue) textValue = _t('ann.shape.text');
                     var callout = calloutInfo(target);
                     callout.text = textValue;
                     setCalloutInfo(target, callout);
@@ -4505,7 +4937,7 @@
                         state.shapes.push(target);
                         activateSelect();
                         selectShape(target, false);
-                        setStatus('拖四角改大小，拖箭头尖改指向；双击或「改文字」编辑文字');
+                        setStatus(_t('ann.status.callout_edit_hint'));
                     } else {
                         renderSelection();
                     }
@@ -4698,7 +5130,7 @@
                 pen.active = pen.nodes.length - 1;
                 setBezierNodes(pen.node, pen.nodes);
             }
-            setStatus('点击继续加点；点击起点闭合；双击或 Enter 完成，Esc 取消');
+            setStatus(_t('ann.status.pen_hint'));
         }
 
         function updatePenDrag(p) {
@@ -4837,7 +5269,7 @@
             state.shapes.push(node);
             activateSelect();
             selectShape(node, false);
-            setStatus(pen.closed ? '已闭合；勾选「填充」即可填充' : '');
+            setStatus(pen.closed ? _t('ann.status.pen_closed_hint') : '');
         }
 
         function cancelPen() {
@@ -4877,7 +5309,7 @@
             var dy = p.y - draft.target.y;
             if (dx * dx + dy * dy < 100) {
                 if (draft.group.parentNode) draft.group.parentNode.removeChild(draft.group);
-                setStatus('请从要标注的位置拖到空白处');
+                setStatus(_t('ann.status.callout_drag_more'));
                 return;
             }
             state.calloutPrompt = draft;
@@ -5163,7 +5595,7 @@
             var h = Math.round(Number(height) || 0);
             if (w < 50 || h < 50 || w > 5000 || h > 5000) {
                 if (state.syncControls) state.syncControls();
-                setStatus('画板尺寸需要在 50 到 5000 之间');
+                setStatus(_t('ann.canvas.range_err'));
                 return;
             }
             var oldSize = viewSize();
@@ -5206,7 +5638,7 @@
             syncStandaloneBackground();
             renderSelection();
             if (state.syncControls) state.syncControls();
-            setStatus('画板已缩放为 ' + w + '×' + h + '（显示时自动适配窗口）');
+            setStatus(_t('ann.canvas.resized', { w: w, h: h }));
         };
 
         state.openCanvasDialog = function () {
@@ -5217,22 +5649,23 @@
             var ratio = oldW / oldH;
             var existing = editor.querySelector('.nm-canvas-size-overlay');
             if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+            var canvasTitle = _t('ann.canvas.title');
+            var closeText = _t('ann.common.close');
             var overlay = document.createElement('div');
             overlay.className = 'nm-zoom-overlay nm-canvas-size-overlay';
-            overlay.innerHTML = '<div class="nm-zoom-dialog nm-canvas-size-dialog" role="dialog" aria-label="缩放画板">' +
-                '<div class="nm-zoom-head"><h2>缩放画板</h2>' +
-                '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
-                '<p class="nm-export-desc">当前画板 ' + Math.round(oldW) + ' × ' + Math.round(oldH) +
-                ' 像素。缩放会同时缩放画板上的全部内容；锁定比例时，修改宽、高或比例会联动。窗口显示会自动适配画板大小。</p>' +
+            overlay.innerHTML = '<div class="nm-zoom-dialog nm-canvas-size-dialog" role="dialog" aria-label="' + canvasTitle + '">' +
+                '<div class="nm-zoom-head"><h2>' + canvasTitle + '</h2>' +
+                '<button type="button" class="nm-zoom-close" aria-label="' + closeText + '" title="' + closeText + '">' + iconHtml('close') + '</button></div>' +
+                '<p class="nm-export-desc">' + _t('ann.canvas.desc', { w: Math.round(oldW), h: Math.round(oldH) }) + '</p>' +
                 '<div class="nm-canvas-size-fields">' +
-                '<label>宽度（px）<input class="nm-canvas-dialog-width" type="number" min="50" max="5000" step="1" value="' + Math.round(oldW) + '"></label>' +
-                '<label>高度（px）<input class="nm-canvas-dialog-height" type="number" min="50" max="5000" step="1" value="' + Math.round(oldH) + '"></label>' +
-                '<label>比例（%）<input class="nm-canvas-dialog-scale" type="number" min="1" max="1000" step="1" value="100"></label>' +
+                '<label>' + _t('ann.canvas.width_px') + '<input class="nm-canvas-dialog-width" type="number" min="50" max="5000" step="1" value="' + Math.round(oldW) + '"></label>' +
+                '<label>' + _t('ann.canvas.height_px') + '<input class="nm-canvas-dialog-height" type="number" min="50" max="5000" step="1" value="' + Math.round(oldH) + '"></label>' +
+                '<label>' + _t('ann.canvas.scale_pct') + '<input class="nm-canvas-dialog-scale" type="number" min="1" max="1000" step="1" value="100"></label>' +
                 '</div>' +
-                '<label class="nm-annotate-check nm-canvas-size-lock"><input type="checkbox" checked> 锁定比例</label>' +
+                '<label class="nm-annotate-check nm-canvas-size-lock"><input type="checkbox" checked> ' + _t('ann.canvas.lock_ratio') + '</label>' +
                 '<div class="nm-canvas-size-status"></div>' +
-                '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-canvas-size-cancel">取消</button>' +
-                '<button type="button" class="nm-note-primary nm-canvas-size-apply">应用</button></div></div>';
+                '<div class="nm-note-actions"><button type="button" class="nm-note-cancel nm-canvas-size-cancel">' + _t('ann.common.cancel') + '</button>' +
+                '<button type="button" class="nm-note-primary nm-canvas-size-apply">' + _t('ann.common.apply') + '</button></div></div>';
             editor.appendChild(overlay);
             var widthInput = overlay.querySelector('.nm-canvas-dialog-width');
             var heightInput = overlay.querySelector('.nm-canvas-dialog-height');
@@ -5282,7 +5715,7 @@
                 var w = Math.round(Number(widthInput.value) || 0);
                 var h = Math.round(Number(heightInput.value) || 0);
                 if (w < 50 || h < 50 || w > 5000 || h > 5000) {
-                    status.textContent = '宽高需要在 50 到 5000 之间';
+                    status.textContent = _t('ann.canvas.wh_range_err');
                     return;
                 }
                 close();
@@ -6031,14 +6464,14 @@
                 var size = viewSize();
                 var cw = Math.min(280, Math.max(140, size.w * 0.32));
                 var ch = Math.min(150, Math.max(90, size.h * 0.18));
-                var draft = makeCallout(targetPoint, targetPoint, cw, ch, '文字');
+                var draft = makeCallout(targetPoint, targetPoint, cw, ch, _t('ann.shape.text'));
                 draft.setAttribute('data-nm-editor-only', '1');
                 draft.style.pointerEvents = 'none';
                 svg.appendChild(draft);
                 state.calloutDraft = {group: draft, target: targetPoint};
                 state.start = targetPoint;
                 capturePointer(event);
-                setStatus('拖到空白处再松开；箭头会指回起点');
+                setStatus(_t('ann.status.callout_release_hint'));
                 return;
             }
             if (state.tool === 'line' || state.tool === 'polyline' || state.tool === 'bezier') {
@@ -6059,7 +6492,7 @@
                                 pen.closed = true;
                                 finishPen();
                             } else {
-                                setStatus('至少需要 3 个点才能闭合');
+                                setStatus(_t('ann.status.min_3_pts'));
                             }
                             return;
                         }
@@ -6625,28 +7058,30 @@
         function openExportConfirm() {
             var outputPath = info.rel + ".annotated.svg";
             var sourcePath = docRelative(outputPath);
+            var closeText = _t('ann.common.close');
+            var cancelText = _t('ann.common.cancel');
+            var copyMdText = _t('ann.zoom.copy_md');
+            var copyRstText = _t('ann.zoom.copy_rst');
             var overlay = document.createElement('div');
             overlay.className = 'nm-zoom-overlay nm-annotate-export';
-            overlay.innerHTML = '<div class="nm-zoom-dialog" role="dialog" aria-label="导出 SVG">' +
-                '<div class="nm-zoom-head"><h2>导出带标注 SVG</h2>' +
-                '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">' + iconHtml('close') + '</button></div>' +
+            overlay.innerHTML = '<div class="nm-zoom-dialog" role="dialog" aria-label="' + _t('ann.editor.export_aria') + '">' +
+                '<div class="nm-zoom-head"><h2>' + _t('ann.export.title') + '</h2>' +
+                '<button type="button" class="nm-zoom-close" aria-label="' + closeText + '" title="' + closeText + '">' + iconHtml('close') + '</button></div>' +
                 '<p class="nm-export-desc"></p>' +
-                '<p class="nm-export-desc">如果需要引用该图片，参考：</p>' +
+                '<p class="nm-export-desc">' + _t('ann.export.ref_hint') + '</p>' +
                 '<div class="nm-zoom-code"><label>Markdown</label><pre class="nm-export-md"></pre>' +
-                '<button type="button" class="nm-zoom-copy" data-kind="md" title="复制 Markdown 引用" aria-label="复制 Markdown 引用">' + iconHtml('copy') + '</button></div>' +
+                '<button type="button" class="nm-zoom-copy" data-kind="md" title="' + copyMdText + '" aria-label="' + copyMdText + '">' + iconHtml('copy') + '</button></div>' +
                 '<div class="nm-zoom-code"><label>reST</label><pre class="nm-export-rst"></pre>' +
-                '<button type="button" class="nm-zoom-copy" data-kind="rst" title="复制 reST 引用" aria-label="复制 reST 引用">' + iconHtml('copy') + '</button></div>' +
-                '<p class="nm-export-warning">“删除原图和标注”会删除原图片和 .ann.svg；' +
-                '源文件中旧的图片引用需要你手动改成上面的 SVG。</p>' +
+                '<button type="button" class="nm-zoom-copy" data-kind="rst" title="' + copyRstText + '" aria-label="' + copyRstText + '">' + iconHtml('copy') + '</button></div>' +
+                '<p class="nm-export-warning">' + _t('ann.export.warning') + '</p>' +
                 '<div class="nm-export-actions">' +
-                '<button type="button" class="nm-annotate-cancel nm-export-cancel" title="取消" aria-label="取消">' + iconHtml('close') + '</button>' +
-                '<button type="button" class="nm-annotate-save nm-export-keep" title="确定（保留原图和标注）" aria-label="确定，保留原图和标注">' + iconHtml('check') + '</button>' +
-                '<button type="button" class="nm-export-delete" title="确定（删除原图和标注）" aria-label="确定，删除原图和标注">' + iconHtml('delete') + '</button>' +
+                '<button type="button" class="nm-annotate-cancel nm-export-cancel" title="' + cancelText + '" aria-label="' + cancelText + '">' + iconHtml('close') + '</button>' +
+                '<button type="button" class="nm-annotate-save nm-export-keep" title="' + _t('ann.export.keep_tip') + '" aria-label="' + _t('ann.export.keep_aria') + '">' + iconHtml('check') + '</button>' +
+                '<button type="button" class="nm-export-delete" title="' + _t('ann.export.del_tip') + '" aria-label="' + _t('ann.export.del_aria') + '">' + iconHtml('delete') + '</button>' +
                 '</div></div>';
             document.body.appendChild(overlay);
             var desc = overlay.querySelector('.nm-export-desc');
-            desc.textContent = '将把 ' + info.rel + ' 和它的标注合并成 ' +
-                outputPath + '。';
+            desc.textContent = _t('ann.export.merge_desc', { src: info.rel, out: outputPath });
             overlay.querySelector('.nm-export-md').textContent = '![](' + sourcePath + ')';
             overlay.querySelector('.nm-export-rst').textContent = '.. image:: ' + sourcePath;
             function close() {
@@ -6655,7 +7090,7 @@
             function run(deleteOriginals) {
                 var buttons = overlay.querySelectorAll('button');
                 buttons.forEach(function (b) { b.disabled = true; });
-                setStatus('正在导出 SVG…');
+                setStatus(_t('ann.export.exporting'));
                 fetch('/api/export_annotated_svg', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json; charset=utf-8'},
@@ -6672,14 +7107,14 @@
                     });
                 }).then(function (result) {
                     close();
-                    setStatus('已导出: ' + result.path);
+                    setStatus(_t('ann.export.exported', { path: result.path }));
                     if (deleteOriginals) {
                         state.allowClose = true;
                         closeEditor();
                     }
                 }).catch(function (e) {
                     buttons.forEach(function (b) { b.disabled = false; });
-                    setStatus(e && e.message ? e.message : '导出失败');
+                    setStatus(e && e.message ? e.message : _t('ann.export.failed'));
                 });
             }
             overlay.querySelector('.nm-zoom-close').addEventListener('click', close);
@@ -6699,8 +7134,8 @@
                         ? overlay.querySelector('.nm-export-rst').textContent
                         : overlay.querySelector('.nm-export-md').textContent;
                     if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () {
-                        btn.textContent = '已复制';
-                        setTimeout(function () { btn.textContent = '复制'; }, 1200);
+                        btn.textContent = _t('ann.common.copied');
+                        setTimeout(function () { btn.textContent = _t('ann.common.copy'); }, 1200);
                     }).catch(function () {});
                 });
             });
@@ -6711,7 +7146,7 @@
         editor.querySelector('.nm-annotate-save').addEventListener('click', function () {
             var btn = this;
             btn.disabled = true;
-            setStatus('保存中…');
+            setStatus(_t('ann.save.saving'));
             var svgText = serializedSvg();
             var payload = standalone ? {
                 project: project,
@@ -6755,7 +7190,7 @@
                 closeEditor();
             }).catch(function (e) {
                 btn.disabled = false;
-                setStatus(e && e.message ? e.message : '保存失败');
+                setStatus(e && e.message ? e.message : _t('ann.save.failed'));
             });
         });
 
@@ -6771,16 +7206,18 @@
             if (cancelExisting) cancelExisting.focus();
             return;
         }
+        var closeTitle = _t('ann.close.title');
+        var closeText = _t('ann.common.close');
         var overlay = document.createElement('div');
         overlay.className = 'nm-zoom-overlay nm-close-choice-overlay';
-        overlay.innerHTML = '<div class="nm-zoom-dialog nm-close-choice-dialog" role="dialog" aria-label="有未保存的修改">' +
-            '<div class="nm-zoom-head"><h2>有未保存的修改</h2>' +
-            '<button type="button" class="nm-zoom-close" aria-label="关闭" title="关闭">×</button></div>' +
-            '<p class="nm-export-desc">关闭前要保存这次修改吗？</p>' +
+        overlay.innerHTML = '<div class="nm-zoom-dialog nm-close-choice-dialog" role="dialog" aria-label="' + closeTitle + '">' +
+            '<div class="nm-zoom-head"><h2>' + closeTitle + '</h2>' +
+            '<button type="button" class="nm-zoom-close" aria-label="' + closeText + '" title="' + closeText + '">×</button></div>' +
+            '<p class="nm-export-desc">' + _t('ann.close.desc') + '</p>' +
             '<div class="nm-export-actions">' +
-            '<button type="button" class="nm-annotate-cancel nm-close-choice-cancel">取消</button>' +
-            '<button type="button" class="nm-annotate-cancel nm-close-choice-discard">放弃修改</button>' +
-            '<button type="button" class="nm-annotate-save nm-close-choice-save">保存并关闭</button>' +
+            '<button type="button" class="nm-annotate-cancel nm-close-choice-cancel">' + _t('ann.common.cancel') + '</button>' +
+            '<button type="button" class="nm-annotate-cancel nm-close-choice-discard">' + _t('ann.close.discard') + '</button>' +
+            '<button type="button" class="nm-annotate-save nm-close-choice-save">' + _t('ann.close.save_close') + '</button>' +
             '</div></div>';
         document.body.appendChild(overlay);
         var state = editor._nmState;
@@ -6805,7 +7242,7 @@
                 state.saveNow();
             } else if (editor) {
                 // Save is already in flight; its success handler will close.
-                setStatus('正在保存…');
+                setStatus(_t('ann.close.saving'));
             }
         });
         overlay.addEventListener('mousedown', function (event) {
@@ -7003,7 +7440,7 @@
             if (singleKey === 'x') {
                 if (state.standalone) return;
                 event.preventDefault();
-                if (!state.shapes.length || window.confirm('清空所有标注？锁定的对象会保留。')) {
+                if (!state.shapes.length || window.confirm(_t('ann.act.clear_ann_confirm'))) {
                     state.clear();
                 }
                 return;

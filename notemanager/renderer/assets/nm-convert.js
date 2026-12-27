@@ -5,6 +5,58 @@
 (function () {
   "use strict";
 
+  var _CATALOG = {
+    "convert.btn.title": {
+      zh: "把当前笔记转成 md 或 rst（图片随 zip 打包），拿到别人的系统里直接用",
+      en: "Convert current note to md or rst (packaged as zip with images) for external systems"
+    },
+    "convert.btn.aria": { zh: "转成其它格式", en: "Convert Format" },
+    "convert.dialog.head": { zh: "把当前笔记转成别的格式", en: "Convert Current Note to Another Format" },
+    "convert.dialog.note": {
+      zh: "转换会删掉标签/索引等 NoteManager 内部设施，把指向其它笔记的链接改成文字并在文末说明，图片一起打包进 zip；mermaid 图和标注图会画成普通图片（需要本机有 Chromium 或 mermaid-cli，没有则保留原样并提示）。",
+      en: "Conversion strips NoteManager-specific tags/index markers, converts links to other notes into plain text with footnotes, and packs images into a zip; Mermaid and annotated images are rasterized/rendered (requires local Chromium or mermaid-cli, otherwise kept as-is with a notice)."
+    },
+    "convert.row.target": { zh: "目标格式", en: "Target format" },
+    "convert.row.links": { zh: "链接说明", en: "Link notes" },
+    "convert.links.foot": { zh: "文末一段", en: "Footnote section" },
+    "convert.links.inline": { zh: "逐处行内", en: "Inline at each link" },
+    "convert.row.static": { zh: "动态图与标注图", en: "Diagrams & annotations" },
+    "convert.static.auto": { zh: "自动转成图片", en: "Auto-render to image" },
+    "convert.static.off": { zh: "不转", en: "Keep as-is" },
+    "convert.row.docinfo": { zh: "文档信息头", en: "Docinfo header" },
+    "convert.docinfo.keep": { zh: "保留（默认删除）", en: "Keep (stripped by default)" },
+    "convert.btn.run": { zh: "转换并下载", en: "Convert & Download" },
+    "convert.btn.close": { zh: "关闭", en: "Close" },
+    "convert.err.unsupported": {
+      zh: "这篇笔记不支持转换（只支持工程里的 rst/md 笔记）",
+      en: "This note does not support conversion (only project rst/md notes are supported)"
+    },
+    "convert.status.running": { zh: "正在转换…", en: "Converting…" },
+    "convert.err.failed": { zh: "转换失败", en: "Conversion failed" },
+    "convert.status.downloaded": { zh: "已下载 {name}", en: "Downloaded {name}" },
+    "convert.report.empty": { zh: "（没有需要报告的问题）", en: "(No issues to report)" },
+    "convert.status.error": { zh: "错误: {err}", en: "Error: {err}" },
+    "convert.cmd.usage_err": { zh: "用法：:convert [md|rst]", en: "Usage: :convert [md|rst]" },
+    "convert.cmd.usage": {
+      zh: "把当前笔记转成 md 或 rst（图片随 zip 打包），`:convert` 打开对话框；也可以 :convert md 直接选格式",
+      en: "Convert current note to md or rst (zip with images); `:convert` opens dialog, or `:convert md` selects format"
+    }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === "function") {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === "function") return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split("{" + k + "}").join(params[k] == null ? "" : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   var NM_BTN_STYLE =
     'padding:6px 8px;border-radius:4px;cursor:pointer;font-size:15px;font-family:inherit;' +
     'background:#3d4451;color:#e0e0e0;border:1px solid #5c6370;';
@@ -37,9 +89,11 @@
     btn.type = 'button';
     btn.id = 'nm-source-convert';
     btn.className = 'nm-source-secondary nm-icon-btn';
-    btn.title = '把当前笔记转成 md 或 rst（图片随 zip 打包），拿到别人的系统里直接用';
-    btn.setAttribute('aria-label', '转成其它格式');
-    if (window.NmIcons) window.NmIcons.set(btn, 'convert', '转成其它格式', btn.title);
+    btn.title = _t('convert.btn.title');
+    btn.setAttribute('aria-label', _t('convert.btn.aria'));
+    btn.setAttribute('data-i18n-title', 'convert.btn.title');
+    btn.setAttribute('data-i18n-aria-label', 'convert.btn.aria');
+    if (window.NmIcons) window.NmIcons.set(btn, 'convert', _t('convert.btn.aria'), btn.title);
     btn.style.cssText = NM_BTN_STYLE;
     if (anchor && anchor.parentNode) anchor.insertAdjacentElement('afterend', btn);
     else tb.appendChild(btn);
@@ -53,25 +107,25 @@
     var overlay = document.createElement('div');
     overlay.className = 'nm-convert-overlay';
     overlay.innerHTML =
-      '<div class="nm-convert-box" role="dialog" aria-label="转成其它格式">' +
-      '  <div class="nm-convert-head">把当前笔记转成别的格式</div>' +
-      '  <div class="nm-convert-note">转换会删掉标签/索引等 NoteManager 内部设施，把指向其它笔记的链接改成文字并在文末说明，图片一起打包进 zip；mermaid 图和标注图会画成普通图片（需要本机有 Chromium 或 mermaid-cli，没有则保留原样并提示）。</div>' +
-      '  <div class="nm-convert-row"><span class="nm-convert-label">目标格式</span>' +
+      '<div class="nm-convert-box" role="dialog" aria-label="' + _t('convert.btn.aria') + '">' +
+      '  <div class="nm-convert-head">' + _t('convert.dialog.head') + '</div>' +
+      '  <div class="nm-convert-note">' + _t('convert.dialog.note') + '</div>' +
+      '  <div class="nm-convert-row"><span class="nm-convert-label">' + _t('convert.row.target') + '</span>' +
       '    <label><input type="radio" name="nm-convert-to" value="md"> md</label>' +
       '    <label><input type="radio" name="nm-convert-to" value="rst"> rst</label></div>' +
-      '  <div class="nm-convert-row"><span class="nm-convert-label">链接说明</span>' +
-      '    <label><input type="radio" name="nm-convert-links" value="foot" checked> 文末一段</label>' +
-      '    <label><input type="radio" name="nm-convert-links" value="inline"> 逐处行内</label></div>' +
-      '  <div class="nm-convert-row"><span class="nm-convert-label">动态图与标注图</span>' +
-      '    <label><input type="radio" name="nm-convert-static" value="auto" checked> 自动转成图片</label>' +
+      '  <div class="nm-convert-row"><span class="nm-convert-label">' + _t('convert.row.links') + '</span>' +
+      '    <label><input type="radio" name="nm-convert-links" value="foot" checked> ' + _t('convert.links.foot') + '</label>' +
+      '    <label><input type="radio" name="nm-convert-links" value="inline"> ' + _t('convert.links.inline') + '</label></div>' +
+      '  <div class="nm-convert-row"><span class="nm-convert-label">' + _t('convert.row.static') + '</span>' +
+      '    <label><input type="radio" name="nm-convert-static" value="auto" checked> ' + _t('convert.static.auto') + '</label>' +
       '    <label><input type="radio" name="nm-convert-static" value="png"> PNG</label>' +
       '    <label><input type="radio" name="nm-convert-static" value="svg"> SVG</label>' +
-      '    <label><input type="radio" name="nm-convert-static" value="off"> 不转</label></div>' +
-      '  <div class="nm-convert-row"><span class="nm-convert-label">文档信息头</span>' +
-      '    <label><input type="checkbox" name="nm-convert-docinfo"> 保留（默认删除）</label></div>' +
+      '    <label><input type="radio" name="nm-convert-static" value="off"> ' + _t('convert.static.off') + '</label></div>' +
+      '  <div class="nm-convert-row"><span class="nm-convert-label">' + _t('convert.row.docinfo') + '</span>' +
+      '    <label><input type="checkbox" name="nm-convert-docinfo"> ' + _t('convert.docinfo.keep') + '</label></div>' +
       '  <div class="nm-convert-actions">' +
-      '    <button type="button" class="nm-convert-run">转换并下载</button>' +
-      '    <button type="button" class="nm-convert-close">关闭</button>' +
+      '    <button type="button" class="nm-convert-run">' + _t('convert.btn.run') + '</button>' +
+      '    <button type="button" class="nm-convert-close">' + _t('convert.btn.close') + '</button>' +
       '    <span class="nm-convert-status"></span></div>' +
       '  <pre class="nm-convert-report" hidden></pre>' +
       '</div>';
@@ -81,6 +135,15 @@
     overlay.querySelector('.nm-convert-close').addEventListener('click', closeDialog);
     overlay.querySelector('.nm-convert-run').addEventListener('click', function () { run(); });
     return overlay;
+  }
+
+  if (window.NmI18n && typeof window.NmI18n.onChange === "function") {
+    window.NmI18n.onChange(function () {
+      if (dialog && !dialog.classList.contains('open')) {
+        if (dialog.parentNode) dialog.parentNode.removeChild(dialog);
+        dialog = null;
+      }
+    });
   }
 
   function setStatus(text, error) {
@@ -95,7 +158,7 @@
 
   function openDialog(to) {
     if (!canConvert()) {
-      if (window.setStatus) window.setStatus('这篇笔记不支持转换（只支持工程里的 rst/md 笔记）', true);
+      if (window.setStatus) window.setStatus(_t('convert.err.unsupported'), true);
       return;
     }
     ensureDialog();
@@ -128,7 +191,7 @@
     };
     var runBtn = dialog.querySelector('.nm-convert-run');
     runBtn.disabled = true;
-    setStatus('正在转换…');
+    setStatus(_t('convert.status.running'));
     return fetch('/api/convert_note', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -139,9 +202,9 @@
       var enc = r.headers.get('X-NM-Convert-Report');
       if (enc) { try { report = decodeURIComponent(enc); } catch (e) { report = ''; } }
       if (ct.indexOf('application/json') >= 0) {
-        return r.json().then(function (d) { throw new Error((d && d.error) ? d.error : '转换失败'); });
+        return r.json().then(function (d) { throw new Error((d && d.error) ? d.error : _t('convert.err.failed')); });
       }
-      if (!r.ok) throw new Error('HTTP ' + r.status + (report ? '：' + report : ''));
+      if (!r.ok) throw new Error('HTTP ' + r.status + (report ? ': ' + report : ''));
       var cd = r.headers.get('Content-Disposition') || '';
       var m = cd.match(/filename="([^"]+)"/i);
       var name = (m && m[1]) ? m[1] : ('note.' + to + '.zip');
@@ -157,13 +220,13 @@
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setStatus('已下载 ' + o.name);
+      setStatus(_t('convert.status.downloaded', {name: o.name}));
       var pre = dialog.querySelector('.nm-convert-report');
-      pre.textContent = o.report || '（没有需要报告的问题）';
+      pre.textContent = o.report || _t('convert.report.empty');
       pre.hidden = false;
       lastReport = o.report || '';
     }).catch(function (e) {
-      setStatus('错误: ' + (e && e.message ? e.message : e), true);
+      setStatus(_t('convert.status.error', {err: e && e.message ? e.message : e}), true);
     }).then(function () {
       runBtn.disabled = false;
     });
@@ -186,9 +249,9 @@
     window.NmEx.define('*', ['convert', 'exportmd', 'exportrst'], function (args) {
       var text = String(args || '').trim().toLowerCase();
       var to = (text === 'md' || text === 'rst') ? text : '';
-      if (text && !to) return {message: '用法：:convert [md|rst]', error: true};
+      if (text && !to) return {message: _t('convert.cmd.usage_err'), error: true};
       openDialog(to);
       return null;
-    }, {usage: '把当前笔记转成 md 或 rst（图片随 zip 打包），`:' + 'convert` 打开对话框；也可以 :convert md 直接选格式', args: true});
+    }, {usage: _t('convert.cmd.usage'), args: true});
   }
 })();

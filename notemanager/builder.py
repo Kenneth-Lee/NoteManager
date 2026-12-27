@@ -2036,6 +2036,8 @@ def _ensure_overview_assets(html_dir) -> None:
         or "nm-source-object" not in object_editor_js
         or "nm-source-mermaid" not in mermaid_editor_js
         or "Ctrl/⌘+Alt+S" not in command_js
+        or "NmI18n.register" not in editor_js
+        or "NmI18n.register" not in annotations_js
     ):
         _copy_static_assets(static_dir)
         # 移除已废弃的运行时脚本：旧构建目录里残留的副本会继续被旧 HTML

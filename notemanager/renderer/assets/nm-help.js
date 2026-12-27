@@ -1,6 +1,20 @@
 /* Built-in help project chrome: read-only tabs and return-to-note link. */
 (function () {
   'use strict';
+  var _CATALOG = {
+    'help_chrome.back_note': { zh: '← 返回笔记', en: '← Back to Note' },
+    'help_chrome.back_console': { zh: '← 返回控制台', en: '← Back to Console' },
+    'help_chrome.hint': { zh: '内置帮助 · 只读 · 按 q 关闭', en: 'Built-in Help · Read-only · Press q to close' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key);
+    var e = _CATALOG[key];
+    return (e && (e.zh || e.en)) || key;
+  }
+
   var isHelp = (window.NM_PROFILE && window.NM_PROFILE.flavor === 'help') ||
     location.pathname.indexOf('/help/') === 0 || location.pathname === '/help';
   if (!isHelp) return;
@@ -25,13 +39,19 @@
   bar.className = 'nm-help-back-bar';
   var link = document.createElement('a');
   link.href = from || '/';
-  link.textContent = from ? '← 返回笔记' : '← 返回控制台';
   link.className = 'nm-help-back-link';
   bar.appendChild(link);
   var hint = document.createElement('span');
-  hint.textContent = '内置帮助 · 只读 · 按 q 关闭';
   hint.className = 'nm-help-back-hint';
   bar.appendChild(hint);
+  function syncHelpBarText() {
+    link.textContent = _t(from ? 'help_chrome.back_note' : 'help_chrome.back_console');
+    hint.textContent = _t('help_chrome.hint');
+  }
+  syncHelpBarText();
+  if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+    window.NmI18n.onChange(syncHelpBarText);
+  }
   document.body.appendChild(bar);
 
   var style = document.createElement('style');

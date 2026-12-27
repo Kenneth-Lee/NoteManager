@@ -5,6 +5,31 @@
    渲染错误回灌诊断（nmDiag.addRuntime），带源码行号。 */
 (function () {
   'use strict';
+  var _CATALOG = {
+    'drawio.load_failed': { zh: '无法加载 drawio 渲染器 {src}', en: 'Failed to load draw.io viewer {src}' },
+    'drawio.render_failed': { zh: 'drawio 图渲染失败：{msg}', en: 'draw.io diagram render failed: {msg}' },
+    'drawio.diag_error': { zh: 'drawio 渲染错误（{src}）：{msg}', en: 'draw.io render error ({src}): {msg}' },
+    'drawio.no_svg': {
+      zh: '渲染器没有产出图形（XML 可能不是 drawio 格式）',
+      en: 'Viewer produced no diagram (XML may not be valid draw.io format)'
+    },
+    'drawio.no_viewer': { zh: 'GraphViewer 不可用', en: 'GraphViewer is unavailable' }
+  };
+  if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+    window.NmI18n.register(_CATALOG);
+  }
+  function _t(key, params) {
+    if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+    var e = _CATALOG[key];
+    var s = (e && (e.zh || e.en)) || key;
+    if (params) {
+      Object.keys(params).forEach(function (k) {
+        s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+      });
+    }
+    return s;
+  }
+
   function renderAll(root) {
   root = root || document;
   var nodes = root.querySelectorAll('.nm-drawio[data-nm-src]:not([data-nm-done])');
@@ -22,7 +47,7 @@
       var el = document.createElement('script');
       el.src = prefix + 'drawio-viewer-static.min.js';
       el.onload = function () { resolve(); };
-      el.onerror = function () { reject(new Error('无法加载 drawio 渲染器 ' + el.src)); };
+      el.onerror = function () { reject(new Error(_t('drawio.load_failed', {src: el.src}))); };
       document.head.appendChild(el);
     }).catch(function (e) { loading = null; throw e; });
     return loading;
@@ -30,13 +55,13 @@
   function fail(node, msg) {
     node.classList.add('nm-drawio-error');
     var ph = node.querySelector('.nm-drawio-placeholder');
-    if (ph) ph.textContent = 'drawio 图渲染失败：' + msg;
+    if (ph) ph.textContent = _t('drawio.render_failed', {msg: msg});
     if (window.nmDiag && window.nmDiag.addRuntime) {
       var ln = parseInt(node.getAttribute('data-nm-line'), 10) || 1;
       var src = node.getAttribute('data-nm-src') || '';
       try {
         window.nmDiag.addRuntime({key: 'drawio:' + ln + ':' + src, level: 'error', line: ln,
-          message: 'drawio 渲染错误（' + src + '）：' + msg});
+          message: _t('drawio.diag_error', {src: src, msg: msg})});
       } catch (e) {}
     }
   }
@@ -86,9 +111,9 @@
           node._nmViewer = viewer;
           applyWidth(node, viewer);
         });
-        setTimeout(function () { if (!node.querySelector('svg')) fail(node, '渲染器没有产出图形（XML 可能不是 drawio 格式）'); }, 3000);
+        setTimeout(function () { if (!node.querySelector('svg')) fail(node, _t('drawio.no_svg')); }, 3000);
       } else {
-        fail(node, 'GraphViewer 不可用');
+        fail(node, _t('drawio.no_viewer'));
       }
     } catch (e) {
       fail(node, String(e && e.message || e));

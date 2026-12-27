@@ -2,6 +2,49 @@
 (function () {
     'use strict';
 
+    var _CATALOG = {
+        'reading.read_done': { zh: '已读 ✓', en: 'Read ✓' },
+        'reading.mark_read': { zh: '标记已读', en: 'Mark Read' },
+        'reading.read_done_title': { zh: '点击标记为未读', en: 'Click to mark as unread' },
+        'reading.mark_read_title': { zh: '标记这篇文档为已读', en: 'Mark this document as read' },
+        'reading.starred': { zh: '★ 已星标', en: '★ Starred' },
+        'reading.star': { zh: '☆ 星标', en: '☆ Star' },
+        'reading.unstar_doc': { zh: '取消星标', en: 'Remove star' },
+        'reading.unstar_dir': { zh: '取消星标目录', en: 'Remove directory star' },
+        'reading.star_doc': { zh: '加入星标', en: 'Star document' },
+        'reading.star_dir': { zh: '星标目录', en: 'Star directory' },
+        'reading.project_home': { zh: '工程首页', en: 'Project Home' },
+        'reading.my_reading': { zh: '我的阅读', en: 'My Reading' },
+        'reading.stats': {
+            zh: '已读 {read} / {total} · 星标 {starred}',
+            en: 'Read {read} / {total} · Starred {starred}'
+        },
+        'reading.recent_updates': { zh: '最近更新', en: 'Recent Updates' },
+        'reading.since_last': { zh: '自上次访问以来（{count}）', en: 'Since Last Visit ({count})' },
+        'reading.no_docs': { zh: '还没有文档', en: 'No documents yet' },
+        'reading.no_changes': { zh: '没有新的变化', en: 'No new changes' },
+        'reading.unread': { zh: '待读（{count}）', en: 'Unread ({count})' },
+        'reading.all_read': { zh: '全部已读', en: 'All caught up' },
+        'reading.starred_card': { zh: '星标（{count}）', en: 'Starred ({count})' },
+        'reading.no_starred': { zh: '还没有星标条目', en: 'No starred items yet' },
+        'reading.recent_opened': { zh: '最近打开', en: 'Recently Opened' },
+        'reading.no_opened': { zh: '还没有打开记录', en: 'No recently opened items' }
+    };
+    if (window.NmI18n && typeof window.NmI18n.register === 'function') {
+        window.NmI18n.register(_CATALOG);
+    }
+    function _t(key, params) {
+        if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
+        var e = _CATALOG[key];
+        var s = (e && (e.zh || e.en)) || key;
+        if (params) {
+            Object.keys(params).forEach(function (k) {
+                s = s.split('{' + k + '}').join(params[k] == null ? '' : String(params[k]));
+            });
+        }
+        return s;
+    }
+
     var body = document.body;
     if (!body) return;
     var project = body.getAttribute('data-nm-project') || '';
@@ -11,6 +54,8 @@
     var STORAGE_KEY = 'nm-reading:' + project;
     var state = loadState();
     var autoReadTimer = null;
+    var lastHomeData = null;
+    var lastVisitBaseline = state.lastVisit;
 
     function now() { return Date.now() / 1000; }
 
@@ -83,15 +128,15 @@
         function refresh() {
             if (readBtn) {
                 var read = !!state.read[page];
-                readBtn.textContent = read ? '已读 ✓' : '标记已读';
-                readBtn.title = read ? '点击标记为未读' : '标记这篇文档为已读';
+                readBtn.textContent = _t(read ? 'reading.read_done' : 'reading.mark_read');
+                readBtn.title = _t(read ? 'reading.read_done_title' : 'reading.mark_read_title');
                 readBtn.classList.toggle('active', read);
             }
             var star = !!state.star[target.key];
-            starBtn.textContent = star ? '★ 已星标' : '☆ 星标';
-            starBtn.title = star
-                ? (target.document ? '取消星标' : '取消星标目录')
-                : (target.document ? '加入星标' : '星标目录');
+            starBtn.textContent = _t(star ? 'reading.starred' : 'reading.star');
+            starBtn.title = _t(star
+                ? (target.document ? 'reading.unstar_doc' : 'reading.unstar_dir')
+                : (target.document ? 'reading.star_doc' : 'reading.star_dir'));
             starBtn.classList.toggle('active', star);
         }
 
@@ -148,12 +193,13 @@
     function directoryTitle(dir) {
         if (dir) return String(dir).split('/').pop();
         var h = document.querySelector('#nm-panel-render h1');
-        return (h && h.textContent.trim()) || '工程首页';
+        return (h && h.textContent.trim()) || _t('reading.project_home');
     }
 
-    function renderHome(data) {
+    function renderHome(data, keepLastVisit) {
+        lastHomeData = data;
         var home = document.getElementById('nm-reading-home');
-        if (!home) return;
+        if (!home || !data) return;
         var docs = Array.isArray(data.docs) ? data.docs : [];
         var starredDirItems = Object.keys(state.star)
             .filter(function (key) { return key.indexOf('dir:') === 0; })
@@ -170,10 +216,11 @@
         var byPath = Object.create(null);
         docs.forEach(function (d) { byPath[d.path] = d; });
 
-        var firstVisit = !state.lastVisit;
+        var baseline = keepLastVisit ? lastVisitBaseline : state.lastVisit;
+        var firstVisit = !baseline;
         var changed = firstVisit
             ? docs.slice(0, 6)
-            : docs.filter(function (d) { return d.mtime > state.lastVisit + 1; }).slice(0, 6);
+            : docs.filter(function (d) { return d.mtime > baseline + 1; }).slice(0, 6);
         var unread = docs.filter(function (d) { return !state.read[d.path]; });
         var starredDocs = docs.filter(function (d) { return state.star[d.path]; })
             .map(function (d) {
@@ -195,12 +242,15 @@
         var head = document.createElement('div');
         head.className = 'nm-reading-heading';
         var h2 = document.createElement('h2');
-        h2.textContent = '我的阅读';
+        h2.textContent = _t('reading.my_reading');
         head.appendChild(h2);
         var stats = document.createElement('span');
         stats.className = 'nm-reading-stats';
-        stats.textContent = '已读 ' + readCount + ' / ' + docs.length +
-            ' · 星标 ' + starred.length;
+        stats.textContent = _t('reading.stats', {
+            read: readCount,
+            total: docs.length,
+            starred: starred.length
+        });
         head.appendChild(stats);
         panel.appendChild(head);
 
@@ -227,35 +277,38 @@
         }
 
         grid.appendChild(card(
-            firstVisit ? '最近更新' : '自上次访问以来（' + changed.length + '）',
+            firstVisit ? _t('reading.recent_updates') : _t('reading.since_last', {count: changed.length}),
             changed,
-            firstVisit ? '还没有文档' : '没有新的变化',
+            _t(firstVisit ? 'reading.no_docs' : 'reading.no_changes'),
             true
         ));
         grid.appendChild(card(
-            '待读（' + unread.length + '）',
+            _t('reading.unread', {count: unread.length}),
             unread.slice(0, 4),
-            '全部已读',
+            _t('reading.all_read'),
             true
         ));
         grid.appendChild(card(
-            '星标（' + starred.length + '）',
+            _t('reading.starred_card', {count: starred.length}),
             starred.slice(0, 4),
-            '还没有星标条目',
+            _t('reading.no_starred'),
             true
         ));
         grid.appendChild(card(
-            '最近打开',
+            _t('reading.recent_opened'),
             recent.slice(0, 4),
-            '还没有打开记录',
+            _t('reading.no_opened'),
             false
         ));
         panel.appendChild(grid);
         home.appendChild(panel);
 
         // Update only after rendering: the next homepage visit is a new baseline.
-        state.lastVisit = now();
-        saveState();
+        if (!keepLastVisit) {
+            lastVisitBaseline = state.lastVisit;
+            state.lastVisit = now();
+            saveState();
+        }
     }
 
     function loadHome() {
@@ -291,4 +344,10 @@
     window.addEventListener('hashchange', refreshReadingControls);
     window.addEventListener('popstate', refreshReadingControls);
     window.addEventListener('nm-dir-changed', refreshReadingControls);
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+        window.NmI18n.onChange(function () {
+            renderControls();
+            if (lastHomeData) renderHome(lastHomeData, true);
+        });
+    }
 })();
