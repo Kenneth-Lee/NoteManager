@@ -66,14 +66,27 @@ CLIENT_BOOTSTRAP_JS = r"""
         try { sessionStorage.setItem('nm-tab', nmTabToken); } catch (e) {}
     }
 
+    function _bt(key, params, fallback) {
+        return window.NmI18n ? window.NmI18n.t(key, params) : fallback;
+    }
+
     function updatePageIdBadge(value) {
         var badge = document.getElementById('nm-page-id');
         if (!badge) return;
         badge.setAttribute('data-page-id', value);
-        badge.textContent = '页面: ' + value;
-        badge.title = '窗口 ID: ' + value + '（点击复制，可用于 nmr view/search --id）';
+        badge.removeAttribute('data-i18n');
+        badge.removeAttribute('data-i18n-title');
+        badge.textContent = _bt('renderer.page_id.label', {id: value}, '页面: ' + value);
+        badge.title = _bt(
+            'renderer.page_id.title',
+            {id: value},
+            '页面 ID: ' + value + '（点击复制，可用于 nmr view/search --id）'
+        );
     }
     updatePageIdBadge(id);
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+        window.NmI18n.onChange(function () { updatePageIdBadge(window.NM_CLIENT_ID || id); });
+    }
 
     var pageIdBadge = document.getElementById('nm-page-id');
     if (pageIdBadge) {
@@ -81,10 +94,10 @@ CLIENT_BOOTSTRAP_JS = r"""
             var value = pageIdBadge.getAttribute('data-page-id') || window.NM_CLIENT_ID || '';
             if (!value) return;
             var done = function () {
-                pageIdBadge.textContent = '已复制: ' + value;
+                pageIdBadge.textContent = _bt('renderer.page_id.copied', {id: value}, '已复制: ' + value);
                 pageIdBadge.classList.add('copied');
                 setTimeout(function () {
-                    pageIdBadge.textContent = '页面: ' + value;
+                    pageIdBadge.textContent = _bt('renderer.page_id.label', {id: value}, '页面: ' + value);
                     pageIdBadge.classList.remove('copied');
                 }, 900);
             };

@@ -13,9 +13,340 @@
     'renderer.tab.render': { zh: '渲染', en: 'Render' },
     'renderer.tab.source': { zh: '源文件', en: 'Source' },
     'renderer.tab.diagnostics': { zh: '诊断', en: 'Diagnostics' },
+    'renderer.tab.quickfix': { zh: 'quickfix', en: 'quickfix' },
+    'renderer.code.text': { zh: '文本', en: 'Text' },
+    'renderer.code.code': { zh: '代码', en: 'Code' },
     'renderer.code.copy': { zh: '复制', en: 'Copy' },
     'renderer.code.copied': { zh: '已复制', en: 'Copied' },
+    'renderer.code.copy_failed': { zh: '复制失败', en: 'Copy failed' },
+    'renderer.code.copy_title': { zh: '复制原始文本', en: 'Copy raw text' },
     'renderer.quote.title': { zh: '引用', en: 'Quote' },
+    'renderer.quote.copy_title': { zh: '复制引用文字', en: 'Copy quoted text' },
+    /* Static page shell & sidebar */
+    'renderer.sidebar.aria': { zh: '工程侧边栏', en: 'Project sidebar' },
+    'renderer.sidebar.resizer_aria': { zh: '调整侧边栏宽度', en: 'Resize sidebar' },
+    'renderer.sidebar.collapse_title': { zh: '收起侧边栏（给内容让出宽度）', en: 'Collapse sidebar' },
+    'renderer.sidebar.expand_title': { zh: '展开侧边栏', en: 'Expand sidebar' },
+    'renderer.crumb.console': { zh: '控制台', en: 'Console' },
+    'renderer.crumb.console_title': { zh: '返回控制台', en: 'Back to Console' },
+    'renderer.crumb.project_title': { zh: '项目首页', en: 'Project home' },
+    'renderer.crumb.dir_title': { zh: '打开目录 {dir}', en: 'Open directory {dir}' },
+    'renderer.crumb.home': { zh: '首页', en: 'Home' },
+    'renderer.tools.new_title': { zh: '在当前目录新建笔记', en: 'New note in current directory' },
+    'renderer.tools.new_aria': { zh: '新建笔记', en: 'New note' },
+    'renderer.tools.trash_title': { zh: '回收站', en: 'Trash' },
+    'renderer.tools.trash_aria': { zh: '回收站', en: 'Trash' },
+    'renderer.tools.assets_title': { zh: '清理未引用图片', en: 'Clean unused images' },
+    'renderer.tools.assets_aria': { zh: '资源清理', en: 'Clean assets' },
+    'renderer.search.placeholder': { zh: '搜索...', en: 'Search...' },
+    'renderer.search.cat_btn': { zh: '类别', en: 'Filter' },
+    'renderer.search.cat_title': { zh: '选择搜索类别', en: 'Choose search category' },
+    'renderer.search.help_title': { zh: '搜索帮助', en: 'Search help' },
+    'renderer.search.cat_menu_aria': { zh: '搜索类别', en: 'Search categories' },
+    'renderer.search.cat.all': { zh: '全部', en: 'All' },
+    'renderer.search.cat.chapter': { zh: '章节', en: 'Headings' },
+    'renderer.search.cat.label': { zh: '标签', en: 'Labels' },
+    'renderer.search.cat.index': { zh: '索引', en: 'Index' },
+    'renderer.search.cat.dtag': { zh: '标记', en: 'Tags' },
+    'renderer.search.cat.fn': { zh: '文件/目录', en: 'File / Dir' },
+    'renderer.search.cat.grep': { zh: '全文', en: 'Full-text' },
+    'renderer.search.cat.dgrep': { zh: '当前目录全文', en: 'Dir full-text' },
+    'renderer.search.cat.fname': { zh: '文件名', en: 'Filename' },
+    'renderer.search.cat.dir': { zh: '目录', en: 'Directory' },
+    'renderer.search.cmd_palette': { zh: '命令面板', en: 'Command Palette' },
+    'renderer.sidebar.toc': { zh: '目录', en: 'Contents' },
+    'renderer.sidebar.toc_title': { zh: '显示目录（Ctrl/⌘+Alt+D）', en: 'Show contents (Ctrl/⌘+Alt+D)' },
+    'renderer.sidebar.results': { zh: '搜索结果', en: 'Results' },
+    'renderer.sidebar.results_title': { zh: '显示搜索结果（Ctrl/⌘+Alt+F）', en: 'Show search results (Ctrl/⌘+Alt+F)' },
+    'renderer.sidebar.dtags_title': { zh: '标签', en: 'Tags' },
+    'renderer.tree.open_dir_title': { zh: '打开此目录主页（o）', en: 'Open directory home (o)' },
+    'renderer.tree.open_dir_aria': { zh: '打开 {name} 目录主页', en: 'Open {name} directory home' },
+    'renderer.tree.add_dir_title': { zh: '在此目录新建笔记', en: 'New note in this directory' },
+    'renderer.tree.add_dir_aria': { zh: '在 {name} 新建笔记', en: 'New note in {name}' },
+    'renderer.tree.del_file_title': { zh: '删除这篇笔记（移到回收站）', en: 'Delete note (move to trash)' },
+    'renderer.tree.del_file_aria': { zh: '删除 {title}', en: 'Delete {title}' },
+    'renderer.help.btn_title': { zh: '帮助：从哪开始、快捷键、命令（或按 :help）', en: 'Help: getting started, shortcuts, commands (or :help)' },
+    'renderer.help.topic_search': { zh: '搜索', en: 'search' },
+    'renderer.page_id.loading': { zh: '页面: …', en: 'Window: …' },
+    'renderer.page_id.label': { zh: '页面: {id}', en: 'Window: {id}' },
+    'renderer.page_id.copied': { zh: '已复制: {id}', en: 'Copied: {id}' },
+    'renderer.page_id.title': {
+      zh: '页面 ID: {id}（点击复制，可用于 nmr view/search --id）',
+      en: 'Window ID: {id} (click to copy for nmr view/search --id)'
+    },
+    'renderer.page_id.title_static': {
+      zh: '当前浏览器标签页 ID；点击复制，可用于 nmr view/search --id',
+      en: 'Current browser window ID; click to copy for nmr view/search --id'
+    },
+    'renderer.source_badge.label': { zh: '源: {path}', en: 'Src: {path}' },
+    'renderer.source_badge.title': { zh: '源文件: {path}（点击复制）', en: 'Source file: {path} (click to copy)' },
+    'renderer.delete_cur.title': { zh: '删除当前笔记（移到回收站）', en: 'Delete current note (move to trash)' },
+    'renderer.delete_cur.aria': { zh: '删除当前笔记', en: 'Delete current note' },
+    'renderer.btn.external_title': { zh: '外部编辑器打开当前源文件（Ctrl/⌘+Alt+E）', en: 'Open source in external editor (Ctrl/⌘+Alt+E)' },
+    'renderer.btn.external_aria': { zh: '外部编辑', en: 'External editor' },
+    'renderer.btn.split_title': { zh: '左右分屏，同时查看渲染与源文件', en: 'Split view: render & source side by side' },
+    'renderer.btn.split_aria': { zh: '分屏', en: 'Split' },
+    'renderer.btn.split_on': { zh: '退出分屏', en: 'Exit Split' },
+    'renderer.btn.split_off': { zh: '分屏', en: 'Split' },
+    'renderer.btn.sync_title': { zh: '分屏时双向同步滚动', en: 'Two-way scroll sync in split view' },
+    'renderer.btn.sync_aria': { zh: '同步滚动', en: 'Sync scroll' },
+    'renderer.btn.sync_on': { zh: '同步开', en: 'Sync On' },
+    'renderer.btn.sync_off': { zh: '同步关', en: 'Sync Off' },
+    'renderer.temp.label': { zh: '临时渲染', en: 'Temp View' },
+    'renderer.temp.text': {
+      zh: '此页不属于任何笔记工程，保存会直接写回源文件。',
+      en: 'Standalone temporary view outside watched projects; saving writes directly back to the source file.'
+    },
+    'renderer.temp.all_link': { zh: '所有临时页面', en: 'All Temp Pages' },
+    'renderer.src.save_title': { zh: '保存并退出源码视图', en: 'Save and exit source view' },
+    'renderer.src.save_aria': { zh: '保存并退出', en: 'Save and exit' },
+    'renderer.src.new_title': { zh: '在与当前笔记相同的目录下新建文件', en: 'Create a new note in the same directory' },
+    'renderer.src.paste_title': { zh: '把剪贴板中的图片粘贴到当前笔记目录的 _static', en: 'Paste clipboard image into _static' },
+    'renderer.src.paste_aria': { zh: '粘贴图片', en: 'Paste image' },
+    'renderer.src.import_title': { zh: '把本地文件或 URL 导入到当前笔记目录的 _static', en: 'Import local file or URL into _static' },
+    'renderer.src.import_aria': { zh: '导入资源', en: 'Import asset' },
+    'renderer.src.tpl_img_title': { zh: '在当前笔记目录创建空白模板图片并插入引用', en: 'Create blank template image and insert reference' },
+    'renderer.src.tpl_img_aria': { zh: '插入模板图片', en: 'Insert template image' },
+    'renderer.src.cmdline_title': { zh: '打开命令行（:）；Vim 模式下也可在编辑器内按 :', en: 'Open command line (:)' },
+    'renderer.src.cmdline_aria': { zh: '打开命令行', en: 'Open command line' },
+    'renderer.src.del_title': { zh: '删除磁盘上的当前源文件', en: 'Delete current source file' },
+    'renderer.src.vim_title': {
+      zh: '启用 CodeMirror 内置 Vim 子集（默认关闭；:help 查看命令；偏好会保存在本机）',
+      en: 'Enable built-in Vim keymap (:help for commands; preference saved locally)'
+    },
+    'renderer.src.vim_label': { zh: 'Vim 模式', en: 'Vim Mode' },
+    'renderer.src.ro_title': { zh: '只读（read-only）', en: 'Read-only' },
+    'renderer.err.details': { zh: '详情', en: 'Details' },
+    'renderer.err.copy': { zh: '复制', en: 'Copy' },
+    'renderer.err.copied': { zh: '已复制', en: 'Copied' },
+    'renderer.err.close': { zh: '关闭', en: 'Close' },
+    'renderer.err.count': {
+      zh: '页面脚本错误 {n} 处（显示可能不完整）',
+      en: '{n} page script error(s) (display may be incomplete)'
+    },
+    'renderer.err.unhandled_promise': { zh: '未处理的 Promise 拒绝：', en: 'Unhandled Promise rejection: ' },
+    'renderer.mermaid.src_summary': { zh: '送给渲染器的源码（{n} 行）', en: 'Source passed to renderer ({n} lines)' },
+    'renderer.mermaid.parse_err': { zh: 'Mermaid 解析错误', en: 'Mermaid parse error' },
+    'renderer.mermaid.run_err': { zh: 'Mermaid 运行错误', en: 'Mermaid runtime error' },
+    'renderer.mermaid.syntax_err': { zh: 'Mermaid 语法错误', en: 'Mermaid syntax error' },
+    'renderer.failed_file.title': { zh: '这个文件没能渲染，已跳过。', en: 'Failed to render this file (skipped).' },
+    'renderer.failed_file.hint': {
+      zh: '其他文件不受影响。切到“源文件”页签可以直接看和改源码：保存会以 UTF-8 写回，保存后自动重建本页。',
+      en: 'Other files are unaffected. Switch to the Source tab to inspect and repair the source; saving writes UTF-8 and rebuilds this page.'
+    },
+    'renderer.quickfix.banner_text': { zh: '这是一份 quickfix 清单（{n} 条记录）。', en: 'This is a quickfix list ({n} record(s)).' },
+    'renderer.quickfix.banner_btn': { zh: '作为 quickfix 清单处理', en: 'Open in Quickfix Mode' },
+    'renderer.quickfix.banner_btn_title': {
+      zh: '进入 quickfix 模式：列表逐条定位到源码，改完一条自动标记已处理（放弃可回到普通笔记）',
+      en: 'Enter quickfix mode: step through items in source and mark resolved automatically'
+    },
+    'renderer.quickfix.banner_hint': { zh: '下面是原文', en: 'Raw text below' },
+    'renderer.drawio.placeholder': { zh: 'drawio 图：{src}', en: 'draw.io diagram: {src}' },
+    /* Sidebar search & live reload JS */
+    'renderer.search.index_err': {
+      zh: '无法加载搜索索引（请确认已构建并执行 nmr rebuild）',
+      en: 'Failed to load search index (ensure project is built or run nmr rebuild)'
+    },
+    'renderer.search.dir_snippet': { zh: '目录: {dir}/', en: 'Dir: {dir}/' },
+    'renderer.search.save_view': { zh: '保存视图', en: 'Save View' },
+    'renderer.search.save_view_title': {
+      zh: '把这个查询保存到首页“快捷视图”，以后一键重跑',
+      en: 'Save this query to Quick Views on project home'
+    },
+    'renderer.search.save_view_hint': {
+      zh: '或按 Ctrl/⌘ K 面板里选“保存查询为视图”',
+      en: 'or press Ctrl/⌘ K -> Save Query as View'
+    },
+    'renderer.search.no_results': { zh: '无搜索结果', en: 'No matching results' },
+    'renderer.search.result_count': { zh: '找到 {n} 个结果', en: 'Found {n} result(s)' },
+    'renderer.search.mode.chapter': { zh: '章节标题', en: 'headings' },
+    'renderer.search.mode.label': { zh: '文档标签', en: 'labels' },
+    'renderer.search.mode.index': { zh: '索引词', en: 'index terms' },
+    'renderer.search.mode.dtag': { zh: '文档标签', en: 'tags' },
+    'renderer.search.mode.fname': { zh: '文件名', en: 'filenames' },
+    'renderer.search.mode.fn': { zh: '文件/目录', en: 'files/directories' },
+    'renderer.search.mode.dgrep': { zh: '当前目录全文', en: 'current directory full-text' },
+    'renderer.search.mode_grep': {
+      zh: '全文搜索（正则）：扫描工程里所有笔记的源文件',
+      en: 'Full-text search (regex): scanning all note sources'
+    },
+    'renderer.search.mode_dgrep': {
+      zh: '当前目录全文搜索（正则）：扫描当前目录下的笔记源文件',
+      en: 'Directory full-text search (regex): scanning notes in current directory'
+    },
+    'renderer.search.mode_scoped': {
+      zh: '映射搜索：只在{target}里找；要搜正文用 grep:{q}',
+      en: 'Index search: matching {target} only; use grep:{q} for full text'
+    },
+    'renderer.search.mode_default': {
+      zh: '映射搜索：只在标题、章节、索引词、标签、文件名里找——不是全文',
+      en: 'Index search: matching titles, headings, index terms, tags & filenames'
+    },
+    'renderer.search.searching_grep': { zh: '全文搜索中…', en: 'Searching full text…' },
+    'renderer.search.grep_truncated': { zh: '命中太多，只显示前 {n} 条', en: 'Too many matches; showing first {n}' },
+    'renderer.search.grep_progress': { zh: '已扫描 {scanned}/{total} 个文件', en: 'Scanned {scanned}/{total} files' },
+    'renderer.search.try_fulltext': { zh: '在全文中搜索 “{q}”', en: 'Search full text for “{q}”' },
+    'renderer.search.fallback_offline': { zh: '索引回退（daemon 不可用）', en: 'static index fallback (daemon offline)' },
+    'renderer.search.nmr_link_title': { zh: '在工程内搜索：{q}', en: 'Search in project: {q}' },
+    'renderer.build.failed_status': { zh: '已保存，但后台索引/关系重建失败', en: 'Saved, but background index/relations rebuild failed' },
+    'renderer.build.failed_toast': {
+      zh: '保存已写入，但后台索引/关系重建失败：{err}（可运行 nmr rebuild 重试；页面正文已保存）',
+      en: 'Saved, but background index/relations rebuild failed: {err} (run nmr rebuild to retry)'
+    },
+    'renderer.build.unknown_err': { zh: '未知错误', en: 'unknown error' },
+    'renderer.ref_chip.back': { zh: '← 返回 {from}', en: '← Back to {from}' },
+    'renderer.ref_chip.source': { zh: '来源', en: 'source' },
+    'renderer.ref_chip.back_title': { zh: '回到引用它的页面', en: 'Return to referring page' },
+    'renderer.ref_chip.from': { zh: ' · 来自 {from}', en: ' · from {from}' },
+    'renderer.ref_chip.clear_title': { zh: '清除高亮', en: 'Clear highlight' },
+    'renderer.ref_chip.quote': { zh: '引用 {label}', en: 'Ref {label}' },
+    'renderer.refresh.missing_panel': { zh: '产物缺少渲染面板', en: 'Rendered page missing #nm-panel-render' },
+    /* Diagnostics & Quickfix panel */
+    'renderer.diag.no_issues': { zh: '未发现问题', en: 'No issues found' },
+    'renderer.diag.list_empty': { zh: '列表为空', en: 'List is empty' },
+    'renderer.diag.splitter_title': { zh: '拖动调整源码与诊断的宽度；双击恢复默认', en: 'Drag to resize source & diagnostics; double-click to reset' },
+    'renderer.diag.collapse_title': { zh: '收起诊断列表（给源码让出宽度；点右侧竖条展开）', en: 'Collapse diagnostics list (click vertical strip to expand)' },
+    'renderer.diag.expand_title': { zh: '展开诊断列表', en: 'Expand diagnostics list' },
+    'renderer.diag.strip_label': { zh: '诊断列表 »', en: 'Diagnostics »' },
+    'renderer.diag.all_done': { zh: '全部处理完：{n} 条已处理（x 可恢复当前条）', en: 'All resolved: {n} marked done (press x to undo)' },
+    'renderer.diag.hidden_by_filter': {
+      zh: '{n} 条记录被级别开关隐藏（点 {levels} 按钮或 :filter {cmds} 显示）',
+      en: '{n} record(s) hidden by level filter (click {levels} or run :filter {cmds})'
+    },
+    'renderer.diag.at_last': { zh: '已经是最后一条（按顺序修完即结束，不循环）', en: 'Already at the last item (no wrap-around)' },
+    'renderer.diag.at_first': { zh: '已经是第一条', en: 'Already at the first item' },
+    'renderer.diag.set_only_qfl': { zh: '只能设置 quickfix_level（qfl），如 :set qfl=ewi', en: 'Only quickfix_level (qfl) can be set, e.g. :set qfl=ewi' },
+    'renderer.diag.set_letters': { zh: '级别用字母：e/w/i（显示），如 ewi、ei；空值恢复默认 ew', en: 'Use level letters e/w/i (e.g. ewi, ei); empty resets to ew' },
+    'renderer.diag.relocated_prefix': { zh: '（行号已重定位）', en: '(relocated) ' },
+    'renderer.diag.unreachable': { zh: '该记录的源文件不在任何监控目录，也找不到文件：{path}', en: 'Target file is outside watched directories and not found: {path}' },
+    'renderer.diag.tag_project': { zh: '[工程 {p}] ', en: '[Project {p}] ' },
+    'renderer.diag.tag_external': { zh: '[外部] ', en: '[External] ' },
+    'renderer.diag.tag_adhoc': { zh: '[临时] ', en: '[Ad-hoc] ' },
+    'renderer.diag.tag_file': { zh: '[清单] ', en: '[List] ' },
+    'renderer.diag.tag_done': { zh: '[已处理] ', en: '[Done] ' },
+    'renderer.diag.tag_stale': { zh: '[已过期] ', en: '[Stale] ' },
+    'renderer.diag.click_to_jump': { zh: '点击定位', en: 'Click to jump' },
+    'renderer.diag.filter_show': { zh: '点击显示 {lv}', en: 'Click to show {lv}' },
+    'renderer.diag.filter_hide': { zh: '点击隐藏 {lv}', en: 'Click to hide {lv}' },
+    'renderer.diag.side_by_side': { zh: '与源码并排', en: 'Side-by-Side with Source' },
+    'renderer.diag.side_by_side_title': { zh: '源码与诊断列表左右并排，点记录直接定位到源码行', en: 'Show source and diagnostics side by side' },
+    'renderer.diag.abandon_qf': { zh: '放弃 quickfix 模式', en: 'Exit Quickfix Mode' },
+    'renderer.diag.abandon_qf_title': {
+      zh: '退出列表模式：本标签页不再跟随这份列表，诊断页回到当前笔记的构建期记录',
+      en: 'Exit quickfix list mode and return to this note’s build diagnostics'
+    },
+    'renderer.diag.prev_btn': { zh: '‹ 上一个', en: '‹ Prev' },
+    'renderer.diag.prev_title': { zh: '上一条（不循环）', en: 'Previous item (no wrap)' },
+    'renderer.diag.next_btn': { zh: '下一个 ›', en: 'Next ›' },
+    'renderer.diag.next_title': { zh: '下一条（不循环）；修完一个保存后自动推进', en: 'Next item (no wrap); auto-advances after fix & save' },
+    'renderer.diag.pos_line': { zh: '  行 {line}', en: '  Ln {line}' },
+    'renderer.diag.pos_count': { zh: '{n} 个问题', en: '{n} issue(s)' },
+    'renderer.diag.pos_all_hidden': {
+      zh: '可切换的记录都被级别开关隐藏了（j/k 无目标；点 error/warn/info 按钮或 :filter 显示）',
+      en: 'All navigable items are hidden by level filters (click error/warn/info or :filter)'
+    },
+    'renderer.diag.load_failed': { zh: '列表加载失败：{err}', en: 'Failed to load list: {err}' },
+    'renderer.diag.qf_adhoc_name': { zh: '（临时 {id}）', en: '(ad-hoc {id})' },
+    'renderer.diag.qf_summary': {
+      zh: 'quickfix 列表 {name}：共 {total} 条，{other} 条在其他笔记',
+      en: 'quickfix list {name}: {total} total, {other} in other notes'
+    },
+    'renderer.diag.this_note_suffix': { zh: '（本笔记）', en: ' (this note)' },
+    'renderer.diag.no_records': { zh: '没有问题记录', en: 'No diagnostic records' },
+    'renderer.diag.no_nth': { zh: '没有第 {n} 条问题', en: 'No diagnostic item #{n}' },
+    'renderer.diag.cur_word': { zh: '当前', en: 'current' },
+    'renderer.diag.filter_status': { zh: '显示中: {shown}；隐藏: {hidden}', en: 'Shown: {shown}; Hidden: {hidden}' },
+    'renderer.diag.filter_bad_lv': { zh: '级别只能是 error/warn/info', en: 'Level must be error, warn, or info' },
+    'renderer.diag.filter_hidden': { zh: '隐藏 {lv}', en: 'Hidden {lv}' },
+    'renderer.diag.filter_shown': { zh: '显示 {lv}', en: 'Shown {lv}' },
+    'renderer.diag.no_split': { zh: '本页没有诊断分屏', en: 'Diagnostics split view unavailable on this page' },
+    'renderer.diag.not_in_qf': { zh: '当前不在 quickfix 模式', en: 'Not currently in quickfix mode' },
+    'renderer.diag.usage_next': { zh: '下一条问题（不循环，走到头即修完）', en: 'Next issue (no wrap)' },
+    'renderer.diag.usage_prev': { zh: '上一条问题（不循环）', en: 'Previous issue (no wrap)' },
+    'renderer.diag.usage_set': { zh: 'set quickfix_level=ewi（缩写 qfl）：选择显示的级别，set qfl? 查询', en: 'set quickfix_level=ewi (or qfl): filter levels; set qfl? to query' },
+    'renderer.diag.usage_first': { zh: '第一条', en: 'First issue' },
+    'renderer.diag.usage_last': { zh: '最后一条', en: 'Last issue' },
+    'renderer.diag.usage_goto': { zh: '跳到第 n 条（省略 n 为当前）', en: 'Jump to issue #n (default: current)' },
+    'renderer.diag.usage_filter': { zh: '不带参数列出级别开关；filter info 切换 info 显示', en: 'List level filters, or toggle one (e.g. filter info)' },
+    'renderer.diag.usage_split': { zh: '切换与源码并排', en: 'Toggle side-by-side with source' },
+    'renderer.diag.usage_abandon': { zh: '放弃 quickfix 模式，回到本笔记的诊断', en: 'Exit quickfix mode back to note diagnostics' },
+    'renderer.diag.usage_quit': { zh: '退出诊断视图，回到渲染', en: 'Leave diagnostics view back to Render' },
+    /* Project & directory overview (`overview.py` + `nm-overview.js` + `topics.html`) */
+    'overview.root_dir': { zh: '根目录', en: 'Root' },
+    'overview.home_crumb': { zh: '首页', en: 'Home' },
+    'overview.current_dir_title': { zh: '当前目录 {path}', en: 'Current directory {path}' },
+    'overview.project_home_title': { zh: '项目首页', en: 'Project home' },
+    'overview.default_title': { zh: '项目概览', en: 'Project Overview' },
+    'overview.kind.directory': { zh: '目录', en: 'Directory' },
+    'overview.kind.tag': { zh: '标签', en: 'Tag' },
+    'overview.kind.index': { zh: '索引', en: 'Index' },
+    'overview.kind.chapter': { zh: '章节', en: 'Section' },
+    'overview.kind.document': { zh: '文档', en: 'Document' },
+    'overview.kind.other': { zh: '其他', en: 'Other' },
+    'overview.project_stats': {
+      zh: '{docs} 篇文档 · {chapters} 个章节 · {tags} 个标签 · {indices} 个索引词 · {links} 条内部链接',
+      en: '{docs} docs · {chapters} sections · {tags} tags · {indices} index terms · {links} internal links'
+    },
+    'overview.gs.title': { zh: '第一次来？', en: 'New here?' },
+    'overview.gs.help_home': { zh: '帮助首页', en: 'Help Home' },
+    'overview.gs.shortcuts': { zh: '快捷键', en: 'Shortcuts' },
+    'overview.gs.search': { zh: '搜索语法', en: 'Search Syntax' },
+    'overview.gs.diag': { zh: '诊断与 Quickfix', en: 'Diagnostics & Quickfix' },
+    'overview.gs.tip': {
+      zh: '任何页面按 <code>:</code> 再输入 <code>help</code> 也能随时打开帮助。',
+      en: 'Press <code>:</code> and type <code>help</code> on any page to open Help.'
+    },
+    'overview.gs.close_title': { zh: '本次重建不再显示', en: 'Dismiss until next rebuild' },
+    'overview.dir.heading': { zh: '目录概览', en: 'Directory Overview' },
+    'overview.dir.hint': {
+      zh: '从中心向外展示目录层级；圆直径表示文档数，蓝色表示重要目录，绿色圆点表示近期修改。点击有子目录的节点可将它设为新的根；叶子节点打开侧边栏，返回按钮回到上一视图。',
+      en: 'Radial directory hierarchy from center outward: circle size reflects document count, blue highlights major directories, and green dots mark recent updates. Click a directory node to focus it; use Back to return.'
+    },
+    'overview.dir.back': { zh: '← 返回', en: '← Back' },
+    'overview.dir.root': { zh: '⌂ 根', en: '⌂ Root' },
+    'overview.dir.locate_sidebar': { zh: '侧栏定位', en: 'Locate in Sidebar' },
+    'overview.dir.scale': { zh: '比例', en: 'Zoom' },
+    'overview.dir.fit': { zh: '适应', en: 'Fit' },
+    'overview.dir.graph_aria': { zh: '目录关系图', en: 'Directory hierarchy graph' },
+    'overview.dir.node_title_base': { zh: '{name}：{docs} 篇，{sections} 节', en: '{name}: {docs} docs, {sections} sections' },
+    'overview.dir.node_title_recent': { zh: '近 {days} 天 {n} 篇', en: '{n} in last {days}d' },
+    'overview.dir.node_title_date': { zh: '最近 {date}', en: 'updated {date}' },
+    'overview.dir.node_title_inlinks': { zh: '被引 {n}', en: '{n} backlinks' },
+    'overview.dir.node_title_sep': { zh: '；', en: '; ' },
+    'overview.dir.children_label': { zh: '相关目录', en: 'Subdirectories' },
+    'overview.dir.summary_stats': {
+      zh: '{docs} 篇文档 · {sections} 节 · {dirs} 个子目录',
+      en: '{docs} docs · {sections} sections · {dirs} subdirs'
+    },
+    'overview.dir.no_index': {
+      zh: '这个目录没有入口文档（按 index.rst、index.md、README.rst、README.md 的顺序找）。',
+      en: 'No directory index document found (searched index.rst, index.md, README.rst, README.md).'
+    },
+    'overview.dir.index_prefix': { zh: '目录入口：', en: 'Directory Entry: ' },
+    'overview.dir.read_as_note': { zh: '作为笔记阅读 →', en: 'Open as Note →' },
+    'overview.themes.heading': { zh: '主题', en: 'Topics' },
+    'overview.themes.view_topic': { zh: '查看该主题全部内容 →', en: 'View all in topic →' },
+    'overview.themes.view_all': { zh: '查看全部主题 →', en: 'View all topics →' },
+    'overview.core.heading': { zh: '核心文档', en: 'Core Documents' },
+    'overview.core.meta': { zh: ' {chapters} 节 · 被引 {inlinks} 次', en: ' {chapters} sections · {inlinks} backlinks' },
+    'overview.recent.heading': { zh: '最近更新', en: 'Recently Updated' },
+    'overview.topics.page_title': { zh: '主题概览 - {project}', en: 'Topics Overview - {project}' },
+    'overview.topics.back_home': { zh: '← 返回项目首页', en: '← Back to Project Home' },
+    'overview.topics.stats': {
+      zh: '{docs} 篇文档 · {chapters} 个章节 · {topics} 个主题',
+      en: '{docs} docs · {chapters} sections · {topics} topics'
+    },
+    'overview.topics.empty': {
+      zh: '当前工程没有独立的标签/章节主题；请使用首页的目录概览定位内容。',
+      en: 'No standalone tag or section topics found; use the Directory Overview on the home page.'
+    },
+    'overview.topics.count': { zh: '{docs} 篇 · {sections} 节', en: '{docs} docs · {sections} sections' },
+    'overview.topics.docs_only': { zh: '{docs} 篇', en: '{docs} docs' },
+    'overview.topics.has_more': {
+      zh: '该主题还有更多文档；请使用首页目录树或搜索继续查看。',
+      en: 'More documents exist in this topic; use the sidebar tree or search to explore all.'
+    },
+    'overview.topics.more_heading': { zh: '更多主题', en: 'More Topics' },
     'web.config.language.label': { zh: '界面语言', en: 'UI Language' },
     'web.config.language.auto': { zh: '自动（跟随系统 Locale）', en: 'Auto (follow system locale)' },
     'web.config.language.zh': { zh: '简体中文', en: '简体中文 (Chinese)' },
@@ -321,19 +652,34 @@
     return text;
   }
 
-  function applyNode(el) {
-    if (!el || !el.getAttribute) return;
-    var textKey = el.getAttribute('data-i18n');
-    if (textKey) el.textContent = t(textKey);
-    var titleKey = el.getAttribute('data-i18n-title');
-    if (titleKey) el.setAttribute('title', t(titleKey));
-    var phKey = el.getAttribute('data-i18n-placeholder');
-    if (phKey) el.setAttribute('placeholder', t(phKey));
-    var ariaKey = el.getAttribute('data-i18n-aria-label');
-    if (ariaKey) el.setAttribute('aria-label', t(ariaKey));
+  function readParams(el) {
+    var raw = el.getAttribute('data-i18n-params');
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch (e) { return null; }
   }
 
-  var SELECTOR = '[data-i18n],[data-i18n-title],[data-i18n-placeholder],[data-i18n-aria-label]';
+  function applyNode(el) {
+    if (!el || !el.getAttribute) return;
+    var params = readParams(el);
+    var textKey = el.getAttribute('data-i18n');
+    if (textKey) {
+      var val = t(textKey, params);
+      el.textContent = val;
+      if (el.getAttribute('data-nm-copy-label') !== null) {
+        el.setAttribute('data-nm-copy-label', val);
+      }
+    }
+    var htmlKey = el.getAttribute('data-i18n-html');
+    if (htmlKey) el.innerHTML = t(htmlKey, params);
+    var titleKey = el.getAttribute('data-i18n-title');
+    if (titleKey) el.setAttribute('title', t(titleKey, params));
+    var phKey = el.getAttribute('data-i18n-placeholder');
+    if (phKey) el.setAttribute('placeholder', t(phKey, params));
+    var ariaKey = el.getAttribute('data-i18n-aria-label');
+    if (ariaKey) el.setAttribute('aria-label', t(ariaKey, params));
+  }
+
+  var SELECTOR = '[data-i18n],[data-i18n-html],[data-i18n-title],[data-i18n-placeholder],[data-i18n-aria-label]';
 
   function applyDom(root) {
     var scope = root || document;

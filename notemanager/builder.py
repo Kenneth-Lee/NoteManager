@@ -936,9 +936,9 @@ def _failed_file_placeholder(fi: FileInfo, error: str) -> dict:
     diag = ReviewSet(source_rel=rel)
     diag.add("error", error, line=1)
     esc = error.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    body = ('<div class="nm-warning"><p><strong>这个文件没能渲染，已跳过。</strong></p>'
+    body = ('<div class="nm-warning"><p><strong data-i18n="renderer.failed_file.title">这个文件没能渲染，已跳过。</strong></p>'
             f'<p>{esc}</p>'
-            '<p>其他文件不受影响。切到“源文件”页签可以直接看和改源码：保存会以 UTF-8 写回，'
+            '<p data-i18n="renderer.failed_file.hint">其他文件不受影响。切到“源文件”页签可以直接看和改源码：保存会以 UTF-8 写回，'
             '保存后自动重建本页。</p></div>')
     # 源码照给（解码失败的字节按替换字符显示）：渲染失败不等于不让看、不让改——用户在
     # 源码页签里改好保存，页面就重建了。读都读不到（IO 错误）才给空。
@@ -977,12 +977,14 @@ def _render_file(fi: FileInfo, *, with_review: bool = True) -> dict:
         if is_quickfix:
             n_records = len(parse_quickfix(content))
             esc_rel = qf_rel.replace("&", "&amp;").replace('"', "&quot;")
+            qf_params = html_escape(json.dumps({"n": n_records}, ensure_ascii=False), quote=True)
             result["body"] = (
-                f'<p class="nm-quickfix-note">这是一份 quickfix 清单（{n_records} 条记录）。'
+                f'<p class="nm-quickfix-note"><span data-i18n="renderer.quickfix.banner_text" data-i18n-params="{qf_params}">这是一份 quickfix 清单（{n_records} 条记录）。</span>'
                 f'<button type="button" class="nm-diag-split-btn" data-nm-qf-open="{esc_rel}" '
+                f'data-i18n="renderer.quickfix.banner_btn" data-i18n-title="renderer.quickfix.banner_btn_title" '
                 f'title="进入 quickfix 模式：列表逐条定位到源码，改完一条自动标记已处理（放弃可回到普通笔记）">'
                 f'作为 quickfix 清单处理</button>'
-                f'<span class="nm-quickfix-hint">下面是原文</span></p>' + result["body"])
+                f'<span class="nm-quickfix-hint" data-i18n="renderer.quickfix.banner_hint">下面是原文</span></p>' + result["body"])
             result["quickfix_file"] = qf_rel
     else:
         result = render_md(content, str(fi.rel_path), diag)
@@ -1032,7 +1034,8 @@ def _convert_drawio_images(body: str, source: str) -> str:
         ln = line_of(src)
         if ln:
             attrs += " data-nm-line=%d" % ln
-        return '<div class="nm-drawio"' + attrs + '><div class="nm-drawio-placeholder">drawio 图：' + src + "</div></div>"
+        src_params = html_escape(json.dumps({"src": src}, ensure_ascii=False), quote=True)
+        return '<div class="nm-drawio"' + attrs + '><div class="nm-drawio-placeholder" data-i18n="renderer.drawio.placeholder" data-i18n-params="' + src_params + '">drawio 图：' + src + "</div></div>"
 
     body = _DRAWIO_IMG_RE.sub(repl, body)
     # 图片独占一段时 <p><div>…</div></p> 不合法，去掉外层段落
@@ -2000,6 +2003,7 @@ def _ensure_overview_assets(html_dir) -> None:
     if (
         ".nm-overview" not in css
         or not (static_dir / "nm-i18n.js").is_file()
+        or "renderer.search.index_err" not in js
         or "nmRevealSidebarDir" not in js
         or "/api/ws" not in js
         or "Radial directory graph" not in overview_js
@@ -2127,14 +2131,19 @@ def _render_tree(node, depth, parent_path="", interactive=True):
             open_btn = ""
             add_btn = ""
             if interactive:
+                name_params = html_escape(json.dumps({"name": name}, ensure_ascii=False), quote=True)
                 open_btn = (
                     f'<button type="button" class="nm-tree-open" '
                     f'data-nm-open-dir="{html_escape(child_path, quote=True)}" '
+                    f'data-i18n-title="renderer.tree.open_dir_title" '
+                    f'data-i18n-aria-label="renderer.tree.open_dir_aria" data-i18n-params="{name_params}" '
                     f'title="打开此目录主页（o）" aria-label="打开 {html_escape(name, quote=True)} 目录主页">→</button>'
                 )
                 add_btn = (
                     f'<button type="button" class="nm-tree-add" '
                     f'data-nm-add-dir="{html_escape(child_path, quote=True)}" '
+                    f'data-i18n-title="renderer.tree.add_dir_title" '
+                    f'data-i18n-aria-label="renderer.tree.add_dir_aria" data-i18n-params="{name_params}" '
                     f'title="在此目录新建笔记" aria-label="在 {html_escape(name, quote=True)} 新建笔记">+</button>'
                 )
             parts.append(
@@ -2155,10 +2164,13 @@ def _render_tree(node, depth, parent_path="", interactive=True):
             )
             delete_btn = ""
             if source and interactive:
+                del_params = html_escape(json.dumps({"title": title}, ensure_ascii=False), quote=True)
                 delete_btn = (
                     f'<button type="button" class="nm-file-del" '
                     f'data-nm-delete-source="{html_escape(str(source), quote=True)}" '
                     f'data-nm-delete-title="{html_escape(title, quote=True)}" '
+                    f'data-i18n-title="renderer.tree.del_file_title" '
+                    f'data-i18n-aria-label="renderer.tree.del_file_aria" data-i18n-params="{del_params}" '
                     f'title="删除这篇笔记（移到回收站）" aria-label="删除 {html_escape(title, quote=True)}">×</button>'
                 )
             parts.append(
@@ -3311,6 +3323,9 @@ window.nmRevealSidebarDir = function(id) {
     var debounceTimer = null;
 
     var prefix = window.NM_PREFIX || '';
+    function _st(key, params, fallback) {
+        return window.NmI18n ? window.NmI18n.t(key, params) : fallback;
+    }
 
     var TYPE_LABELS = {
         chapter: '章节',
@@ -3322,6 +3337,17 @@ window.nmRevealSidebarDir = function(id) {
         fname: '文件名',
         fn: '文件/目录',
         dir: '目录'
+    };
+    var TYPE_KEYS = {
+        chapter: 'renderer.search.cat.chapter',
+        label: 'renderer.search.cat.label',
+        index: 'renderer.search.cat.index',
+        dtag: 'renderer.search.cat.dtag',
+        grep: 'renderer.search.cat.grep',
+        dgrep: 'renderer.search.cat.dgrep',
+        fname: 'renderer.search.cat.fname',
+        fn: 'renderer.search.cat.fn',
+        dir: 'renderer.search.cat.dir'
     };
 
     function escapeHtml(s) {
@@ -3337,7 +3363,9 @@ window.nmRevealSidebarDir = function(id) {
         console.error(err || 'search index load failed');
         setSidebarView('results');
         if (sidebarResults) {
-            sidebarResults.innerHTML = '<div class="nm-no-results">无法加载搜索索引（请确认已构建并执行 nmr rebuild）</div>';
+            sidebarResults.innerHTML = '<div class="nm-no-results">' +
+                escapeHtml(_st('renderer.search.index_err', null, '无法加载搜索索引（请确认已构建并执行 nmr rebuild）')) +
+                '</div>';
         }
     }
 
@@ -3571,7 +3599,7 @@ window.nmRevealSidebarDir = function(id) {
                         title: dir.split('/').pop(),
                         path: 'index.html#nm-dir=' + encodeURIComponent(dir),
                         text: dir + '/',
-                        snippet: '目录: ' + dir + '/'
+                        snippet: _st('renderer.search.dir_snippet', {dir: dir}, '目录: ' + dir + '/')
                     });
                 }
                 var parentSlash = dir.lastIndexOf('/');
@@ -3625,8 +3653,9 @@ window.nmRevealSidebarDir = function(id) {
     }
 
     function typeBadge(type) {
-        var label = TYPE_LABELS[type] || type;
-        return '<span class="nm-type-badge nm-type-' + type + '">' + label + '</span>';
+        var key = TYPE_KEYS[type];
+        var label = key ? _st(key, null, TYPE_LABELS[type] || type) : (TYPE_LABELS[type] || type);
+        return '<span class="nm-type-badge nm-type-' + type + '">' + escapeHtml(label) + '</span>';
     }
 
     function saveViewButton(query) {
@@ -3636,14 +3665,17 @@ window.nmRevealSidebarDir = function(id) {
         if (!q) return '';
         return '<div class="nm-result-save">' +
             '<button type="button" class="nm-save-view-btn" data-nm-save-query="' +
-            escAttr(q) + '" title="把这个查询保存到首页“快捷视图”，以后一键重跑">保存视图</button>' +
-            '<span class="nm-result-save-hint">或按 Ctrl/⌘ K 面板里选“保存查询为视图”</span>' +
+            escAttr(q) + '" title="' + escAttr(_st('renderer.search.save_view_title', null, '把这个查询保存到首页“快捷视图”，以后一键重跑')) + '">' +
+            escapeHtml(_st('renderer.search.save_view', null, '保存视图')) + '</button>' +
+            '<span class="nm-result-save-hint">' + escapeHtml(_st('renderer.search.save_view_hint', null, '或按 Ctrl/⌘ K 面板里选“保存查询为视图”')) + '</span>' +
             '</div>';
     }
 
     function renderResults(query, results) {
-        if (!results.length) return '<div class="nm-no-results">无搜索结果</div>' + saveViewButton(query);
-        var html = '<div class="nm-result-count">找到 ' + results.length + ' 个结果</div>' +
+        if (!results.length) {
+            return '<div class="nm-no-results">' + escapeHtml(_st('renderer.search.no_results', null, '无搜索结果')) + '</div>' + saveViewButton(query);
+        }
+        var html = '<div class="nm-result-count">' + escapeHtml(_st('renderer.search.result_count', {n: results.length}, '找到 ' + results.length + ' 个结果')) + '</div>' +
             saveViewButton(query);
         var parsedQuery = parseQuery(query).query;
         for (var i = 0; i < results.length; i++) {
@@ -3687,10 +3719,15 @@ window.nmRevealSidebarDir = function(id) {
         }
         var text;
         if (!parsed || !parsed.query) text = '';
-        else if (parsed.type === 'grep') text = '全文搜索（正则）：扫描工程里所有笔记的源文件' + (extra ? ' · ' + extra : '');
-        else if (parsed.type === 'dgrep') text = '当前目录全文搜索（正则）：扫描当前目录下的笔记源文件' + (extra ? ' · ' + extra : '');
-        else if (parsed.type) text = '映射搜索：只在' + (MODE_LABELS[parsed.type] || parsed.type) + '里找；要搜正文用 grep:' + parsed.query;
-        else text = '映射搜索：只在标题、章节、索引词、标签、文件名里找——不是全文';
+        else if (parsed.type === 'grep') text = _st('renderer.search.mode_grep', null, '全文搜索（正则）：扫描工程里所有笔记的源文件') + (extra ? ' · ' + extra : '');
+        else if (parsed.type === 'dgrep') text = _st('renderer.search.mode_dgrep', null, '当前目录全文搜索（正则）：扫描当前目录下的笔记源文件') + (extra ? ' · ' + extra : '');
+        else if (parsed.type) {
+            var mKey = 'renderer.search.mode.' + parsed.type;
+            var targetName = _st(mKey, null, MODE_LABELS[parsed.type] || parsed.type);
+            text = _st('renderer.search.mode_scoped', {target: targetName, q: parsed.query}, '映射搜索：只在' + targetName + '里找；要搜正文用 grep:' + parsed.query);
+        } else {
+            text = _st('renderer.search.mode_default', null, '映射搜索：只在标题、章节、索引词、标签、文件名里找——不是全文');
+        }
         modeLine.textContent = text;
     }
 
@@ -3710,7 +3747,7 @@ window.nmRevealSidebarDir = function(id) {
         var myToken = ++grepState.token;
         grepState.since = 0;
         sidebarResults._grepResults = [];
-        if (sidebarResults) sidebarResults.innerHTML = '<div class="nm-no-results">全文搜索中…</div>';
+        if (sidebarResults) sidebarResults.innerHTML = '<div class="nm-no-results">' + escapeHtml(_st('renderer.search.searching_grep', null, '全文搜索中…')) + '</div>';
         setSidebarView('results', true);
         if (project == null) {
             fallbackIndexFromFulltext(q, false, myToken);
@@ -3741,7 +3778,9 @@ window.nmRevealSidebarDir = function(id) {
                     grepState.since = d.total_results || 0;
                     var rs = sidebarResults._grepResults.concat(d.results || []);
                     sidebarResults._grepResults = rs;
-                    var tip = d.done ? (d.truncated ? '命中太多，只显示前 ' + rs.length + ' 条' : '') : ('已扫描 ' + (d.scanned || 0) + '/' + (d.total || 0) + ' 个文件');
+                    var tip = d.done
+                        ? (d.truncated ? _st('renderer.search.grep_truncated', {n: rs.length}, '命中太多，只显示前 ' + rs.length + ' 条') : '')
+                        : _st('renderer.search.grep_progress', {scanned: d.scanned || 0, total: d.total || 0}, '已扫描 ' + (d.scanned || 0) + '/' + (d.total || 0) + ' 个文件');
                     updateSearchMode({type: searchType, query: pattern}, tip);
                     if (d.error && !rs.length) {
                         sidebarResults.innerHTML = '<div class="nm-no-results">' + escapeHtml(d.error) + '</div>';
@@ -3769,7 +3808,9 @@ window.nmRevealSidebarDir = function(id) {
         var parsedNow = parseQuery(q);
         if (!parsedNow.type && parsedNow.query && results.length < 3) {
             html += '<button type="button" class="nm-fulltext-suggest" data-nm-query="' +
-                escAttr(parsedNow.query) + '">在全文中搜索 “' + escapeHtml(parsedNow.query) + '”</button>';
+                escAttr(parsedNow.query) + '">' +
+                escapeHtml(_st('renderer.search.try_fulltext', {q: parsedNow.query}, '在全文中搜索 “' + parsedNow.query + '”')) +
+                '</button>';
         }
         if (sidebarResults) sidebarResults.innerHTML = html;
         setSidebarView('results', true);
@@ -3786,7 +3827,7 @@ window.nmRevealSidebarDir = function(id) {
     function fallbackIndexFromFulltext(q, openFirst, token) {
         return resolveIndexSearch(q).then(function(results) {
             if (token !== grepState.token) return;
-            updateSearchMode(parseQuery(q), '索引回退（daemon 不可用）');
+            updateSearchMode(parseQuery(q), _st('renderer.search.fallback_offline', null, '索引回退（daemon 不可用）'));
             renderSearchResults(q, results, openFirst);
         }).catch(showIndexLoadError);
     }
@@ -3997,8 +4038,16 @@ window.nmRevealSidebarDir = function(id) {
         try { searchInput.focus(); } catch (e) {}
     });
     document.querySelectorAll('#nm-panel-render a[href^="nmr:"]').forEach(function(a) {
-        a.title = '在工程内搜索：' + a.getAttribute('href').slice(4);
+        var q0 = a.getAttribute('href').slice(4);
+        a.title = _st('renderer.search.nmr_link_title', {q: q0}, '在工程内搜索：' + q0);
     });
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+        window.NmI18n.onChange(function() {
+            window.nmRefreshSearchResults();
+            var qCur = String(searchInput.value || '').trim();
+            if (qCur) updateSearchMode(parseQuery(qCur));
+        });
+    }
     document.addEventListener('click', function(event) {
         var badge = event.target.closest && event.target.closest('.nm-dtag-badge');
         if (!badge) return;
@@ -4139,8 +4188,9 @@ window.nmRevealSidebarDir = function(id) {
             if (data.project !== undefined && data.project !== null && cur !== data.project) return;
             window.__nmSelfSaveGlobalsPending = false;
             var st = document.getElementById('nm-source-status');
-            if (st) { st.textContent = '已保存，但后台索引/关系重建失败'; st.style.color = '#f88'; }
-            var msg = '保存已写入，但后台索引/关系重建失败：' + (data.error || '未知错误');
+            if (st) { st.textContent = _st('renderer.build.failed_status', null, '已保存，但后台索引/关系重建失败'); st.style.color = '#f88'; }
+            var errMsg = data.error || _st('renderer.build.unknown_err', null, '未知错误');
+            var msg = _st('renderer.build.failed_toast', {err: errMsg}, '保存已写入，但后台索引/关系重建失败：' + errMsg + '（可运行 nmr rebuild 重试；页面正文已保存）');
             var el = document.getElementById('nm-build-toast');
             if (!el) {
                 el = document.createElement('div');
@@ -4151,7 +4201,7 @@ window.nmRevealSidebarDir = function(id) {
                     + 'font:12px/1.5 -apple-system,"Segoe UI",sans-serif;padding:8px 10px;';
                 document.body.appendChild(el);
             }
-            el.textContent = msg + '（可运行 nmr rebuild 重试；页面正文已保存）';
+            el.textContent = msg;
             clearTimeout(el._nmTimer);
             el._nmTimer = setTimeout(function() {
                 if (el.parentNode) el.parentNode.removeChild(el);
@@ -4235,6 +4285,9 @@ window.nmRevealSidebarDir = function(id) {
     var c = document.getElementById('nm-ref-chip'); if (c) c.parentNode.removeChild(c);
     try { var u = new URL(location.href); u.searchParams.delete('highlight'); history.replaceState(null, '', u.pathname + (u.search ? '?' + u.search : '') + u.hash); } catch (e) {}
   }
+  function _hlT(key, params, fallback) {
+    return window.NmI18n ? window.NmI18n.t(key, params) : fallback;
+  }
   function addChip(text) {
     var bar = document.querySelector('.nm-tabs-left');
     if (!bar || document.getElementById('nm-ref-chip')) return;
@@ -4242,15 +4295,18 @@ window.nmRevealSidebarDir = function(id) {
     var from = qs('from'), fromUrl = qs('from_url');
     if (fromUrl && history.length > 1) {
       /* 同页切换来的：后退回到原页（滚动位置由 bfcache 恢复）；没有历史就按地址跳 */
-      var back = document.createElement('a'); back.href = fromUrl; back.textContent = '← 返回 ' + (from || '来源');
-      back.title = '回到引用它的页面'; back.className = 'nm-ref-back';
+      var srcName = from || _hlT('renderer.ref_chip.source', null, '来源');
+      var back = document.createElement('a'); back.href = fromUrl;
+      back.textContent = _hlT('renderer.ref_chip.back', {from: srcName}, '← 返回 ' + srcName);
+      back.title = _hlT('renderer.ref_chip.back_title', null, '回到引用它的页面'); back.className = 'nm-ref-back';
       back.addEventListener('click', function (ev) { ev.preventDefault(); history.back(); });
       span.appendChild(back);
       span.appendChild(document.createTextNode(' · ' + text));
     } else {
-      span.textContent = text + (from ? ' · 来自 ' + from : '');
+      span.textContent = text + (from ? _hlT('renderer.ref_chip.from', {from: from}, ' · 来自 ' + from) : '');
     }
-    var x = document.createElement('button'); x.type = 'button'; x.className = 'nm-ref-chip-close'; x.textContent = '×'; x.title = '清除高亮';
+    var x = document.createElement('button'); x.type = 'button'; x.className = 'nm-ref-chip-close'; x.textContent = '×';
+    x.title = _hlT('renderer.ref_chip.clear_title', null, '清除高亮');
     x.addEventListener('click', function (ev) { ev.stopPropagation(); clearHighlight(); });
     span.appendChild(x);
     bar.appendChild(span);
@@ -4260,7 +4316,7 @@ window.nmRevealSidebarDir = function(id) {
     var r = locateRange(a, b);
     var label = 'L' + a + (b > a ? '-' + b : '');
     var from = qs('from'); if (from) { try { from = decodeURIComponent(from); } catch (e) {} }
-    addChip('引用 ' + label + (from ? ' · 来自 ' + from : ''));
+    addChip(_hlT('renderer.ref_chip.quote', {label: label}, '引用 ' + label) + (from ? _hlT('renderer.ref_chip.from', {from: from}, ' · 来自 ' + from) : ''));
     if (r) {
       var blocks = topLevelBlocks(document.getElementById('nm-panel-render'));
       var si = blocks.indexOf(r.start), ei = blocks.indexOf(r.end);
@@ -4327,6 +4383,9 @@ window.nmRevealSidebarDir = function(id) {
         else fn();
     }
     ready(function () {
+        function _lt(key, params, fallback) {
+            return window.NmI18n ? window.NmI18n.t(key, params) : fallback;
+        }
         var body = document.body;
         var splitBtn = document.getElementById('nm-split-btn');
         var renderPanel = document.getElementById('nm-panel-render');
@@ -4370,7 +4429,7 @@ window.nmRevealSidebarDir = function(id) {
             body.classList.toggle('nm-split', !!on);
             if (splitBtn) {
                 splitBtn.classList.toggle('active', !!on);
-                splitBtn.textContent = on ? '\u9000\u51fa\u5206\u5c4f' : '\u5206\u5c4f';
+                splitBtn.textContent = _lt(on ? 'renderer.btn.split_on' : 'renderer.btn.split_off', null, on ? '\u9000\u51fa\u5206\u5c4f' : '\u5206\u5c4f');
             }
             refreshViewFlag();
             if (on) {
@@ -4429,7 +4488,7 @@ window.nmRevealSidebarDir = function(id) {
                 var wt = document.querySelector('.nm-tab[data-tab="warnings"]');
                 if (wt) wt.classList.add('active');
                 if (warningsPanel) warningsPanel.classList.add('active');
-                if (splitBtn) { splitBtn.classList.remove('active'); splitBtn.textContent = '\u5206\u5c4f'; }
+                if (splitBtn) { splitBtn.classList.remove('active'); splitBtn.textContent = _lt('renderer.btn.split_off', null, '\u5206\u5c4f'); }
                 hookCM();
             }
             body.classList.toggle('nm-split-diag', !!on);
@@ -4466,7 +4525,9 @@ window.nmRevealSidebarDir = function(id) {
             var panels = document.querySelector('.nm-tab-panels');
             if (!panels || !warningsPanel) return;
             if (!document.getElementById('nm-diag-splitter')) {
-                var sp = document.createElement('div'); sp.id = 'nm-diag-splitter'; sp.title = '拖动调整源码与诊断的宽度；双击恢复默认';
+                var sp = document.createElement('div'); sp.id = 'nm-diag-splitter';
+                sp.setAttribute('data-i18n-title', 'renderer.diag.splitter_title');
+                sp.title = _lt('renderer.diag.splitter_title', null, '拖动调整源码与诊断的宽度；双击恢复默认');
                 sp.addEventListener('pointerdown', function (ev) {
                     ev.preventDefault(); try { sp.setPointerCapture(ev.pointerId); } catch (e) {} sp.classList.add('dragging');
                   var move = function (e) {
@@ -4482,10 +4543,15 @@ window.nmRevealSidebarDir = function(id) {
             }
             if (!document.getElementById('nm-diag-collapse-btn')) {
                 var cb = document.createElement('button'); cb.type = 'button'; cb.id = 'nm-diag-collapse-btn';
-                cb.className = 'nm-diag-split-btn'; cb.textContent = '«'; cb.title = '收起诊断列表（给源码让出宽度；点右侧竖条展开）';
+                cb.className = 'nm-diag-split-btn'; cb.textContent = '«';
+                cb.setAttribute('data-i18n-title', 'renderer.diag.collapse_title');
+                cb.title = _lt('renderer.diag.collapse_title', null, '收起诊断列表（给源码让出宽度；点右侧竖条展开）');
                 cb.addEventListener('click', function () { setDiagCollapsed(true); });
-                var strip = document.createElement('div'); strip.id = 'nm-diag-strip'; strip.title = '展开诊断列表';
-                strip.textContent = '诊断列表 »';
+                var strip = document.createElement('div'); strip.id = 'nm-diag-strip';
+                strip.setAttribute('data-i18n', 'renderer.diag.strip_label');
+                strip.setAttribute('data-i18n-title', 'renderer.diag.expand_title');
+                strip.title = _lt('renderer.diag.expand_title', null, '展开诊断列表');
+                strip.textContent = _lt('renderer.diag.strip_label', null, '诊断列表 »');
                 strip.addEventListener('click', function () { setDiagCollapsed(false); });
                 warningsPanel.insertBefore(cb, warningsPanel.firstChild);
                 warningsPanel.insertBefore(strip, warningsPanel.firstChild);
@@ -4522,7 +4588,7 @@ window.nmRevealSidebarDir = function(id) {
                 .then(function (html) {
                     var doc = new DOMParser().parseFromString(html, 'text/html');
                     var fresh = doc.getElementById('nm-panel-render');
-                    if (!fresh) throw new Error('产物缺少渲染面板');
+                    if (!fresh) throw new Error(_lt('renderer.refresh.missing_panel', null, '产物缺少渲染面板'));
                     renderPanel.innerHTML = fresh.innerHTML;
                     if (doc.title) {
                         if (typeof window.nmSetPageTitle === 'function') {
@@ -4548,16 +4614,26 @@ window.nmRevealSidebarDir = function(id) {
                     if (oldToc && freshToc) {
                         var tocScroll = oldToc.scrollTop;
                         oldToc.innerHTML = freshToc.innerHTML;
+                        if (window.NmI18n && typeof window.NmI18n.applyDom === 'function') {
+                            try { window.NmI18n.applyDom(oldToc); } catch (e) {}
+                        }
                         oldToc.scrollTop = tocScroll;
                     }
                     var oldDtags = document.querySelector('.nm-sidebar .nm-sidebar-dtags');
                     var freshDtags = doc.querySelector('.nm-sidebar .nm-sidebar-dtags');
                     if (oldDtags && freshDtags) {
                         oldDtags.innerHTML = freshDtags.innerHTML;
+                        if (window.NmI18n && typeof window.NmI18n.applyDom === 'function') {
+                            try { window.NmI18n.applyDom(oldDtags); } catch (e) {}
+                        }
                     } else if (oldDtags) {
                         oldDtags.remove();
                     } else if (freshDtags && oldToc && oldToc.parentNode) {
-                        oldToc.parentNode.insertBefore(freshDtags.cloneNode(true), oldToc.nextSibling);
+                        var clonedDtags = freshDtags.cloneNode(true);
+                        if (window.NmI18n && typeof window.NmI18n.applyDom === 'function') {
+                            try { window.NmI18n.applyDom(clonedDtags); } catch (e) {}
+                        }
+                        oldToc.parentNode.insertBefore(clonedDtags, oldToc.nextSibling);
                     }
                     if (typeof window.nmReloadRelations === 'function') {
                         // #nm-related 在渲染面板里，刚被 innerHTML 换成新的空节点。
@@ -4920,7 +4996,16 @@ window.nmRevealSidebarDir = function(id) {
             var show = body.classList.contains('nm-split') && !!window.__nmCM;
             syncBtn.style.display = show ? '' : 'none';
             syncBtn.classList.toggle('active', syncEnabled);
-            syncBtn.textContent = syncEnabled ? '\u540c\u6b65\u5f00' : '\u540c\u6b65\u5173';
+            syncBtn.textContent = _lt(syncEnabled ? 'renderer.btn.sync_on' : 'renderer.btn.sync_off', null, syncEnabled ? '\u540c\u6b65\u5f00' : '\u540c\u6b65\u5173');
+        }
+        if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+            window.NmI18n.onChange(function () {
+                refreshSyncBtn();
+                if (splitBtn && !splitBtn.querySelector('[data-nm-icon]')) {
+                    var isSp = body.classList.contains('nm-split');
+                    splitBtn.textContent = _lt(isSp ? 'renderer.btn.split_on' : 'renderer.btn.split_off', null, isSp ? '\u9000\u51fa\u5206\u5c4f' : '\u5206\u5c4f');
+                }
+            });
         }
         if (syncBtn) {
             syncBtn.addEventListener('click', function () {
@@ -5140,6 +5225,9 @@ window.nmRevealSidebarDir = function(id) {
   var state = {qf: '', records: [], targets: null, currentPath: '', hiddenLevels: {error: false, warn: false, info: true}, loaded: false,
                 done: {}, undone: {}, doneDirty: false,
                runtime: [], currentKey: '', lastLine: 0};
+  function _dt(key, params, fallback) {
+    return window.NmI18n ? window.NmI18n.t(key, params) : fallback;
+  }
   function $(id) { return document.getElementById(id); }
   function param(name) {
     try { return new URLSearchParams(location.search).get(name) || ''; } catch (e) { return ''; }
@@ -5217,7 +5305,7 @@ window.nmRevealSidebarDir = function(id) {
     var doneN = (isListMode() ? state.records : currentRecords()).filter(function (r) { return r.done; }).length;
     if (pos && !all.length && doneN) {
       var old0 = pos.textContent;
-      pos.textContent = '全部处理完：' + doneN + ' 条已处理（x 可恢复当前条）';
+      pos.textContent = _dt('renderer.diag.all_done', {n: doneN}, '全部处理完：' + doneN + ' 条已处理（x 可恢复当前条）');
       pos.classList.add('nm-review-nav-hint');
       clearTimeout(explainNoTarget._t);
       explainNoTarget._t = setTimeout(function () { pos.textContent = old0; pos.classList.remove('nm-review-nav-hint'); }, 4000);
@@ -5225,7 +5313,9 @@ window.nmRevealSidebarDir = function(id) {
     }
     if (pos && hiddenLevels.length) {
       var old = pos.textContent;
-      pos.textContent = all.length + ' 条记录被级别开关隐藏（点 ' + hiddenLevels.join('/') + ' 按钮或 :filter ' + hiddenLevels.join(' ') + ' 显示）';
+      pos.textContent = _dt('renderer.diag.hidden_by_filter',
+        {n: all.length, levels: hiddenLevels.join('/'), cmds: hiddenLevels.join(' ')},
+        all.length + ' 条记录被级别开关隐藏（点 ' + hiddenLevels.join('/') + ' 按钮或 :filter ' + hiddenLevels.join(' ') + ' 显示）');
       pos.classList.add('nm-review-nav-hint');
       clearTimeout(explainNoTarget._t);
       explainNoTarget._t = setTimeout(function () { pos.textContent = old; pos.classList.remove('nm-review-nav-hint'); }, 4000);
@@ -5267,7 +5357,9 @@ window.nmRevealSidebarDir = function(id) {
     var pos = document.querySelector('.nm-review-nav-pos');
     if (!pos) return;
     var old = pos.textContent;
-    pos.textContent = dir > 0 ? '已经是最后一条（按顺序修完即结束，不循环）' : '已经是第一条';
+    pos.textContent = dir > 0
+      ? _dt('renderer.diag.at_last', null, '已经是最后一条（按顺序修完即结束，不循环）')
+      : _dt('renderer.diag.at_first', null, '已经是第一条');
     pos.classList.add('nm-review-nav-hint');
     clearTimeout(explainEnd._t);
     explainEnd._t = setTimeout(function () { pos.textContent = old; pos.classList.remove('nm-review-nav-hint'); }, 2500);
@@ -5295,11 +5387,11 @@ window.nmRevealSidebarDir = function(id) {
   function runSet(args) {
     var a = String(args || '').trim();
     var m = /^(quickfix_level|qfl)([=?])?(.*)$/.exec(a);
-    if (!m) return {message: '只能设置 quickfix_level（qfl），如 :set qfl=ewi', error: true};
+    if (!m) return {message: _dt('renderer.diag.set_only_qfl', null, '只能设置 quickfix_level（qfl），如 :set qfl=ewi'), error: true};
     if (m[2] === '?') return {message: 'quickfix_level=' + levelSpec(), error: false};
     if (!m[2]) return {message: 'quickfix_level=' + levelSpec(), error: false};
     var hl = m[3] === '' ? {error: false, warn: false, info: true} : parseLevelSpec(m[3]);
-    if (!hl) return {message: '级别用字母：e/w/i（显示），如 ewi、ei；空值恢复默认 ew', error: true};
+    if (!hl) return {message: _dt('renderer.diag.set_letters', null, '级别用字母：e/w/i（显示），如 ewi、ei；空值恢复默认 ew'), error: true};
     state.hiddenLevels = hl; persistLevels(); renderList();
     return {message: 'quickfix_level=' + levelSpec(), error: false};
   }
@@ -5574,7 +5666,9 @@ window.nmRevealSidebarDir = function(id) {
           Array.prototype.slice.call(wtab.childNodes).forEach(function (n) { if (n.nodeType === 3) wtab.removeChild(n); });
           wtab.insertBefore(label, wtab.firstChild);
         }
-        label.textContent = isListMode() ? 'quickfix' : '诊断';
+        var tabKey = isListMode() ? 'renderer.tab.quickfix' : 'renderer.tab.diagnostics';
+        label.setAttribute('data-i18n', tabKey);
+        label.textContent = _dt(tabKey, null, isListMode() ? 'quickfix' : '诊断');
       }
     });
   }
@@ -5598,7 +5692,7 @@ window.nmRevealSidebarDir = function(id) {
     var el = $('nm-source-status');
     if (!el) return;
     var name = (rec.path || '').replace(/\\\\/g, '/').split('/').pop();
-    el.textContent = (rec.relocated ? '（行号已重定位）' : '') + name + ':' + rec.line + ' [' + rec.level + '] ' + rec.message;
+    el.textContent = (rec.relocated ? _dt('renderer.diag.relocated_prefix', null, '（行号已重定位）') : '') + name + ':' + rec.line + ' [' + rec.level + '] ' + rec.message;
     el.title = el.textContent;
   }
   /* 索引记录：跳到目标笔记，并把当前列表（qf）与“它指涉的路径”一起带过去 */
@@ -5612,7 +5706,7 @@ window.nmRevealSidebarDir = function(id) {
   }
   function navigate(rec) {
     var url = navigateUrl(rec);
-    if (!url) { setStatus('该记录的源文件不在任何监控目录，也找不到文件：' + rec.path); return; }
+    if (!url) { setStatus(_dt('renderer.diag.unreachable', {path: rec.path}, '该记录的源文件不在任何监控目录，也找不到文件：' + rec.path)); return; }
     location.href = url;
   }
   function setStatus(msg) {
@@ -5639,21 +5733,21 @@ window.nmRevealSidebarDir = function(id) {
     var msg = document.createElement('span'); msg.className = 'nm-review-msg';
     var t = state.targets && state.targets[rec.path];
     var where = '';
-    if (t && t.kind === 'project') where = '[工程 ' + t.project + '] ';
-    else if (t && t.kind === 'external') where = '[外部] ';
-    msg.textContent = (rec.origin === 'adhoc' ? '[临时] ' : rec.origin === 'file' ? '[清单] ' : '') +
-      where + (rec.done ? '[已处理] ' : rec.stale ? '[已过期] ' : '') + (relMatchesCurrent(rec.path) ? '' : (rec.path ? rec.path + ' — ' : '')) + rec.message;
+    if (t && t.kind === 'project') where = _dt('renderer.diag.tag_project', {p: t.project}, '[工程 ' + t.project + '] ');
+    else if (t && t.kind === 'external') where = _dt('renderer.diag.tag_external', null, '[外部] ');
+    msg.textContent = (rec.origin === 'adhoc' ? _dt('renderer.diag.tag_adhoc', null, '[临时] ') : rec.origin === 'file' ? _dt('renderer.diag.tag_file', null, '[清单] ') : '') +
+      where + (rec.done ? _dt('renderer.diag.tag_done', null, '[已处理] ') : rec.stale ? _dt('renderer.diag.tag_stale', null, '[已过期] ') : '') + (relMatchesCurrent(rec.path) ? '' : (rec.path ? rec.path + ' — ' : '')) + rec.message;
     el.appendChild(loc); el.appendChild(lvl); el.appendChild(msg);
     /* 记录可以带详情（如 mermaid 运行时错误附上真正送给渲染器的源码）：定位问题靠它，
        不用现场加调试代码。展开/选择详情文字不触发“点击定位”。 */
     if (rec.detail) {
       var det = document.createElement('details'); det.className = 'nm-review-detail';
-      var sum = document.createElement('summary'); sum.textContent = '详情'; det.appendChild(sum);
+      var sum = document.createElement('summary'); sum.textContent = _dt('renderer.err.details', null, '详情'); det.appendChild(sum);
       var pre = document.createElement('pre'); pre.textContent = rec.detail; det.appendChild(pre);
       det.addEventListener('click', function (ev) { ev.stopPropagation(); });
       el.appendChild(det);
     }
-    if (clickable && onClick) { el.title = '点击定位'; el.addEventListener('click', onClick); }
+    if (clickable && onClick) { el.title = _dt('renderer.diag.click_to_jump', null, '点击定位'); el.addEventListener('click', onClick); }
     return el;
   }
   function renderList() {
@@ -5670,19 +5764,23 @@ window.nmRevealSidebarDir = function(id) {
       var b = document.createElement('button'); b.type = 'button';
       b.className = 'nm-review-filter' + (state.hiddenLevels[lv] ? '' : ' active');
       b.textContent = lv + ' ' + n;
-      b.title = state.hiddenLevels[lv] ? '点击显示 ' + lv : '点击隐藏 ' + lv;
+      b.title = state.hiddenLevels[lv]
+        ? _dt('renderer.diag.filter_show', {lv: lv}, '点击显示 ' + lv)
+        : _dt('renderer.diag.filter_hide', {lv: lv}, '点击隐藏 ' + lv);
       b.addEventListener('click', function () { state.hiddenLevels[lv] = !state.hiddenLevels[lv]; persistLevels(); renderList(); });
       bar.appendChild(b);
     });
     if (!isListMode()) {
       var toggle = document.createElement('button'); toggle.type = 'button'; toggle.id = 'nm-diag-split-btn';
       toggle.className = 'nm-diag-split-btn' + (document.body.classList.contains('nm-split-diag') ? ' active' : '');
-      toggle.textContent = '与源码并排'; toggle.title = '源码与诊断列表左右并排，点记录直接定位到源码行';
+      toggle.textContent = _dt('renderer.diag.side_by_side', null, '与源码并排');
+      toggle.title = _dt('renderer.diag.side_by_side_title', null, '源码与诊断列表左右并排，点记录直接定位到源码行');
       toggle.addEventListener('click', function () { if (window.nmSetDiagSplit) window.nmSetDiagSplit(!document.body.classList.contains('nm-split-diag')); });
       bar.appendChild(toggle);
     } else {
       var back = document.createElement('button'); back.type = 'button'; back.className = 'nm-diag-split-btn';
-      back.textContent = '放弃 quickfix 模式'; back.title = '退出列表模式：本标签页不再跟随这份列表，诊断页回到当前笔记的构建期记录';
+      back.textContent = _dt('renderer.diag.abandon_qf', null, '放弃 quickfix 模式');
+      back.title = _dt('renderer.diag.abandon_qf_title', null, '退出列表模式：本标签页不再跟随这份列表，诊断页回到当前笔记的构建期记录');
       back.addEventListener('click', function () {
         try { sessionStorage.removeItem(QF_KEY); } catch (e) {}
         location.href = withQuery([['qf', null], ['nm_path', null], ['nm_line', null]]);
@@ -5700,25 +5798,31 @@ window.nmRevealSidebarDir = function(id) {
         var b = document.createElement('button'); b.type = 'button'; b.className = 'nm-diag-split-btn'; b.textContent = label; b.title = title;
         b.addEventListener('click', fn); return b;
       };
-      nav.appendChild(mkBtn('‹ 上一个', function () { step(-1); }, '上一条（不循环）'));
+      nav.appendChild(mkBtn(_dt('renderer.diag.prev_btn', null, '‹ 上一个'), function () { step(-1); }, _dt('renderer.diag.prev_title', null, '上一条（不循环）')));
       var pos = document.createElement('span'); pos.className = 'nm-review-nav-pos';
-      pos.textContent = k ? (k + ' / ' + act.length) + (cur ? '  行 ' + cur.line : '')
-        : (act.length ? act.length + ' 个问题' : '可切换的记录都被级别开关隐藏了（j/k 无目标；点 error/warn/info 按钮或 :filter 显示）');
+      pos.textContent = k ? (k + ' / ' + act.length) + (cur ? _dt('renderer.diag.pos_line', {line: cur.line}, '  行 ' + cur.line) : '')
+        : (act.length ? _dt('renderer.diag.pos_count', {n: act.length}, act.length + ' 个问题') : _dt('renderer.diag.pos_all_hidden', null, '可切换的记录都被级别开关隐藏了（j/k 无目标；点 error/warn/info 按钮或 :filter 显示）'));
       nav.appendChild(pos);
-      nav.appendChild(mkBtn('下一个 ›', function () { step(1); }, '下一条（不循环）；修完一个保存后自动推进'));
+      nav.appendChild(mkBtn(_dt('renderer.diag.next_btn', null, '下一个 ›'), function () { step(1); }, _dt('renderer.diag.next_title', null, '下一条（不循环）；修完一个保存后自动推进')));
       host.appendChild(nav);
     }
     host.appendChild(bar);
     if (state.error) {
-      var err = document.createElement('div'); err.className = 'nm-review-item warn'; err.textContent = '列表加载失败：' + state.error; host.appendChild(err); return;
+      var err = document.createElement('div'); err.className = 'nm-review-item warn';
+      err.textContent = _dt('renderer.diag.load_failed', {err: state.error}, '列表加载失败：' + state.error);
+      host.appendChild(err); return;
     }
     var cur = sortRecords(currentRecords());
     var visible = function (r) { return !state.hiddenLevels[r.level]; };
     if (isListMode()) {
       /* quickfix：一份平铺的列表，顺序就是清单顺序，不分“本笔记/其他”；点一条 = 选中并跳过去 */
       var info = document.createElement('div'); info.className = 'nm-review-summary';
-      info.textContent = 'quickfix 列表 ' + (state.qf.indexOf('adhoc:') === 0 ? '（临时 ' + state.qf.slice(6) + '）' : state.qf.slice(5)) +
-        '：共 ' + list.length + ' 条，' + state.records.filter(function (r) { return r.path && !relMatchesCurrent(r.path); }).length + ' 条在其他笔记';
+      var qfName = state.qf.indexOf('adhoc:') === 0
+        ? _dt('renderer.diag.qf_adhoc_name', {id: state.qf.slice(6)}, '（临时 ' + state.qf.slice(6) + '）')
+        : state.qf.slice(5);
+      var otherN = state.records.filter(function (r) { return r.path && !relMatchesCurrent(r.path); }).length;
+      info.textContent = _dt('renderer.diag.qf_summary', {name: qfName, total: list.length, other: otherN},
+        'quickfix 列表 ' + qfName + '：共 ' + list.length + ' 条，' + otherN + ' 条在其他笔记');
       host.appendChild(info);
       state.records.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); }).filter(visible).forEach(function (rec) {
         host.appendChild(row(rec, !!(rec.line && !rec.stale), rec.done ? (function (r) { return function () { setCurrent(r); toggleDone(r); }; })(rec) : function () { setCurrent(rec); locate(rec); }));
@@ -5731,7 +5835,9 @@ window.nmRevealSidebarDir = function(id) {
     }
     if (!list.length) {
       var empty = document.createElement('div'); empty.className = 'nm-review-item info';
-      empty.textContent = isListMode() ? '列表为空' : '未发现问题';
+      empty.textContent = isListMode()
+        ? _dt('renderer.diag.list_empty', null, '列表为空')
+        : _dt('renderer.diag.no_issues', null, '未发现问题');
       host.appendChild(empty);
     }
     renderSummaryText(cur);
@@ -5740,9 +5846,10 @@ window.nmRevealSidebarDir = function(id) {
   function renderSummaryText(scope) {
     var el = document.querySelector('.nm-warnings-panel > .nm-review-summary');
     if (!el) return;
+    el.removeAttribute('data-i18n');
     var n = {error: 0, warn: 0, info: 0};
     scope.forEach(function (r) { n[r.level] = (n[r.level] || 0) + 1; });
-    el.textContent = 'error ' + n.error + ' · warn ' + n.warn + ' · info ' + n.info + (isListMode() ? '（本笔记）' : '');
+    el.textContent = 'error ' + n.error + ' · warn ' + n.warn + ' · info ' + n.info + (isListMode() ? _dt('renderer.diag.this_note_suffix', null, '（本笔记）') : '');
   }
   function badge() {
     var tab = document.querySelector('.nm-tab[data-tab="warnings"]');
@@ -5862,45 +5969,50 @@ window.nmRevealSidebarDir = function(id) {
   function registerDiagCommands() {
     if (!window.NmEx) return;
     var NmEx = window.NmEx;
-    var at = function (i) { var act = actionable(); if (!act.length) return {message: '没有问题记录', error: true}; return null; };
-    NmEx.define('warnings', ['next', 'cn'], function () { var r = step(1); return r ? null : (actionable().length ? null : {message: '没有问题记录', error: true}); }, {usage: '下一条问题（不循环，走到头即修完）'});
-    NmEx.define('warnings', ['prev', 'cp'], function () { var r = step(-1); return r ? null : (actionable().length ? null : {message: '没有问题记录', error: true}); }, {usage: '上一条问题（不循环）'});
-    NmEx.define('warnings', ['set'], runSet, {usage: 'set quickfix_level=ewi（缩写 qfl）：选择显示的级别，set qfl? 查询', args: true});
-    NmEx.define('warnings', ['first', 'cfirst'], function () { var act = actionable(); return jumpTo(act[0] || null) ? null : {message: '没有问题记录', error: true}; }, {usage: '第一条'});
-    NmEx.define('warnings', ['last', 'clast'], function () { var act = actionable(); return jumpTo(act[act.length - 1] || null) ? null : {message: '没有问题记录', error: true}; }, {usage: '最后一条'});
+    var noRecErr = function () { return {message: _dt('renderer.diag.no_records', null, '没有问题记录'), error: true}; };
+    NmEx.define('warnings', ['next', 'cn'], function () { var r = step(1); return r ? null : (actionable().length ? null : noRecErr()); }, {usage: _dt('renderer.diag.usage_next', null, '下一条问题（不循环，走到头即修完）')});
+    NmEx.define('warnings', ['prev', 'cp'], function () { var r = step(-1); return r ? null : (actionable().length ? null : noRecErr()); }, {usage: _dt('renderer.diag.usage_prev', null, '上一条问题（不循环）')});
+    NmEx.define('warnings', ['set'], runSet, {usage: _dt('renderer.diag.usage_set', null, 'set quickfix_level=ewi（缩写 qfl）：选择显示的级别，set qfl? 查询'), args: true});
+    NmEx.define('warnings', ['first', 'cfirst'], function () { var act = actionable(); return jumpTo(act[0] || null) ? null : noRecErr(); }, {usage: _dt('renderer.diag.usage_first', null, '第一条')});
+    NmEx.define('warnings', ['last', 'clast'], function () { var act = actionable(); return jumpTo(act[act.length - 1] || null) ? null : noRecErr(); }, {usage: _dt('renderer.diag.usage_last', null, '最后一条')});
     NmEx.define('warnings', ['goto', 'cc'], function (args) {
       var act = actionable(); var n = parseInt(args, 10);
       var rec = isNaN(n) ? currentRecord() : act[n - 1];
-      if (!rec) return {message: '没有第 ' + (isNaN(n) ? '当前' : n) + ' 条问题', error: true};
+      if (!rec) {
+        var which = isNaN(n) ? _dt('renderer.diag.cur_word', null, '当前') : n;
+        return {message: _dt('renderer.diag.no_nth', {n: which}, '没有第 ' + which + ' 条问题'), error: true};
+      }
       jumpTo(rec); return null;
-    }, {usage: '跳到第 n 条（省略 n 为当前）', args: true});
+    }, {usage: _dt('renderer.diag.usage_goto', null, '跳到第 n 条（省略 n 为当前）'), args: true});
     NmEx.define('warnings', ['filter'], function (args) {
       var lv = String(args || '').trim().toLowerCase();
       if (!state.hiddenLevels) state.hiddenLevels = {error: false, warn: false, info: true};
       if (!lv) {
-        return {message: '显示中: ' + ['error', 'warn', 'info'].filter(function (k) { return !state.hiddenLevels[k]; }).join(' ') + '；隐藏: ' + ['error', 'warn', 'info'].filter(function (k) { return state.hiddenLevels[k]; }).join(' '), error: false};
+        var shown = ['error', 'warn', 'info'].filter(function (k) { return !state.hiddenLevels[k]; }).join(' ');
+        var hidden = ['error', 'warn', 'info'].filter(function (k) { return state.hiddenLevels[k]; }).join(' ');
+        return {message: _dt('renderer.diag.filter_status', {shown: shown, hidden: hidden}, '显示中: ' + shown + '；隐藏: ' + hidden), error: false};
       }
-      if (lv !== 'error' && lv !== 'warn' && lv !== 'info') return {message: '级别只能是 error/warn/info', error: true};
+      if (lv !== 'error' && lv !== 'warn' && lv !== 'info') return {message: _dt('renderer.diag.filter_bad_lv', null, '级别只能是 error/warn/info'), error: true};
       state.hiddenLevels[lv] = !state.hiddenLevels[lv];
       persistLevels(); renderList();
-      return {message: (state.hiddenLevels[lv] ? '隐藏 ' : '显示 ') + lv, error: false};
-    }, {usage: '不带参数列出级别开关；filter info 切换 info 显示', args: true});
+      return {message: state.hiddenLevels[lv] ? _dt('renderer.diag.filter_hidden', {lv: lv}, '隐藏 ' + lv) : _dt('renderer.diag.filter_shown', {lv: lv}, '显示 ' + lv), error: false};
+    }, {usage: _dt('renderer.diag.usage_filter', null, '不带参数列出级别开关；filter info 切换 info 显示'), args: true});
     NmEx.define('warnings', ['split'], function () {
-      if (!window.nmSetDiagSplit) return {message: '本页没有诊断分屏', error: true};
+      if (!window.nmSetDiagSplit) return {message: _dt('renderer.diag.no_split', null, '本页没有诊断分屏'), error: true};
       window.nmSetDiagSplit(!document.body.classList.contains('nm-split-diag'));
       return null;
-    }, {usage: '切换与源码并排'});
+    }, {usage: _dt('renderer.diag.usage_split', null, '切换与源码并排')});
     NmEx.define('warnings', ['abandon', 'qa'], function () {
-      if (!state.qf) return {message: '当前不在 quickfix 模式', error: true};
+      if (!state.qf) return {message: _dt('renderer.diag.not_in_qf', null, '当前不在 quickfix 模式'), error: true};
       try { sessionStorage.removeItem('nm-qf'); } catch (e) {}
       location.href = withQuery([['qf', null], ['nm_path', null], ['nm_line', null]]);
       return null;
-    }, {usage: '放弃 quickfix 模式，回到本笔记的诊断'});
+    }, {usage: _dt('renderer.diag.usage_abandon', null, '放弃 quickfix 模式，回到本笔记的诊断')});
     NmEx.define('warnings', ['q', 'quit'], function () {
       var tab = document.querySelector('.nm-tab[data-tab="render"]');
       if (tab) tab.click();
       return null;
-    }, {usage: '退出诊断视图，回到渲染'});
+    }, {usage: _dt('renderer.diag.usage_quit', null, '退出诊断视图，回到渲染')});
   }
   /* 分屏里诊断列表获得焦点时的单键：j/k 切换当前问题，Enter 定位，n/p 同 j/k */
   /* 诊断视图键位：诊断页签激活时是页面级的（j/k/n/p 切换当前问题、Enter 进源码）；
@@ -5958,6 +6070,12 @@ window.nmRevealSidebarDir = function(id) {
     } catch (e) {}
     load().then(function () {
       renderList(); badge(); listKeys(); openFromHashOrLine();
+      if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+        window.NmI18n.onChange(function () {
+          renderList();
+          registerDiagCommands();
+        });
+      }
       var n = 0;
       var poll = setInterval(function () {
         if (window.__nmCM) { applyMarks(); clearInterval(poll); }
@@ -5995,9 +6113,13 @@ window.nmRevealSidebarDir = function(id) {
     if (!sidebar || document.getElementById('nm-sidebar-toggle')) return;
     var KEY = 'nm-sidebar-collapsed';
     var hide = document.createElement('button'); hide.type = 'button'; hide.id = 'nm-sidebar-toggle';
-    hide.className = 'nm-sidebar-toggle'; hide.textContent = '«'; hide.title = '收起侧边栏（给内容让出宽度）';
+    hide.className = 'nm-sidebar-toggle'; hide.textContent = '«';
+    hide.setAttribute('data-i18n-title', 'renderer.sidebar.collapse_title');
+    hide.title = window.NmI18n ? window.NmI18n.t('renderer.sidebar.collapse_title') : '收起侧边栏（给内容让出宽度）';
     var show = document.createElement('button'); show.type = 'button'; show.id = 'nm-sidebar-show';
-    show.className = 'nm-sidebar-show'; show.textContent = '»'; show.title = '展开侧边栏';
+    show.className = 'nm-sidebar-show'; show.textContent = '»';
+    show.setAttribute('data-i18n-title', 'renderer.sidebar.expand_title');
+    show.title = window.NmI18n ? window.NmI18n.t('renderer.sidebar.expand_title') : '展开侧边栏';
     function apply(on) {
         document.body.classList.toggle('nm-sidebar-collapsed', !!on);
         try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}

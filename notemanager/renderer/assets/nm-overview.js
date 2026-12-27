@@ -46,6 +46,17 @@
         scaleInput.step = '5';
     }
 
+    function _ot(key, params, fallback) {
+        return window.NmI18n ? window.NmI18n.t(key, params) : fallback;
+    }
+    function nodeDisplayName(node) {
+        var raw = String((node && node.name) || '');
+        if ((!node || !node.path) && (!raw || raw === '根目录')) {
+            return _ot('overview.root_dir', null, '根目录');
+        }
+        return raw || _ot('overview.root_dir', null, '根目录');
+    }
+
     function esc(s) {
         return String(s == null ? '' : s)
             .replace(/&/g, '&amp;')
@@ -203,7 +214,7 @@
             '<svg class="nm-dir-graph" viewBox="' +
             box.x.toFixed(0) + ' ' + box.y.toFixed(0) + ' ' +
             box.w.toFixed(0) + ' ' + box.h.toFixed(0) + '" ' +
-            'role="img" aria-label="目录关系图">'
+            'role="img" aria-label="' + esc(_ot('overview.dir.graph_aria', null, '目录关系图')) + '">'
         ];
         Object.keys(layoutData.positions).forEach(function (key) {
             var p = layoutData.positions[key];
@@ -228,17 +239,30 @@
             });
         });
 
+        var titleSep = _ot('overview.dir.node_title_sep', null, '；');
         Object.keys(layoutData.positions).forEach(function (key) {
             var p = layoutData.positions[key];
             var n = p.node;
             var depth = p.depth;
             var r = p.r;
-            var name = depth === 0 ? project : String(n.name || '');
-            var title = name + '：' + (parseInt(n.doc_count, 10) || 0) + ' 篇，' +
-                (parseInt(n.section_count, 10) || 0) + ' 节';
-            if (n.recent_count) title += '；近 30 天 ' + n.recent_count + ' 篇';
-            if (n.date) title += '；最近 ' + n.date;
-            if (n.inlinks) title += '；被引 ' + n.inlinks;
+            var name = depth === 0 ? project : nodeDisplayName(n);
+            var docsN = parseInt(n.doc_count, 10) || 0;
+            var secsN = parseInt(n.section_count, 10) || 0;
+            var bits = [
+                _ot('overview.dir.node_title_base', {name: name, docs: docsN, sections: secsN},
+                    name + '：' + docsN + ' 篇，' + secsN + ' 节')
+            ];
+            if (n.recent_count) {
+                bits.push(_ot('overview.dir.node_title_recent', {days: 30, n: n.recent_count},
+                    '近 30 天 ' + n.recent_count + ' 篇'));
+            }
+            if (n.date) {
+                bits.push(_ot('overview.dir.node_title_date', {date: n.date}, '最近 ' + n.date));
+            }
+            if (n.inlinks) {
+                bits.push(_ot('overview.dir.node_title_inlinks', {n: n.inlinks}, '被引 ' + n.inlinks));
+            }
+            var title = bits.join(titleSep);
 
             var fill = '#ffffff';
             var stroke = '#cfd8dc';
@@ -376,7 +400,7 @@
             }
             var el = document.createElement(index === chain.length - 1 ? 'span' : 'button');
             el.className = 'nm-crumb';
-            el.textContent = String(node.name || '');
+            el.textContent = nodeDisplayName(node);
             if (index !== chain.length - 1) {
                 el.type = 'button';
                 el.addEventListener('click', function () { navigate(node); });
@@ -389,8 +413,15 @@
         var label = document.getElementById('nm-sidebar-current');
         if (!label) return;
         var path = String(node && node.path || '');
-        label.textContent = path || '首页';
-        label.title = path ? ('当前目录 ' + path) : '项目首页';
+        if (path) {
+            label.removeAttribute('data-i18n');
+            label.textContent = path;
+            label.title = _ot('overview.current_dir_title', {path: path}, '当前目录 ' + path);
+        } else {
+            label.setAttribute('data-i18n', 'overview.home_crumb');
+            label.textContent = _ot('overview.home_crumb', null, '首页');
+            label.title = _ot('overview.project_home_title', null, '项目首页');
+        }
     }
 
     function updateSidebarActiveDir(node) {
@@ -428,7 +459,8 @@
             return (b.doc_count || 0) - (a.doc_count || 0) ||
                 String(a.name || '').localeCompare(String(b.name || ''));
         });
-        var html = '<div class="nm-dir-children"><span class="nm-dir-children-label">相关目录</span>';
+        var html = '<div class="nm-dir-children"><span class="nm-dir-children-label">' +
+            esc(_ot('overview.dir.children_label', null, '相关目录')) + '</span>';
         children.forEach(function (c) {
             var path = String(c.path || '');
             html += '<a class="nm-dir-child" href="#nm-dir=' + encodeURIComponent(path) +
@@ -441,21 +473,27 @@
 
     function dirPanelMarkup(node) {
         var index = node.index_doc || null;
-        var stats = (node.doc_count || 0) + ' 篇文档 · ' + (node.section_count || 0) + ' 节 · ' +
-            (node.children || []).length + ' 个子目录';
+        var docsN = node.doc_count || 0;
+        var secsN = node.section_count || 0;
+        var dirsN = (node.children || []).length;
+        var stats = _ot('overview.dir.summary_stats', {docs: docsN, sections: secsN, dirs: dirsN},
+            docsN + ' 篇文档 · ' + secsN + ' 节 · ' + dirsN + ' 个子目录');
         var html = '<div class="nm-dir-summary">' +
-            '<h3 class="nm-dir-summary-title">' + esc(String(node.name || '根目录')) + '</h3>' +
+            '<h3 class="nm-dir-summary-title">' + esc(nodeDisplayName(node)) + '</h3>' +
             '<div class="nm-dir-summary-stats">' + esc(stats) + '</div>' +
             childLinks(node) + '</div>';
         if (!index) {
-            html += '<p class="nm-dir-noindex">这个目录没有入口文档（按 index.rst、index.md、' +
-                'README.rst、README.md 的顺序找）。</p>';
+            html += '<p class="nm-dir-noindex">' +
+                esc(_ot('overview.dir.no_index', null,
+                    '这个目录没有入口文档（按 index.rst、index.md、README.rst、README.md 的顺序找）。')) +
+                '</p>';
         } else {
             var snippet = String(index.snippet || '');
             html += '<div class="nm-dir-index-doc">' +
-                '<div class="nm-dir-index-head">目录入口：<a href="' + esc(index.path) + '">' +
+                '<div class="nm-dir-index-head"><span>' + esc(_ot('overview.dir.index_prefix', null, '目录入口：')) +
+                '</span><a href="' + esc(index.path) + '">' +
                 esc(index.title || '') + '</a><a class="nm-dir-index-read" href="' +
-                esc(index.path) + '">作为笔记阅读 →</a></div>' +
+                esc(index.path) + '">' + esc(_ot('overview.dir.read_as_note', null, '作为笔记阅读 →')) + '</a></div>' +
                 (snippet ? '<p class="nm-dir-index-snippet">' + esc(snippet) + '</p>' : '') +
                 '<div class="nm-dir-index-body">' + (index.body || '') + '</div>' +
                 '</div>';
@@ -489,7 +527,7 @@
         // Replace the whole SVG, not its innerHTML.  Assigning an <svg> string
         // as innerHTML of an existing <svg> creates a nested SVG and breaks
         // the viewBox/coordinate system.
-        wrap.innerHTML = graphMarkup(node, String(node.name || ''));
+        wrap.innerHTML = graphMarkup(node, nodeDisplayName(node));
         graph = wrap.querySelector('.nm-dir-graph');
         graph.querySelectorAll('a.nm-g-node').forEach(function (link) {
             link.addEventListener('click', function (event) {
@@ -626,6 +664,11 @@
         );
     } catch (e) {}
     render(initialNode);
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+        window.NmI18n.onChange(function () {
+            render(current, {revealSidebar: false});
+        });
+    }
 
     // Always start a view at its fitted size.  A saved zoom from another
     // directory would make the first render overflow and bring back scrollbars.

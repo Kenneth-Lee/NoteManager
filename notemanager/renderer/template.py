@@ -77,9 +77,11 @@ def wrap_html(body: str, title: str, html_rel_path: str,
     prefix = _static_prefix(html_rel_path)
     if home_href is None:
         home_href = prefix + "index.html"
-    doc_label = "首页" if project_name and title == project_name else title
+    is_home_doc = bool(project_name and title == project_name)
+    doc_label = "首页" if is_home_doc else title
+    doc_i18n_attr = ' data-i18n="renderer.crumb.home"' if is_home_doc else ""
     project_crumb_html = (
-        '<a href="' + _escape(home_href) + '" title="项目首页">' +
+        '<a href="' + _escape(home_href) + '" title="项目首页" data-i18n-title="renderer.crumb.project_title">' +
         _escape(project_name) + '</a><span class="nm-crumb-sep">›</span>'
         if project_name else ""
     )
@@ -92,8 +94,10 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             current_parts.append(str(part))
             dir_path = "/".join(current_parts)
             dir_href = f"{home_href}#nm-dir={quote(dir_path, safe='')}"
+            dir_params = _escape(json.dumps({"dir": dir_path}, ensure_ascii=False))
             dir_crumb_html += (
-                f'<a href="{_escape(dir_href)}" title="打开目录 {_escape(dir_path)}">'
+                f'<a href="{_escape(dir_href)}" title="打开目录 {_escape(dir_path)}" '
+                f'data-i18n-title="renderer.crumb.dir_title" data-i18n-params="{dir_params}">'
                 f'{_escape(str(part))}</a><span class="nm-crumb-sep">›</span>'
             )
     warnings = warnings or []
@@ -102,10 +106,14 @@ def wrap_html(body: str, title: str, html_rel_path: str,
     extra_js_files = extra_js_files or []
 
     source_path_display = _escape(source_path) if source_path else ""
-    source_abs_display = _escape(source_abs_path or source_path) if (source_abs_path or source_path) else ""
+    raw_source_abs = source_abs_path or source_path
+    source_abs_display = _escape(raw_source_abs) if raw_source_abs else ""
+    src_badge_params = _escape(json.dumps({"path": raw_source_abs}, ensure_ascii=False)) if raw_source_abs else ""
     source_badge_html = (
         f'<span id="nm-source-file-badge" class="nm-source-file-badge" '
         f'data-nm-copy="{source_abs_display}" data-nm-copy-label="源: {source_abs_display}" '
+        f'data-i18n="renderer.source_badge.label" data-i18n-title="renderer.source_badge.title" '
+        f'data-i18n-params="{src_badge_params}" '
         f'title="源文件: {source_abs_display}（点击复制）">源: {source_abs_display}</span>'
         if source_abs_display else ""
     )
@@ -116,6 +124,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<button type="button" class="nm-delete-current-btn" id="nm-delete-current" '
             f'data-nm-delete-source="{_escape(source_path)}" '
             f'data-nm-delete-title="{_escape(str(title))}" '
+            f'data-i18n-title="renderer.delete_cur.title" data-i18n-aria-label="renderer.delete_cur.aria" '
             f'title="删除当前笔记（移到回收站）" aria-label="删除当前笔记"><span data-nm-icon="delete"></span></button>'
         )
     heading_map_json = (
@@ -198,22 +207,22 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         if source_editable:
             temp_page = page_flavor == "temp"
             project_before = "" if temp_page else (
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-new" title="在与当前笔记相同的目录下新建文件" aria-label="新建笔记"><span data-nm-icon="new"></span></button>'
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-paste-image" title="把剪贴板中的图片粘贴到当前笔记目录的 _static" aria-label="粘贴图片"><span data-nm-icon="image"></span></button>'
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-import" title="把本地文件或 URL 导入到当前笔记目录的 _static" aria-label="导入资源"><span data-nm-icon="import"></span></button>'
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-template-image" title="在当前笔记目录创建空白模板图片并插入引用" aria-label="插入模板图片"><span data-nm-icon="template-image"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-new" title="在与当前笔记相同的目录下新建文件" aria-label="新建笔记" data-i18n-title="renderer.src.new_title" data-i18n-aria-label="renderer.tools.new_aria"><span data-nm-icon="new"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-paste-image" title="把剪贴板中的图片粘贴到当前笔记目录的 _static" aria-label="粘贴图片" data-i18n-title="renderer.src.paste_title" data-i18n-aria-label="renderer.src.paste_aria"><span data-nm-icon="image"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-import" title="把本地文件或 URL 导入到当前笔记目录的 _static" aria-label="导入资源" data-i18n-title="renderer.src.import_title" data-i18n-aria-label="renderer.src.import_aria"><span data-nm-icon="import"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-template-image" title="在当前笔记目录创建空白模板图片并插入引用" aria-label="插入模板图片" data-i18n-title="renderer.src.tpl_img_title" data-i18n-aria-label="renderer.src.tpl_img_aria"><span data-nm-icon="template-image"></span></button>'
             )
             project_after = "" if temp_page else (
-                '<button type="button" class="nm-source-secondary nm-source-delete nm-icon-btn" id="nm-source-delete" title="删除磁盘上的当前源文件" aria-label="删除当前笔记"><span data-nm-icon="delete"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-source-delete nm-icon-btn" id="nm-source-delete" title="删除磁盘上的当前源文件" aria-label="删除当前笔记" data-i18n-title="renderer.src.del_title" data-i18n-aria-label="renderer.delete_cur.aria"><span data-nm-icon="delete"></span></button>'
             )
             source_toolbar_html = (
                 '<div class="nm-source-toolbar">'
-                '<button type="button" class="nm-source-save nm-icon-btn" id="nm-source-save" title="保存并退出源码视图" aria-label="保存并退出"><span data-nm-icon="save"></span></button>'
+                '<button type="button" class="nm-source-save nm-icon-btn" id="nm-source-save" title="保存并退出源码视图" aria-label="保存并退出" data-i18n-title="renderer.src.save_title" data-i18n-aria-label="renderer.src.save_aria"><span data-nm-icon="save"></span></button>'
                 + project_before +
-                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-cmdline" title="打开命令行（:）；Vim 模式下也可在编辑器内按 :" aria-label="打开命令行"><span data-nm-icon="command"></span></button>'
+                '<button type="button" class="nm-source-secondary nm-icon-btn" id="nm-source-cmdline" title="打开命令行（:）；Vim 模式下也可在编辑器内按 :" aria-label="打开命令行" data-i18n-title="renderer.src.cmdline_title" data-i18n-aria-label="renderer.src.cmdline_aria"><span data-nm-icon="command"></span></button>'
                 + project_after +
-                '<label class="nm-source-vim-wrap" title="启用 CodeMirror 内置 Vim 子集（默认关闭；:help 查看命令；偏好会保存在本机）">'
-                '<input type="checkbox" id="nm-source-vim" autocomplete="off" aria-label="Vim 模式"><span class="nm-source-vim-text">Vim 模式</span></label>'
+                '<label class="nm-source-vim-wrap" title="启用 CodeMirror 内置 Vim 子集（默认关闭；:help 查看命令；偏好会保存在本机）" data-i18n-title="renderer.src.vim_title">'
+                '<input type="checkbox" id="nm-source-vim" autocomplete="off" aria-label="Vim 模式" data-i18n-aria-label="renderer.src.vim_label"><span class="nm-source-vim-text" data-i18n="renderer.src.vim_label">Vim 模式</span></label>'
                 '</div>'
             )
         ro_hidden = " hidden" if source_editable else ""
@@ -223,7 +232,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<script type="application/json" id="nm-source-json">{sjson}</script>\n'
             '<div id="nm-editor-mount"></div>\n'
             '<div class="nm-source-statusbar" id="nm-source-statusbar">'
-            f'<span class="nm-ro-badge" id="nm-source-ro"{ro_hidden} title="只读（read-only）">ro</span>'
+            f'<span class="nm-ro-badge" id="nm-source-ro"{ro_hidden} title="只读（read-only）" data-i18n-title="renderer.src.ro_title">ro</span>'
             '<span class="nm-source-status" id="nm-source-status"></span>'
             '<span class="nm-source-position" id="nm-source-position"></span>'
             '<span class="nm-source-count" id="nm-source-count"></span></div>'
@@ -264,20 +273,21 @@ def wrap_html(body: str, title: str, html_rel_path: str,
     n_total = len(review_lines)
     review_summary = (f"error {n_err} · warn {n_warn} · info {n_total - n_err - n_warn}"
                       if n_total else "未发现问题")
+    review_summary_attr = '' if n_total else ' data-i18n="renderer.diag.no_issues"'
     warnings_text = review_summary + "\n" + "\n".join(review_lines)
     if source:
         # 有源码才有页签与面板：页签、分屏按钮、面板整体由模板门禁渲染。
         source_tabs_html = (
-            '<button class="nm-tab" data-tab="source">源文件</button>\n'
-            '<button class="nm-tab" data-tab="warnings">诊断</button>'
+            '<button class="nm-tab" data-tab="source" data-i18n="renderer.tab.source">源文件</button>\n'
+            '<button class="nm-tab" data-tab="warnings"><span class="nm-tab-label" data-i18n="renderer.tab.diagnostics">诊断</span></button>'
         )
         split_buttons_html = (
             '<button class="nm-split-btn nm-icon-btn" id="nm-open-external" type="button" '
-            'title="外部编辑器打开当前源文件（Ctrl/⌘+Alt+E）" aria-label="外部编辑" style="display:none"><span data-nm-icon="external"></span></button>\n'
+            'title="外部编辑器打开当前源文件（Ctrl/⌘+Alt+E）" aria-label="外部编辑" data-i18n-title="renderer.btn.external_title" data-i18n-aria-label="renderer.btn.external_aria" style="display:none"><span data-nm-icon="external"></span></button>\n'
             '<button class="nm-split-btn nm-icon-btn" id="nm-split-btn" type="button" '
-            'title="左右分屏，同时查看渲染与源文件" aria-label="分屏"><span data-nm-icon="split"></span></button>\n'
+            'title="左右分屏，同时查看渲染与源文件" aria-label="分屏" data-i18n-title="renderer.btn.split_title" data-i18n-aria-label="renderer.btn.split_aria"><span data-nm-icon="split"></span></button>\n'
             '<button class="nm-split-btn nm-icon-btn" id="nm-sync-btn" type="button" '
-            'title="分屏时双向同步滚动" aria-label="同步滚动"><span data-nm-icon="sync"></span></button>'
+            'title="分屏时双向同步滚动" aria-label="同步滚动" data-i18n-title="renderer.btn.sync_title" data-i18n-aria-label="renderer.btn.sync_aria"><span data-nm-icon="sync"></span></button>'
         )
         source_panels_html = (
             f'<div id="nm-panel-source" class="nm-tab-panel nm-source-panel"{source_panel_attrs}>\n'
@@ -285,7 +295,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             '</div>\n'
             f'<div id="nm-panel-warnings" class="nm-tab-panel nm-warnings-panel" '
             f'data-nm-errors="{n_err}" data-nm-warns="{n_warn}">\n'
-            f'<div class="nm-review-summary">{_escape(review_summary)}</div>\n'
+            f'<div class="nm-review-summary"{review_summary_attr}>{_escape(review_summary)}</div>\n'
             f'<div class="nm-review-list" id="nm-review-list"><pre>{_escape(chr(10).join(review_lines))}</pre></div>\n'
             '</div>\n'
             f'<script type="application/json" id="nm-review">{review_json}</script>'
@@ -297,9 +307,9 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         body_class = "nm-temp-page"
         temp_banner_html = (
             '<div class="nm-temp-banner" role="note">'
-            '<span class="nm-temp-label">临时渲染</span>'
-            '<span class="nm-temp-text">此页不属于任何笔记工程，保存会直接写回源文件。</span>'
-            '<a href="/temp/">所有临时页面</a>'
+            '<span class="nm-temp-label" data-i18n="renderer.temp.label">临时渲染</span>'
+            '<span class="nm-temp-text" data-i18n="renderer.temp.text">此页不属于任何笔记工程，保存会直接写回源文件。</span>'
+            '<a href="/temp/" data-i18n="renderer.temp.all_link">所有临时页面</a>'
             '</div>'
         )
     temp_monitor_script = ""
@@ -355,7 +365,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
     dtag_badges = ""
     if dtags:
         parts = ['<div class="nm-sidebar-dtags">']
-        parts.append('<div class="nm-sidebar-section-title">标签</div>')
+        parts.append('<div class="nm-sidebar-section-title" data-i18n="renderer.sidebar.dtags_title">标签</div>')
         for tag in dtags:
             tag_escaped = _escape(tag)
             parts.append(f'<span class="nm-dtag-badge" data-dtag="{tag_escaped}">{tag_escaped}</span>')
@@ -763,6 +773,7 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-item.stale {{ opacity: 0.55; }}
 .nm-review-item.done {{ opacity: 0.55; }}
 .nm-review-item.done .nm-review-loc::after {{ content: ' ✓已处理'; color: #7fbf7f; font-size: 11px; }}
+html[lang="en"] .nm-review-item.done .nm-review-loc::after {{ content: ' ✓done'; }}
 .nm-review-item.done .nm-review-msg {{ text-decoration: line-through; }}
 .nm-review-group {{ font-size: 12px; font-weight: 600; color: #8d6e4f; margin: 10px 0 4px; letter-spacing: 0.02em; }}
 .nm-review-item.other {{ border-left-style: dashed; }}
@@ -770,16 +781,19 @@ body.nm-split #nm-panel-source[data-nm-source-editable] {{
 .nm-review-nav {{ display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }}
 .nm-review-list:focus, .nm-review-list-focus {{ outline: 1px solid #90caf9; outline-offset: 2px; }}
 .nm-review-list::before {{ content: '点击列表后 j/k 切换问题，Enter 定位，: 输入命令'; display: block; font-size: 11px; color: #a1887f; margin: -4px 0 6px; }}
+html[lang="en"] .nm-review-list::before {{ content: 'Click list then j/k to navigate, Enter to jump, : for commands'; }}
 .nm-review-nav-pos {{ font-size: 12px; color: #5f4b32; min-width: 7em; text-align: center; }}
 .nm-review-item.current {{ background: #fff1d6; border-left-color: #1565c0; box-shadow: inset 3px 0 0 #1565c0; }}
 .nm-review-item.current .nm-review-msg {{ font-weight: 600; color: #3e2723; }}
 .nm-review-item.current::before {{ content: '▶'; color: #1565c0; flex: none; width: 1em; }}
 .nm-review-item.current .nm-review-lvl::after {{ content: ' 当前'; color: #1565c0; }}
+html[lang="en"] .nm-review-item.current .nm-review-lvl::after {{ content: ' current'; }}
 .nm-review-nav-pos.nm-review-nav-hint {{ color: #c62828; font-weight: 600; }}
 .nm-review-info.collapsed {{ display: none; }}
 .nm-review-item.other .nm-review-msg {{ color: #6d5f4d; }}
 .nm-quickfix-note {{ padding: 12px; color: #7a6a55; background: #fffaf0; border: 1px dashed #d7c9b8; }}
 .nm-review-item.stale .nm-review-loc::after {{ content: ' 已过期'; color: #9e9e9e; font-size: 11px; }}
+html[lang="en"] .nm-review-item.stale .nm-review-loc::after {{ content: ' (stale)'; }}
 .nm-tab-badge {{ background: #c62828; color: #fff; border-radius: 9px; font-size: 10px;
     padding: 0 5px; margin-left: 4px; vertical-align: top; }}
 .CodeMirror .nm-review-gutter {{ width: 14px; }}
@@ -855,25 +869,26 @@ window.NM_PROFILE = (function () {{
 (function () {{
   var errors = window.__nmErrors = [];
   var box = null;
+  function _et(k, p, fb) {{ return window.NmI18n ? window.NmI18n.t(k, p) : fb; }}
   function show(entry) {{
     if (!document.body) {{ setTimeout(function () {{ show(entry); }}, 0); return; }}
     if (!box) {{
       box = document.createElement('div');
       box.id = 'nm-error-toast';
       box.innerHTML = '<div class="nm-error-head"><span class="nm-error-count"></span>' +
-        '<button type="button" class="nm-error-toggle">详情</button>' +
-        '<button type="button" class="nm-error-copy">复制</button>' +
-        '<button type="button" class="nm-error-close" aria-label="关闭">×</button></div>' +
+        '<button type="button" class="nm-error-toggle" data-i18n="renderer.err.details">' + _et('renderer.err.details', null, '详情') + '</button>' +
+        '<button type="button" class="nm-error-copy" data-i18n="renderer.err.copy">' + _et('renderer.err.copy', null, '复制') + '</button>' +
+        '<button type="button" class="nm-error-close" data-i18n-aria-label="renderer.err.close" aria-label="' + _et('renderer.err.close', null, '关闭') + '">×</button></div>' +
         '<pre class="nm-error-body"></pre>';
       document.body.appendChild(box);
       box.querySelector('.nm-error-close').addEventListener('click', function () {{ box.remove(); box = null; }});
       box.querySelector('.nm-error-toggle').addEventListener('click', function () {{ box.classList.toggle('open'); }});
       box.querySelector('.nm-error-copy').addEventListener('click', function () {{
         var text = errors.map(function (e) {{ return e.text; }}).join('\\n');
-        if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () {{ box.querySelector('.nm-error-copy').textContent = '已复制'; }});
+        if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () {{ box.querySelector('.nm-error-copy').textContent = _et('renderer.err.copied', null, '已复制'); }});
       }});
     }}
-    box.querySelector('.nm-error-count').textContent = '页面脚本错误 ' + errors.length + ' 处（显示可能不完整）';
+    box.querySelector('.nm-error-count').textContent = _et('renderer.err.count', {{n: errors.length}}, '页面脚本错误 ' + errors.length + ' 处（显示可能不完整）');
     box.querySelector('.nm-error-body').textContent = errors.map(function (e) {{ return e.text; }}).join('\\n\\n');
     box.classList.add('show');
   }}
@@ -897,7 +912,7 @@ window.NM_PROFILE = (function () {{
   }});
   window.addEventListener('unhandledrejection', function (ev) {{
     var r = ev && ev.reason;
-    report('未处理的 Promise 拒绝：' + (r && r.message || String(r)), '', 0, 0, r && r.stack ? r : null);
+    report(_et('renderer.err.unhandled_promise', null, '未处理的 Promise 拒绝：') + (r && r.message || String(r)), '', 0, 0, r && r.stack ? r : null);
   }});
 }})();
 </script>
@@ -913,61 +928,61 @@ window.NM_PROFILE = (function () {{
 #nm-error-toast.open .nm-error-body {{ display: block; }}
 .nm-mount-error {{ padding: 12px 14px; margin: 10px; border: 1px solid #ef9a9a; background: #fff4f4; color: #b71c1c; border-radius: 6px; font: 13px/1.6 -apple-system, "Segoe UI", sans-serif; line-height: 1.6; }}
 </style>
-<div class="nm-sidebar" tabindex="-1" aria-label="工程侧边栏">
+<div class="nm-sidebar" tabindex="-1" aria-label="工程侧边栏" data-i18n-aria-label="renderer.sidebar.aria">
 <div class="nm-sidebar-crumbs">
-<a href="/" title="返回控制台">控制台</a>
+<a href="/" title="返回控制台" data-i18n="renderer.crumb.console" data-i18n-title="renderer.crumb.console_title">控制台</a>
 <span class="nm-crumb-sep">›</span>
-{project_crumb_html}{dir_crumb_html}<span class="nm-crumb-doc" id="nm-sidebar-current" title="{_escape(title)}">{_escape(doc_label)}</span>
+{project_crumb_html}{dir_crumb_html}<span class="nm-crumb-doc" id="nm-sidebar-current" title="{_escape(title)}"{doc_i18n_attr}>{_escape(doc_label)}</span>
 </div>
 <div class="nm-sidebar-tools">
-<button type="button" id="nm-new-root" class="nm-new-note-btn nm-icon-btn" title="在当前目录新建笔记" aria-label="新建笔记"><span data-nm-icon="new"></span></button>
-<button type="button" id="nm-trash-open" class="nm-trash-btn nm-icon-btn" title="回收站" aria-label="回收站"><span data-nm-icon="delete"></span></button>
-<button type="button" id="nm-assets-open" class="nm-trash-btn nm-icon-btn" title="清理未引用图片" aria-label="资源清理"><span data-nm-icon="assets"></span></button>
+<button type="button" id="nm-new-root" class="nm-new-note-btn nm-icon-btn" title="在当前目录新建笔记" aria-label="新建笔记" data-i18n-title="renderer.tools.new_title" data-i18n-aria-label="renderer.tools.new_aria"><span data-nm-icon="new"></span></button>
+<button type="button" id="nm-trash-open" class="nm-trash-btn nm-icon-btn" title="回收站" aria-label="回收站" data-i18n-title="renderer.tools.trash_title" data-i18n-aria-label="renderer.tools.trash_aria"><span data-nm-icon="delete"></span></button>
+<button type="button" id="nm-assets-open" class="nm-trash-btn nm-icon-btn" title="清理未引用图片" aria-label="资源清理" data-i18n-title="renderer.tools.assets_title" data-i18n-aria-label="renderer.tools.assets_aria"><span data-nm-icon="assets"></span></button>
 </div>
 <div class="nm-sidebar-search">
 <div class="nm-search-box">
-<input type="text" id="nm-search" placeholder="搜索...">
-<button type="button" id="nm-search-cat-btn" class="nm-search-cat-btn" onclick="return nmToggleSearchCategories()" title="选择搜索类别" aria-haspopup="true">类别</button>
-<button class="nm-search-help" onclick="return nmHelpSearchDoc(event)" title="搜索帮助">?</button>
-<div id="nm-search-categories" class="nm-search-cat-popup" role="menu" aria-label="搜索类别">
-<button type="button" role="menuitem" data-search-prefix="">全部</button>
-<button type="button" role="menuitem" data-search-prefix="chapter:">章节</button>
-<button type="button" role="menuitem" data-search-prefix="label:">标签</button>
-<button type="button" role="menuitem" data-search-prefix="index:">索引</button>
-<button type="button" role="menuitem" data-search-prefix="dtag:">标记</button>
-<button type="button" role="menuitem" data-search-prefix="fn:">文件/目录</button>
-<button type="button" role="menuitem" data-search-prefix="grep:">全文</button>
-<button type="button" role="menuitem" data-search-prefix="dgrep:">当前目录全文</button>
+<input type="text" id="nm-search" placeholder="搜索..." data-i18n-placeholder="renderer.search.placeholder">
+<button type="button" id="nm-search-cat-btn" class="nm-search-cat-btn" onclick="return nmToggleSearchCategories()" title="选择搜索类别" aria-haspopup="true" data-i18n="renderer.search.cat_btn" data-i18n-title="renderer.search.cat_title">类别</button>
+<button class="nm-search-help" onclick="return nmHelpSearchDoc(event)" title="搜索帮助" data-i18n-title="renderer.search.help_title">?</button>
+<div id="nm-search-categories" class="nm-search-cat-popup" role="menu" aria-label="搜索类别" data-i18n-aria-label="renderer.search.cat_menu_aria">
+<button type="button" role="menuitem" data-search-prefix="" data-i18n="renderer.search.cat.all">全部</button>
+<button type="button" role="menuitem" data-search-prefix="chapter:" data-i18n="renderer.search.cat.chapter">章节</button>
+<button type="button" role="menuitem" data-search-prefix="label:" data-i18n="renderer.search.cat.label">标签</button>
+<button type="button" role="menuitem" data-search-prefix="index:" data-i18n="renderer.search.cat.index">索引</button>
+<button type="button" role="menuitem" data-search-prefix="dtag:" data-i18n="renderer.search.cat.dtag">标记</button>
+<button type="button" role="menuitem" data-search-prefix="fn:" data-i18n="renderer.search.cat.fn">文件/目录</button>
+<button type="button" role="menuitem" data-search-prefix="grep:" data-i18n="renderer.search.cat.grep">全文</button>
+<button type="button" role="menuitem" data-search-prefix="dgrep:" data-i18n="renderer.search.cat.dgrep">当前目录全文</button>
 </div>
 </div>
 <div class="nm-search-shortcut-hint">
 <kbd>Ctrl/⌘ K</kbd>
-<button type="button" id="nm-command-hint-btn" class="nm-shortcut-link">命令面板</button>
+<button type="button" id="nm-command-hint-btn" class="nm-shortcut-link" data-i18n="renderer.search.cmd_palette">命令面板</button>
 </div>
 </div>
 <div class="nm-sidebar-switch">
 <button id="nm-sidebar-view-toc" class="nm-sidebar-switch-btn active" data-view="toc" type="button"
-        title="显示目录（Ctrl/⌘+Alt+D）" aria-keyshortcuts="Control+Alt+D Meta+Alt+D">目录</button>
+        title="显示目录（Ctrl/⌘+Alt+D）" aria-keyshortcuts="Control+Alt+D Meta+Alt+D" data-i18n="renderer.sidebar.toc" data-i18n-title="renderer.sidebar.toc_title">目录</button>
 <button id="nm-sidebar-view-results" class="nm-sidebar-switch-btn" data-view="results" type="button"
-        title="显示搜索结果（Ctrl/⌘+Alt+F）" aria-keyshortcuts="Control+Alt+F Meta+Alt+F">搜索结果</button>
+        title="显示搜索结果（Ctrl/⌘+Alt+F）" aria-keyshortcuts="Control+Alt+F Meta+Alt+F" data-i18n="renderer.sidebar.results" data-i18n-title="renderer.sidebar.results_title">搜索结果</button>
 </div>
 <div id="nm-sidebar-toc" class="nm-sidebar-toc">{toc}</div>
 <div id="nm-sidebar-search-results" class="nm-sidebar-search-results"></div>
 {dtag_badges}
 </div>
 <div id="nm-sidebar-resizer" class="nm-sidebar-resizer" role="separator"
-     aria-orientation="vertical" aria-label="调整侧边栏宽度" tabindex="0"></div>
+     aria-orientation="vertical" aria-label="调整侧边栏宽度" data-i18n-aria-label="renderer.sidebar.resizer_aria" tabindex="0"></div>
 <div class="nm-main">
 {temp_banner_html}
 <div class="nm-tabs">
 <div class="nm-tabs-left">
-<button class="nm-tab active" data-tab="render">渲染</button>
+<button class="nm-tab active" data-tab="render" data-i18n="renderer.tab.render">渲染</button>
 {source_tabs_html}
 </div>
 <div class="nm-tabs-right">
-<button type="button" class="nm-help-btn" id="nm-open-help" title="帮助：从哪开始、快捷键、命令（或按 :help）" onclick="nmOpenHelp('')">?</button>
+<button type="button" class="nm-help-btn" id="nm-open-help" title="帮助：从哪开始、快捷键、命令（或按 :help）" data-i18n-title="renderer.help.btn_title" onclick="nmOpenHelp('')">?</button>
 <span id="nm-page-id" class="nm-page-id" role="button" tabindex="0"
-      title="当前浏览器标签页 ID；点击复制，可用于 nmr view/search --id">页面: …</span>
+      title="当前浏览器标签页 ID；点击复制，可用于 nmr view/search --id" data-i18n="renderer.page_id.loading" data-i18n-title="renderer.page_id.title_static">页面: …</span>
 {source_badge_html}
 <span id="nm-reading-controls" class="nm-reading-controls"></span>
 {delete_current_button}
@@ -1005,6 +1020,9 @@ window.NM_PROFILE = (function () {{
 <script src="{prefix}_static/mermaid.min.js?v={asset_version}"></script>
 {extra_js_tags}
 <script>
+function _nmRt(key, params, fallback) {{
+    return window.NmI18n ? window.NmI18n.t(key, params) : fallback;
+}}
 if(typeof mermaid!=='undefined'){{
     function nmRenderMermaidError(node, title, msg) {{
         if(!node) return;
@@ -1016,17 +1034,19 @@ if(typeof mermaid!=='undefined'){{
             try {{
                 var ln = parseInt(node.getAttribute('data-nm-line') || '0', 10) || 0;
                 var src0 = node.getAttribute('data-nm-mermaid-src') || '';
+                var sum0 = _nmRt('renderer.mermaid.src_summary', {{n: src0.split('\\n').length}}, '送给渲染器的源码（' + src0.split('\\n').length + ' 行）');
                 window.nmDiag.addRuntime({{key: 'mermaid:' + ln + ':' + title, level: 'error', line: ln,
-                    message: title + '：' + text.replace(/\\s+/g, ' ').slice(0, 300),
-                    detail: src0 ? '送给渲染器的源码（' + src0.split('\\n').length + ' 行）：\\n' + src0 : ''}});
+                    message: title + ': ' + text.replace(/\\s+/g, ' ').slice(0, 300),
+                    detail: src0 ? sum0 + ':\\n' + src0 : ''}});
             }} catch (e) {{}}
         }}
         /* 把真正送给渲染器的源码也列出来：排查“编辑器预览对、页面错”这类问题时，第一件事
            就是看页面喂给 mermaid 的到底是什么（可能是被别的处理改过的文本）。 */
         var src = node.getAttribute('data-nm-mermaid-src') || '';
         var esc = function (s) {{ return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }};
-        node.innerHTML = '<div class="nmMermaidError"><strong>' + title + '</strong><div>' + esc(text) + '</div>' +
-            (src ? '<details><summary>送给渲染器的源码（' + src.split('\\n').length + ' 行）</summary><pre>' + esc(src) + '</pre></details>' : '') +
+        var srcSum = src ? _nmRt('renderer.mermaid.src_summary', {{n: src.split('\\n').length}}, '送给渲染器的源码（' + src.split('\\n').length + ' 行）') : '';
+        node.innerHTML = '<div class="nmMermaidError"><strong>' + esc(title) + '</strong><div>' + esc(text) + '</div>' +
+            (src ? '<details><summary>' + esc(srcSum) + '</summary><pre>' + esc(src) + '</pre></details>' : '') +
             '</div>';
     }}
 
@@ -1035,7 +1055,7 @@ if(typeof mermaid!=='undefined'){{
         var node = document.querySelector('pre.mermaid[data-mermaid-hash="' + (hash || '') + '"]');
         if(node) {{
             var msg = err && err.message ? err.message : String(err || 'Mermaid parse error');
-            nmRenderMermaidError(node, 'Mermaid 解析错误', msg);
+            nmRenderMermaidError(node, _nmRt('renderer.mermaid.parse_err', null, 'Mermaid 解析错误'), msg);
         }}
     }};
     var nmMermaidPendingRoots = [];
@@ -1072,11 +1092,11 @@ if(typeof mermaid!=='undefined'){{
                     return mermaid.run({{nodes:[node]}});
                 }}).catch(function(e) {{
                     var msg = e && e.message ? e.message : String(e || 'Mermaid render error');
-                    nmRenderMermaidError(node, 'Mermaid 运行错误', msg);
+                    nmRenderMermaidError(node, _nmRt('renderer.mermaid.run_err', null, 'Mermaid 运行错误'), msg);
                 }});
             }} catch (e) {{
                 var msg = e && e.message ? e.message : String(e || 'Mermaid render error');
-                nmRenderMermaidError(node, 'Mermaid 语法错误', msg);
+                nmRenderMermaidError(node, _nmRt('renderer.mermaid.syntax_err', null, 'Mermaid 语法错误'), msg);
             }}
         }});
     }}
@@ -1090,13 +1110,16 @@ if(typeof mermaid!=='undefined'){{
    局部刷新后 __nmEnhanceRenderPanel 会再调一次：已包过的不重复包。 */
 /* 复制按钮的公共部分：优先 navigator.clipboard，退回 execCommand；按钮文字给反馈 */
 function nmCopyText(btn, text) {{
-    function done() {{ btn.textContent = '已复制'; setTimeout(function() {{ btn.textContent = '复制'; }}, 1200); }}
+    function done() {{
+        btn.textContent = _nmRt('renderer.code.copied', null, '已复制');
+        setTimeout(function() {{ btn.textContent = _nmRt('renderer.code.copy', null, '复制'); }}, 1200);
+    }}
     if(navigator.clipboard && navigator.clipboard.writeText) {{
-        navigator.clipboard.writeText(text).then(done, function() {{ btn.textContent = '复制失败'; }});
+        navigator.clipboard.writeText(text).then(done, function() {{ btn.textContent = _nmRt('renderer.code.copy_failed', null, '复制失败'); }});
     }} else {{
         var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
         document.body.appendChild(ta); ta.select();
-        try {{ document.execCommand('copy'); done(); }} catch(e) {{ btn.textContent = '复制失败'; }}
+        try {{ document.execCommand('copy'); done(); }} catch(e) {{ btn.textContent = _nmRt('renderer.code.copy_failed', null, '复制失败'); }}
         document.body.removeChild(ta);
     }}
 }}
@@ -1116,10 +1139,19 @@ function nmEnhanceCodeblocks(panel) {{
         }}
         var bar = document.createElement('div'); bar.className = 'nm-codeblock-bar';
         var label = document.createElement('span'); label.className = 'nm-codeblock-lang';
-        label.textContent = lang || (pre.classList.contains('literal-block') ? '文本' : '代码');
+        if (lang) {{
+            label.textContent = lang;
+        }} else {{
+            var lk = pre.classList.contains('literal-block') ? 'renderer.code.text' : 'renderer.code.code';
+            label.setAttribute('data-i18n', lk);
+            label.textContent = _nmRt(lk, null, pre.classList.contains('literal-block') ? '文本' : '代码');
+        }}
         bar.appendChild(label);
         var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'nm-codeblock-copy';
-        btn.textContent = '复制'; btn.title = '复制原始文本';
+        btn.setAttribute('data-i18n', 'renderer.code.copy');
+        btn.setAttribute('data-i18n-title', 'renderer.code.copy_title');
+        btn.textContent = _nmRt('renderer.code.copy', null, '复制');
+        btn.title = _nmRt('renderer.code.copy_title', null, '复制原始文本');
         btn.addEventListener('click', function(ev) {{
             ev.preventDefault(); ev.stopPropagation();
             nmCopyText(btn, pre.innerText.replace(/\\n$/, ''));
@@ -1149,10 +1181,14 @@ function nmEnhanceQuoteblocks(panel) {{
         node.parentNode.insertBefore(wrap, node);
         var bar = document.createElement('div'); bar.className = 'nm-quoteblock-bar';
         var label = document.createElement('span'); label.className = 'nm-quoteblock-label';
-        label.textContent = '引用';
+        label.setAttribute('data-i18n', 'renderer.quote.title');
+        label.textContent = _nmRt('renderer.quote.title', null, '引用');
         bar.appendChild(label);
         var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'nm-quoteblock-copy';
-        btn.textContent = '复制'; btn.title = '复制引用文字';
+        btn.setAttribute('data-i18n', 'renderer.code.copy');
+        btn.setAttribute('data-i18n-title', 'renderer.quote.copy_title');
+        btn.textContent = _nmRt('renderer.code.copy', null, '复制');
+        btn.title = _nmRt('renderer.quote.copy_title', null, '复制引用文字');
         btn.addEventListener('click', function(ev) {{
             ev.preventDefault(); ev.stopPropagation();
             nmCopyText(btn, nmQuoteText(node));
@@ -1165,6 +1201,9 @@ function nmEnhanceQuoteblocks(panel) {{
 function nmEnhanceRenderPanel(panel) {{
     try {{ nmEnhanceCodeblocks(panel); }} catch (e) {{}}
     try {{ nmEnhanceQuoteblocks(panel); }} catch (e) {{}}
+    if(window.NmI18n && typeof window.NmI18n.applyDom === 'function' && panel) {{
+        try {{ window.NmI18n.applyDom(panel); }} catch (e) {{}}
+    }}
     if(typeof window.nmEnhanceTables === 'function') {{
         try {{ window.nmEnhanceTables(panel); }} catch (e) {{}}
     }}
@@ -1295,7 +1334,7 @@ function nmOpenHelp(topic) {{
 /* 搜索提示 → 帮助：复用同一个帮助窗口（命名 nm-help），按主题定位到“搜索”一节 */
 function nmHelpSearchDoc(ev){{
     try {{
-      var topic='搜索';
+      var topic=_nmRt('renderer.help.topic_search', null, '搜索');
       if (window.nmHelp && typeof window.nmHelp.open === 'function') {{ window.nmHelp.open(topic); }}
       else {{ var w=window.open('/help/index.html?q='+encodeURIComponent(topic)+'&from='+encodeURIComponent(location.href),'nm-help'); if (w) w.focus(); }}
       var p=document.getElementById('nm-search-categories'); if (p) p.classList.remove('show');

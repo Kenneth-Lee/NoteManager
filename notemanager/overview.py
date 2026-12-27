@@ -876,13 +876,17 @@ def _graph_bounds(positions: dict, project: str) -> tuple[float, float, float, f
     return min_x - pad, min_y - pad, (max_x - min_x) + 2 * pad, (max_y - min_y) + 2 * pad
 
 
+def _i18n_params(params: dict) -> str:
+    return _escape(json.dumps(params, ensure_ascii=False, separators=(",", ":")))
+
+
 def _render_directory_graph(tree: dict, project: str) -> str:
     positions, _size = _radial_layout(tree)
     vx, vy, vw, vh = _graph_bounds(positions, project)
     parts = [
         '<div class="nm-dir-graph-wrap">',
         f'<svg class="nm-dir-graph" viewBox="{vx:.0f} {vy:.0f} {vw:.0f} {vh:.0f}" '
-        'role="img" aria-label="目录关系图">',
+        'role="img" aria-label="目录关系图" data-i18n-aria-label="overview.dir.graph_aria">',
     ]
     # Edges first, clipped to the circle boundaries.
     for path, (x, y, node, depth, node_r, angle) in positions.items():
@@ -961,21 +965,21 @@ def render_directory_overview(overview: dict | None) -> str:
     )
     return (
         '<section class="nm-dir-overview">'
-        '<h2 class="nm-overview-heading">目录概览</h2>'
-        '<p class="nm-dir-hint">从中心向外展示目录层级；圆直径表示文档数，'
+        '<h2 class="nm-overview-heading" data-i18n="overview.dir.heading">目录概览</h2>'
+        '<p class="nm-dir-hint" data-i18n="overview.dir.hint">从中心向外展示目录层级；圆直径表示文档数，'
         "蓝色表示重要目录，绿色圆点表示近期修改。点击有子目录的节点可将它设为新的根；"
         "叶子节点打开侧边栏，返回按钮回到上一视图。</p>"
         '<div class="nm-dir-nav">'
-        '<button id="nm-dir-back" type="button" disabled>← 返回</button>'
-        '<button id="nm-dir-root" type="button" disabled>⌂ 根</button>'
+        '<button id="nm-dir-back" type="button" data-i18n="overview.dir.back" disabled>← 返回</button>'
+        '<button id="nm-dir-root" type="button" data-i18n="overview.dir.root" disabled>⌂ 根</button>'
         '<span id="nm-dir-breadcrumb"></span>'
-        '<button id="nm-dir-open-sidebar" type="button">侧栏定位</button>'
+        '<button id="nm-dir-open-sidebar" type="button" data-i18n="overview.dir.locate_sidebar">侧栏定位</button>'
         "</div>"
         '<div class="nm-dir-graph-tools">'
-        '<label for="nm-dir-graph-scale">比例</label>'
+        '<label for="nm-dir-graph-scale" data-i18n="overview.dir.scale">比例</label>'
         '<input id="nm-dir-graph-scale" type="range" min="10" max="300" step="5" value="100">'
         '<span id="nm-dir-graph-scale-label">100%</span>'
-        '<button id="nm-dir-graph-scale-fit" type="button">适应</button>'
+        '<button id="nm-dir-graph-scale-fit" type="button" data-i18n="overview.dir.fit">适应</button>'
         "</div>"
         + _render_dir_index_panel(graph_data)
         + _render_directory_graph(tree, project)
@@ -1000,7 +1004,7 @@ def _dir_children_links(node: dict) -> str:
         for c in sorted(children, key=lambda c: (-int(c.get("doc_count") or 0), str(c.get("name") or "")))
     )
     return (
-        '<div class="nm-dir-children"><span class="nm-dir-children-label">相关目录</span>'
+        '<div class="nm-dir-children"><span class="nm-dir-children-label" data-i18n="overview.dir.children_label">相关目录</span>'
         + links
         + "</div>"
     )
@@ -1014,30 +1018,32 @@ def _render_dir_index_panel(node: dict) -> str:
     """
     path = str(node.get("path") or "")
     index_doc = node.get("index_doc") or None
-    name = str(node.get("name") or "根目录")
-    stats = (
-        f'{int(node.get("doc_count") or 0)} 篇文档 · '
-        f'{int(node.get("section_count") or 0)} 节 · '
-        f'{len(node.get("children") or [])} 个子目录'
-    )
+    raw_name = str(node.get("name") or "")
+    name = raw_name or "根目录"
+    name_i18n = ' data-i18n="overview.root_dir"' if (not path and (not raw_name or raw_name == "根目录")) else ""
+    doc_n = int(node.get("doc_count") or 0)
+    sec_n = int(node.get("section_count") or 0)
+    dir_n = len(node.get("children") or [])
+    stats = f"{doc_n} 篇文档 · {sec_n} 节 · {dir_n} 个子目录"
+    stats_params = _i18n_params({"docs": doc_n, "sections": sec_n, "dirs": dir_n})
     head = (
         '<div class="nm-dir-summary">'
-        f'<h3 class="nm-dir-summary-title">{_escape(name)}</h3>'
-        f'<div class="nm-dir-summary-stats">{_escape(stats)}</div>'
+        f'<h3 class="nm-dir-summary-title"{name_i18n}>{_escape(name)}</h3>'
+        f'<div class="nm-dir-summary-stats" data-i18n="overview.dir.summary_stats" data-i18n-params="{stats_params}">{_escape(stats)}</div>'
         + _dir_children_links(node)
         + "</div>"
     )
     if not index_doc:
         body = (
-            '<p class="nm-dir-noindex">这个目录没有入口文档（按 index.rst、index.md、'
+            '<p class="nm-dir-noindex" data-i18n="overview.dir.no_index">这个目录没有入口文档（按 index.rst、index.md、'
             'README.rst、README.md 的顺序找）。</p>'
         )
     else:
         body = (
             '<div class="nm-dir-index-doc">'
-            f'<div class="nm-dir-index-head">目录入口：<a href="{_escape(str(index_doc.get("path") or ""))}">'
+            f'<div class="nm-dir-index-head"><span data-i18n="overview.dir.index_prefix">目录入口：</span><a href="{_escape(str(index_doc.get("path") or ""))}">'
             f'{_escape(str(index_doc.get("title") or ""))}</a>'
-            f'<a class="nm-dir-index-read" href="{_escape(str(index_doc.get("path") or ""))}">作为笔记阅读 →</a></div>'
+            f'<a class="nm-dir-index-read" href="{_escape(str(index_doc.get("path") or ""))}" data-i18n="overview.dir.read_as_note">作为笔记阅读 →</a></div>'
             + (f'<p class="nm-dir-index-snippet">{_escape(str(index_doc.get("snippet") or ""))}</p>'
                if str(index_doc.get("snippet") or "").strip() else "")
             + f'<div class="nm-dir-index-body">{index_doc.get("body") or ""}</div>'
@@ -1056,10 +1062,18 @@ def render_landing_overview(overview: dict | None) -> str:
         return "<h1>NoteManager</h1>"
     stats = overview.get("stats") or {}
     project = str(overview.get("project") or "")
+    title_i18n = "" if project else ' data-i18n="overview.default_title"'
+    p_stats_params = _i18n_params({
+        "docs": stats.get("documents", 0),
+        "chapters": stats.get("chapters", 0),
+        "tags": stats.get("tags", 0),
+        "indices": stats.get("index_terms", 0),
+        "links": stats.get("links", 0),
+    })
     parts = [
         '<div class="nm-overview">',
-        f'<h1 class="nm-overview-title">{_escape(project or "项目概览")}</h1>',
-        '<div class="nm-overview-stats">',
+        f'<h1 class="nm-overview-title"{title_i18n}>{_escape(project or "项目概览")}</h1>',
+        f'<div class="nm-overview-stats" data-i18n="overview.project_stats" data-i18n-params="{p_stats_params}">',
         f'{stats.get("documents", 0)} 篇文档 · '
         f'{stats.get("chapters", 0)} 个章节 · '
         f'{stats.get("tags", 0)} 个标签 · '
@@ -1068,13 +1082,13 @@ def render_landing_overview(overview: dict | None) -> str:
         "</div>",
         # 新手引导：第一次进来不知道从哪开始——给三个最常用的入口（都跳帮助主题）
         '<section class="nm-getting-started">',
-        '<span class="nm-gs-title">第一次来？</span>',
-        '<a href="/help/index.html" target="nm-help" onclick="return nmOpenHelp(\'\')">帮助首页</a>',
-        '<a href="/help/index.html?q=%E5%BF%AB%E6%8D%B7%E9%94%AE" target="nm-help" onclick="return nmOpenHelp(\'快捷键\')">快捷键</a>',
-        '<a href="/help/index.html?q=%E6%90%9C%E7%B4%A2" target="nm-help" onclick="return nmOpenHelp(\'搜索\')">搜索语法</a>',
-        '<a href="/help/index.html?q=%E8%AF%8A%E6%96%AD" target="nm-help" onclick="return nmOpenHelp(\'诊断\')">诊断与 Quickfix</a>',
-        '<span class="nm-gs-tip">任何页面按 <code>:</code> 再输入 <code>help</code> 也能随时打开帮助。</span>',
-        '<button type="button" class="nm-gs-close" title="本次重建不再显示">×</button>',
+        '<span class="nm-gs-title" data-i18n="overview.gs.title">第一次来？</span>',
+        '<a href="/help/index.html" target="nm-help" onclick="return nmOpenHelp(\'\')" data-i18n="overview.gs.help_home">帮助首页</a>',
+        '<a href="/help/index.html?q=%E5%BF%AB%E6%8D%B7%E9%94%AE" target="nm-help" onclick="return nmOpenHelp(\'快捷键\')" data-i18n="overview.gs.shortcuts">快捷键</a>',
+        '<a href="/help/index.html?q=%E6%90%9C%E7%B4%A2" target="nm-help" onclick="return nmOpenHelp(\'搜索\')" data-i18n="overview.gs.search">搜索语法</a>',
+        '<a href="/help/index.html?q=%E8%AF%8A%E6%96%AD" target="nm-help" onclick="return nmOpenHelp(\'诊断\')" data-i18n="overview.gs.diag">诊断与 Quickfix</a>',
+        '<span class="nm-gs-tip" data-i18n-html="overview.gs.tip">任何页面按 <code>:</code> 再输入 <code>help</code> 也能随时打开帮助。</span>',
+        '<button type="button" class="nm-gs-close" title="本次重建不再显示" data-i18n-title="overview.gs.close_title">×</button>',
         "</section>",
         # 每次整体重建后首次访问才显示：按 data-nm-build 记在 localStorage；点链接或 × 算看过
         '<script>(function(){var s=document.querySelector(".nm-getting-started");if(!s)return;'
@@ -1102,9 +1116,15 @@ def render_landing_overview(overview: dict | None) -> str:
 
     themes = overview.get("themes") or []
     if themes:
-        parts.append('<h2 class="nm-overview-heading">主题</h2>')
+        parts.append('<h2 class="nm-overview-heading" data-i18n="overview.themes.heading">主题</h2>')
         parts.append('<div class="nm-topic-grid">')
         for topic in themes[:6]:
+            kind = str(topic.get("kind") or "document")
+            kind_key = f"overview.kind.{kind}" if kind in _KIND_LABELS else "overview.kind.other"
+            t_count_params = _i18n_params({
+                "docs": topic.get("doc_count", 0),
+                "sections": topic.get("section_count", 0),
+            })
             parts.append('<div class="nm-topic-card">')
             parts.append(
                 f'<h3><a href="topics.html#{_escape(topic.get("id"))}">'
@@ -1112,9 +1132,10 @@ def render_landing_overview(overview: dict | None) -> str:
             )
             parts.append(
                 '<div class="nm-topic-meta">'
-                f'{_escape(topic.get("kind_label"))} · '
+                f'<span data-i18n="{kind_key}">{_escape(topic.get("kind_label"))}</span> · '
+                f'<span data-i18n="overview.topics.count" data-i18n-params="{t_count_params}">'
                 f'{topic.get("doc_count", 0)} 篇 · '
-                f'{topic.get("section_count", 0)} 节</div>'
+                f'{topic.get("section_count", 0)} 节</span></div>'
             )
             summary = str(topic.get("summary") or "").strip()
             if summary:
@@ -1122,33 +1143,38 @@ def render_landing_overview(overview: dict | None) -> str:
             parts.append(_doc_list(topic.get("documents") or [], limit=3))
             if topic.get("has_more_docs"):
                 parts.append(
-                    f'<a class="nm-more-link" href="topics.html#{_escape(topic.get("id"))}">'
+                    f'<a class="nm-more-link" href="topics.html#{_escape(topic.get("id"))}" data-i18n="overview.themes.view_topic">'
                     "查看该主题全部内容 →</a>"
                 )
             parts.append("</div>")
         parts.append("</div>")
-        parts.append('<p class="nm-overview-more"><a href="topics.html">查看全部主题 →</a></p>')
+        parts.append('<p class="nm-overview-more"><a href="topics.html" data-i18n="overview.themes.view_all">查看全部主题 →</a></p>')
 
     core = overview.get("core_docs") or []
     recent = overview.get("recent_docs") or []
     if core or recent:
         parts.append('<div class="nm-overview-columns">')
         if core:
-            parts.append('<div class="nm-overview-column"><h2 class="nm-overview-heading">核心文档</h2>')
+            parts.append('<div class="nm-overview-column"><h2 class="nm-overview-heading" data-i18n="overview.core.heading">核心文档</h2>')
             parts.append('<ul class="nm-doc-list">')
             for doc in core:
+                c_params = _i18n_params({
+                    "chapters": doc.get("chapter_count", 0),
+                    "inlinks": doc.get("inlinks", 0),
+                })
                 parts.append(
                     '<li><a href="{href}">{title}</a>'
-                    '<span class="nm-doc-meta"> {chapters} 节 · 被引 {inlinks} 次</span></li>'.format(
+                    '<span class="nm-doc-meta" data-i18n="overview.core.meta" data-i18n-params="{params}"> {chapters} 节 · 被引 {inlinks} 次</span></li>'.format(
                         href=_escape(doc.get("path")),
                         title=_escape(doc.get("title")),
+                        params=c_params,
                         chapters=doc.get("chapter_count", 0),
                         inlinks=doc.get("inlinks", 0),
                     )
                 )
             parts.append("</ul></div>")
         if recent:
-            parts.append('<div class="nm-overview-column"><h2 class="nm-overview-heading">最近更新</h2>')
+            parts.append('<div class="nm-overview-column"><h2 class="nm-overview-heading" data-i18n="overview.recent.heading">最近更新</h2>')
             parts.append('<ul class="nm-doc-list">')
             for doc in recent:
                 date = str(doc.get("date") or "")
@@ -1171,6 +1197,12 @@ def render_topics_page(overview: dict) -> str:
     stats = overview.get("stats") or {}
     topics = overview.get("themes") or []
     more = overview.get("more_topics") or []
+    title_params = _i18n_params({"project": project})
+    stats_params = _i18n_params({
+        "docs": stats.get("documents", 0),
+        "chapters": stats.get("chapters", 0),
+        "topics": len(topics),
+    })
     parts = [
         "<!DOCTYPE html>",
         '<html lang="zh-CN"><head><meta charset="utf-8">',
@@ -1202,10 +1234,10 @@ def render_topics_page(overview: dict) -> str:
         "</style></head><body>",
         '<div class="nm-topics-page">',
         '<div class="nm-topics-header">',
-        f"<h1>主题概览 - {_escape(project)}</h1>",
-        '<a href="index.html">← 返回项目首页</a>',
+        f'<h1 data-i18n="overview.topics.page_title" data-i18n-params="{title_params}">主题概览 - {_escape(project)}</h1>',
+        '<a href="index.html" data-i18n="overview.topics.back_home">← 返回项目首页</a>',
         "</div>",
-        '<div class="nm-topics-stats">',
+        f'<div class="nm-topics-stats" data-i18n="overview.topics.stats" data-i18n-params="{stats_params}">',
         f'{stats.get("documents", 0)} 篇文档 · '
         f'{stats.get("chapters", 0)} 个章节 · '
         f'{len(topics)} 个主题',
@@ -1213,17 +1245,23 @@ def render_topics_page(overview: dict) -> str:
     ]
     if not topics:
         parts.append(
-            '<p class="nm-overview-empty">当前工程没有独立的标签/章节主题；'
+            '<p class="nm-overview-empty" data-i18n="overview.topics.empty">当前工程没有独立的标签/章节主题；'
             '请使用首页的目录概览定位内容。</p>'
         )
     for topic in topics:
+        kind = str(topic.get("kind") or "document")
+        kind_key = f"overview.kind.{kind}" if kind in _KIND_LABELS else "overview.kind.other"
+        cnt_params = _i18n_params({
+            "docs": topic.get("doc_count", 0),
+            "sections": topic.get("section_count", 0),
+        })
         parts.append(
             f'<section class="nm-topic-section" id="{_escape(topic.get("id"))}">'
         )
         parts.append(
             f'<h2>{_escape(topic.get("name"))}'
-            f'<span class="nm-topic-kind">{_escape(topic.get("kind_label"))}</span>'
-            f'<span class="nm-topic-count">{topic.get("doc_count", 0)} 篇 · '
+            f'<span class="nm-topic-kind" data-i18n="{kind_key}">{_escape(topic.get("kind_label"))}</span>'
+            f'<span class="nm-topic-count" data-i18n="overview.topics.count" data-i18n-params="{cnt_params}">{topic.get("doc_count", 0)} 篇 · '
             f'{topic.get("section_count", 0)} 节</span></h2>'
         )
         summary = str(topic.get("summary") or "").strip()
@@ -1251,20 +1289,29 @@ def render_topics_page(overview: dict) -> str:
         parts.append("</ul>")
         if topic.get("has_more_docs"):
             parts.append(
-                '<p class="nm-topic-snippet">该主题还有更多文档；'
+                '<p class="nm-topic-snippet" data-i18n="overview.topics.has_more">该主题还有更多文档；'
                 "请使用首页目录树或搜索继续查看。</p>"
             )
         parts.append("</section>")
     if more:
         parts.append('<section class="nm-more-topics" id="more">')
-        parts.append("<h2>更多主题</h2>")
+        parts.append('<h2 data-i18n="overview.topics.more_heading">更多主题</h2>')
         parts.append("<ul>")
         for topic in more:
+            kind = str(topic.get("kind") or "document")
+            kind_key = f"overview.kind.{kind}" if kind in _KIND_LABELS else "overview.kind.other"
+            d_params = _i18n_params({"docs": topic.get("doc_count", 0)})
             parts.append(
                 f'<li>{_escape(topic.get("name"))} '
-                f'<span class="nm-topic-count">{topic.get("doc_count", 0)} 篇 · '
-                f'{_escape(topic.get("kind_label"))}</span></li>'
+                f'<span class="nm-topic-count"><span data-i18n="overview.topics.docs_only" data-i18n-params="{d_params}">{topic.get("doc_count", 0)} 篇</span> · '
+                f'<span data-i18n="{kind_key}">{_escape(topic.get("kind_label"))}</span></span></li>'
             )
         parts.append("</ul></section>")
-    parts.append("</div></body></html>")
+    proj_js = json.dumps(project, ensure_ascii=False)
+    parts.append(
+        "</div>"
+        '<script src="_static/nm-i18n.js"></script>'
+        f'<script>(function(){{function sync(){{if(window.NmI18n)document.title=window.NmI18n.t("overview.topics.page_title",{{project:{proj_js}}});}}sync();if(window.NmI18n&&window.NmI18n.onChange)window.NmI18n.onChange(sync);}})();</script>'
+        "</body></html>"
+    )
     return "".join(parts)

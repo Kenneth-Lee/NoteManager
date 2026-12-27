@@ -214,3 +214,175 @@ if (missing.length || untranslated.length) {{
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_static_page_shell_and_overview_keys_all_present_in_english(tmp_path):
+    """Every `data-i18n*` attribute emitted by `wrap_html`, `overview.py`, and `builder.py`
+    must exist in `nm-i18n.js` with a non-CJK English translation."""
+    from notemanager import builder
+
+    proj = tmp_path / "proj"
+    (proj / "alpha").mkdir(parents=True)
+    (proj / "index.md").write_text("# Home\n\nWelcome.\n", encoding="utf-8")
+    (proj / "alpha" / "index.md").write_text(
+        "# Alpha\n\n> Quoted line\n\n```python\nprint(1)\n```\n\n#tag1\n",
+        encoding="utf-8",
+    )
+    (proj / "qf.txt").write_text(
+        "alpha/index.md:1:1: warn: sample item\n"
+        "alpha/index.md:3:1: error: second item\n",
+        encoding="utf-8",
+    )
+    builder.full_build(proj)
+    html_dir = proj / ".NoteManager" / "html"
+
+    combined = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (
+            html_dir / "index.html",
+            html_dir / "topics.html",
+            html_dir / "alpha" / "index.html",
+            html_dir / "qf.html",
+        )
+    )
+    keys = sorted(
+        set(
+            re.findall(
+                r'data-i18n(?:-(?:html|title|placeholder|aria-label))?="([^"]+)"',
+                combined,
+            )
+        )
+    )
+    assert len(keys) >= 55
+
+    script = f"""
+global.window = {{ NM_LANG: 'en' }};
+global.document = {{
+  readyState: 'complete',
+  documentElement: {{ getAttribute: () => 'en', setAttribute: () => {{}} }},
+  querySelectorAll: () => [],
+  addEventListener: () => {{}}
+}};
+global.navigator = {{ language: 'en-US' }};
+require('./notemanager/renderer/assets/nm-i18n.js');
+const keys = {json.dumps(keys)};
+const missing = [];
+const cjk = [];
+for (const k of keys) {{
+  if (!window.NmI18n.catalog[k]) {{
+    missing.push(k);
+    continue;
+  }}
+  const v = window.NmI18n.t(k, {{ name: 'alpha', dir: 'alpha', path: '/a.md', title: 'Alpha', project: 'proj', docs: 2, sections: 3, dirs: 1, chapters: 4, tags: 1, indices: 0, links: 1, topics: 2, inlinks: 1, n: 2, src: 'd.drawio' }});
+  if (/[\\u4e00-\\u9fff]/.test(v)) {{
+    cjk.push([k, v]);
+  }}
+}}
+if (missing.length || cjk.length) {{
+  console.error(JSON.stringify({{ missing, cjk }}));
+  process.exit(1);
+}}
+"""
+    proc = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_browser_english_shell_overview_and_live_switch(tmp_path):
+    """Real headless Chromium test: pre-built HTML served with `NM_LANG='en'` renders English UI chrome
+    (while keeping Chinese user note content untouched!) and live-switches between `en` and `zh`."""
+    import sys
+    from pathlib import Path
+    from notemanager import builder
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_browser_editor_smoke import _run_browser
+
+    proj = tmp_path / "bilingual-proj"
+    (proj / "sub").mkdir(parents=True)
+    (proj / "index.md").write_text("# 项目主页中文标题\n\n用户自己的中文首页正文。\n\n[笔记](note.md)\n", encoding="utf-8")
+    (proj / "sub" / "child.md").write_text("# 子目录笔记\n\n子目录正文。\n", encoding="utf-8")
+    (proj / "note.md").write_text(
+        "# 中文笔记标题\n\n用户正文保留中文。\n\n> 引用段落内容\n\n```\nplain code\n```\n",
+        encoding="utf-8",
+    )
+    builder.full_build(proj)
+    ui = proj / ".NoteManager" / "html"
+
+    # 1. Verify note page in English + live switch to Chinese
+    note_page = ui / "note.html"
+    note_page.write_text(
+        web._inject_html_lang_and_boot(note_page.read_text(encoding="utf-8"), lang="en"),
+        encoding="utf-8",
+    )
+    script_note = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.htmlLang = document.documentElement.getAttribute('lang');
+    out.tabsEn = Array.from(document.querySelectorAll('.nm-tab')).map(function (b) { return b.textContent.trim(); });
+    out.consoleEn = document.querySelector('.nm-sidebar-crumbs a[href="/"]').textContent.trim();
+    out.pageIdEn = document.getElementById('nm-page-id').textContent.trim();
+    out.srcBadgeEn = document.getElementById('nm-source-file-badge').textContent.trim();
+    out.codeLangEn = document.querySelector('.nm-codeblock-lang').textContent.trim();
+    out.codeCopyEn = document.querySelector('.nm-codeblock-copy').textContent.trim();
+    out.quoteLabelEn = document.querySelector('.nm-quoteblock-label').textContent.trim();
+    out.noteBody = document.querySelector('#nm-panel-render p').textContent.trim();
+    window.NmI18n.setLanguage('zh');
+    out.tabsZh = Array.from(document.querySelectorAll('.nm-tab')).map(function (b) { return b.textContent.trim(); });
+    out.codeLangZh = document.querySelector('.nm-codeblock-lang').textContent.trim();
+    out.quoteLabelZh = document.querySelector('.nm-quoteblock-label').textContent.trim();
+    out.pageIdZh = document.getElementById('nm-page-id').textContent.trim();
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1200); });
+</script>"""
+    r_note = _run_browser(note_page, script_note, url_path="/p/0/", budget_ms=10000)
+    assert "error" not in r_note, r_note
+    assert r_note["htmlLang"] == "en"
+    assert r_note["tabsEn"] == ["Render", "Source", "Diagnostics"]
+    assert r_note["consoleEn"] == "Console"
+    assert r_note["pageIdEn"].startswith("Window: ")
+    assert r_note["srcBadgeEn"].startswith("Src: ")
+    assert r_note["codeLangEn"] == "Code"
+    assert r_note["codeCopyEn"] == "Copy"
+    assert r_note["quoteLabelEn"] == "Quote"
+    # User's Chinese note content MUST stay untouched!
+    assert "用户正文保留中文" in r_note["noteBody"]
+    # Live switch back to zh works without rebuilding!
+    assert r_note["tabsZh"] == ["渲染", "源文件", "诊断"]
+    assert r_note["codeLangZh"] == "代码"
+    assert r_note["quoteLabelZh"] == "引用"
+    assert r_note["pageIdZh"].startswith("页面: ")
+
+    # 2. Verify landing overview page in English
+    landing_page = ui / "index.html"
+    landing_page.write_text(
+        web._inject_html_lang_and_boot(landing_page.read_text(encoding="utf-8"), lang="en"),
+        encoding="utf-8",
+    )
+    script_home = """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.dirHeading = document.querySelector('.nm-dir-overview .nm-overview-heading').textContent.trim();
+    out.backBtn = document.getElementById('nm-dir-back').textContent.trim();
+    out.panelStats = document.querySelector('.nm-dir-summary-stats').textContent.trim();
+    out.readAsNote = document.querySelector('.nm-dir-index-read').textContent.trim();
+    out.projectStats = document.querySelector('.nm-overview-stats').textContent.trim();
+  } catch (e) { out.error = String(e); }
+  document.title = JSON.stringify(out);
+}, 1000); });
+</script>"""
+    r_home = _run_browser(landing_page, script_home, url_path="/p/0/", budget_ms=10000)
+    assert "error" not in r_home, r_home
+    assert r_home["dirHeading"] == "Directory Overview"
+    assert r_home["backBtn"] == "← Back"
+    assert "docs" in r_home["panelStats"] and "subdirs" in r_home["panelStats"]
+    assert r_home["readAsNote"] == "Open as Note →"
+    assert "internal links" in r_home["projectStats"]
+
