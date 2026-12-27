@@ -29,7 +29,7 @@ CONFIG_WRITE_LOCK = threading.Lock()
 # - 即时生效：改内存即生效，不提示
 # - 运行时状态：可在线增删（directories），reload 时对账
 STARTUP_KEYS = ("port", "web_port", "transport", "socket_path")
-LIVE_KEYS = ("editor", "image_editors", "default_project", "appearance", "max_windows", "aliases")
+LIVE_KEYS = ("editor", "image_editors", "default_project", "appearance", "max_windows", "alias", "aliases")
 STATE_KEYS = ("directories",)
 KEY_LABELS = {
     "port": "TCP 端口", "web_port": "Web 端口", "transport": "传输方式", "socket_path": "Socket 路径",
@@ -37,6 +37,7 @@ KEY_LABELS = {
     "directories": "监控目录",
     "appearance": "外观",
     "max_windows": "窗口数上限",
+    "alias": "命令别名",
     "aliases": "命令别名",
 }
 
@@ -51,6 +52,7 @@ KNOWN_KEYS = {
     "socket_path",
     "appearance",
     "max_windows",
+    "alias",
     "aliases",
 }
 
@@ -118,12 +120,26 @@ def parse_alias_tokens(raw) -> tuple[list[str] | None, str | None]:
     return tokens, None
 
 
-def validate_aliases(aliases) -> list[str]:
-    """校验 config.json 中的 aliases 字段，返回错误列表。"""
+def extract_aliases(cfg: dict | None) -> dict:
+    """从配置对象提取命令别名：以 Git 风格的 'alias' 为主，同时兼容 'aliases'。"""
+    if not isinstance(cfg, dict):
+        return {}
+    out: dict = {}
+    raw_plural = cfg.get("aliases")
+    if isinstance(raw_plural, dict):
+        out.update(raw_plural)
+    raw_singular = cfg.get("alias")
+    if isinstance(raw_singular, dict):
+        out.update(raw_singular)
+    return out
+
+
+def validate_aliases(aliases, *, field_name: str = "alias") -> list[str]:
+    """校验 config.json 中的 alias / aliases 字段，返回错误列表。"""
     if aliases is None:
         return []
     if not isinstance(aliases, dict):
-        return ["aliases 必须是对象（别名名称到子命令的映射）"]
+        return [f"{field_name} 必须是对象（别名名称到子命令的映射）"]
     errors: list[str] = []
     parsed: dict[str, list[str]] = {}
     for name, raw in aliases.items():
@@ -513,8 +529,14 @@ def validate_config_data(data: dict) -> tuple[list[str], list[str]]:
         else:
             errors.append("editor 必须是字符串或字符串数组")
 
-    if "aliases" in data:
-        errors.extend(validate_aliases(data.get("aliases")))
+    has_alias = "alias" in data
+    has_aliases = "aliases" in data
+    if has_alias and not isinstance(data.get("alias"), (dict, type(None))):
+        errors.extend(validate_aliases(data.get("alias"), field_name="alias"))
+    if has_aliases and not isinstance(data.get("aliases"), (dict, type(None))):
+        errors.extend(validate_aliases(data.get("aliases"), field_name="aliases"))
+    if (has_alias and isinstance(data.get("alias"), dict)) or (has_aliases and isinstance(data.get("aliases"), dict)):
+        errors.extend(validate_aliases(extract_aliases(data), field_name="alias"))
 
     return errors, warnings
 

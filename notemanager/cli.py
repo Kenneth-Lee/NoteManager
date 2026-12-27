@@ -38,6 +38,7 @@ from notemanager.config_store import (
     LEGACY_COMMAND_ALIASES,
     RESERVED_COMMANDS,
     expand_command_alias,
+    extract_aliases,
     format_alias_value,
     parse_alias_tokens,
 )
@@ -491,7 +492,7 @@ def cmd_status(args):
                 "port": "TCP 端口", "web_port": "Web 端口",
                 "transport": "传输方式", "socket_path": "Socket 路径",
                 "directories": "监控目录", "default_project": "默认工程",
-                "editor": "外部编辑器", "aliases": "命令别名",
+                "editor": "外部编辑器", "alias": "命令别名", "aliases": "命令别名",
             }
             fields = [labels.get(f, f) for f in (data.get("config_pending_fields") or [])]
             print(f"配置: 有未重启修改（{'、'.join(fields)}）；执行 nmr start --restart 生效")
@@ -1619,10 +1620,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search_p.add_argument("--project", "-p", help="指定工程 (编号或目录名)")
     search_target = search_p.add_mutually_exclusive_group()
-    search_target.add_argument("--id", dest="target", help="发送到指定窗口 id（可用唯一前缀；窗口在后台时排队或经在线窗口中转）")
+    search_target.add_argument("--id", dest="target", help="发送到指定在线窗口 id（可用唯一前缀；不存在或无响应时报错）")
     search_target.add_argument(
         "--new", nargs="?", const="", default=None, metavar="ID",
-        help="在新窗口中打开搜索结果；可跟自定义窗口 id，已存在则复用该窗口（在后台时排队或经在线窗口中转，切回即打开）；可计数窗口达到 max_windows 上限时复用最旧窗口并换成该 id",
+        help="在新窗口中打开搜索结果；可跟自定义窗口 id，已存在则直接复用该窗口；可计数窗口达到 max_windows 上限时复用最旧窗口并换成该 id",
     )
     searche_p = subparsers.add_parser("searche", help="搜索并交互选择后进入目录或编辑")
     searche_p.add_argument(
@@ -1638,10 +1639,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="即使文件属于已监控工程，也强制使用临时单文件页渲染",
     )
     view_target = view_p.add_mutually_exclusive_group()
-    view_target.add_argument("--id", dest="target", help="发送到指定窗口 id（可用唯一前缀；窗口在后台时排队或经在线窗口中转）")
+    view_target.add_argument("--id", dest="target", help="发送到指定在线窗口 id（可用唯一前缀；不存在或无响应时报错）")
     view_target.add_argument(
         "--new", nargs="?", const="", default=None, metavar="ID",
-        help="在新窗口中打开；可跟自定义窗口 id，已存在则复用该窗口（在后台时排队或经在线窗口中转，切回即打开）；可计数窗口达到 max_windows 上限时复用最旧窗口并换成该 id",
+        help="在新窗口中打开；可跟自定义窗口 id，已存在则直接复用该窗口；可计数窗口达到 max_windows 上限时复用最旧窗口并换成该 id",
     )
 
     check_p = subparsers.add_parser("check", help="检查文件或标准输入中的渲染语法问题")
@@ -1734,7 +1735,7 @@ def main(argv: list[str] | None = None):
         argv = sys.argv[1:]
     argv = list(argv)
     cfg, cfg_err = _load_config_with_error()
-    aliases = cfg.get("aliases") if isinstance(cfg, dict) else None
+    aliases = extract_aliases(cfg)
     epilog = _format_aliases_epilog(aliases)
     if epilog:
         parser.formatter_class = argparse.RawDescriptionHelpFormatter

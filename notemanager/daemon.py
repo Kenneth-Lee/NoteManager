@@ -2357,17 +2357,19 @@ class NoteManagerDaemon:
         notes: list[str] = []
         if "appearance" in data:
             data["appearance"] = config_store.normalize_appearance(data.get("appearance"))
+        new_alias = config_store.extract_aliases(data)
+        cur_alias = config_store.extract_aliases(self.config)
+        if new_alias != cur_alias:
+            self.config.pop("aliases", None)
+            if new_alias:
+                self.config["alias"] = new_alias
+            else:
+                self.config.pop("alias", None)
+            applied.append("alias")
         for key in config_store.LIVE_KEYS:
-            new, cur = data.get(key), self.config.get(key)
-            if key == "aliases":
-                same = (new == cur) or (not new and not cur)
-                if not same:
-                    if new:
-                        self.config[key] = dict(new)
-                    else:
-                        self.config.pop(key, None)
-                    applied.append(key)
+            if key in ("alias", "aliases"):
                 continue
+            new, cur = data.get(key), self.config.get(key)
             same = (new == cur) or (new in (None, "") and cur in (None, ""))   # 缺省与空串视为相同
             if key in data and not same:
                 self.config[key] = new

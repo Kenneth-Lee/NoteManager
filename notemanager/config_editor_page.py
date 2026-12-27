@@ -32,6 +32,8 @@ def render() -> str:
 .kv-rows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
 .kv-row { display: grid; grid-template-columns: 130px 1fr 28px; gap: 6px; align-items: center; }
 .kv-row input { width: 100%; box-sizing: border-box; }
+.kv-empty { font-size: 12px; color: #888; background: #fafafa; border: 1px dashed #ddd; border-radius: 4px; padding: 8px 10px; }
+.kv-empty code { background: #f0f0f0; padding: 1px 4px; border-radius: 3px; color: #444; }
 .hint-inline { font-size: 12px; color: #888; font-weight: normal; }
 button.small { padding: 3px 8px; font-size: 12px; }
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -81,7 +83,14 @@ button.danger { background: #fff; color: #b00020; border-color: #e0a0a0; }
 button.danger:hover { background: #fbe9e9; }
 button:disabled { opacity: .5; cursor: default; }
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.save-bar { position: sticky; bottom: 8px; z-index: 20; background: rgba(255, 255, 255, 0.97);
+            border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 14px; margin: 14px 0;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08); }
+.save-bar .toolbar { margin-top: 0; }
+.save-bar .status { margin-top: 6px; min-height: 0; }
+.save-bar .status:empty { display: none; }
 #dirty { font-size: 12px; color: #888; margin-left: auto; }
+#dirty.is-dirty { color: #d97706; font-weight: 600; }
 .status { margin-top: 10px; font-size: 13px; min-height: 1.4em; }
 .status.error { color: #b00020; }
 .status.ok { color: #1b7f3a; }
@@ -134,10 +143,10 @@ textarea {
   <div class="card">
     <h2>命令别名</h2>
     <div class="field">
-      <label>简称与展开子命令</label>
+      <label>简称与展开子命令 <span class="hint-inline">（对应 config.json 中的 <code>"alias"</code> 字段，保存后立即生效）</span></label>
       <div id="aliases" class="kv-rows"></div>
-      <button id="aliases-add" type="button" class="secondary small">添加一行</button>
-      <div class="hint">类似 Git alias：把常用子命令与选项组合定义为简短子命令，保存后立即生效（终端 <code>nmr &lt;别名&gt; …</code> 与页面 <code>:nmr &lt;别名&gt; …</code> 通用）。例如左侧填 <code>tmpv</code>、右侧填 <code>view --new tmp</code>，执行 <code>nmr tmpv mynote.md</code> 即展开为 <code>nmr view --new tmp mynote.md</code>。不能覆盖内置命令，不支持外部 shell 命令。</div>
+      <button id="aliases-add" type="button" class="secondary small">添加别名</button>
+      <div class="hint">仿 Git <code>[alias]</code>：把常用子命令与选项组合定义为简写（终端 <code>nmr &lt;别名&gt; …</code> 与页面 <code>:nmr &lt;别名&gt; …</code> 通用）。例如简称填 <code>tv</code>、展开命令填 <code>view --new tmp</code> 并点页面底部<strong>保存</strong>，或直接在 <code>config.json</code> 写 <code>"alias": {"tv": "view --new tmp"}</code>，之后执行 <code>nmr tv README.md</code> 即展开为 <code>nmr view --new tmp README.md</code>。不能覆盖内置命令，不支持外部 shell。</div>
     </div>
   </div>
 
@@ -255,14 +264,16 @@ textarea {
     </div>
   </div>
 
-  <div class="toolbar">
-    <button id="form-save" type="button">保存</button>
-    <button id="form-reload" class="secondary" type="button">从文件重新加载</button>
-    <button id="config-reload-apply" class="secondary" type="button" title="重读配置文件并套用到运行中的 daemon（等同 nmr reload）">应用配置文件（reload）</button>
-    <span id="dirty">已加载</span>
+  <div class="save-bar" id="save-bar">
+    <div class="toolbar">
+      <button id="form-save" type="button">保存</button>
+      <button id="form-reload" class="secondary" type="button">从文件重新加载</button>
+      <button id="config-reload-apply" class="secondary" type="button" title="重读配置文件并套用到运行中的 daemon（等同 nmr reload）">应用配置文件（reload）</button>
+      <span id="dirty">已加载</span>
+    </div>
+    <div id="status" class="status"></div>
+    <div id="messages" class="messages"></div>
   </div>
-  <div id="status" class="status"></div>
-  <div id="messages" class="messages"></div>
 
   <details class="advanced" id="advanced">
     <summary>高级：原始 JSON</summary>
@@ -331,7 +342,9 @@ textarea {
   }
 
   function refreshDirtyLabel() {
-    dirtyEl.textContent = isDirty() ? '有未保存修改' : '已保存';
+    var dirty = isDirty();
+    dirtyEl.textContent = dirty ? '有未保存修改（点击左侧“保存”写入 config.json）' : '已保存';
+    dirtyEl.className = dirty ? 'is-dirty' : '';
   }
 
   var PENDING_LABELS = {
@@ -343,6 +356,7 @@ textarea {
     default_project: '默认工程',
     editor: '外部编辑器',
     image_editors: '图片/资源外部编辑器',
+    alias: '命令别名',
     aliases: '命令别名',
     default_project: '默认工程',
     directories: '监控目录'
@@ -481,16 +495,36 @@ textarea {
     return JSON.stringify(imageEditorsValue()) === JSON.stringify(state.imageEditorsOriginal || undefined);
   }
 
-  /* aliases：配置里是 {"tmpv": "view --new tmp"}，表单是若干“简称 | 子命令与选项”行；保存后立即生效。 */
+  /* alias：配置里是 {"tv": "view --new tmp"}（兼容旧键名 aliases），无配置时不渲染空白占位行以免误导。 */
   var ALIAS_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+  function extractAliasesFromData(data) {
+    var out = {};
+    if (!data || typeof data !== 'object') return out;
+    if (data.aliases && typeof data.aliases === 'object' && !Array.isArray(data.aliases)) {
+      Object.keys(data.aliases).forEach(function (k) { out[k] = data.aliases[k]; });
+    }
+    if (data.alias && typeof data.alias === 'object' && !Array.isArray(data.alias)) {
+      Object.keys(data.alias).forEach(function (k) { out[k] = data.alias[k]; });
+    }
+    return out;
+  }
+  function renderAliasesEmptyIfNeeded() {
+    if (!aliasesEl.querySelector('.kv-row') && !aliasesEl.querySelector('.kv-empty')) {
+      var empty = document.createElement('div');
+      empty.className = 'kv-empty';
+      empty.innerHTML = '当前未配置命令别名。点击下方“添加别名”新增，或在 config.json 中编写 <code>"alias": {"tv": "view --new tmp"}</code>。';
+      aliasesEl.appendChild(empty);
+    }
+  }
   function aliasesRow(name, cmd) {
     var row = document.createElement('div');
     row.className = 'kv-row';
-    row.innerHTML = '<input class="kv-key" type="text" placeholder="tmpv" value="' + htmlAttr(name) + '">' +
-      '<input class="kv-val" type="text" placeholder="view --new tmp" value="' + htmlAttr(cmd) + '">' +
+    row.innerHTML = '<input class="kv-key" type="text" placeholder="简称（如 tv）" value="' + htmlAttr(name) + '">' +
+      '<input class="kv-val" type="text" placeholder="展开子命令（如 view --new tmp）" value="' + htmlAttr(cmd) + '">' +
       '<button type="button" class="secondary small kv-del" title="删除这一行">×</button>';
     row.querySelector('.kv-del').addEventListener('click', function () {
       row.parentNode.removeChild(row);
+      renderAliasesEmptyIfNeeded();
       aliasesEl.dispatchEvent(new Event('input', {bubbles: true}));
     });
     return row;
@@ -502,9 +536,7 @@ textarea {
         aliasesEl.appendChild(aliasesRow(k, editorTextFromValue(value[k])));
       });
     }
-    if (!aliasesEl.children.length) {
-      aliasesEl.appendChild(aliasesRow('', ''));
-    }
+    renderAliasesEmptyIfNeeded();
   }
   function aliasesValue() {
     var out = {};
@@ -514,11 +546,11 @@ textarea {
       var name = (row.querySelector('.kv-key').value || '').trim();
       var cmd = (row.querySelector('.kv-val').value || '').trim();
       if (!name && !cmd) return;
-      if (!name) throw new Error('命令别名：别名名称不能为空');
+      if (!name) throw new Error('命令别名：简称不能为空');
       if (!ALIAS_NAME_RE.test(name)) {
         throw new Error('命令别名 ' + name + '：名称只能包含字母、数字、点、下划线或连字符，且以字母或数字开头');
       }
-      if (!cmd) throw new Error('命令别名 ' + name + '：展开命令不能为空');
+      if (!cmd) throw new Error('命令别名 ' + name + '：展开子命令不能为空');
       if (Object.prototype.hasOwnProperty.call(out, name)) {
         throw new Error('命令别名 ' + name + ' 重复定义');
       }
@@ -826,6 +858,7 @@ textarea {
     delete data.socket_path;
     delete data.editor;
     delete data.image_editors;
+    delete data.alias;
     delete data.aliases;
     delete data.max_windows;
 
@@ -859,7 +892,7 @@ textarea {
     var imageEditors = imageEditorsValue();
     if (imageEditors) data.image_editors = imageEditors;
     var aliases = aliasesValue();
-    if (aliases) data.aliases = aliases;
+    if (aliases) data.alias = aliases;
     var appearance = apReadForm();
     if (Object.keys(appearance).length) data.appearance = appearance;
     return data;
@@ -882,7 +915,8 @@ textarea {
     state.editorInitialText = editorTextFromValue(state.editorOriginal);
     state.imageEditorsOriginal = data ? data.image_editors : undefined;
     renderImageEditors(state.imageEditorsOriginal);
-    state.aliasesOriginal = data ? data.aliases : undefined;
+    var mergedAliases = extractAliasesFromData(data);
+    state.aliasesOriginal = Object.keys(mergedAliases).length ? mergedAliases : undefined;
     renderAliases(state.aliasesOriginal);
     apFillForm(data ? data.appearance : {});
 
@@ -910,11 +944,9 @@ textarea {
   });
 
   document.getElementById('aliases-add').addEventListener('click', function () {
-    var empty = Array.prototype.filter.call(aliasesEl.querySelectorAll('.kv-row'), function (r) {
-      return !r.querySelector('.kv-key').value && !r.querySelector('.kv-val').value;
-    })[0];
-    var row = empty;
-    if (!row) row = aliasesEl.appendChild(aliasesRow('', ''));
+    var emptyHint = aliasesEl.querySelector('.kv-empty');
+    if (emptyHint) emptyHint.parentNode.removeChild(emptyHint);
+    var row = aliasesEl.appendChild(aliasesRow('', ''));
     row.querySelector('.kv-key').focus();
     aliasesEl.dispatchEvent(new Event('input', {bubbles: true}));
   });
@@ -930,9 +962,18 @@ textarea {
         if (d.pending && d.pending.length) addMessage('网络参数重启后生效：' + d.pending.map(function (f) { return PENDING_LABELS[f] || f; }).join('、'), 'info');
         if (!d.applied.length && !d.pending.length) addMessage('已应用，没有变化。', 'info');
         setStatus('已应用配置文件。', 'ok');
-        return fetch('/api/config_file').then(function (r) { return r.json(); });
+        return fetch('/api/config_file', {cache: 'no-store'}).then(function (r) { return r.json(); });
       })
-      .then(function (d) { if (d && d.ok) populateForm(d.data); })
+      .then(function (d) {
+        if (d && d.ok) {
+          state.baseSha = d.sha256 || state.baseSha;
+          rawEditor.value = d.text || '';
+          populateForm(JSON.parse(d.text || '{}'));
+          state.formDirty = false;
+          state.rawDirty = false;
+          refreshDirtyLabel();
+        }
+      })
       .catch(function (e) { setStatus(e && e.message ? e.message : '应用失败', 'error'); });
   });
 
@@ -1012,8 +1053,8 @@ textarea {
       state.editorInitialText = editorTextFromValue(data.editor);
       state.imageEditorsOriginal = data.image_editors;
       renderImageEditors(data.image_editors);
-      state.aliasesOriginal = data.aliases;
-      renderAliases(data.aliases);
+      state.aliasesOriginal = data.alias;
+      renderAliases(data.alias);
       state.formDirty = false;
       state.rawDirty = false;
       rawEditor.value = text;

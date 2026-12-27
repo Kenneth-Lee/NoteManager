@@ -45,16 +45,20 @@ def test_builtin_commands_constant_matches_cli_parser():
 
 
 def test_cli_expands_alias_prefix_for_view_new_window(config_home, monkeypatch):
-    """核心场景：aliases.tmpv = 'view --new tmp' 时，nmr tmpv mynote.md 展开为 nmr view --new tmp mynote.md。"""
-    _write_config({"aliases": {"tmpv": "view --new tmp"}})
+    """核心场景：alias.tv = 'view --new tmp'（以及兼容 aliases.tmpv）立即生效。"""
+    _write_config({"alias": {"tv": "view --new tmp"}, "aliases": {"tmpv": "view --new tmp"}})
     captured = {}
     monkeypatch.setattr(cli, "cmd_view", lambda args: captured.update(args=args))
-    cli.main(["tmpv", "mynote.md"])
+    cli.main(["tv", "README.md"])
     args = captured["args"]
     assert args.command == "view"
     assert args.new == "tmp"
-    assert args.file == "mynote.md"
+    assert args.file == "README.md"
     assert args.temp is False
+
+    cli.main(["tmpv", "mynote.md"])
+    assert captured["args"].file == "mynote.md"
+    assert captured["args"].new == "tmp"
 
 
 def test_cli_expands_quoted_args_array_format_and_chained_aliases(config_home, monkeypatch):
@@ -174,7 +178,7 @@ def test_validate_aliases_rejects_builtins_shell_cycles_and_unknown_targets():
 
 
 def test_save_and_reload_aliases_are_live_without_restart(config_home):
-    """aliases 属于 LIVE_KEYS：配置页保存或 reload 立即套用到内存，不提示重启；清空时同步移除。"""
+    """alias（及兼容 aliases）属于 LIVE_KEYS：配置页保存或 reload 立即套用到内存，不提示重启；清空时同步移除。"""
     _write_config({"directories": [], "port": 19832, "web_port": 19833})
     daemon = NoteManagerDaemon(port=19832, web_port=19833)
 
@@ -182,33 +186,33 @@ def test_save_and_reload_aliases_are_live_without_restart(config_home):
         "directories": [],
         "port": 19832,
         "web_port": 19833,
-        "aliases": {"tmpv": "view --new tmp"},
+        "alias": {"tv": "view --new tmp"},
     }))
     assert res["ok"] is True, res
     assert res["restart_required"] is False
-    assert "aliases" in res["applied"]
-    assert daemon.current_config("aliases") == {"tmpv": "view --new tmp"}
+    assert "alias" in res["applied"]
+    assert daemon.current_config("alias") == {"tv": "view --new tmp"}
 
     # 保存非法别名被拦截，不污染磁盘与内存
     bad = daemon.save_config_text(json.dumps({
         "directories": [],
         "port": 19832,
         "web_port": 19833,
-        "aliases": {"view": "status"},
+        "alias": {"view": "status"},
     }))
     assert bad["ok"] is False
     assert "不能覆盖内置命令" in bad["error"]
-    assert daemon.current_config("aliases") == {"tmpv": "view --new tmp"}
+    assert daemon.current_config("alias") == {"tv": "view --new tmp"}
 
-    # 清空 aliases 字段后，内存里的旧别名也随之清除
+    # 清空 alias 字段后，内存里的旧别名也随之清除
     cleared = daemon.save_config_text(json.dumps({
         "directories": [],
         "port": 19832,
         "web_port": 19833,
     }))
     assert cleared["ok"] is True
-    assert "aliases" in cleared["applied"]
-    assert not daemon.current_config("aliases")
+    assert "alias" in cleared["applied"]
+    assert not daemon.current_config("alias")
 
 
 def test_real_cli_subprocess_expands_alias_and_config_editor_js_parses(tmp_path):
@@ -223,14 +227,14 @@ def test_real_cli_subprocess_expands_alias_and_config_editor_js_parses(tmp_path)
     nm_dir = tmp_path / ".NoteManager"
     nm_dir.mkdir()
     (nm_dir / "config.json").write_text(
-        json.dumps({"aliases": {"tmpv": "view --new tmp"}}),
+        json.dumps({"alias": {"tv": "view --new tmp"}}),
         encoding="utf-8",
     )
     env = dict(os.environ)
     env["HOME"] = str(tmp_path)
     env["USERPROFILE"] = str(tmp_path)
     proc = subprocess.run(
-        [sys.executable, "-m", "notemanager.cli", "tmpv", "--help"],
+        [sys.executable, "-m", "notemanager.cli", "tv", "--help"],
         env=env,
         capture_output=True,
         text=True,
@@ -239,8 +243,10 @@ def test_real_cli_subprocess_expands_alias_and_config_editor_js_parses(tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert "usage: notemanager view" in proc.stdout
 
+    html = render()
+    assert 'id="save-bar"' in html and "kv-empty" in html
     if shutil.which("node"):
-        scripts = re.findall(r"<script>(.*?)</script>", render(), flags=re.S)
+        scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
         assert scripts
         chk = subprocess.run(
             ["node", "--check"], input=scripts[0], text=True, capture_output=True
