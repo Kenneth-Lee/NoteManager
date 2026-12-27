@@ -281,3 +281,7 @@ nmr命令
 - ``#``：当前窗口 id，例如 ``:nmr view % --id #``。
 
 控制台没有当前笔记，使用 ``%`` 会报错；没有窗口 id 时使用 ``#`` 也会报错。
+
+在 ``/config`` 的“命令别名”卡片或 ``~/.NoteManager/config.json`` 的 ``aliases`` 中定义的
+自定义子命令（例如 ``"tmpv": "view --new tmp"``）在终端和页面 ``:nmr`` 中通用，如
+``:nmr tmpv %``。

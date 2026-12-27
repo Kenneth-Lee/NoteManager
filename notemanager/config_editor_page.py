@@ -30,7 +30,7 @@ def render() -> str:
 .ap-preview-wrap { position: relative; }
 .ap-preview-tip { font-size: 11px; color: #999; margin-top: 4px; }
 .kv-rows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
-.kv-row { display: grid; grid-template-columns: 110px 1fr 28px; gap: 6px; align-items: center; }
+.kv-row { display: grid; grid-template-columns: 130px 1fr 28px; gap: 6px; align-items: center; }
 .kv-row input { width: 100%; box-sizing: border-box; }
 .hint-inline { font-size: 12px; color: #888; font-weight: normal; }
 button.small { padding: 3px 8px; font-size: 12px; }
@@ -128,6 +128,16 @@ textarea {
         <input id="max-windows" type="number" min="0" max="200" placeholder="默认 6">
         <div class="hint">nmr view / search 的 --new 与兜底开新窗口时，可计数的窗口（自动命名的笔记页、临时页）达到上限就复用最旧的窗口；帮助、控制台、首页和自己起名的窗口不计入。0 表示不限。</div>
       </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>命令别名</h2>
+    <div class="field">
+      <label>简称与展开子命令</label>
+      <div id="aliases" class="kv-rows"></div>
+      <button id="aliases-add" type="button" class="secondary small">添加一行</button>
+      <div class="hint">类似 Git alias：把常用子命令与选项组合定义为简短子命令，保存后立即生效（终端 <code>nmr &lt;别名&gt; …</code> 与页面 <code>:nmr &lt;别名&gt; …</code> 通用）。例如左侧填 <code>tmpv</code>、右侧填 <code>view --new tmp</code>，执行 <code>nmr tmpv mynote.md</code> 即展开为 <code>nmr view --new tmp mynote.md</code>。不能覆盖内置命令，不支持外部 shell 命令。</div>
     </div>
   </div>
 
@@ -286,6 +296,7 @@ textarea {
   var editorCommand = document.getElementById('editor-command');
   var editorCustomWrap = document.getElementById('editor-custom-wrap');
   var imageEditorsEl = document.getElementById('image-editors');
+  var aliasesEl = document.getElementById('aliases');
   var formSaveBtn = document.getElementById('form-save');
   var formReloadBtn = document.getElementById('form-reload');
   var statusEl = document.getElementById('status');
@@ -306,7 +317,8 @@ textarea {
     saving: false,
     editorOriginal: null,
     editorInitialText: '',
-    imageEditorsOriginal: undefined
+    imageEditorsOriginal: undefined,
+    aliasesOriginal: undefined
   };
 
   function setStatus(msg, kind) {
@@ -331,6 +343,7 @@ textarea {
     default_project: '默认工程',
     editor: '外部编辑器',
     image_editors: '图片/资源外部编辑器',
+    aliases: '命令别名',
     default_project: '默认工程',
     directories: '监控目录'
   };
@@ -466,6 +479,57 @@ textarea {
   }
   function imageEditorsUnchanged() {
     return JSON.stringify(imageEditorsValue()) === JSON.stringify(state.imageEditorsOriginal || undefined);
+  }
+
+  /* aliases：配置里是 {"tmpv": "view --new tmp"}，表单是若干“简称 | 子命令与选项”行；保存后立即生效。 */
+  var ALIAS_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+  function aliasesRow(name, cmd) {
+    var row = document.createElement('div');
+    row.className = 'kv-row';
+    row.innerHTML = '<input class="kv-key" type="text" placeholder="tmpv" value="' + htmlAttr(name) + '">' +
+      '<input class="kv-val" type="text" placeholder="view --new tmp" value="' + htmlAttr(cmd) + '">' +
+      '<button type="button" class="secondary small kv-del" title="删除这一行">×</button>';
+    row.querySelector('.kv-del').addEventListener('click', function () {
+      row.parentNode.removeChild(row);
+      aliasesEl.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    return row;
+  }
+  function renderAliases(value) {
+    aliasesEl.innerHTML = '';
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      Object.keys(value).forEach(function (k) {
+        aliasesEl.appendChild(aliasesRow(k, editorTextFromValue(value[k])));
+      });
+    }
+    if (!aliasesEl.children.length) {
+      aliasesEl.appendChild(aliasesRow('', ''));
+    }
+  }
+  function aliasesValue() {
+    var out = {};
+    var orig = (state.aliasesOriginal && typeof state.aliasesOriginal === 'object' && !Array.isArray(state.aliasesOriginal))
+      ? state.aliasesOriginal : {};
+    Array.prototype.forEach.call(aliasesEl.querySelectorAll('.kv-row'), function (row) {
+      var name = (row.querySelector('.kv-key').value || '').trim();
+      var cmd = (row.querySelector('.kv-val').value || '').trim();
+      if (!name && !cmd) return;
+      if (!name) throw new Error('命令别名：别名名称不能为空');
+      if (!ALIAS_NAME_RE.test(name)) {
+        throw new Error('命令别名 ' + name + '：名称只能包含字母、数字、点、下划线或连字符，且以字母或数字开头');
+      }
+      if (!cmd) throw new Error('命令别名 ' + name + '：展开命令不能为空');
+      if (Object.prototype.hasOwnProperty.call(out, name)) {
+        throw new Error('命令别名 ' + name + ' 重复定义');
+      }
+      if (Array.isArray(orig[name]) && cmd === editorTextFromValue(orig[name])) {
+        out[name] = orig[name];
+      } else {
+        out[name] = cmd;
+      }
+    });
+    if (!Object.keys(out).length) return undefined;
+    return out;
   }
 
   function runtimeDirs() {
@@ -762,6 +826,7 @@ textarea {
     delete data.socket_path;
     delete data.editor;
     delete data.image_editors;
+    delete data.aliases;
     delete data.max_windows;
 
     // directories 不在表单里：原样保留（由控制台 / nmr add|remove 在线管理）
@@ -793,6 +858,8 @@ textarea {
     }
     var imageEditors = imageEditorsValue();
     if (imageEditors) data.image_editors = imageEditors;
+    var aliases = aliasesValue();
+    if (aliases) data.aliases = aliases;
     var appearance = apReadForm();
     if (Object.keys(appearance).length) data.appearance = appearance;
     return data;
@@ -815,6 +882,8 @@ textarea {
     state.editorInitialText = editorTextFromValue(state.editorOriginal);
     state.imageEditorsOriginal = data ? data.image_editors : undefined;
     renderImageEditors(state.imageEditorsOriginal);
+    state.aliasesOriginal = data ? data.aliases : undefined;
+    renderAliases(state.aliasesOriginal);
     apFillForm(data ? data.appearance : {});
 
     updateDefaultOptions(data.default_project || '');
@@ -838,6 +907,16 @@ textarea {
     if (!row) row = imageEditorsEl.appendChild(imageEditorsRow('', ''));
     row.querySelector('.kv-key').focus();
     imageEditorsEl.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+
+  document.getElementById('aliases-add').addEventListener('click', function () {
+    var empty = Array.prototype.filter.call(aliasesEl.querySelectorAll('.kv-row'), function (r) {
+      return !r.querySelector('.kv-key').value && !r.querySelector('.kv-val').value;
+    })[0];
+    var row = empty;
+    if (!row) row = aliasesEl.appendChild(aliasesRow('', ''));
+    row.querySelector('.kv-key').focus();
+    aliasesEl.dispatchEvent(new Event('input', {bubbles: true}));
   });
 
   document.getElementById('config-reload-apply').addEventListener('click', function () {
@@ -933,6 +1012,8 @@ textarea {
       state.editorInitialText = editorTextFromValue(data.editor);
       state.imageEditorsOriginal = data.image_editors;
       renderImageEditors(data.image_editors);
+      state.aliasesOriginal = data.aliases;
+      renderAliases(data.aliases);
       state.formDirty = false;
       state.rawDirty = false;
       rawEditor.value = text;
@@ -1024,7 +1105,7 @@ textarea {
       });
   }
 
-  [portEl, webPortEl, transportSel, socketEl, editorMode, editorCommand, imageEditorsEl].forEach(function (el) {
+  [maxWindowsEl, portEl, webPortEl, transportSel, socketEl, editorMode, editorCommand, imageEditorsEl, aliasesEl].forEach(function (el) {
     el.addEventListener('input', function () {
       state.formDirty = true;
       refreshDirtyLabel();

@@ -36,7 +36,8 @@ daemon 进程内调 `cli.main()`：
 - 输出可能比 `/api/cli` 的响应先到（Popen 之后读线程就开始推了），页面先攒着，拿到 job id 再回放。
 - 每个任务留最近 400 行给页面重连后补看；只保留最近 20 个已结束任务。
 - 跳转类命令（view/search/diag）沿用**默认页面**逻辑：和终端里敲一样，发给主页面；发起命令的
-  页面不特殊处理。
+  页面不特殊处理。`config.json` 中配置的 `aliases` 命令别名（如 `"tmpv": "view --new tmp"`）由子进程
+  `cli.main()` 统一展开，在页面 `:nmr tmpv %` 与控制台 `:nmr tmpv …` 中同样可用。
 - 自毁类命令（stop/remove/reload/desktop）执行前 `confirm`。`nmr stop` 之后页面变静态，
   再 `:nmr …` 会报连接失败——daemon 没了，这是预期。
 

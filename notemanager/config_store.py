@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shlex
 import shutil
 import tempfile
 import threading
@@ -27,7 +29,7 @@ CONFIG_WRITE_LOCK = threading.Lock()
 # - 即时生效：改内存即生效，不提示
 # - 运行时状态：可在线增删（directories），reload 时对账
 STARTUP_KEYS = ("port", "web_port", "transport", "socket_path")
-LIVE_KEYS = ("editor", "image_editors", "default_project", "appearance", "max_windows")
+LIVE_KEYS = ("editor", "image_editors", "default_project", "appearance", "max_windows", "aliases")
 STATE_KEYS = ("directories",)
 KEY_LABELS = {
     "port": "TCP 端口", "web_port": "Web 端口", "transport": "传输方式", "socket_path": "Socket 路径",
@@ -35,6 +37,7 @@ KEY_LABELS = {
     "directories": "监控目录",
     "appearance": "外观",
     "max_windows": "窗口数上限",
+    "aliases": "命令别名",
 }
 
 KNOWN_KEYS = {
@@ -48,7 +51,152 @@ KNOWN_KEYS = {
     "socket_path",
     "appearance",
     "max_windows",
+    "aliases",
 }
+
+# ---- 命令别名（类似 Git alias：仅限展开为 nmr 自身子命令前缀，禁覆盖内置命令、不执行外部 !shell）----
+BUILTIN_COMMANDS: frozenset[str] = frozenset({
+    "start", "stop", "launch", "desktop", "skill", "status", "add",
+    "reload", "remove", "list", "rebuild", "export", "convert",
+    "search", "searche", "view", "check", "diag", "temp",
+    "set-default-project", "set-default-window",
+})
+LEGACY_COMMAND_ALIASES: dict[str, str] = {
+    "default": "set-default-project",
+    "main": "set-default-window",
+}
+RESERVED_COMMANDS: frozenset[str] = BUILTIN_COMMANDS | frozenset(LEGACY_COMMAND_ALIASES)
+ALIAS_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_FORBIDDEN_ALIAS_TOKENS = frozenset({"|", ";", "&&", ">", ">>", "<"})
+_CLI_PROGRAM_NAMES = frozenset({"nmr", "notemanager"})
+
+
+class AliasExpansionError(ValueError):
+    """Raised when an invoked user command alias has an invalid or cyclic definition."""
+
+
+def parse_alias_tokens(raw) -> tuple[list[str] | None, str | None]:
+    """把一条命令别名的定义解析成 argv 词列表，返回 (tokens, error)。"""
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None, "定义不能为空"
+        if text.startswith("!"):
+            return None, "不支持 ! 外部 shell 命令，只能展开为 nmr 子命令"
+        try:
+            tokens = shlex.split(text, posix=(os.name != "nt"))
+        except ValueError as e:
+            return None, f"引号或分词错误: {e}"
+        if os.name == "nt":
+            cleaned = []
+            for token in tokens:
+                if len(token) >= 2 and token[0] == token[-1] and token[0] in ('"', "'"):
+                    token = token[1:-1]
+                cleaned.append(token)
+            tokens = cleaned
+    elif isinstance(raw, (list, tuple)):
+        if not raw:
+            return None, "定义不能为空"
+        if not all(isinstance(x, str) for x in raw):
+            return None, "数组中的每一项都必须是字符串"
+        tokens = [str(x) for x in raw]
+        if not tokens[0].strip():
+            return None, "首个子命令不能为空"
+    else:
+        return None, "定义必须是字符串或字符串数组（如 \"view --new tmp\"）"
+
+    if not tokens:
+        return None, "定义不能为空"
+    if tokens[0].lstrip().startswith("!"):
+        return None, "不支持 ! 外部 shell 命令，只能展开为 nmr 子命令"
+    if any(("\n" in t) or ("\r" in t) or ("\x00" in t) for t in tokens):
+        return None, "包含不允许的控制字符"
+    if any(t in _FORBIDDEN_ALIAS_TOKENS for t in tokens):
+        return None, "不支持管道或重定向符号"
+    if tokens[0] in _CLI_PROGRAM_NAMES:
+        return None, f"定义无需写开头的 {tokens[0]}，请直接写子命令（如 view --new tmp）"
+    return tokens, None
+
+
+def validate_aliases(aliases) -> list[str]:
+    """校验 config.json 中的 aliases 字段，返回错误列表。"""
+    if aliases is None:
+        return []
+    if not isinstance(aliases, dict):
+        return ["aliases 必须是对象（别名名称到子命令的映射）"]
+    errors: list[str] = []
+    parsed: dict[str, list[str]] = {}
+    for name, raw in aliases.items():
+        if not isinstance(name, str) or not ALIAS_NAME_RE.match(name):
+            errors.append(
+                f"命令别名 '{name}' 名称无效（只能包含字母、数字、点、下划线或连字符，且以字母或数字开头）"
+            )
+            continue
+        if name in RESERVED_COMMANDS:
+            errors.append(f"命令别名 '{name}' 不能覆盖内置命令")
+            continue
+        tokens, err = parse_alias_tokens(raw)
+        if err or not tokens:
+            errors.append(f"命令别名 '{name}' {err or '定义无效'}")
+            continue
+        parsed[name] = tokens
+
+    for name, tokens in parsed.items():
+        seen = {name}
+        cur_first = tokens[0]
+        while True:
+            if cur_first in RESERVED_COMMANDS:
+                break
+            if cur_first in parsed:
+                if cur_first in seen:
+                    errors.append(f"命令别名 '{name}' 存在循环引用")
+                    break
+                seen.add(cur_first)
+                cur_first = parsed[cur_first][0]
+                continue
+            if cur_first in aliases:
+                # 指向了另一条本轮已报错的别名，不重复报“未知子命令”
+                break
+            errors.append(f"命令别名 '{name}' 指向未知的 nmr 子命令 '{cur_first}'")
+            break
+    return errors
+
+
+def format_alias_value(raw) -> str:
+    """把别名定义格式化为单行可读文本（供 --help 展示）。"""
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, (list, tuple)):
+        return " ".join(shlex.quote(str(x)) for x in raw)
+    return str(raw)
+
+
+def expand_command_alias(argv: list[str], aliases: dict | None) -> list[str]:
+    """按 Git 风格展开 CLI 首参数命令别名（内置命令始终优先，支持别名链并检测循环）。"""
+    out = list(argv)
+    if not out or out[0].startswith("-"):
+        return out
+    if out[0] in RESERVED_COMMANDS:
+        out[0] = LEGACY_COMMAND_ALIASES.get(out[0], out[0])
+        return out
+    if not isinstance(aliases, dict) or out[0] not in aliases:
+        return out
+
+    origin = out[0]
+    seen: set[str] = set()
+    while out and not out[0].startswith("-") and out[0] not in RESERVED_COMMANDS and out[0] in aliases:
+        name = out[0]
+        if name in seen:
+            raise AliasExpansionError(f"命令别名 '{origin}' 存在循环引用")
+        seen.add(name)
+        tokens, err = parse_alias_tokens(aliases[name])
+        if err or not tokens:
+            raise AliasExpansionError(f"命令别名 '{name}' {err or '定义无效'}")
+        out = [*tokens, *out[1:]]
+
+    if out and out[0] in LEGACY_COMMAND_ALIASES:
+        out[0] = LEGACY_COMMAND_ALIASES[out[0]]
+    return out
 
 
 # ---- 外观（docs/appearance.md）：少数关键排版参数，全局一份，即时生效 ----
@@ -364,6 +512,9 @@ def validate_config_data(data: dict) -> tuple[list[str], list[str]]:
                 errors.append("editor 数组中的每一项都必须是字符串")
         else:
             errors.append("editor 必须是字符串或字符串数组")
+
+    if "aliases" in data:
+        errors.extend(validate_aliases(data.get("aliases")))
 
     return errors, warnings
 

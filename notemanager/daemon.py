@@ -2359,6 +2359,15 @@ class NoteManagerDaemon:
             data["appearance"] = config_store.normalize_appearance(data.get("appearance"))
         for key in config_store.LIVE_KEYS:
             new, cur = data.get(key), self.config.get(key)
+            if key == "aliases":
+                same = (new == cur) or (not new and not cur)
+                if not same:
+                    if new:
+                        self.config[key] = dict(new)
+                    else:
+                        self.config.pop(key, None)
+                    applied.append(key)
+                continue
             same = (new == cur) or (new in (None, "") and cur in (None, ""))   # 缺省与空串视为相同
             if key in data and not same:
                 self.config[key] = new

@@ -149,6 +149,9 @@ id，以便粘贴到``nmr view --id``等命令里。
 
 用 ``nmr set-default-window [窗口id]`` 查看或设置默认窗口，``nmr set-default-project
 [工程]`` 查看或设置默认工程；省略参数只查看。旧名 ``nmr main`` / ``nmr default`` 仍可用。
+经常向固定命名窗口打开笔记时，可在 ``/config`` 或 ``~/.NoteManager/config.json`` 的
+``aliases`` 中定义命令别名（如 ``"tmpv": "view --new tmp"``），之后直接执行
+``nmr tmpv mynote.md``。
 
 WebUI的界面布局
 ---------------

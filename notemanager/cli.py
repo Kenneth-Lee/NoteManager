@@ -32,13 +32,27 @@ from notemanager.indexer import (
     parse_search_query,
 )
 from notemanager.checker import check_file_with_options, CHECK_SCOPES, INPUT_FORMATS
+from notemanager.config_store import (
+    ALIAS_NAME_RE,
+    AliasExpansionError,
+    LEGACY_COMMAND_ALIASES,
+    RESERVED_COMMANDS,
+    expand_command_alias,
+    format_alias_value,
+    parse_alias_tokens,
+)
+
+
+def _load_config_with_error() -> tuple[dict, Exception | None]:
+    try:
+        return _load_config(), None
+    except (OSError, ValueError, json.JSONDecodeError) as e:
+        return {}, e
 
 
 def _load_config_safe() -> dict:
-    try:
-        return _load_config()
-    except (OSError, ValueError, json.JSONDecodeError):
-        return {}
+    cfg, _ = _load_config_with_error()
+    return cfg
 
 
 def _valid_port(value) -> int | None:
@@ -477,7 +491,7 @@ def cmd_status(args):
                 "port": "TCP 端口", "web_port": "Web 端口",
                 "transport": "传输方式", "socket_path": "Socket 路径",
                 "directories": "监控目录", "default_project": "默认工程",
-                "editor": "外部编辑器",
+                "editor": "外部编辑器", "aliases": "命令别名",
             }
             fields = [labels.get(f, f) for f in (data.get("config_pending_fields") or [])]
             print(f"配置: 有未重启修改（{'、'.join(fields)}）；执行 nmr start --restart 生效")
@@ -1690,7 +1704,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 # 旧命令名 → 新名（docs/窗口管理设计.md §2.5）。在 argparse 之前改名：照常可用，--help 里不出现。
-COMMAND_ALIASES = {"default": "set-default-project", "main": "set-default-window"}
+COMMAND_ALIASES = LEGACY_COMMAND_ALIASES
+
+
+def _format_aliases_epilog(aliases) -> str:
+    """把当前配置中合法的命令别名整理为 --help 末尾提示段。"""
+    if not isinstance(aliases, dict) or not aliases:
+        return ""
+    rows: list[tuple[str, str]] = []
+    for name, raw in aliases.items():
+        if not isinstance(name, str) or not ALIAS_NAME_RE.match(name) or name in RESERVED_COMMANDS:
+            continue
+        tokens, err = parse_alias_tokens(raw)
+        if err or not tokens:
+            continue
+        rows.append((name, format_alias_value(raw)))
+    if not rows:
+        return ""
+    width = max(18, min(28, max(len(name) for name, _ in rows) + 2))
+    lines = ["自定义命令别名 (~/.NoteManager/config.json):"]
+    for name, val in rows:
+        lines.append(f"  {name.ljust(width)} {val}")
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None):
@@ -1698,8 +1733,19 @@ def main(argv: list[str] | None = None):
     if argv is None:
         argv = sys.argv[1:]
     argv = list(argv)
-    if argv and argv[0] in COMMAND_ALIASES:
-        argv[0] = COMMAND_ALIASES[argv[0]]
+    cfg, cfg_err = _load_config_with_error()
+    aliases = cfg.get("aliases") if isinstance(cfg, dict) else None
+    epilog = _format_aliases_epilog(aliases)
+    if epilog:
+        parser.formatter_class = argparse.RawDescriptionHelpFormatter
+        parser.epilog = epilog
+    if argv and not argv[0].startswith("-") and argv[0] not in RESERVED_COMMANDS and cfg_err is not None:
+        print(f"提示: 读取配置文件失败（{cfg_err}），自定义命令别名未加载", file=sys.stderr)
+    try:
+        argv = expand_command_alias(argv, aliases)
+    except AliasExpansionError as e:
+        print(f"错误: {e}", file=sys.stderr)
+        sys.exit(2)
     args = parser.parse_args(argv)
     commands = {
         "start": cmd_start,
