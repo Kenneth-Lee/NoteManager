@@ -75,32 +75,32 @@ _ANNOTATION_BAD_RE = re.compile(r"\bon[a-z]+\s*=", re.IGNORECASE)
 def _annotation_svg_error(text: str) -> str | None:
     """Return an error string for unsafe/invalid annotation SVG."""
     if len(text.encode("utf-8")) > 2 * 1024 * 1024:
-        return "标注文件过大"
+        return i18n.t("daemon.svg.ann_too_large")
     if not text.strip().startswith("<svg") or "</svg>" not in text:
-        return "不是有效的 SVG"
+        return i18n.t("daemon.svg.invalid")
     lowered = text.lower()
     for bad in ("<script", "<foreignobject", "<iframe", "<object", "<embed",
                 "javascript:"):
         if bad in lowered:
-            return "SVG 包含不允许的内容"
+            return i18n.t("daemon.svg.disallowed_tag")
     if _ANNOTATION_BAD_RE.search(text):
-        return "SVG 包含不允许的事件属性"
+        return i18n.t("daemon.svg.disallowed_event")
     return None
 
 def _svg_asset_error(text: str) -> str | None:
     """Validate an SVG file written by the internal diagram editor."""
     if len(text.encode("utf-8")) > 8 * 1024 * 1024:
-        return "SVG 文件过大"
+        return i18n.t("daemon.svg.file_too_large")
     stripped = text.lstrip()
     lowered = text.lower()
     if not (stripped.startswith("<svg") or stripped.startswith("<?xml")) or "</svg>" not in lowered:
-        return "不是有效的 SVG"
+        return i18n.t("daemon.svg.invalid")
     for bad in ("<script", "<foreignobject", "<iframe", "<object", "<embed",
                 "javascript:"):
         if bad in lowered:
-            return "SVG 包含不允许的内容"
+            return i18n.t("daemon.svg.disallowed_tag")
     if _ANNOTATION_BAD_RE.search(text):
-        return "SVG 包含不允许的事件属性"
+        return i18n.t("daemon.svg.disallowed_event")
     return None
 
 
@@ -245,7 +245,7 @@ def _load_config() -> dict:
         return _default_config()
     data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise config_store.ConfigValidationError("配置文件顶层必须是 JSON 对象")
+        raise config_store.ConfigValidationError(i18n.t("config.err.top_not_object"))
     # 防线：配置文件里没有监控目录（曾经配置页保存会把这个键删掉），重启后一个目录都不监控。
     # 不自动恢复（用户可能真想全删），但把备份里的目录明确提示出来，让用户一眼能 nmr add 回来。
     if not data.get("directories") and CONFIG_BACKUP_FILE.is_file():
@@ -583,7 +583,7 @@ def _to_project_candidate(index: int, directory: str, detail: str = "") -> dict:
         "project_name": name,
         "path": "",
         "title": name,
-        "detail": detail or f"工程 #{index}",
+        "detail": detail or i18n.t("daemon.to.project_detail", index=index),
         "url": f"/p/{index}/",
     }
 
@@ -597,7 +597,7 @@ def _to_note_candidate(index: int, root: Path, rel: str) -> dict:
         "project_name": root.name,
         "path": rel,
         "title": rel,
-        "detail": f"#{index} {root.name} · 笔记",
+        "detail": i18n.t("daemon.to.note_detail", index=index, name=root.name),
         "url": f"/p/{index}/" + quote(html_rel, safe="/"),
     }
 
@@ -610,7 +610,7 @@ def _to_dir_candidate(index: int, root: Path, rel: str) -> dict:
         "project_name": root.name,
         "path": rel,
         "title": rel + "/",
-        "detail": f"#{index} {root.name} · 目录",
+        "detail": i18n.t("daemon.to.dir_detail", index=index, name=root.name),
         "url": f"/p/{index}/#nm-dir={quote(rel, safe='')}",
     }
 
@@ -678,12 +678,12 @@ def _to_exact_path_result(root: Path, index: int, rel: str):
     """Resolve an exact directory/note path before fuzzy fallback."""
     raw_rel = Path(rel)
     if raw_rel.is_absolute() or any(part == ".." for part in raw_rel.parts):
-        return ("error", "路径不能超出工程目录")
+        return ("error", i18n.t("daemon.err.path_outside"))
     candidate = (root / raw_rel).resolve()
     try:
         candidate.relative_to(root)
     except ValueError:
-        return ("error", "路径不能超出工程目录")
+        return ("error", i18n.t("daemon.err.path_outside"))
     candidates = [candidate]
     if candidate.suffix.lower() not in (".md", ".rst", ".txt"):
         candidates = [candidate.with_name(candidate.name + ext) for ext in (".md", ".rst", ".txt")]
@@ -870,7 +870,7 @@ class NoteManagerDaemon:
         """Update real-time unsaved-changes flag reported over WebSocket."""
         cid = str(client_id or "").strip()
         if not self._valid_web_client_id(cid):
-            return {"ok": False, "error": "无效的窗口 id"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_window_id")}
         known = broadcaster.set_dirty(cid, bool(dirty))
         return {"ok": True, "known": known}
 
@@ -957,14 +957,14 @@ class NoteManagerDaemon:
         if requested and not self._valid_web_client_id(requested):
             return {
                 "ok": False,
-                "error": "窗口 id 只能包含字母、数字、下划线和连字符，长度 1-40",
+                "error": i18n.t("daemon.err.window_id_format"),
             }
 
         if requested:
             if self._deliver_with_ack(requested, event_type, event_payload):
                 return {
                     "ok": True,
-                    "message": f"已发送到已有窗口: {requested}",
+                    "message": i18n.t("daemon.win.sent_existing", cid=requested),
                     "url": target_url,
                     "web_port": self.web_port,
                     "delivered": True,
@@ -984,7 +984,7 @@ class NoteManagerDaemon:
                     opening_rec["path"] = self._normalize_web_path(target_url)
                     return {
                         "ok": True,
-                        "message": f"窗口 {requested} 正在打开，加载完成后立即跳转",
+                        "message": i18n.t("daemon.win.pending_jump", cid=requested),
                         "url": target_url,
                         "web_port": self.web_port,
                         "delivered": True,
@@ -1117,7 +1117,7 @@ class NoteManagerDaemon:
         }
         return {
             "ok": True,
-            "message": f"已在新窗口打开: {target_url}",
+            "message": i18n.t("daemon.win.opened_new", url=target_url),
             "url": new_url,
             "new_url": new_url,
             "new_client_id": new_id,
@@ -1150,10 +1150,10 @@ class NoteManagerDaemon:
                     and r["id"] not in tried
                 ]
                 if not candidates:
-                    note = "可计数的窗口全是命名窗口或有未保存修改，不计入上限；已新开窗口"
+                    note = i18n.t("daemon.win.all_protected_note")
                     result = self._open_new_window_locked(requested, target_url, now)
                     result["limit_note"] = note
-                    result["message"] += "（" + note + "）"
+                    result["message"] += i18n.t("daemon.win.note_suffix", note=note)
                     return result
                 victim = min(candidates, key=lambda r: (r["last_active"], r["id"]))
                 old = victim["id"]
@@ -1178,7 +1178,7 @@ class NoteManagerDaemon:
                     "delivered": True,
                     "old_client": old,
                     "target_client": new_id,
-                    "message": f"已达窗口上限 {limit}，复用最旧窗口 {old}，新窗口 {new_id}",
+                    "message": i18n.t("daemon.win.reused_oldest", limit=limit, old=old, new_id=new_id),
                     "url": target_url,
                     "web_port": self.web_port,
                 }
@@ -1377,7 +1377,7 @@ class NoteManagerDaemon:
         """窗口聚焦 / 可见性激活时刷新活跃时间与未保存状态。"""
         cid = str(client_id or "").strip()
         if not self._valid_web_client_id(cid):
-            return {"ok": False, "error": "无效的窗口 id"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_window_id")}
         known = broadcaster.touch(cid, dirty=dirty)
         return {"ok": True, "known": known}
 
@@ -1390,7 +1390,11 @@ class NoteManagerDaemon:
             clients = self._web_client_payloads_locked()
             if not raw:
                 main = self._main_id
-                message = f"当前默认窗口: {main}" if main else "当前没有默认窗口"
+                message = (
+                    i18n.t("daemon.win.current_default", main=main)
+                    if main
+                    else i18n.t("daemon.win.no_default")
+                )
                 return {
                     "ok": True,
                     "message": message,
@@ -1404,7 +1408,7 @@ class NoteManagerDaemon:
             if not cid:
                 return {
                     "ok": False,
-                    "error": f"找不到已连接的窗口: {raw}",
+                    "error": i18n.t("daemon.win.not_found", target=raw),
                     "clients": clients,
                 }
             self._main_id = cid
@@ -1412,7 +1416,7 @@ class NoteManagerDaemon:
             self._save_web_state_locked()
             return {
                 "ok": True,
-                "message": f"默认窗口已设为 {cid}",
+                "message": i18n.t("daemon.win.set_default_ok", cid=cid),
                 "main_client": cid,
                 "main_connected": True,
                 "clients": self._web_client_payloads_locked(),
@@ -1453,47 +1457,47 @@ class NoteManagerDaemon:
         own metadata instead of trusting an arbitrary client path.
         """
         if not isinstance(payload, dict):
-            return {"ok": False, "error": "无效的请求"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_request")}
         kind = str(payload.get("kind") or "").strip()
 
         abs_path: Path | None = None
         if kind == "temp" or (not kind and payload.get("temp_key")):
             key = str(payload.get("temp_key") or "").strip()
             if not re.fullmatch(r"[0-9a-f]{16}", key):
-                return {"ok": False, "error": "无效的临时页面 id"}
+                return {"ok": False, "error": i18n.t("daemon.err.bad_temp_id")}
             meta_path = self.get_temp_view_dir() / f"{key}.meta.json"
             if not meta_path.is_file():
-                return {"ok": False, "error": "临时页面不存在或已过期"}
+                return {"ok": False, "error": i18n.t("daemon.err.temp_expired")}
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                return {"ok": False, "error": "无法读取临时页面信息"}
+                return {"ok": False, "error": i18n.t("daemon.err.temp_read_meta")}
             raw_source = str(meta.get("source_path") or "").strip()
             if not raw_source:
-                return {"ok": False, "error": "临时页面没有源文件路径"}
+                return {"ok": False, "error": i18n.t("daemon.err.temp_no_source")}
             candidate = Path(raw_source).expanduser().resolve()
             if candidate.suffix.lower() not in (".md", ".rst", ".txt"):
-                return {"ok": False, "error": "仅支持 .md/.rst/.txt 文件"}
+                return {"ok": False, "error": i18n.t("daemon.err.only_note_exts")}
             if not candidate.is_file():
-                return {"ok": False, "error": f"文件不存在: {candidate}"}
+                return {"ok": False, "error": i18n.t("daemon.err.file_not_found", path=candidate)}
             abs_path = candidate
         else:
             try:
                 project_idx = int(payload.get("project", -1))
             except (TypeError, ValueError):
-                return {"ok": False, "error": "无效工程编号"}
+                return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
             with self._lock:
                 dirs = list(self._observers.keys())
             if not (0 <= project_idx < len(dirs)):
-                return {"ok": False, "error": "无效工程编号"}
+                return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
             root, rel = self._validated_source_rel(
                 Path(dirs[project_idx]), str(payload.get("source_rel_path") or ""),
             )
             if rel is None:
-                return {"ok": False, "error": "非法源文件路径"}
+                return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
             candidate = (root / rel).resolve()
             if not candidate.is_file():
-                return {"ok": False, "error": f"文件不存在: {candidate}"}
+                return {"ok": False, "error": i18n.t("daemon.err.file_not_found", path=candidate)}
             abs_path = candidate
 
         editor_config = self.current_config("editor")   # 现读配置文件，改了立即生效
@@ -1515,15 +1519,15 @@ class NoteManagerDaemon:
         raw = str(payload.get("file", "") or "")
         base_raw = str(payload.get("base", "") or "")
         if not raw or not base_raw:
-            return {"ok": False, "error": "无效资源路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_asset_path")}
         try:
             candidate = Path(raw).expanduser().resolve()
             base = Path(base_raw).expanduser().resolve()
             candidate.relative_to(base)
         except (OSError, ValueError):
-            return {"ok": False, "error": "非法路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_path")}
         if not candidate.is_file():
-            return {"ok": False, "error": f"文件不存在: {candidate}"}
+            return {"ok": False, "error": i18n.t("daemon.err.file_not_found", path=candidate)}
         try:
             result = editor_launcher.open_asset(self.current_config("image_editors"), candidate)
         except Exception as e:  # noqa: BLE001
@@ -1545,20 +1549,20 @@ class NoteManagerDaemon:
             proj = int(payload.get("project", -1))
             rel = str(payload.get("path", "") or "")
         except (TypeError, ValueError):
-            return {"ok": False, "error": "无效请求"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_request_short")}
         dirs = self._managed_dirs()
         if proj < 0 or proj >= len(dirs):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[proj]).resolve()
         try:
             candidate = (root / rel).resolve()
             candidate.relative_to(root)
         except (OSError, ValueError):
-            return {"ok": False, "error": "非法路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_path")}
         if not candidate.is_file():
-            return {"ok": False, "error": f"文件不存在: {candidate}"}
+            return {"ok": False, "error": i18n.t("daemon.err.file_not_found", path=candidate)}
         if candidate.suffix.lower() in (".md", ".rst", ".txt") and candidate.suffix.lower() != ".txt":
-            return {"ok": False, "error": "源文件请用外部编辑器（源文件工具栏 / Ctrl+Alt+E）"}
+            return {"ok": False, "error": i18n.t("daemon.err.source_use_ext_editor")}
         try:
             result = editor_launcher.open_asset(self.current_config("image_editors"), candidate)
         except Exception as e:  # noqa: BLE001
@@ -1740,10 +1744,10 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         pattern = (query or "").strip()
         if not pattern:
-            return {"ok": False, "error": "缺少 grep 查询"}
+            return {"ok": False, "error": i18n.t("daemon.err.missing_grep")}
         if search_type not in ("grep", "dgrep"):
             search_type = "grep"
         with self._grep_job_lock:
@@ -1774,7 +1778,7 @@ class NoteManagerDaemon:
         with self._grep_job_lock:
             job = self._grep_jobs.get(job_id)
         if not job:
-            return {"ok": False, "error": "无效或已结束的 grep 任务"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_grep_job")}
         with job["lock"]:
             rs = job["results"]
             new = rs[since:] if since < len(rs) else []
@@ -1806,13 +1810,13 @@ class NoteManagerDaemon:
         if cmd.get("directory"):
             p = str(Path(cmd["directory"]).resolve())
             if p not in dirs:
-                raise ValueError(f"不在监控列表中: {p}")
+                raise ValueError(i18n.t("daemon.err.not_watched", path=p))
             return [p]
         proj = cmd.get("project")
         if proj is not None and proj != "":
             idx = self._resolve_project_index(proj, dirs)
             if idx is None:
-                raise ValueError(f"无效的工程标识: {proj}")
+                raise ValueError(i18n.t("daemon.err.bad_project_spec", proj=proj))
             return [dirs[idx]]
         return list(dirs)
 
@@ -1830,18 +1834,19 @@ class NoteManagerDaemon:
                 dirs = list(self._observers.keys())
             targets = self._resolve_rebuild_targets(cmd, dirs)
             if not targets:
-                raise ValueError("没有可重建的目录")
+                raise ValueError(i18n.t("daemon.err.no_rebuild_dirs"))
             from notemanager.rebuild import tiered_build
 
             force_full = bool(cmd.get("full"))
             progress(
-                f"开始{'全量' if force_full else ''}重建，共 {len(targets)} 个工程"
-                "（默认只重做变化的文件，变化太大或运行时变过才整工程重建）"
+                i18n.t("daemon.rebuild.start_full", count=len(targets))
+                if force_full
+                else i18n.t("daemon.rebuild.start_tiered", count=len(targets))
             )
             for i, d in enumerate(targets):
                 progress(f"[{i + 1}/{len(targets)}] {Path(d).name} — {d}")
                 tiered_build(Path(d), progress=progress, force_full=force_full)
-                progress("  ✓ 工程完成")
+                progress(i18n.t("daemon.rebuild.project_done"))
                 # 先清 stale，再通知页面 reload：否则页面带着 build_complete
                 # 重载时仍会拿到旧的 stale 标记，注入一张重建后不该出现的横幅。
                 with self._stale_dirs_lock:
@@ -1872,7 +1877,7 @@ class NoteManagerDaemon:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         if not targets:
-            return {"ok": False, "error": "没有监控中的目录"}
+            return {"ok": False, "error": i18n.t("daemon.err.no_watched_dirs")}
 
         with self._rebuild_job_lock:
             for stale_id in [
@@ -1882,7 +1887,7 @@ class NoteManagerDaemon:
             if self._rebuild_active_job_id is not None:
                 cur = self._rebuild_jobs.get(self._rebuild_active_job_id)
                 if cur is not None and not cur["done"].is_set():
-                    return {"ok": False, "error": "已有重建任务进行中"}
+                    return {"ok": False, "error": i18n.t("daemon.err.rebuild_busy")}
             job_id = self._rebuild_next_id
             self._rebuild_next_id += 1
             job = {
@@ -1908,11 +1913,11 @@ class NoteManagerDaemon:
         job_id = cmd.get("job_id")
         since = int(cmd.get("since", 0))
         if job_id is None:
-            return {"ok": False, "error": "需要 job_id"}
+            return {"ok": False, "error": i18n.t("daemon.err.need_job_id")}
         with self._rebuild_job_lock:
             job = self._rebuild_jobs.get(job_id)
         if not job:
-            return {"ok": False, "error": "无效或已结束的 job_id"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_job_id")}
         with job["lock"]:
             lines = job["lines"]
             new_lines = lines[since:]
@@ -1940,26 +1945,26 @@ class NoteManagerDaemon:
             raw = raw[1:-1].strip()
         path = Path(raw).resolve()
         if not raw:
-            return {"ok": False, "error": "需要 directory"}
+            return {"ok": False, "error": i18n.t("daemon.err.need_directory")}
         if not path.is_dir():
-            return {"ok": False, "error": f"目录不存在: {path}"}
+            return {"ok": False, "error": i18n.t("daemon.err.dir_not_found", path=path)}
 
         dir_str = str(path)
 
         with self._lock:
             if dir_str in self._observers:
-                return {"ok": False, "error": f"已在监控中: {path}"}
+                return {"ok": False, "error": i18n.t("daemon.err.already_watched", path=path)}
 
         logger.info("构建目录: %s", path)
-        progress(f"开始添加监控: {path}")
-        progress("  构建目录（首次可能较慢）…")
+        progress(i18n.t("daemon.add.starting", path=path))
+        progress(i18n.t("daemon.add.building"))
         try:
             full_build(path, progress=progress)
         except Exception as e:
             logger.error("构建失败: %s: %s", path, e)
-            return {"ok": False, "error": f"构建失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.err.build_failed", err=e)}
 
-        progress("  启动目录监控…")
+        progress(i18n.t("daemon.add.starting_watch"))
         try:
             observer = start_watcher(path)
             observer.start()
@@ -1967,9 +1972,9 @@ class NoteManagerDaemon:
                 self._observers[dir_str] = observer
         except Exception as e:
             logger.error("启动监控失败: %s: %s", path, e)
-            return {"ok": False, "error": f"启动监控失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.err.watch_failed", err=e)}
 
-        progress("  更新配置…")
+        progress(i18n.t("daemon.add.updating_cfg"))
         with self._lock:
             if dir_str not in self.config["directories"]:
                 self.config["directories"].append(dir_str)
@@ -1979,8 +1984,8 @@ class NoteManagerDaemon:
 
         logger.info("已添加监控: %s", path)
         self._notify_change("directories_changed")
-        progress("  ✓ 添加完成")
-        return {"ok": True, "message": f"已添加监控: {path}"}
+        progress(i18n.t("daemon.add.done_step"))
+        return {"ok": True, "message": i18n.t("daemon.add.done_msg", path=path)}
 
     def add_directory(self, directory: str) -> dict:
         """Add a directory to monitoring."""
@@ -2005,7 +2010,7 @@ class NoteManagerDaemon:
         except FileNotFoundError:
             return {"ok": True, "path": str(path), "text": ""}
         except OSError as e:
-            return {"ok": False, "error": f"无法读取日志: {e}", "path": str(path)}
+            return {"ok": False, "error": i18n.t("daemon.err.read_log", err=e), "path": str(path)}
         tail = "\n".join(text.splitlines()[-lines:])
         return {"ok": True, "path": str(path), "text": tail}
 
@@ -2023,16 +2028,16 @@ class NoteManagerDaemon:
             result = self._add_directory_impl(directory, progress=progress)
             if result.get("ok"):
                 job["success"] = True
-                job["message"] = result.get("message", "添加完成")
+                job["message"] = result.get("message", i18n.t("daemon.add.done_short"))
             else:
                 job["success"] = False
-                job["error"] = result.get("error") or "添加失败"
-                progress(f"错误: {job['error']}")
+                job["error"] = result.get("error") or i18n.t("daemon.add.failed_short")
+                progress(i18n.t("daemon.err.prefix", err=job["error"]))
         except Exception as e:
             logger.exception("添加监控任务失败")
             job["success"] = False
             job["error"] = str(e)
-            progress(f"错误: {e}")
+            progress(i18n.t("daemon.err.prefix", err=e))
         finally:
             job["done"].set()
             with self._add_job_lock:
@@ -2045,7 +2050,7 @@ class NoteManagerDaemon:
             raw = raw[1:-1].strip()
         directory = str(Path(raw).resolve())
         if not raw:
-            return {"ok": False, "error": "需要 directory"}
+            return {"ok": False, "error": i18n.t("daemon.err.need_directory")}
 
         with self._add_job_lock:
             for stale_id in [jid for jid, j in self._add_jobs.items() if j["done"].is_set()]:
@@ -2053,7 +2058,7 @@ class NoteManagerDaemon:
             if self._add_active_job_id is not None:
                 cur = self._add_jobs.get(self._add_active_job_id)
                 if cur is not None and not cur["done"].is_set():
-                    return {"ok": False, "error": "已有添加目录任务进行中"}
+                    return {"ok": False, "error": i18n.t("daemon.err.add_busy")}
             job_id = self._add_next_id
             self._add_next_id += 1
             job = {
@@ -2075,12 +2080,12 @@ class NoteManagerDaemon:
         job_id = cmd.get("job_id")
         since = int(cmd.get("since", 0))
         if job_id is None:
-            return {"ok": False, "error": "需要 job_id"}
+            return {"ok": False, "error": i18n.t("daemon.err.need_job_id")}
 
         with self._add_job_lock:
             job = self._add_jobs.get(job_id)
         if not job:
-            return {"ok": False, "error": "无效或已结束的 add 任务"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_add_job")}
 
         with job["lock"]:
             lines = job["lines"]
@@ -2127,7 +2132,7 @@ class NoteManagerDaemon:
 
         logger.info("已移除: %s", path)
         self._notify_change("directories_changed")
-        return {"ok": True, "message": f"已移除: {path}"}
+        return {"ok": True, "message": i18n.t("daemon.remove.done", path=path)}
 
     def rebuild_directory(self, directory: str, *, full: bool = False) -> dict:
         """Rebuild a directory (tiered by default: only changed files are re-rendered)."""
@@ -2145,11 +2150,11 @@ class NoteManagerDaemon:
                 self._stale_dirs.pop(dir_str, None)
                 self._stale_dirs.pop(directory, None)
             self._notify_change("build_complete", {"directory": dir_str})
-            return {"ok": True, "message": f"重建完成: {path}（{result.get('summary') or ''}）",
+            return {"ok": True, "message": i18n.t("daemon.rebuild.single_done", path=path, summary=result.get("summary") or ""),
                     "tier": result.get("tier")}
         except Exception as e:
             logger.error("重建失败: %s: %s", path, e)
-            return {"ok": False, "error": f"重建失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.err.rebuild_failed", err=e)}
 
     def export_project_mobile_zip(self, project_idx: int) -> tuple[bytes, str]:
         """生成供手机本地管家使用的 .html.zip（内存），不写入工程 .NoteManager/html。"""
@@ -2158,15 +2163,15 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not 0 <= project_idx < len(dirs):
-            raise ValueError("无效工程编号")
+            raise ValueError(i18n.t("daemon.err.invalid_project"))
         root = Path(dirs[project_idx])
         lock = self._export_progress_lock
         with lock:
             state = self._export_progress.get(project_idx)
             if state and state.get("active"):
-                raise ValueError("导出正在进行中，请等待当前导出完成")
+                raise ValueError(i18n.t("daemon.err.export_busy"))
             self._export_progress[project_idx] = {
-                "active": True, "message": "准备导出…", "started": time.time(),
+                "active": True, "message": i18n.t("daemon.export.preparing"), "started": time.time(),
             }
 
         def progress(message: str) -> None:
@@ -2178,7 +2183,7 @@ class NoteManagerDaemon:
 
         logger.info("导出 mobile zip: %s", root)
         try:
-            blob, name = export_mobile_html_zip_bytes(root, progress=progress)
+            blob, name = export_mobile_html_zip_bytes(root, progress=progress, lang=self.current_language())
         except Exception as exc:
             with lock:
                 self._export_progress[project_idx] = {
@@ -2187,7 +2192,7 @@ class NoteManagerDaemon:
             raise
         with lock:
             self._export_progress[project_idx] = {
-                "active": False, "message": "完成", "started": time.time(),
+                "active": False, "message": i18n.t("daemon.export.done"), "started": time.time(),
             }
         return blob, name
 
@@ -2195,7 +2200,7 @@ class NoteManagerDaemon:
         try:
             project_idx = int(project_idx)
         except (TypeError, ValueError):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         lock = getattr(self, "_export_progress_lock", None)
         states = getattr(self, "_export_progress", {})
         if lock is None:
@@ -2224,20 +2229,20 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not 0 <= project_idx < len(dirs):
-            return b"", "", "无效工程编号"
+            return b"", "", i18n.t("daemon.err.invalid_project")
         root = Path(dirs[project_idx]).resolve()
         rel = Path(str(source_rel_posix or "").replace("\\", "/"))
         if rel.is_absolute() or any(part == ".." for part in rel.parts):
-            raise ValueError("非法笔记路径")
+            raise ValueError(i18n.t("daemon.err.bad_note_path"))
         if rel.suffix.lower() not in (".rst", ".md"):
-            raise ValueError("只支持 rst 和 md 笔记")
+            raise ValueError(i18n.t("daemon.err.only_rst_md"))
         note = (root / rel).resolve()
         try:
             note.relative_to(root)
         except ValueError as e:
-            raise ValueError("拒绝路径") from e
+            raise ValueError(i18n.t("daemon.err.path_denied")) from e
         if not note.is_file():
-            raise FileNotFoundError(f"笔记不存在: {rel.as_posix()}")
+            raise FileNotFoundError(i18n.t("daemon.err.note_missing", path=rel.as_posix()))
 
         with tempfile.TemporaryDirectory(prefix="nm-convert-") as td:
             out_zip = Path(td) / f"{note.stem}.{to}.zip"
@@ -2280,7 +2285,7 @@ class NoteManagerDaemon:
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     sock.bind(("127.0.0.1", value))
             except OSError:
-                warnings.append(f"{key} {value} 当前可能已被占用或无权限绑定")
+                warnings.append(i18n.t("daemon.warn.port_in_use", key=key, value=value))
         return warnings
 
     # ---- 配置模型（docs/config-model.md）----
@@ -2355,7 +2360,7 @@ class NoteManagerDaemon:
             backup_path = _backup_config()
             config_store.write_text_atomic(CONFIG_FILE, text, mode=_config_file_mode())
         except OSError as e:
-            return {"ok": False, "error": f"保存配置失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.err.save_cfg", err=e)}
         self._config_file_sha = config_store.sha256_text(text)
         return {"ok": True, "backup_path": str(backup_path) if backup_path else ""}
 
@@ -2408,8 +2413,7 @@ class NoteManagerDaemon:
             with self._lock:
                 runtime_dirs = sorted(str(d) for d in self._observers.keys())
             if file_dirs != runtime_dirs:
-                notes.append("配置文件里的监控目录与运行中的不同：目录请用控制台或 nmr add/remove 增减（在线生效），"
-                             "或 nmr start --restart 按文件重新加载。")
+                notes.append(i18n.t("daemon.reload.dirs_differ_note"))
         logger.info("配置已套用（%s）: 即时=%s 待重启=%s %s", source, applied, pending, notes)
         if "appearance" in applied:
             try:
@@ -2462,12 +2466,55 @@ class NoteManagerDaemon:
    E = mc^2, \qquad \int_0^1 x^2 \, dx = \frac{1}{3}
 """
 
+    _APPEARANCE_SAMPLE_EN = r"""Appearance Preview
+==================
+
+This sample paragraph previews font size, line height, typeface, and colors.
+Mixed English and 中文 text with ``inline code`` and *emphasis* updates live as
+you adjust controls on the left.
+
+Section Heading
+---------------
+
+- Item one: check list spacing.
+- Item two: check multi-line line height when a longer sentence wraps across the column width.
+- Item three.
+
+Code Block
+~~~~~~~~~~
+
+.. code-block:: python
+
+    def greet(name: str) -> str:
+        # Comments also use the monospace font
+        return f"Hello, {name}!"
+
+Table
+~~~~~
+
+=========  =====  ======================
+Property   Value  Description
+=========  =====  ======================
+Font size  16px   Body text size
+Leading    1.6    Line-to-line spacing
+=========  =====  ======================
+
+Mathematics
+~~~~~~~~~~~
+
+.. math::
+
+   E = mc^2, \qquad \int_0^1 x^2 \, dx = \frac{1}{3}
+"""
+
     def appearance_sample_path(self) -> Path:
-        p = HOME_NM_DIR / "appearance-sample.rst"
+        is_en = self.current_language() == "en"
+        p = HOME_NM_DIR / ("appearance-sample-en.rst" if is_en else "appearance-sample.rst")
+        sample = self._APPEARANCE_SAMPLE_EN if is_en else self._APPEARANCE_SAMPLE
         try:
             HOME_NM_DIR.mkdir(parents=True, exist_ok=True)
-            if not p.is_file() or p.read_text(encoding="utf-8") != self._APPEARANCE_SAMPLE:
-                p.write_text(self._APPEARANCE_SAMPLE, encoding="utf-8")
+            if not p.is_file() or p.read_text(encoding="utf-8") != sample:
+                p.write_text(sample, encoding="utf-8")
         except OSError:
             pass
         return p
@@ -2501,11 +2548,11 @@ class NoteManagerDaemon:
         """配置页“外观”上传背景图：存到 ~/.NoteManager/appearance-bg.<ext>，页面用 /api/appearance_bg 取。"""
         ext = _PASTE_IMAGE_TYPES.get((content_type or "").split(";")[0].strip().lower())
         if not ext:
-            return {"ok": False, "error": "只支持 png / jpg / webp / gif 图片"}
+            return {"ok": False, "error": i18n.t("daemon.err.bg_img_type")}
         if not data:
-            return {"ok": False, "error": "图片内容为空"}
+            return {"ok": False, "error": i18n.t("daemon.err.bg_img_empty")}
         if len(data) > 8 * 1024 * 1024:
-            return {"ok": False, "error": "图片超过 8 MB"}
+            return {"ok": False, "error": i18n.t("daemon.err.bg_img_too_large")}
         try:
             HOME_NM_DIR.mkdir(parents=True, exist_ok=True)
             for old in self.appearance_bg_path(), *(HOME_NM_DIR / f"appearance-bg.{e}" for e in ("png", "jpg", "jpeg", "webp", "gif")):
@@ -2513,7 +2560,7 @@ class NoteManagerDaemon:
                     old.unlink()
             (HOME_NM_DIR / f"appearance-bg{ext}").write_bytes(data)
         except OSError as e:
-            return {"ok": False, "error": f"保存背景图失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.err.bg_img_save", err=e)}
         self._touch_appearance()
         return {"ok": True, "url": f"/api/appearance_bg?v={int(time.time())}"}
 
@@ -2570,16 +2617,17 @@ class NoteManagerDaemon:
             try:
                 text, sha = config_store.read_text(CONFIG_FILE)
             except OSError as e:
-                return {"ok": False, "error": f"读取配置失败: {e}"}
+                return {"ok": False, "error": i18n.t("daemon.err.read_cfg", err=e)}
             if text is None:
-                return {"ok": False, "error": "配置文件不存在"}
+                return {"ok": False, "error": i18n.t("daemon.err.cfg_missing")}
             try:
                 data = config_store.parse_config_text(text)
             except config_store.ConfigValidationError as e:
                 return {"ok": False, "error": str(e)}
             errors, warnings = config_store.validate_config_data(data)
             if errors:
-                return {"ok": False, "error": "；".join(errors), "errors": errors}
+                sep = "; " if self.current_language() == "en" else "；"
+                return {"ok": False, "error": sep.join(errors), "errors": errors}
             result = self.apply_config(data, source="reload")
             self._config_file_sha = sha
             pending = self.get_pending_config_changes()
@@ -2611,7 +2659,7 @@ class NoteManagerDaemon:
 
             text, sha = config_store.read_text(CONFIG_FILE)
         except OSError as e:
-            return {"ok": False, "error": f"读取配置失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.err.read_cfg", err=e)}
         exists = text is not None
         if text is None:
             text = config_store.dump_config(_default_config())
@@ -2636,7 +2684,7 @@ class NoteManagerDaemon:
     ) -> dict:
         """Validate and write config.json; never applies it to this process."""
         if not isinstance(text, str):
-            return {"ok": False, "error": "配置内容必须是字符串"}
+            return {"ok": False, "error": i18n.t("daemon.err.cfg_must_be_str")}
         try:
             data = config_store.parse_config_text(text)
         except config_store.ConfigValidationError as e:
@@ -2644,9 +2692,10 @@ class NoteManagerDaemon:
 
         errors, warnings = config_store.validate_config_data(data)
         if errors:
+            sep = "; " if self.current_language() == "en" else "；"
             return {
                 "ok": False,
-                "error": "；".join(errors),
+                "error": sep.join(errors),
                 "errors": errors,
                 "warnings": warnings,
             }
@@ -2663,12 +2712,12 @@ class NoteManagerDaemon:
             # 下一次重启 daemon 一个目录都不监控——等于丢用户数据。
             data["directories"] = runtime_dirs
             text = config_store.dump_config(data)
-            warnings.append("监控目录以运行中的为准（只在控制台/命令增减），配置里的 directories 已按运行实例重置。")
+            warnings.append(i18n.t("daemon.warn.dirs_reset_to_running"))
         norm_ap = config_store.normalize_appearance(data.get("appearance")) if "appearance" in data else None
         if norm_ap is not None and (norm_ap != data.get("appearance") or not norm_ap):
             if norm_ap:
                 data["appearance"] = norm_ap
-                warnings.append("外观参数已按范围归一化（超范围的取边界，非法颜色/字体已忽略）。")
+                warnings.append(i18n.t("daemon.warn.appearance_clamped"))
                 text = config_store.dump_config(data)
             else:
                 # 全部默认：文件里不留键（缺省即默认）；套用到运行实例时仍要清掉旧值
@@ -2681,12 +2730,12 @@ class NoteManagerDaemon:
             try:
                 current_text, current_sha = config_store.read_text(CONFIG_FILE)
             except OSError as e:
-                return {"ok": False, "error": f"读取配置失败: {e}"}
+                return {"ok": False, "error": i18n.t("daemon.err.read_cfg", err=e)}
             if base_sha256 and not force and current_sha != base_sha256:
                 return {
                     "ok": False,
                     "conflict": True,
-                    "error": "配置文件已被外部修改，请重新加载后再保存",
+                    "error": i18n.t("daemon.err.cfg_conflict"),
                     "current_sha256": current_sha,
                     "warnings": warnings,
                 }
@@ -2712,7 +2761,7 @@ class NoteManagerDaemon:
                     CONFIG_FILE, text, mode=_config_file_mode(),
                 )
             except OSError as e:
-                return {"ok": False, "error": f"保存配置失败: {e}"}
+                return {"ok": False, "error": i18n.t("daemon.err.save_cfg", err=e)}
 
         saved = {
             "port": data.get("port"),
@@ -2723,8 +2772,7 @@ class NoteManagerDaemon:
         saved_web = saved.get("web_port")
         if isinstance(saved_web, int) and saved_web != self.web_port:
             warnings.append(
-                f"web_port 已从 {self.web_port} 改为 {saved_web}；"
-                f"重启后请访问 http://localhost:{saved_web}/"
+                i18n.t("daemon.warn.web_port_changed", old=self.web_port, new=saved_web)
             )
         # 配置模型：写文件后立即套用——即时键生效，启动参数进期望值，目录对账（docs/config-model.md）
         self._config_file_sha = config_store.sha256_text(text)
@@ -2774,9 +2822,9 @@ class NoteManagerDaemon:
                         nm_status.read_text(encoding="utf-8")
                     )
                 except Exception:
-                    status_info[d] = {"error": "无法读取状态"}
+                    status_info[d] = {"error": i18n.t("daemon.status.err_read")}
             else:
-                status_info[d] = {"error": "尚未构建"}
+                status_info[d] = {"error": i18n.t("daemon.status.not_built")}
         config_pending = self.get_pending_config_changes()
         with self._stale_dirs_lock:
             stale_projects = [
@@ -2833,12 +2881,12 @@ class NoteManagerDaemon:
         """只允许 `nmr`/`notemanager` 自己的子命令：不做 shell，不解释管道/重定向。"""
         args = [str(a) for a in (argv or [])]
         if not args or args[0] not in NoteManagerDaemon._CLI_PROGRAMS:
-            raise ValueError("只能运行 nmr（或 notemanager）自己的子命令，例如 :nmr status")
+            raise ValueError(i18n.t("daemon.nmr.only_self"))
         args = args[1:]
         if any(("\n" in a) or ("\r" in a) or ("\x00" in a) for a in args):
-            raise ValueError("参数里有不允许的字符")
+            raise ValueError(i18n.t("daemon.nmr.bad_chars"))
         if any(a in ("|", ";", "&&", ">", ">>", "<") for a in args):
-            raise ValueError("页面里只能运行 nmr 的子命令，不支持管道和重定向")
+            raise ValueError(i18n.t("daemon.nmr.no_pipe"))
         return args
 
     def handle_cli(self, cmd: dict) -> dict:
@@ -2891,7 +2939,7 @@ class NoteManagerDaemon:
                 **popen_kwargs,
             )
         except OSError as e:
-            return {"ok": False, "error": f"无法启动 nmr: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.nmr.start_failed", err=e)}
         job = {"id": job_id, "argv": args, "proc": proc, "lines": [], "client_id": client_id,
                "started": time.time(), "code": None, "killed": False}
         with self._cli_job_lock:
@@ -2928,7 +2976,7 @@ class NoteManagerDaemon:
         with self._cli_job_lock:
             job = self._cli_jobs.get(job_id)
         if not job:
-            return {"ok": False, "error": f"没有这个任务: {job_id}"}
+            return {"ok": False, "error": i18n.t("daemon.nmr.no_job", job_id=job_id)}
         proc = job["proc"]
         if proc.poll() is not None:
             return {"ok": True, "already": True, "code": proc.returncode}
@@ -2956,18 +3004,18 @@ class NoteManagerDaemon:
         """Handle CLI 'search' command: send it to the main/specified page."""
         query = cmd.get("query", "")
         if not query:
-            return {"ok": False, "error": "需要搜索关键词"}
+            return {"ok": False, "error": i18n.t("daemon.search.need_query")}
 
         with self._lock:
             dirs = list(self._observers.keys())
 
         if not dirs:
-            return {"ok": False, "error": "没有监控中的目录"}
+            return {"ok": False, "error": i18n.t("daemon.err.no_watched_dirs")}
 
         project = cmd.get("project")
         idx = self._resolve_project_index(project, dirs)
         if idx is None:
-            return {"ok": False, "error": f"无效的工程标识: {project}"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_project_spec", proj=project)}
 
         project_dir = Path(dirs[idx])
         payload: dict = {"query": query, "project": idx}
@@ -2981,7 +3029,7 @@ class NoteManagerDaemon:
                 cmd, base_url, "cli_search", payload
             )
             if result.get("ok") and result.get("new_client_id"):
-                result["message"] = f"已在新页面打开搜索: {query}"
+                result["message"] = i18n.t("daemon.search.opened_new", query=query)
             return result
 
         raw_target = str(cmd.get("target", "") or "").strip()
@@ -2996,7 +3044,7 @@ class NoteManagerDaemon:
                 if not target:
                     return {
                         "ok": False,
-                        "error": f"找不到已连接的窗口: {raw_target}",
+                        "error": i18n.t("daemon.win.not_found", target=raw_target),
                         "clients": clients,
                     }
             else:
@@ -3020,7 +3068,7 @@ class NoteManagerDaemon:
                 clients = self._web_client_payloads_locked()
             return {
                 "ok": False,
-                "error": f"窗口 {target} 无响应或已关闭",
+                "error": i18n.t("daemon.win.unresponsive", target=target),
                 "clients": clients,
             }
         if not delivered and not raw_target:
@@ -3046,11 +3094,11 @@ class NoteManagerDaemon:
             )
 
         if delivered:
-            message = f"已发送搜索: {query}"
+            message = i18n.t("daemon.search.sent", query=query)
             if target:
-                message += f"（窗口 {target}）"
+                message += i18n.t("daemon.win.suffix", target=target)
         else:
-            message = "没有可用的默认窗口，搜索结果仅在终端显示"
+            message = i18n.t("daemon.search.terminal_only")
         return {
             "ok": True,
             "message": message,
@@ -3070,23 +3118,23 @@ class NoteManagerDaemon:
             # Show current default
             default = self.config.get("default_project")
             if default:
-                return {"ok": True, "message": f"当前默认工程: {default}"}
-            return {"ok": True, "message": "未设置默认工程"}
+                return {"ok": True, "message": i18n.t("daemon.default.current", default=default)}
+            return {"ok": True, "message": i18n.t("daemon.default.unset")}
 
         with self._lock:
             dirs = list(self._observers.keys())
         if not dirs:
-            return {"ok": False, "error": "没有监控中的目录"}
+            return {"ok": False, "error": i18n.t("daemon.err.no_watched_dirs")}
 
         idx = self._resolve_project_index(project, dirs)
         if idx is None:
-            return {"ok": False, "error": f"未找到工程: {project}"}
+            return {"ok": False, "error": i18n.t("daemon.default.proj_not_found", project=project)}
 
         self.config["default_project"] = dirs[idx]
         _mutate_config_file(lambda cfg: _cfg_set_default(cfg, dirs[idx]), runtime_dirs=list(self.config["directories"]))
         self._refresh_config_sha()
         self._notify_change("default_changed")
-        return {"ok": True, "message": f"已设置默认工程: [{idx}] {Path(dirs[idx]).name}"}
+        return {"ok": True, "message": i18n.t("daemon.default.set_ok", idx=idx, name=Path(dirs[idx]).name)}
 
     # ---- quickfix 列表（docs/quickfix-diagnostics.md）----
     # 临时列表存内存，daemon 重启即消失；目标解析在这里做，因为只有 daemon 知道全部工程。
@@ -3136,7 +3184,7 @@ class NoteManagerDaemon:
             text = str(cmd.get("text", "") or "")
             records = parse_quickfix(text)
             if not records:
-                return {"ok": False, "error": "清单里没有 quickfix 记录"}
+                return {"ok": False, "error": i18n.t("daemon.qf.empty_list")}
             dirs = self._managed_dirs()
             base = Path(str(cmd.get("base", "") or "."))   # CLI 的当前目录：外部/代码文件也按锚点校正行号
             contents: dict[str, list[str]] = {}
@@ -3179,7 +3227,7 @@ class NoteManagerDaemon:
                 del self._quickfix_lists()[qid]
                 self._drop_quickfix_list_file(qid)
                 return {"ok": True}
-            return {"ok": False, "error": f"没有这个临时列表: {qid}"}
+            return {"ok": False, "error": i18n.t("daemon.qf.no_such_list", qid=qid)}
         if op == "resolve":
             from notemanager.review import resolve_targets
             paths = [str(x) for x in (cmd.get("paths") or [])]
@@ -3232,7 +3280,7 @@ class NoteManagerDaemon:
                 return {"ok": True, "url": self._render_temp_view(Path(str(cmd.get("file", ""))))}
             except Exception as e:
                 return {"ok": False, "error": str(e)}
-        return {"ok": False, "error": f"未知 quickfix 操作: {op}"}
+        return {"ok": False, "error": i18n.t("daemon.qf.unknown_op", op=op)}
 
     def get_quickfix_list(self, qid: str) -> dict | None:
         return self._quickfix_lists().get(qid)
@@ -3241,18 +3289,18 @@ class NoteManagerDaemon:
         """Handle CLI 'view' command: show a source file in one web page."""
         file_path = cmd.get("file", "")
         if not file_path:
-            return {"ok": False, "error": "缺少文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.view.need_file")}
         # `nmr view 分析.md#L11-28`：行/范围锚点（docs/temp-links.md）→ 笔记页 #L11-28 高亮，代码页 ?line=
         frag = str(cmd.get("hash", "") or "")
         if "#" in file_path and not frag:
             file_path, _, frag = file_path.partition("#")
         source = Path(file_path).expanduser().resolve()
         if not source.is_file():
-            return {"ok": False, "error": f"文件不存在: {source}"}
+            return {"ok": False, "error": i18n.t("daemon.err.file_not_found", path=source)}
         ext = source.suffix.lower()
         is_note = ext in _TEMP_NOTE_EXTS
         if not is_note and ext not in _TEMP_CODE_EXTS:
-            return {"ok": False, "error": "仅支持 .md/.rst/.txt 笔记和源码/配置文件"}
+            return {"ok": False, "error": i18n.t("daemon.view.unsupported_ext")}
 
         with self._lock:
             dirs = list(self._observers.keys())
@@ -3270,11 +3318,11 @@ class NoteManagerDaemon:
                 except ValueError:
                     continue
                 target_url = f"/p/{idx}/{rel.with_suffix('.html').as_posix()}"
-                message = f"已跳转: {target_url}"
+                message = i18n.t("daemon.view.jumped", url=target_url)
                 break
         if not target_url:
             target_url = self._render_temp_view(source)
-            message = f"已临时渲染: {target_url}"
+            message = i18n.t("daemon.view.temp_rendered", url=target_url)
         # 可选查询串与片段（如 qf=adhoc:<id>&nm-line=84）：页面脚本据此进入对应视图
         query = str(cmd.get("query", "") or "").strip().lstrip("?")
         if query:
@@ -3304,7 +3352,7 @@ class NoteManagerDaemon:
                 if not target:
                     return {
                         "ok": False,
-                        "error": f"找不到已连接的窗口: {raw_target}",
+                        "error": i18n.t("daemon.win.not_found", target=raw_target),
                         "clients": clients,
                     }
             elif cmd.get("prefer_active"):
@@ -3334,7 +3382,7 @@ class NoteManagerDaemon:
                 clients = self._web_client_payloads_locked()
             return {
                 "ok": False,
-                "error": f"窗口 {target} 无响应或已关闭",
+                "error": i18n.t("daemon.win.unresponsive", target=target),
                 "clients": clients,
             }
         if not delivered and not raw_target:
@@ -3364,7 +3412,7 @@ class NoteManagerDaemon:
         if not delivered and not raw_target:
             result = self._open_or_reuse("", target_url)
             if result.get("new_client_id"):
-                result["message"] = "没有可用的窗口，" + result["message"]
+                result["message"] = i18n.t("daemon.win.no_window_prefix", msg=result["message"])
             result.update({
                 "main_client": main_client,
                 "main_connected": main_connected,
@@ -3372,7 +3420,7 @@ class NoteManagerDaemon:
             })
             return result
         if delivered:
-            message += f"（窗口 {target}）"
+            message += i18n.t("daemon.win.suffix", target=target)
         return {
             "ok": True,
             "message": message,
@@ -3451,7 +3499,7 @@ class NoteManagerDaemon:
         for name in (f"{key}.html", f"{key}.meta.json"):
             path = (root / name).resolve()
             if path.parent != root:
-                raise OSError("临时页面路径越界")
+                raise OSError(i18n.t("daemon.err.temp_path_escape"))
             try:
                 path.unlink()
             except FileNotFoundError:
@@ -3464,26 +3512,26 @@ class NoteManagerDaemon:
         """
         mode = str(mode or "").strip().lower()
         if mode not in ("all", "missing", "pattern", "key"):
-            return {"ok": False, "error": "无效的清理方式"}
+            return {"ok": False, "error": i18n.t("daemon.temp.bad_clean_mode")}
         if mode == "key":
             key = str(key or "").strip()
             if not re.fullmatch(r"[0-9a-f]{16}", key):
-                return {"ok": False, "error": "无效的临时页面编号"}
+                return {"ok": False, "error": i18n.t("daemon.err.bad_temp_num")}
             if self.is_temp_open(key):
-                return {"ok": False, "skipped_open": True, "error": "临时页正在打开，不能删除"}
+                return {"ok": False, "skipped_open": True, "error": i18n.t("daemon.err.temp_open_cannot_del")}
             root = self.get_temp_view_dir()
             if not (root / f"{key}.html").is_file() and not (root / f"{key}.meta.json").is_file():
-                return {"ok": False, "error": "临时页面不存在"}
+                return {"ok": False, "error": i18n.t("daemon.err.temp_not_found")}
             try:
                 self._remove_temp_record(key)
             except OSError as e:
-                return {"ok": False, "error": f"删除失败: {e}"}
+                return {"ok": False, "error": i18n.t("daemon.temp.delete_failed", err=e)}
             return {"ok": True, "deleted": [key], "skipped_open": [], "mode": mode}
 
         if mode == "pattern":
             pattern = str(pattern or "").strip()
             if not pattern:
-                return {"ok": False, "error": "pattern 不能为空"}
+                return {"ok": False, "error": i18n.t("daemon.temp.empty_pattern")}
         needle = pattern.lower() if mode == "pattern" else ""
         items = self.list_temp_views(limit=None)
         deleted: list[str] = []
@@ -3511,7 +3559,7 @@ class NoteManagerDaemon:
                 self._remove_temp_record(key)
                 deleted.append(key)
             except OSError as e:
-                return {"ok": False, "error": f"删除失败: {e}", "deleted": deleted,
+                return {"ok": False, "error": i18n.t("daemon.temp.delete_failed", err=e), "deleted": deleted,
                         "skipped_open": skipped_open, "mode": mode}
         return {"ok": True, "deleted": deleted, "skipped_open": skipped_open,
                 "matched": matched, "mode": mode, "pattern": pattern}
@@ -3535,7 +3583,7 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not dirs:
-            return fail("没有监控中的工程")
+            return fail(i18n.t("daemon.to.no_projects"))
 
         idx: int | None = None
         rel = ""
@@ -3547,14 +3595,14 @@ class NoteManagerDaemon:
                 try:
                     idx = int(num)
                 except ValueError:
-                    return fail(f"无效的工程编号: {num}")
+                    return fail(i18n.t("daemon.to.bad_proj_num", num=num))
                 if idx < 0 or idx >= len(dirs):
-                    return fail(f"工程编号不存在: {idx}")
+                    return fail(i18n.t("daemon.to.proj_num_missing", idx=idx))
                 rel = path if sep else ""
             else:
                 name, sep, path = rest.partition("/")
                 if not name:
-                    return fail("缺少工程名")
+                    return fail(i18n.t("daemon.to.need_proj_name"))
                 exact = [i for i, d in enumerate(dirs) if Path(d).name == name]
                 if exact:
                     idx = exact[0]
@@ -3562,7 +3610,7 @@ class NoteManagerDaemon:
                 else:
                     matched_projects = _to_project_matches(dirs, name)
                     if not matched_projects:
-                        return fail(f"未找到工程: {name}")
+                        return fail(i18n.t("daemon.default.proj_not_found", project=name))
                     if len(matched_projects) == 1:
                         idx = matched_projects[0]
                         rel = path
@@ -3580,7 +3628,7 @@ class NoteManagerDaemon:
             except Exception:
                 idx = 0
             if idx is None or idx < 0 or idx >= len(dirs):
-                return fail("没有可用的默认工程")
+                return fail(i18n.t("daemon.to.no_default_proj"))
             rel = target
 
         rel = str(rel or "").replace("\\", "/").strip("/")
@@ -3605,11 +3653,11 @@ class NoteManagerDaemon:
                 root_i = Path(dirs[i]).resolve()
                 path_candidates.extend(_to_path_matches(root_i, i, rel))
             if not path_candidates:
-                return fail(f"未找到目标: {target or rel}")
+                return fail(i18n.t("daemon.to.target_not_found", target=target or rel))
             return _to_choice_response(_to_sort_path_candidates(rel, path_candidates), target)
 
         if idx is None or idx < 0 or idx >= len(dirs):
-            return fail("没有可用的默认工程")
+            return fail(i18n.t("daemon.to.no_default_proj"))
         root = Path(dirs[idx]).resolve()
         if not rel or rel == ".":
             return {"ok": True, "url": f"/p/{idx}/"}
@@ -3624,7 +3672,7 @@ class NoteManagerDaemon:
 
         path_candidates = _to_path_matches(root, idx, rel)
         if not path_candidates:
-            return fail(f"未找到目标: {target or rel}")
+            return fail(i18n.t("daemon.to.target_not_found", target=target or rel))
         return _to_choice_response(path_candidates, target)
 
     def handle_temp(self, cmd: dict) -> dict:
@@ -3638,9 +3686,9 @@ class NoteManagerDaemon:
         if op == "delete":
             pattern = str(cmd.get("pattern") or "").strip()
             if not pattern:
-                return {"ok": False, "error": "delete 需要 pattern（* 表示全部）"}
+                return {"ok": False, "error": i18n.t("daemon.temp.need_pattern")}
             return self.clean_temp_views("pattern", pattern=pattern)
-        return {"ok": False, "error": f"未知临时页面操作: {op}"}
+        return {"ok": False, "error": i18n.t("daemon.temp.unknown_op", op=op)}
 
     def list_temp_views(self, limit: int | None = 200) -> list[dict]:
         """Return existing temporary pages, newest first (for the /temp/ index)."""
@@ -3677,25 +3725,25 @@ class NoteManagerDaemon:
         the client never supplies a path. The page is re-rendered immediately.
         """
         if not re.fullmatch(r"[0-9a-f]{16}", str(temp_key or "")):
-            return {"ok": False, "error": "无效的临时页面编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_temp_num")}
         root = self.get_temp_view_dir()
         meta_path = root / f"{temp_key}.meta.json"
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return {"ok": False, "error": "临时页面已过期，请重新打开"}
+            return {"ok": False, "error": i18n.t("daemon.err.temp_expired_reopen")}
         source_path = str(meta.get("source_path") or "")
         if not source_path:
-            return {"ok": False, "error": "临时页面缺少源文件"}
+            return {"ok": False, "error": i18n.t("daemon.err.temp_missing_source")}
         source = Path(source_path).expanduser().resolve()
         if not source.is_file():
-            return {"ok": False, "error": "源文件不存在"}
+            return {"ok": False, "error": i18n.t("daemon.err.source_missing")}
         if self._temp_key_for_source(source) != temp_key:
-            return {"ok": False, "error": "临时页面与源文件不匹配"}
+            return {"ok": False, "error": i18n.t("daemon.err.temp_source_mismatch")}
         try:
             old = read_source_text(source)[0]
         except (OSError, UnicodeDecodeError, SourceDecodeError) as e:
-            return {"ok": False, "error": f"读取源文件失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.temp.read_src_failed", err=e)}
         if old == content:
             return {"ok": True, "globals_pending": False, "temp": True,
                     "source_path": str(source), "same": True}
@@ -3703,7 +3751,7 @@ class NoteManagerDaemon:
             _write_source_atomic(source, content)
             self._render_temp_view(source, force=True)
         except OSError as e:
-            return {"ok": False, "error": f"保存失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.temp.save_failed", err=e)}
         return {"ok": True, "globals_pending": False, "temp": True,
                 "source_path": str(source), "temp_url": f"/temp/{self._temp_key_for_source(source)}.html"}
 
@@ -3739,7 +3787,9 @@ class NoteManagerDaemon:
         except OSError:
             return
         current_sig = self._current_temp_renderer_signature()
-        if int(meta.get("mtime_ns", -1)) == current_mtime and str(meta.get("renderer_sig", "")) == current_sig:
+        is_code_temp = source.suffix.lower() not in (".md", ".rst", ".txt")
+        same_lang = (not is_code_temp) or (str(meta.get("lang") or "zh") == self.current_language())
+        if int(meta.get("mtime_ns", -1)) == current_mtime and str(meta.get("renderer_sig", "")) == current_sig and same_lang:
             return
         self._render_temp_view(source, force=True)
 
@@ -3760,8 +3810,7 @@ class NoteManagerDaemon:
         else:
             # 代码/配置文件（引用定位打开 .py/.c/…）：渲染面板只有一行说明，源码页可编辑
             content = read_source_text(source)[0]
-            rendered = {"body": f'<p class="nm-quickfix-note">这是代码文件 <code>{source.name}</code>，'
-                                f'可在「源文件」页签里查看和编辑（按后缀高亮）。</p>',
+            rendered = {"body": i18n.t("daemon.temp.code_file_banner", name=source.name),
                         "toc": "", "warnings": [], "dtags": [], "title": source.stem}
 
         title = source.stem
@@ -3802,6 +3851,7 @@ class NoteManagerDaemon:
             "renderer_sig": self._current_temp_renderer_signature(),
             "rendered_at": time.time(),
             "title": title,
+            "lang": self.current_language(),
         }
         (temp_dir / out_name).write_text(html, encoding="utf-8")
         (temp_dir / meta_name).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -4032,11 +4082,11 @@ class NoteManagerDaemon:
         普通保存（那条路会触发重建）。"""
         path = str(path or "").strip()
         if not path:
-            return {"ok": False, "error": "E32: 没有文件名"}
+            return {"ok": False, "error": i18n.t("daemon.save.e32")}
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         expanded = Path(os.path.expanduser(path))
         target = (expanded if expanded.is_absolute() else root / expanded).resolve()
@@ -4044,15 +4094,15 @@ class NoteManagerDaemon:
         if root_rel is not None and rel is not None and target == (root / rel).resolve():
             return {"ok": False, "same_file": True, "path": str(target)}
         if target.is_dir():
-            return {"ok": False, "error": f'E212: 无法打开并写入文件 "{path}"（它是个目录）'}
+            return {"ok": False, "error": i18n.t("daemon.save.e212_is_dir", path=path)}
         if target.exists() and not overwrite:
-            return {"ok": False, "error": f"E13: 文件已存在 (请加 ! 强制执行): {path}"}
+            return {"ok": False, "error": i18n.t("daemon.save.e13_exists", path=path)}
         if not target.parent.is_dir():
-            return {"ok": False, "error": f'E212: 无法打开并写入文件 "{path}"（目录 {target.parent} 不存在）'}
+            return {"ok": False, "error": i18n.t("daemon.save.e212_no_parent", path=path, parent=target.parent)}
         try:
             target.write_text(content, encoding="utf-8", newline="\n")
         except OSError as e:
-            return {"ok": False, "error": f'E212: 无法打开并写入文件 "{path}"（{e}）'}
+            return {"ok": False, "error": i18n.t("daemon.save.e212_err", path=path, err=e)}
         return {"ok": True, "path": str(target), "bytes": len(content.encode("utf-8"))}
 
     def _save_project_lock(self, root: Path):
@@ -4127,10 +4177,10 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         abs_src = (root / rel).resolve()
         project_lock = self._save_project_lock(root)
         page_result = None
@@ -4178,7 +4228,7 @@ class NoteManagerDaemon:
             return {"ok": False, "error": str(e)}
         except Exception as e:
             logger.exception("保存后渲染页面失败")
-            return {"ok": False, "error": f"渲染失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.err.render_failed", err=e)}
 
         pending = bool(page_result.get("globals_pending"))
         if page_result.get("reason") == "no previous build":
@@ -4215,10 +4265,10 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         return self._create_note_in_parent(
             project_idx, rel.parent.as_posix(), filename, default_ext
         )
@@ -4297,17 +4347,17 @@ class NoteManagerDaemon:
             return (
                 f"{title}\n"
                 f"{title_line}\n\n"
-                f":创建日期: {today}\n\n"
-                "TODO：\n\n"
-                "- [ ] TODO\n"
+                + i18n.t("daemon.tpl.rst_created", today=today)
+                + ("TODO:\n\n" if i18n.get_language() == "en" else "TODO：\n\n")
+                + "- [ ] TODO\n"
             )
         if out_ext == ".txt":
-            return f"{title}\n\n创建日期：{today}\n"
+            return i18n.t("daemon.tpl.txt_created", title=title, today=today)
         return (
             f"# {title}\n\n"
-            f"创建日期：{today}\n\n"
-            "## TODO\n\n"
-            "- [ ] TODO\n"
+            + i18n.t("daemon.tpl.md_created", today=today)
+            + "## TODO\n\n"
+            + "- [ ] TODO\n"
         )
 
     def _create_note_in_parent(
@@ -4320,7 +4370,7 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         root_r = root.resolve()
 
@@ -4330,33 +4380,33 @@ class NoteManagerDaemon:
         else:
             pp = PurePosixPath(raw_parent)
             if pp.is_absolute() or any(part in ("", "..") for part in pp.parts):
-                return {"ok": False, "error": "非法目录路径"}
+                return {"ok": False, "error": i18n.t("daemon.note.bad_dir")}
             if ".NoteManager" in pp.parts:
-                return {"ok": False, "error": "拒绝在 .NoteManager 内创建笔记"}
+                return {"ok": False, "error": i18n.t("daemon.note.deny_nm_dir")}
             parent = Path(*pp.parts)
         try:
             parent_abs = (root / parent).resolve()
             parent_abs.relative_to(root_r)
         except (OSError, ValueError):
-            return {"ok": False, "error": "拒绝目录路径"}
+            return {"ok": False, "error": i18n.t("daemon.note.deny_dir")}
         if not parent_abs.is_dir():
-            return {"ok": False, "error": "目标目录不存在"}
+            return {"ok": False, "error": i18n.t("daemon.note.dir_missing")}
 
         ext = (default_ext or "").lower()
         if ext not in (".md", ".rst", ".txt"):
             ext = ".md"
         name = (filename or "").strip()
         if not name:
-            return {"ok": False, "error": "文件名为空"}
+            return {"ok": False, "error": i18n.t("daemon.note.empty_name")}
         if name in (".", ".."):
-            return {"ok": False, "error": "无效文件名"}
+            return {"ok": False, "error": i18n.t("daemon.note.bad_name")}
         if any(c in name for c in '<>:"|?*\\\x00') or "/" in name or "\\" in name:
-            return {"ok": False, "error": "文件名含有非法字符或路径分隔符"}
+            return {"ok": False, "error": i18n.t("daemon.note.illegal_chars")}
         if len(name) > 160:
-            return {"ok": False, "error": "文件名过长"}
+            return {"ok": False, "error": i18n.t("daemon.note.name_too_long")}
         bn = Path(name).name
         if bn != name:
-            return {"ok": False, "error": "仅允许单个文件名，不要包含路径"}
+            return {"ok": False, "error": i18n.t("daemon.note.single_name_only")}
         low = name.lower()
         if low.endswith(".md"):
             out_name = name[:-3] + ".md"
@@ -4376,9 +4426,9 @@ class NoteManagerDaemon:
             new_abs = (root / Path(new_rel)).resolve()
             new_abs.relative_to(root_r)
         except (OSError, ValueError):
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if new_abs.exists():
-            return {"ok": False, "error": "文件已存在"}
+            return {"ok": False, "error": i18n.t("daemon.note.exists")}
         # Two source extensions in one directory map to the same HTML path
         # (foo.md and foo.rst both become foo.html).  Reject the second one
         # instead of creating a file that cannot appear in the tree.
@@ -4390,7 +4440,7 @@ class NoteManagerDaemon:
             if sibling.stem == new_abs.stem:
                 return {
                     "ok": False,
-                    "error": f"同目录已有 {sibling.name}，会生成同一个 HTML 路径；请换一个文件名",
+                    "error": i18n.t("daemon.note.html_conflict", sibling=sibling.name),
                 }
 
         initial = self._initial_note_content(
@@ -4430,7 +4480,7 @@ class NoteManagerDaemon:
             except OSError:
                 pass
             logger.exception("新建笔记后重建失败")
-            return {"ok": False, "error": f"重建失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.err.rebuild_failed", err=e)}
         if indexed is not None:
             self._schedule_globals_build(root_r)
         html_rel = Path(new_rel).with_suffix(".html").as_posix()
@@ -4482,18 +4532,18 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         root_r = root.resolve()
         abs_src = (root / rel).resolve()
         try:
             abs_src.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not abs_src.is_file():
-            return {"ok": False, "error": "文件不存在"}
+            return {"ok": False, "error": i18n.t("daemon.err.file_missing_short")}
 
         html_rel = rel.with_suffix(".html").as_posix()
         title = rel.stem
@@ -4572,34 +4622,34 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         root_r = root.resolve()
         abs_src = (root / rel).resolve()
         try:
             abs_src.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not abs_src.is_file():
-            return {"ok": False, "error": "文件不存在"}
+            return {"ok": False, "error": i18n.t("daemon.err.file_missing_short")}
 
         raw = str(new_name or "").strip()
         if not raw:
-            return {"ok": False, "error": "新文件名为空"}
+            return {"ok": False, "error": i18n.t("daemon.note.new_empty_name")}
         if any(c in raw for c in '<>:"|?*\\\x00') or "/" in raw or "\\" in raw:
-            return {"ok": False, "error": "文件名含有非法字符或路径分隔符"}
+            return {"ok": False, "error": i18n.t("daemon.note.illegal_chars")}
         if len(raw) > 160:
-            return {"ok": False, "error": "文件名过长"}
+            return {"ok": False, "error": i18n.t("daemon.note.name_too_long")}
         if Path(raw).name != raw:
-            return {"ok": False, "error": "仅允许单个文件名，不要包含路径"}
+            return {"ok": False, "error": i18n.t("daemon.note.single_name_only")}
         old_ext = rel.suffix.lower()
         new_ext = Path(raw).suffix.lower()
         if new_ext in (".md", ".rst", ".txt"):
             out_name = raw
         elif new_ext:
-            return {"ok": False, "error": "仅支持 .md / .rst / .txt 文件"}
+            return {"ok": False, "error": i18n.t("daemon.note.only_note_exts")}
         else:
             out_name = raw + old_ext
         new_rel = rel.parent / out_name
@@ -4607,12 +4657,12 @@ class NoteManagerDaemon:
         try:
             new_abs.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if new_abs == abs_src:
             return {"ok": True, "source_rel_path": rel.as_posix(),
                     "html_rel_path": rel.with_suffix(".html").as_posix()}
         if new_abs.exists():
-            return {"ok": False, "error": "目标文件已存在"}
+            return {"ok": False, "error": i18n.t("daemon.note.target_exists")}
         for sibling in new_abs.parent.iterdir():
             if not sibling.is_file() or sibling == abs_src:
                 continue
@@ -4621,7 +4671,7 @@ class NoteManagerDaemon:
             if sibling.stem == new_abs.stem:
                 return {
                     "ok": False,
-                    "error": f"同目录已有 {sibling.name}，会生成同一个 HTML 路径；请换一个文件名",
+                    "error": i18n.t("daemon.note.html_conflict", sibling=sibling.name),
                 }
         if new_abs.parent == abs_src.parent and old_ext != new_ext:
             # Extension changes are allowed only when the content format is
@@ -4661,7 +4711,7 @@ class NoteManagerDaemon:
                     pass
         except Exception as e:
             logger.exception("重命名后重建失败")
-            return {"ok": False, "error": f"重命名后重建失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.note.rename_rebuild_err", err=e)}
 
         if indexed is not None:
             self._schedule_globals_build(root_r)
@@ -4690,18 +4740,18 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         root_r = root.resolve()
         abs_src = (root / rel).resolve()
         try:
             abs_src.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not abs_src.is_file():
-            return {"ok": False, "error": "文件不存在"}
+            return {"ok": False, "error": i18n.t("daemon.err.file_missing_short")}
 
         source_rel = rel.as_posix()
         all_refs, exclusive = self._asset_usage(root_r, source_rel)
@@ -4767,7 +4817,7 @@ class NoteManagerDaemon:
                     self._restore_batch(root_r, batch, meta)
                 except OSError:
                     pass
-            return {"ok": False, "error": f"移动到回收站失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.trash.move_failed", err=e)}
 
         indexed = None
         try:
@@ -4792,7 +4842,7 @@ class NoteManagerDaemon:
                     self._restore_batch(root_r, batch, meta)
                 except OSError:
                     pass
-            return {"ok": False, "error": f"更新索引失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.trash.index_failed", err=e)}
         if indexed is not None:
             self._schedule_globals_build(root_r)
         html_dir = root_r / ".NoteManager" / "html"
@@ -4860,7 +4910,7 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         data = self._read_asset_index(root)
         items = []
@@ -4889,7 +4939,7 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         data = self._read_asset_index(root)
         items = []
@@ -4925,7 +4975,7 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         data = self._read_asset_index(root)
         allowed_set = (
@@ -4945,7 +4995,7 @@ class NoteManagerDaemon:
             if abs_path.is_file():
                 selected.append(rel)
         if not selected:
-            return {"ok": False, "error": "没有可删除的资源"}
+            return {"ok": False, "error": i18n.t("daemon.trash.no_assets")}
 
         batch = None
         sidecars = []
@@ -4990,7 +5040,7 @@ class NoteManagerDaemon:
             meta = {
                 "version": 1,
                 "kind": "assets",
-                "title": "未引用图片清理",
+                "title": i18n.t("daemon.trash.orphan_cleanup_title"),
                 "assets": moved,
                 "sidecars": moved_sidecars,
                 "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -5007,7 +5057,7 @@ class NoteManagerDaemon:
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.move(str(src), str(dst))
                 shutil.rmtree(batch, ignore_errors=True)
-            return {"ok": False, "error": f"清理图片失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.trash.clean_failed", err=e)}
         self._remove_assets_from_index(root, selected)
         self._notify_change("build_complete", {"directory": str(root)})
         return {
@@ -5020,7 +5070,7 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         trash = self._trash_root(root)
         if not trash.is_dir():
@@ -5040,7 +5090,12 @@ class NoteManagerDaemon:
             if meta and meta.get("kind") == "assets":
                 source_rel = ""
                 assets = list(meta.get("assets") or [])
-                title = str(meta.get("title") or "未引用图片清理")
+                raw_title = str(meta.get("title") or "")
+                title = (
+                    i18n.t("daemon.trash.orphan_cleanup_title")
+                    if raw_title in ("", "未引用图片清理", "Unreferenced image cleanup")
+                    else raw_title
+                )
                 kind = "assets"
             elif meta and meta.get("source_rel"):
                 source_rel = str(meta["source_rel"])
@@ -5084,19 +5139,19 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         trash = self._trash_root(root)
         raw = str(trash_id or "").strip()
         if not raw or "/" in raw or "\\" in raw or raw in (".", ".."):
-            return {"ok": False, "error": "非法回收站编号"}
+            return {"ok": False, "error": i18n.t("daemon.trash.bad_id")}
         batch = (trash / raw).resolve()
         try:
             batch.relative_to(trash.resolve())
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not batch.is_dir():
-            return {"ok": False, "error": "回收站条目不存在"}
+            return {"ok": False, "error": i18n.t("daemon.trash.not_found")}
 
         meta = None
         meta_file = batch / "meta.json"
@@ -5109,17 +5164,17 @@ class NoteManagerDaemon:
             assets = list(meta.get("assets") or [])
             sidecars = list(meta.get("sidecars") or [])
             if not assets:
-                return {"ok": False, "error": "回收站条目没有图片"}
+                return {"ok": False, "error": i18n.t("daemon.trash.no_images")}
             for asset in assets + sidecars:
                 target = (root / asset).resolve()
                 try:
                     target.relative_to(root)
                 except ValueError:
-                    return {"ok": False, "error": "拒绝资源路径"}
+                    return {"ok": False, "error": i18n.t("daemon.trash.deny_asset_path")}
                 if target.exists():
-                    return {"ok": False, "error": f"图片已存在，未覆盖: {asset}"}
+                    return {"ok": False, "error": i18n.t("daemon.trash.img_exists", asset=asset)}
                 if not (batch / "assets" / asset).is_file():
-                    return {"ok": False, "error": f"回收站中的图片不存在: {asset}"}
+                    return {"ok": False, "error": i18n.t("daemon.trash.img_missing", asset=asset)}
             try:
                 for asset in assets + sidecars:
                     target = root / asset
@@ -5127,7 +5182,7 @@ class NoteManagerDaemon:
                     shutil.move(str(batch / "assets" / asset), str(target))
                 shutil.rmtree(batch, ignore_errors=True)
             except OSError as e:
-                return {"ok": False, "error": f"恢复失败: {e}"}
+                return {"ok": False, "error": i18n.t("daemon.trash.restore_failed", err=e)}
             self._add_assets_to_index(root, assets)
             self._notify_change("build_complete", {"directory": str(root)})
             return {"ok": True, "asset_count": len(assets)}
@@ -5142,7 +5197,7 @@ class NoteManagerDaemon:
                 if p.is_file() and p.suffix.lower() in (".md", ".rst", ".txt")
             ]
             if not candidates:
-                return {"ok": False, "error": "回收站条目没有源文件"}
+                return {"ok": False, "error": i18n.t("daemon.trash.no_source")}
             src = candidates[0]
             source_rel = src.relative_to(batch).as_posix()
             assets = []
@@ -5153,19 +5208,19 @@ class NoteManagerDaemon:
         try:
             dst.relative_to(root)
         except ValueError:
-            return {"ok": False, "error": "拒绝恢复路径"}
+            return {"ok": False, "error": i18n.t("daemon.trash.deny_restore_path")}
         if dst.exists():
-            return {"ok": False, "error": "目标文件已存在，未覆盖"}
+            return {"ok": False, "error": i18n.t("daemon.trash.target_exists")}
         for asset in assets + sidecars:
             target = (root / asset).resolve()
             try:
                 target.relative_to(root)
             except ValueError:
-                return {"ok": False, "error": "拒绝资源路径"}
+                return {"ok": False, "error": i18n.t("daemon.trash.deny_asset_path")}
             if target.exists():
-                return {"ok": False, "error": f"图片已存在，未覆盖: {asset}"}
+                return {"ok": False, "error": i18n.t("daemon.trash.img_exists", asset=asset)}
         if not src.is_file():
-            return {"ok": False, "error": "回收站中的源文件不存在"}
+            return {"ok": False, "error": i18n.t("daemon.trash.source_missing")}
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), str(dst))
@@ -5177,14 +5232,14 @@ class NoteManagerDaemon:
                     shutil.move(str(asset_src), str(target))
             shutil.rmtree(batch, ignore_errors=True)
         except OSError as e:
-            return {"ok": False, "error": f"恢复失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.trash.restore_failed", err=e)}
         try:
             from notemanager.builder import update_file
 
             update_file(root, dst, refresh_static_assets=False, refresh_project_assets=True)
         except Exception as e:
             logger.exception("恢复笔记后重建失败")
-            return {"ok": False, "error": f"恢复后重建失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.trash.restore_rebuild_err", err=e)}
         self._notify_change("build_complete", {"directory": str(root)})
         return {"ok": True, "source_rel_path": source_rel}
 
@@ -5193,7 +5248,7 @@ class NoteManagerDaemon:
         original = Path(original).name
         ext = Path(original).suffix.lower()
         if ext in _IMPORT_BLOCKED_EXTS:
-            raise ValueError(f"不允许导入该类型文件: {ext}")
+            raise ValueError(i18n.t("daemon.asset.disallowed_ext", ext=ext))
         safe_ext = ext if re.fullmatch(r"\.[A-Za-z0-9]{1,10}", ext or "") else ""
         stem = re.sub(
             r"[^0-9A-Za-z_.\-\u4e00-\u9fff]+", "-", Path(original).stem
@@ -5217,22 +5272,22 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         rel = Path(str(svg_rel_posix or "").replace("\\", "/"))
         if rel.is_absolute() or any(part == ".." for part in rel.parts):
-            return {"ok": False, "error": "非法 SVG 路径"}
+            return {"ok": False, "error": i18n.t("daemon.svg.bad_path")}
         if rel.suffix.lower() != ".svg":
-            return {"ok": False, "error": "只支持 SVG 文件"}
+            return {"ok": False, "error": i18n.t("daemon.svg.only_svg")}
         if rel.parts and rel.parts[0] in {".NoteManager", ".git"}:
-            return {"ok": False, "error": "拒绝保存到内部目录"}
+            return {"ok": False, "error": i18n.t("daemon.svg.deny_internal")}
         asset_abs = (root / rel).resolve()
         try:
             asset_abs.relative_to(root)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not asset_abs.is_file():
-            return {"ok": False, "error": "SVG 文件不存在"}
+            return {"ok": False, "error": i18n.t("daemon.svg.missing")}
         suppress_path(asset_abs)
         tmp_name = None
         try:
@@ -5245,7 +5300,7 @@ class NoteManagerDaemon:
             os.replace(tmp_name, asset_abs)
             tmp_name = None
         except OSError as e:
-            return {"ok": False, "error": f"写入 SVG 失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.svg.write_failed", err=e)}
         finally:
             if tmp_name:
                 try:
@@ -5272,20 +5327,20 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         rel = Path(str(image_rel_posix or "").replace("\\", "/"))
         if rel.is_absolute() or any(part == ".." for part in rel.parts):
-            return {"ok": False, "error": "非法图片路径"}
+            return {"ok": False, "error": i18n.t("daemon.img.bad_path")}
         if rel.suffix.lower() not in _IMPORT_IMAGE_EXTS:
-            return {"ok": False, "error": "只支持图片文件"}
+            return {"ok": False, "error": i18n.t("daemon.img.only_image")}
         image_abs = (root / rel).resolve()
         try:
             image_abs.relative_to(root)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not image_abs.is_file():
-            return {"ok": False, "error": "图片不存在"}
+            return {"ok": False, "error": i18n.t("daemon.img.missing")}
         sidecar = image_abs.with_name(image_abs.name + ".ann.svg")
         try:
             suppress_path(sidecar)
@@ -5318,34 +5373,34 @@ class NoteManagerDaemon:
         try:
             width = int(width_px)
         except (TypeError, ValueError):
-            return {"ok": False, "error": "无效宽度"}
+            return {"ok": False, "error": i18n.t("daemon.img.bad_width")}
         width = max(40, min(4000, width))
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         suffix = rel.suffix.lower()
         if suffix not in (".md", ".rst"):
-            return {"ok": False, "error": "只有 Markdown/reST 支持图片宽度"}
+            return {"ok": False, "error": i18n.t("daemon.img.width_fmt_only")}
         source_path = (root / rel).resolve()
         image_rel = Path(str(image_rel_posix or "").replace("\\", "/"))
         if image_rel.is_absolute() or any(p == ".." for p in image_rel.parts):
-            return {"ok": False, "error": "非法图片路径"}
+            return {"ok": False, "error": i18n.t("daemon.img.bad_path")}
         image_abs = (root / image_rel).resolve()
         try:
             image_abs.relative_to(root)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not image_abs.is_file():
-            return {"ok": False, "error": "图片不存在"}
+            return {"ok": False, "error": i18n.t("daemon.img.missing")}
         try:
             with source_path.open("r", encoding="utf-8", newline="") as f:
                 text = f.read()
         except OSError as e:
-            return {"ok": False, "error": f"读取源码失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.img.read_src_err", err=e)}
         target_rel = image_rel.as_posix()
 
         def resolve_ref(raw: str) -> str | None:
@@ -5372,7 +5427,7 @@ class NoteManagerDaemon:
             ]
             idx = max(0, int(occurrence or 0))
             if idx >= len(target_matches):
-                return {"ok": False, "error": "没有找到对应的图片引用"}
+                return {"ok": False, "error": i18n.t("daemon.img.ref_not_found")}
             match = target_matches[idx]
             attrs = match.group(2)
             if attrs:
@@ -5401,7 +5456,7 @@ class NoteManagerDaemon:
                     target_indices.append((i, m.group(1)))
             idx = max(0, int(occurrence or 0))
             if idx >= len(target_indices):
-                return {"ok": False, "error": "没有找到对应的图片引用"}
+                return {"ok": False, "error": i18n.t("daemon.img.ref_not_found")}
             i, indent = target_indices[idx]
             m = directive.match(lines[i].rstrip("\r\n"))
             option_re = _re.compile(r'^(\s*):width:\s*.*$')
@@ -5430,7 +5485,7 @@ class NoteManagerDaemon:
             text = "".join(lines)
             changed = True
         if not changed:
-            return {"ok": False, "error": "没有修改"}
+            return {"ok": False, "error": i18n.t("daemon.img.no_change")}
         tmp = source_path.with_name(source_path.name + ".nmr-width.tmp")
         try:
             suppress_path(tmp)
@@ -5442,7 +5497,7 @@ class NoteManagerDaemon:
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
-            return {"ok": False, "error": f"写入源码失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.img.write_src_err", err=e)}
         try:
             from notemanager.builder import update_file
 
@@ -5453,7 +5508,7 @@ class NoteManagerDaemon:
             )
         except Exception as e:
             logger.exception("更新图片宽度后重建失败")
-            return {"ok": False, "error": f"已修改源码，但重建失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.img.src_updated_rebuild_err", err=e)}
         return {"ok": True, "width": width, "source_rel_path": rel.as_posix()}
 
     def remove_image_reference(
@@ -5472,29 +5527,29 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         suffix = rel.suffix.lower()
         if suffix not in (".md", ".rst"):
-            return {"ok": False, "error": "只有 Markdown/reST 支持删除图片引用"}
+            return {"ok": False, "error": i18n.t("daemon.img.del_fmt_only")}
         source_path = (root / rel).resolve()
         image_rel = Path(str(image_rel_posix or "").replace("\\", "/"))
         if image_rel.is_absolute() or any(p == ".." for p in image_rel.parts):
-            return {"ok": False, "error": "非法图片路径"}
+            return {"ok": False, "error": i18n.t("daemon.img.bad_path")}
         image_abs = (root / image_rel).resolve()
         try:
             image_abs.relative_to(root)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not image_abs.is_file():
-            return {"ok": False, "error": "图片不存在"}
+            return {"ok": False, "error": i18n.t("daemon.img.missing")}
         try:
             with source_path.open("r", encoding="utf-8", newline="") as f:
                 text = f.read()
         except OSError as e:
-            return {"ok": False, "error": f"读取源码失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.img.read_src_err", err=e)}
         target_rel = image_rel.as_posix()
 
         def resolve_ref(raw: str) -> str | None:
@@ -5532,7 +5587,7 @@ class NoteManagerDaemon:
             ]
             idx = max(0, int(occurrence or 0))
             if idx >= len(target_matches):
-                return {"ok": False, "error": "没有找到对应的图片引用"}
+                return {"ok": False, "error": i18n.t("daemon.img.ref_not_found")}
             match = target_matches[idx]
             text = remove_line_if_only(match.start(), match.end(), match.group(0))
         else:
@@ -5547,7 +5602,7 @@ class NoteManagerDaemon:
                     target_indices.append((i, m.group(1)))
             idx = max(0, int(occurrence or 0))
             if idx >= len(target_indices):
-                return {"ok": False, "error": "没有找到对应的图片引用"}
+                return {"ok": False, "error": i18n.t("daemon.img.ref_not_found")}
             i, indent = target_indices[idx]
             j = i + 1
             while j < len(lines):
@@ -5572,7 +5627,7 @@ class NoteManagerDaemon:
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
-            return {"ok": False, "error": f"写入源码失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.img.write_src_err", err=e)}
         try:
             from notemanager.builder import update_file
 
@@ -5583,14 +5638,14 @@ class NoteManagerDaemon:
             )
         except Exception as e:
             logger.exception("删除图片引用后重建失败")
-            return {"ok": False, "error": f"已修改源码，但重建失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.img.src_updated_rebuild_err", err=e)}
         result = {"ok": True, "source_rel_path": rel.as_posix(), "image_deleted": False}
         if delete_asset:
             trashed = self.trash_orphan_assets(project_idx, [target_rel])
             if trashed.get("ok"):
                 result["image_deleted"] = True
             else:
-                result["warning"] = "图片仍被其他位置引用，已只删除引用并保留图片。"
+                result["warning"] = i18n.t("daemon.img.still_referenced_warn")
         return result
 
     def export_annotated_svg(
@@ -5609,43 +5664,43 @@ class NoteManagerDaemon:
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root = Path(dirs[project_idx]).resolve()
         rel = Path(str(image_rel_posix or "").replace("\\", "/"))
         if rel.is_absolute() or any(part == ".." for part in rel.parts):
-            return {"ok": False, "error": "非法图片路径"}
+            return {"ok": False, "error": i18n.t("daemon.img.bad_path")}
         if rel.suffix.lower() not in _IMPORT_IMAGE_EXTS:
-            return {"ok": False, "error": "只支持图片文件"}
+            return {"ok": False, "error": i18n.t("daemon.img.only_image")}
         image_abs = (root / rel).resolve()
         try:
             image_abs.relative_to(root)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         if not image_abs.is_file():
-            return {"ok": False, "error": "图片不存在"}
+            return {"ok": False, "error": i18n.t("daemon.img.missing")}
 
         try:
             ann_root = ET.fromstring(text)
         except ET.ParseError as e:
-            return {"ok": False, "error": f"标注 SVG 解析失败: {e}"}
+            return {"ok": False, "error": i18n.t("convert.err.ann_svg_parse", err=e)}
         view_box = (ann_root.get("viewBox") or "").strip()
         parts = view_box.replace(",", " ").split()
         if len(parts) != 4:
-            return {"ok": False, "error": "标注 SVG 缺少 viewBox"}
+            return {"ok": False, "error": i18n.t("convert.err.ann_no_viewbox")}
         try:
             width = float(parts[2])
             height = float(parts[3])
         except ValueError:
-            return {"ok": False, "error": "标注 SVG 的 viewBox 无效"}
+            return {"ok": False, "error": i18n.t("convert.err.ann_bad_viewbox")}
         if width <= 0 or height <= 0:
-            return {"ok": False, "error": "标注 SVG 的尺寸无效"}
+            return {"ok": False, "error": i18n.t("convert.err.ann_bad_size")}
         mime = mimetypes.guess_type(image_abs.name)[0] or "application/octet-stream"
         if not mime.startswith("image/"):
-            return {"ok": False, "error": "无法识别图片类型"}
+            return {"ok": False, "error": i18n.t("convert.err.bad_img_type")}
         try:
             data = base64.b64encode(image_abs.read_bytes()).decode("ascii")
         except OSError as e:
-            return {"ok": False, "error": f"读取图片失败: {e}"}
+            return {"ok": False, "error": i18n.t("convert.err.read_img", err=e)}
 
         ET.register_namespace("", "http://www.w3.org/2000/svg")
         inner = "".join(
@@ -5665,7 +5720,7 @@ class NoteManagerDaemon:
             suppress_path(out_abs)
             out_abs.write_text(out, encoding="utf-8")
         except OSError as e:
-            return {"ok": False, "error": f"写入 SVG 失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.svg.write_failed", err=e)}
         html_dir = root / ".NoteManager" / "html"
         out_rel = out_abs.relative_to(root).as_posix()
         if html_dir.is_dir():
@@ -5699,7 +5754,7 @@ class NoteManagerDaemon:
                 except (OSError, ValueError) as e:
                     return {
                         "ok": False,
-                        "error": f"SVG 已导出，但删除 {original} 失败: {e}",
+                        "error": i18n.t("daemon.svg.exported_del_err", path=original, err=e),
                         "path": out_rel,
                     }
             self._remove_assets_from_index(root, deleted)
@@ -5721,20 +5776,20 @@ class NoteManagerDaemon:
     ) -> dict:
         """Import a local file into the note directory's _static/ and return insert syntax."""
         if len(data) > _IMPORT_ASSET_MAX_BYTES:
-            return {"ok": False, "error": "资源过大"}
+            return {"ok": False, "error": i18n.t("daemon.asset.too_large")}
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         root_r = root.resolve()
         dest_dir = (root / rel.parent / "_static").resolve()
         try:
             dest_dir.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "非法保存目录"}
+            return {"ok": False, "error": i18n.t("daemon.asset.bad_save_dir")}
         dest_dir.mkdir(parents=True, exist_ok=True)
         try:
             name = self._asset_filename(dest_dir, filename)
@@ -5745,7 +5800,7 @@ class NoteManagerDaemon:
             if guessed:
                 name += guessed
         if Path(name).suffix.lower() in _IMPORT_BLOCKED_EXTS:
-            return {"ok": False, "error": f"不允许导入该类型文件: {Path(name).suffix.lower()}"}
+            return {"ok": False, "error": i18n.t("daemon.asset.disallowed_ext", ext=Path(name).suffix.lower())}
         if (dest_dir / name).exists():
             stem = Path(name).stem
             suffix = Path(name).suffix
@@ -5755,7 +5810,7 @@ class NoteManagerDaemon:
         try:
             out.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         # 静默 watcher：资源文件由这里直接同步到 html 目录，再让 watcher 走一遍资源同步分支只会
         # 多广播一次 build_complete——编辑中的页面还在等这个请求的响应、没被标成“有未保存修改”，
         # 收到就整页 reload，刚导入/粘贴的资源引用随旧文档一起丢了（和保存源码的 suppress_path 同理）
@@ -5795,30 +5850,30 @@ class NoteManagerDaemon:
         if ext and not ext.startswith("."):
             ext = "." + ext
         if ext not in {".jpg", ".png", ".svg", ".drawio"}:
-            return {"ok": False, "error": "模板图片类型只支持 jpg / png / svg / drawio"}
+            return {"ok": False, "error": i18n.t("daemon.asset.tpl_types")}
         if not re.fullmatch(r"[0-9a-f]{16}", str(temp_key or "")):
-            return {"ok": False, "error": "无效的临时页面编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_temp_num")}
         root = self.get_temp_view_dir()
         meta_path = root / f"{temp_key}.meta.json"
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return {"ok": False, "error": "临时页面已过期，请重新打开"}
+            return {"ok": False, "error": i18n.t("daemon.err.temp_expired_reopen")}
         source_path = str(meta.get("source_path") or "")
         if not source_path:
-            return {"ok": False, "error": "临时页面缺少源文件"}
+            return {"ok": False, "error": i18n.t("daemon.err.temp_missing_source")}
         source = Path(source_path).expanduser().resolve()
         if not source.is_file():
-            return {"ok": False, "error": "源文件不存在"}
+            return {"ok": False, "error": i18n.t("daemon.err.source_missing")}
         if self._temp_key_for_source(source) != temp_key:
-            return {"ok": False, "error": "临时页面与源文件不匹配"}
+            return {"ok": False, "error": i18n.t("daemon.err.temp_source_mismatch")}
         dest_dir = (source.parent / "_static").resolve()
         dest_dir.mkdir(parents=True, exist_ok=True)
         template = Path(__file__).resolve().parent / "assets" / "templates" / ("blank" + ext)
         try:
             data = template.read_bytes()
         except OSError as e:
-            return {"ok": False, "error": f"模板图片资源不可用: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.asset.tpl_unavailable", err=e)}
         safe_stem = re.sub(
             r"[^0-9A-Za-z_.\-\u4e00-\u9fff]+", "-", source.stem
         ).strip("-_. ") or "note"
@@ -5828,7 +5883,7 @@ class NoteManagerDaemon:
         try:
             out.relative_to(source.parent.resolve())
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         try:
             out.write_bytes(data)
         except OSError as e:
@@ -5857,29 +5912,29 @@ class NoteManagerDaemon:
         if ext and not ext.startswith("."):
             ext = "." + ext
         if ext not in {".jpg", ".png", ".svg", ".drawio"}:
-            return {"ok": False, "error": "模板图片类型只支持 jpg / png / svg / drawio"}
+            return {"ok": False, "error": i18n.t("daemon.asset.tpl_types")}
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         root_r = root.resolve()
         dest_dir = (root / rel.parent / "_static").resolve()
         try:
             dest_dir.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "非法保存目录"}
+            return {"ok": False, "error": i18n.t("daemon.asset.bad_save_dir")}
         if dest_dir.exists() and not dest_dir.is_dir():
-            return {"ok": False, "error": "_static 不是目录"}
+            return {"ok": False, "error": i18n.t("daemon.asset.static_not_dir")}
         dest_dir.mkdir(parents=True, exist_ok=True)
         template_dir = Path(__file__).resolve().parent / "assets" / "templates"
         template = template_dir / ("blank" + ext)
         try:
             data = template.read_bytes()
         except OSError as e:
-            return {"ok": False, "error": f"模板图片资源不可用: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.asset.tpl_unavailable", err=e)}
         safe_stem = re.sub(
             r"[^0-9A-Za-z_.\-\u4e00-\u9fff]+", "-", rel.stem
         ).strip("-_. ") or "note"
@@ -5889,7 +5944,7 @@ class NoteManagerDaemon:
         try:
             out.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         suppress_path(out)
         try:
             out.write_bytes(data)
@@ -5924,7 +5979,7 @@ class NoteManagerDaemon:
     ) -> dict:
         parsed = urlparse(str(url or "").strip())
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            return {"ok": False, "error": "只支持 http/https URL"}
+            return {"ok": False, "error": i18n.t("daemon.asset.http_only")}
         try:
             req = Request(
                 url,
@@ -5935,9 +5990,9 @@ class NoteManagerDaemon:
                 ctype = resp.headers.get("Content-Type", "")
                 disposition = resp.headers.get("Content-Disposition", "")
                 if len(data) > _IMPORT_ASSET_MAX_BYTES:
-                    return {"ok": False, "error": "资源过大"}
+                    return {"ok": False, "error": i18n.t("daemon.asset.too_large")}
         except Exception as e:
-            return {"ok": False, "error": f"下载失败: {e}"}
+            return {"ok": False, "error": i18n.t("daemon.asset.download_err", err=e)}
         filename = ""
         if disposition:
             match = re.search(r"filename\*?=(?:UTF-8''|\")?([^\";]+)", disposition, re.I)
@@ -5960,25 +6015,25 @@ class NoteManagerDaemon:
         ct = raw_content_type.split(";")[0].strip().lower()
         ext = _PASTE_IMAGE_TYPES.get(ct)
         if ext is None:
-            return {"ok": False, "error": f"不支持的图片类型: {ct}"}
+            return {"ok": False, "error": i18n.t("daemon.asset.bad_img_ct", ct=ct)}
         if len(data) > _PASTE_IMAGE_MAX_BYTES:
-            return {"ok": False, "error": "图片过大"}
+            return {"ok": False, "error": i18n.t("daemon.asset.img_too_large")}
         with self._lock:
             dirs = list(self._observers.keys())
         if not (0 <= project_idx < len(dirs)):
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         root, rel = self._validated_source_rel(Path(dirs[project_idx]), source_rel_posix)
         if rel is None:
-            return {"ok": False, "error": "非法源文件路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.bad_source_path")}
         root_r = root.resolve()
         # Keep images next to the note inside its directory-level _static/.
         dest_dir = (root / rel.parent / "_static").resolve()
         try:
             dest_dir.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "非法保存目录"}
+            return {"ok": False, "error": i18n.t("daemon.asset.bad_save_dir")}
         if dest_dir.exists() and not dest_dir.is_dir():
-            return {"ok": False, "error": "_static 不是目录"}
+            return {"ok": False, "error": i18n.t("daemon.asset.static_not_dir")}
         dest_dir.mkdir(parents=True, exist_ok=True)
         safe_stem = re.sub(
             r"[^0-9A-Za-z_.\-\u4e00-\u9fff]+", "-", rel.stem
@@ -5990,7 +6045,7 @@ class NoteManagerDaemon:
         try:
             out.relative_to(root_r)
         except ValueError:
-            return {"ok": False, "error": "拒绝路径"}
+            return {"ok": False, "error": i18n.t("daemon.err.path_denied")}
         suppress_path(out)   # 理由同 save_imported_asset：自己的写入不要触发 watcher 的 build_complete
         try:
             out.write_bytes(data)
@@ -6032,23 +6087,23 @@ class NoteManagerDaemon:
     def index_search(self, project, query: str, limit: int = 200, scope: str = "") -> dict:
         root = self._api_project_root(project)
         if root is None:
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         from notemanager.index_query import search
 
         results = search(root, query, limit=limit, scope=scope)
         if results is None:
-            return {"ok": False, "fallback": True, "error": "索引库不可用"}
+            return {"ok": False, "fallback": True, "error": i18n.t("daemon.index.unavailable")}
         return {"ok": True, "results": results}
 
     def index_relations(self, project, path: str) -> dict:
         root = self._api_project_root(project)
         if root is None:
-            return {"ok": False, "error": "无效工程编号"}
+            return {"ok": False, "error": i18n.t("daemon.err.invalid_project")}
         from notemanager.index_query import relations_for
 
         doc = relations_for(root, path)
         if doc is None:
-            return {"ok": False, "fallback": True, "error": "索引库不可用"}
+            return {"ok": False, "fallback": True, "error": i18n.t("daemon.index.unavailable")}
         return {"ok": True, "doc": doc}
 
     def _resolve_project_index(self, project, dirs):
@@ -6090,7 +6145,7 @@ class NoteManagerDaemon:
         """Stop the daemon."""
         logger.info("收到停止命令")
         self._shutdown.set()
-        return {"ok": True, "message": "正在停止..."}
+        return {"ok": True, "message": i18n.t("daemon.cmd.stopping")}
 
     def handle_command(self, cmd: dict) -> dict:
         """Dispatch a command (for TCP/CLI)."""
@@ -6105,7 +6160,7 @@ class NoteManagerDaemon:
             return self.handle_cli_kill(cmd)
         # Avoid empty _observers while config directories are still being restored.
         if not self._startup_complete_event.wait(timeout=600):
-            return {"ok": False, "error": "Daemon 启动超时（恢复监控目录未完成）"}
+            return {"ok": False, "error": i18n.t("daemon.cmd.startup_timeout")}
         if action == "reload":
             return self.reload_config()
         if action == "add":
@@ -6137,7 +6192,7 @@ class NoteManagerDaemon:
         elif action == "rebuild_progress":
             return self.handle_rebuild_progress(cmd)
         else:
-            return {"ok": False, "error": f"未知命令: {action}"}
+            return {"ok": False, "error": i18n.t("daemon.cmd.unknown", action=action)}
 
     def run(self) -> None:
         """Run the daemon main loop."""
@@ -6224,7 +6279,7 @@ class NoteManagerDaemon:
                 logger.info("恢复监控: %s", directory)
                 try:
                     if _need_rebuild_on_startup(directory):
-                        reason = "启动时检测到源文件或渲染资源变化"
+                        reason = i18n.t("daemon.stale.startup_reason")
                         with self._stale_dirs_lock:
                             self._stale_dirs[directory] = reason
                         logger.warning(
@@ -6319,7 +6374,7 @@ class NoteManagerDaemon:
                             except (json.JSONDecodeError, OSError):
                                 pass
                         real_pid = info.get("pid", pid)
-                        print(f"Daemon 已启动 (PID: {real_pid})")
+                        print(i18n.t("daemon.bg.started", pid=real_pid))
                         print(f"Web UI: http://localhost:{self.web_port}")
                         return True
                     # A child that crashes before writing daemon.json (or is
@@ -6330,17 +6385,16 @@ class NoteManagerDaemon:
                         and not DAEMON_FILE.exists()
                     ):
                         print(
-                            "Daemon 启动失败：后台进程已退出，请查看 "
-                            f"{HOME_NM_DIR / 'daemon.log'} 末尾的 traceback。",
+                            i18n.t("daemon.bg.exited_err", log=HOME_NM_DIR / "daemon.log"),
                             file=sys.stderr,
                         )
                         return False
                     if step > 0 and step % 150 == 0:
                         print(
-                            "仍在等待 daemon 完成首次构建与恢复监控…",
+                            i18n.t("daemon.bg.still_waiting"),
                             file=sys.stderr,
                         )
-                print("Daemon 启动失败（等待超时，可能仍在后台构建，请稍后 nmr status）", file=sys.stderr)
+                print(i18n.t("daemon.bg.timeout_err"), file=sys.stderr)
                 return False
 
             os.setsid()
@@ -6420,7 +6474,7 @@ class NoteManagerDaemon:
         for step in range(_DAEMON_PARENT_STARTUP_MAX_STEPS):
             time.sleep(_DAEMON_PARENT_STARTUP_POLL_S)
             if _daemon_responded_startup_complete():
-                print(f"Daemon 已启动 (PID: {proc.pid})")
+                print(i18n.t("daemon.bg.started", pid=proc.pid))
                 print(f"Web UI: http://localhost:{self.web_port}")
                 return True
             if (
@@ -6428,18 +6482,17 @@ class NoteManagerDaemon:
                 and (not DAEMON_FILE.exists() or proc.poll() is not None)
             ):
                 print(
-                    "Daemon 启动失败：后台进程已退出，请查看 "
-                    f"{HOME_NM_DIR / 'daemon.log'} 末尾的 traceback。",
+                    i18n.t("daemon.bg.exited_err", log=HOME_NM_DIR / "daemon.log"),
                     file=sys.stderr,
                 )
                 return False
             if step > 0 and step % 150 == 0:
                 print(
-                    "仍在等待 daemon 完成首次构建与恢复监控…",
+                    i18n.t("daemon.bg.still_waiting"),
                     file=sys.stderr,
                 )
 
-        print("Daemon 启动失败（等待超时，可能仍在后台构建，请稍后 nmr status）", file=sys.stderr)
+        print(i18n.t("daemon.bg.timeout_err"), file=sys.stderr)
         return False
 
     @staticmethod

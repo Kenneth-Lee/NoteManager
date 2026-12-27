@@ -28,6 +28,7 @@ from docutils import nodes
 from docutils.core import publish_doctree
 from docutils.parsers.rst import roles as _rst_roles
 
+from notemanager import i18n
 from notemanager.builder import _make_grep_search, _render_file
 from notemanager.ref_resolver import (
     _REF_DOC_TITLE_RE,
@@ -102,28 +103,31 @@ class ConvertResult:
 
 def format_report(entries: list[ReportEntry]) -> str:
     """四段报告：删除的内部设施、降级的链接、图片、兜底与警告。"""
+    from notemanager import i18n
+
     by: dict[str, list[str]] = {}
     for e in entries:
         by.setdefault(e.kind, []).append(e.text)
     out = []
     dropped = by.get("dropped", [])
     if dropped:
-        out.append("已删除的内部设施：" + "，".join(dropped))
+        sep = ", " if i18n.get_language() == "en" else "，"
+        out.append(i18n.t("convert.rpt.dropped_head", items=sep.join(dropped)))
     links = by.get("link", [])
     if links:
-        out.append("改写的链接：")
+        out.append(i18n.t("convert.rpt.links_head"))
         out.extend("  " + l for l in links)
     imgs = by.get("image", [])
     if imgs:
-        out.append("图片：")
+        out.append(i18n.t("convert.rpt.images_head"))
         out.extend("  " + l for l in imgs)
     fbs = by.get("fallback", [])
     if fbs:
-        out.append("兜底处理的构造：")
+        out.append(i18n.t("convert.rpt.fallback_head"))
         out.extend("  " + l for l in fbs)
     warns = by.get("warning", [])
     if warns:
-        out.append("警告：")
+        out.append(i18n.t("convert.rpt.warnings_head"))
         out.extend("  " + l for l in warns)
     return "\n".join(out)
 
@@ -162,11 +166,13 @@ def preprocess_rst(text: str) -> tuple[str, list[tuple[str, str]]]:
     """让 docutils 看到的和 NoteManager 渲染时一致：``.. mermaid::`` 是 NoteManager 支持的写法，
     docutils 不认识；``.. index::`` 是内部索引设施，删掉；不支持的 role（Sphinx 的 :term: 之类）
     去掉外壳保留文字，而不是整个变成错误节点。返回 (文本, 报告条目列表)。"""
+    from notemanager import i18n
+
     notes: list[tuple[str, str]] = []
     text = _MERMAID_DIRECTIVE_RE.sub(lambda m: f"{m.group(1)}.. code-block:: mermaid", text)
     n_index = len(_INDEX_DIRECTIVE_RE.findall(text))
     if n_index:
-        notes.append(("dropped", f"索引指令 {n_index} 处"))
+        notes.append(("dropped", i18n.t("convert.rpt.index_count", count=n_index)))
     text = _INDEX_DIRECTIVE_RE.sub("", text)
     known = _known_roles()
 
@@ -174,7 +180,7 @@ def preprocess_rst(text: str) -> tuple[str, list[tuple[str, str]]]:
         role = m.group(1)
         if role.lower() in known:
             return m.group(0)
-        notes.append(("fallback", f"不支持的 role :{role}: 按“{m.group(2)}”纯文本写出"))
+        notes.append(("fallback", i18n.t("convert.rpt.unsupported_role", role=role, text=m.group(2))))
         return m.group(2)
 
     out: list[str] = []
@@ -833,20 +839,21 @@ def drop_internal(tree: nodes.document, ctx: _Context) -> None:
             sm.parent.remove(sm)
             for k, lb in enumerate(raw_blocks):
                 sm.parent.insert(idx + k, nodes.literal_block(lb.astext(), lb.astext()))
-            ctx.report.append(ReportEntry("warning", f"解析器不认识一段构造，已按代码块原样保留：{first_line}"))
+            ctx.report.append(ReportEntry("warning", i18n.t("convert.rpt.unknown_construct", line=first_line)))
         else:
             try:
                 level = int(sm.get("level", 0))
             except (TypeError, ValueError):
                 level = 0
             if level >= 3:
-                ctx.report.append(ReportEntry("warning", f"源文件解析报错（对方工具也会报）：{first_line}"))
+                ctx.report.append(ReportEntry("warning", i18n.t("convert.rpt.parse_error", line=first_line)))
             if sm.parent is not None:
                 sm.parent.remove(sm)
-        bump("解析消息")
+        bump(i18n.t("convert.item.sys_msg"))
     for cls, label in (
-        (nodes.comment, "注释"), (nodes.pending, "pending"),
-        (nodes.target, "锚点"), (nodes.meta, "meta"), (nodes.substitution_definition, "替换定义"),
+        (nodes.comment, i18n.t("convert.item.comment")), (nodes.pending, "pending"),
+        (nodes.target, i18n.t("convert.item.target")), (nodes.meta, "meta"),
+        (nodes.substitution_definition, i18n.t("convert.item.subst_def")),
     ):
         for n in list(tree.findall(cls)):
             if n.parent is not None:
@@ -857,17 +864,17 @@ def drop_internal(tree: nodes.document, ctx: _Context) -> None:
             continue
         if n.parent is not None:
             n.parent.remove(n)
-            bump("文档信息头")
+            bump(i18n.t("convert.item.docinfo"))
     for n in list(tree.findall(nodes.inline)):
         if set(n.get("classes") or []) & _INTERNAL_INLINE_CLASSES:
             if n.parent is not None:
                 n.parent.replace(n, nodes.Text(""))
-                bump("标签" if "dtag" in n["classes"] else "索引词")
+                bump(i18n.t("convert.item.dtag" if "dtag" in n["classes"] else "convert.item.index_term"))
     for n in list(tree.findall(nodes.container)):
         if set(n.get("classes") or []) & _INTERNAL_CLASS_CONTAINERS:
             if n.parent is not None:
                 n.parent.remove(n)
-                bump("标签列表")
+                bump(i18n.t("convert.item.tag_list"))
     # 删掉节点后留下的空段落
     for p in list(tree.findall(nodes.paragraph)):
         if p.parent is not None and not p.astext().strip() and not any(
@@ -875,7 +882,7 @@ def drop_internal(tree: nodes.document, ctx: _Context) -> None:
         ):
             p.parent.remove(p)
     for name, count in counts.items():
-        ctx.report.append(ReportEntry("dropped", f"{name} {count} 处"))
+        ctx.report.append(ReportEntry("dropped", i18n.t("convert.rpt.item_count", name=name, count=count)))
 
 
 def _resolve_label(label: str, index: ProjectIndex) -> tuple[str | None, str | None, int]:
@@ -963,8 +970,10 @@ def rewrite_links(tree: nodes.document, ctx: _Context) -> None:
 
     作者自己写的链接文字保留，只有自动标题（NoteManager 渲染时才填标题的那些）换成「笔记标题」。
     """
+    from notemanager import i18n
+
     options = ctx.options
-    inline_suffix = "（作者私人笔记，未随文提供）" if options.links == "inline" else ""
+    inline_suffix = i18n.t("convert.link.inline_suffix") if options.links == "inline" else ""
     name_variants_cache: dict[str, set[str]] = {}
 
     def replace_text(ref: nodes.reference, text: str) -> None:
@@ -1017,26 +1026,31 @@ def rewrite_links(tree: nodes.document, ctx: _Context) -> None:
                 m = _L_ANCHOR_RE.search(refuri)
                 if local.is_file() and m:
                     a, b = m.group(1), m.group(2)
-                    rng = f"第 {a} 行" if not b else f"第 {a} 到 {b} 行"
+                    rng = i18n.t("convert.link.line_single", a=a) if not b else i18n.t("convert.link.line_range", a=a, b=b)
                     try:
                         rel = local.relative_to(ctx.project_root).as_posix()
                     except ValueError:
                         rel = local.name
-                    replace_text(ref, f"{shown or local.name}（{rel}，{rng}）")
-                    ctx.link_files.append(f"{rel}（{rng}）")
-                    ctx.report.append(ReportEntry("link", f"「{shown}」→ 工程内文件 {rel} {rng}，改成文字"))
+                    replace_text(ref, i18n.t("convert.link.file_text", label=shown or local.name, rel=rel, rng=rng))
+                    ctx.link_files.append(i18n.t("convert.link.file_ref", rel=rel, rng=rng))
+                    ctx.report.append(ReportEntry("link", i18n.t("convert.rpt.link_file", shown=shown, rel=rel, rng=rng)))
                 continue
         if title is None:
             replace_text(ref, shown)
             ctx.link_unresolved.append(shown)
-            ctx.report.append(ReportEntry("link", f"「{shown}」未能在工程索引里定位，保留文字"))
+            ctx.report.append(ReportEntry("link", i18n.t("convert.rpt.link_unresolved", shown=shown)))
             continue
-        text = f"「{title}」" if auto else shown
+        text = i18n.t("convert.link.quoted_title", title=title) if auto else shown
         replace_text(ref, f"{text}{inline_suffix}")
         ctx.link_notes.append(str(title))
-        desc = f"「{shown or title}」→ 笔记《{title}》（{_source_name(str(target), ctx.index)}），改成文字"
+        desc = i18n.t(
+            "convert.rpt.link_note",
+            shown=shown or title,
+            title=title,
+            src=_source_name(str(target), ctx.index),
+        )
         if candidates > 1:
-            desc += f"，有 {candidates} 个候选"
+            desc += i18n.t("convert.rpt.link_candidates", count=candidates)
         ctx.report.append(ReportEntry("link", desc))
     # toctree 容器 → 普通无序列表（条目和标题行都是普通内容，链接上面已经处理）
     for c in list(tree.findall(nodes.container)):
@@ -1064,27 +1078,29 @@ def rewrite_links(tree: nodes.document, ctx: _Context) -> None:
 
 def _compose_annotated_svg(image_path: Path, overlay_text: str) -> tuple[str | None, str | None]:
     """把标注层和底图合成一个独立 SVG（和 daemon 的 export_annotated_svg 同一格式）。"""
+    from notemanager import i18n
+
     try:
         ann_root = ET.fromstring(overlay_text)
     except ET.ParseError as e:
-        return None, f"标注 SVG 解析失败: {e}"
+        return None, i18n.t("convert.err.ann_svg_parse", err=e)
     view_box = (ann_root.get("viewBox") or "").strip()
     parts = view_box.replace(",", " ").split()
     if len(parts) != 4:
-        return None, "标注 SVG 缺少 viewBox"
+        return None, i18n.t("convert.err.ann_no_viewbox")
     try:
         width, height = float(parts[2]), float(parts[3])
     except ValueError:
-        return None, "标注 SVG 的 viewBox 无效"
+        return None, i18n.t("convert.err.ann_bad_viewbox")
     if width <= 0 or height <= 0:
-        return None, "标注 SVG 的尺寸无效"
+        return None, i18n.t("convert.err.ann_bad_size")
     mime = mimetypes.guess_type(image_path.name)[0] or "application/octet-stream"
     if not mime.startswith("image/"):
-        return None, "无法识别图片类型"
+        return None, i18n.t("convert.err.bad_img_type")
     try:
         data = base64.b64encode(image_path.read_bytes()).decode("ascii")
     except OSError as e:
-        return None, f"读取图片失败: {e}"
+        return None, i18n.t("convert.err.read_img", err=e)
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     inner = "".join(ET.tostring(child, encoding="unicode") for child in ann_root)
     from xml.sax.saxutils import escape as xml_escape
@@ -1122,6 +1138,8 @@ def render_mermaid_diagrams(tree: nodes.document, ctx: _Context) -> None:
         return
     from notemanager.static_render import render_mermaid_svg, render_svg_to_png
 
+    from notemanager import i18n
+
     rendered = render_mermaid_svg([lb.astext() for lb in blocks], timeout=MERMAID_RENDER_TIMEOUT)
     files_dir = ctx.staging / ctx.files_dir
     want_png = ctx.options.static_images == "png"
@@ -1129,7 +1147,7 @@ def render_mermaid_diagrams(tree: nodes.document, ctx: _Context) -> None:
         if not svg:
             ctx.report.append(ReportEntry(
                 "warning",
-                f"第 {idx} 个 mermaid 图没有转成图片，保留原始代码块：{err}",
+                i18n.t("convert.rpt.mermaid_kept_code", idx=idx, err=err),
             ))
             continue
         files_dir.mkdir(parents=True, exist_ok=True)
@@ -1141,7 +1159,7 @@ def render_mermaid_diagrams(tree: nodes.document, ctx: _Context) -> None:
             png_err = render_svg_to_png(svg, files_dir / png_name)
             if png_err:
                 ctx.report.append(ReportEntry(
-                    "warning", f"第 {idx} 个 mermaid 图没能转成 PNG，改用 SVG：{png_err}",
+                    "warning", i18n.t("convert.rpt.mermaid_fallback_svg", idx=idx, err=png_err),
                 ))
             else:
                 try:
@@ -1150,9 +1168,9 @@ def render_mermaid_diagrams(tree: nodes.document, ctx: _Context) -> None:
                     pass
                 rel = f"{ctx.files_dir}/{png_name}"
                 name = png_name
-        image = nodes.image(uri=rel, alt=f"mermaid 图 {idx}")
+        image = nodes.image(uri=rel, alt=i18n.t("convert.img.mermaid_alt", idx=idx))
         block.parent.replace(block, image) if block.parent is not None else None
-        ctx.report.append(ReportEntry("image", f"mermaid 图 {idx} → {name}"))
+        ctx.report.append(ReportEntry("image", i18n.t("convert.rpt.mermaid_ok", idx=idx, name=name)))
 
 
 def render_drawio_diagrams(tree: nodes.document, ctx: _Context) -> None:
@@ -1184,6 +1202,8 @@ def render_drawio_diagrams(tree: nodes.document, ctx: _Context) -> None:
             xmls.append(src.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             xmls.append("")
+    from notemanager import i18n
+
     rendered = render_drawio_svg(xmls)
     files_dir = ctx.staging / ctx.files_dir
     want_png = ctx.options.static_images in ("auto", "png")
@@ -1191,7 +1211,7 @@ def render_drawio_diagrams(tree: nodes.document, ctx: _Context) -> None:
         source = (ctx.note_path.parent / unquote(str(img["uri"]).split("?", 1)[0])).resolve()
         if not svg:
             ctx.report.append(ReportEntry(
-                "warning", f"{source.name} 没有转成图片，保留 drawio 源文件：{err}",
+                "warning", i18n.t("convert.rpt.drawio_kept", src=source.name, err=err),
             ))
             continue
         files_dir.mkdir(parents=True, exist_ok=True)
@@ -1203,7 +1223,7 @@ def render_drawio_diagrams(tree: nodes.document, ctx: _Context) -> None:
             png_err = render_svg_to_png(svg, files_dir / png_name)
             if png_err:
                 ctx.report.append(ReportEntry(
-                    "warning", f"{source.name} 没能转成 PNG，改用 SVG：{png_err}",
+                    "warning", i18n.t("convert.rpt.drawio_fallback_svg", src=source.name, err=png_err),
                 ))
             else:
                 try:
@@ -1225,7 +1245,7 @@ def render_drawio_diagrams(tree: nodes.document, ctx: _Context) -> None:
             )
             composed_name = f"{source.stem}.annotated.png"
             if merge_err:
-                ctx.report.append(ReportEntry("warning", f"{source.name} 的标注层没有合并：{merge_err}"))
+                ctx.report.append(ReportEntry("warning", i18n.t("convert.rpt.ann_merge_failed", src=source.name, err=merge_err)))
             elif render_svg_to_png(merged, files_dir / composed_name) is None:
                 try:
                     (files_dir / Path(rel).name).unlink()
@@ -1233,7 +1253,7 @@ def render_drawio_diagrams(tree: nodes.document, ctx: _Context) -> None:
                     pass
                 rel, name = f"{ctx.files_dir}/{composed_name}", composed_name
                 annotated = True
-                ctx.report.append(ReportEntry("image", f"{source.name} 带标注层 → {composed_name}"))
+                ctx.report.append(ReportEntry("image", i18n.t("convert.rpt.ann_arrow", src=source.name, out=composed_name)))
         img["uri"] = rel
         img["alt"] = img.get("alt") or source.stem
         if not annotated:
@@ -1242,6 +1262,8 @@ def render_drawio_diagrams(tree: nodes.document, ctx: _Context) -> None:
 
 def collect_images(tree: nodes.document, ctx: _Context) -> None:
     """把引用到的图片拷进输出目录并改写地址；标注层合成独立 SVG；drawio 找用户导出的图。"""
+    from notemanager import i18n
+
     files_dir = ctx.staging / ctx.files_dir
     for img in list(tree.findall(nodes.image)):
         uri = str(img.get("uri") or "")
@@ -1255,17 +1277,17 @@ def collect_images(tree: nodes.document, ctx: _Context) -> None:
         except ValueError:
             pass
         if not src.is_file():
-            ctx.report.append(ReportEntry("image", f"找不到图片 {uri}，引用保留原样"))
+            ctx.report.append(ReportEntry("image", i18n.t("convert.rpt.img_missing", uri=uri)))
             continue
         if src.suffix.lower() == ".drawio":
             # drawio 文档的约定：旁边有用户导出的 .drawio.png / .drawio.svg 就用它；
             # 没有导出、也没能渲染成图片时，才原样拷源文件并提示
             exported = next((c for c in (src.with_name(src.name + ".png"), src.with_name(src.name + ".svg")) if c.is_file()), None)
             if exported is not None:
-                ctx.report.append(ReportEntry("image", f"{src.name} 改用导出的图 {exported.name}"))
+                ctx.report.append(ReportEntry("image", i18n.t("convert.rpt.drawio_used_exported", src=src.name, exported=exported.name)))
                 src = exported
             else:
-                ctx.report.append(ReportEntry("warning", f"{src.name} 是 drawio 源文件，接收方多半无法渲染；建议用 draw.io 导出一张 PNG 放在旁边"))
+                ctx.report.append(ReportEntry("warning", i18n.t("convert.rpt.drawio_raw_warn", src=src.name)))
         rel = _stage_image(src, ctx, files_dir, report=ctx.report)
         if rel is None:
             continue
@@ -1275,12 +1297,12 @@ def collect_images(tree: nodes.document, ctx: _Context) -> None:
         if sidecar.is_file() and src.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"):
             svg, err = _compose_annotated_svg(src, sidecar.read_text(encoding="utf-8", errors="replace"))
             if err:
-                ctx.report.append(ReportEntry("warning", f"{src.name} 的标注层没有合并：{err}"))
+                ctx.report.append(ReportEntry("warning", i18n.t("convert.rpt.ann_merge_failed", src=src.name, err=err)))
             else:
                 name = f"{Path(rel).stem}.annotated.svg"
                 (files_dir / name).write_text(svg, encoding="utf-8")
                 rel = f"{ctx.files_dir}/{name}"
-                ctx.report.append(ReportEntry("image", f"{src.name} 带标注层，已合并成 {name}"))
+                ctx.report.append(ReportEntry("image", i18n.t("convert.rpt.ann_merged", src=src.name, out=name)))
                 # 标注图默认再光栅化成一张普通 PNG：接收方不认 SVG 叠加层时也能直接看
                 if ctx.options.static_images in ("auto", "png"):
                     from notemanager.static_render import render_svg_to_png
@@ -1290,7 +1312,7 @@ def collect_images(tree: nodes.document, ctx: _Context) -> None:
                     if png_err:
                         if ctx.options.static_images == "png":
                             ctx.report.append(ReportEntry(
-                                "warning", f"{src.name} 的标注图没能转成 PNG，保留 SVG：{png_err}",
+                                "warning", i18n.t("convert.rpt.ann_png_fallback", src=src.name, err=png_err),
                             ))
                     else:
                         # 已经有 PNG 了，中间产物 SVG 不用再留在包里
@@ -1299,7 +1321,7 @@ def collect_images(tree: nodes.document, ctx: _Context) -> None:
                         except OSError:
                             pass
                         rel = f"{ctx.files_dir}/{png_name}"
-                        ctx.report.append(ReportEntry("image", f"{src.name} 的标注图 → {png_name}"))
+                        ctx.report.append(ReportEntry("image", i18n.t("convert.rpt.ann_to_png", src=src.name, out=png_name)))
         img["uri"] = rel
 
 
@@ -1341,10 +1363,12 @@ class _Writer:
         self.fb: list[str] = []
 
     def fallback(self, node: nodes.Node) -> str:
+        from notemanager import i18n
+
         name = type(node).__name__
         self.fb.append(name)
         if self.ctx is not None:
-            self.ctx.report.append(ReportEntry("fallback", f"{name} 节点按原始格式写出"))
+            self.ctx.report.append(ReportEntry("fallback", i18n.t("convert.rpt.node_raw_fallback", name=name)))
         return self._raw_fallback(node)
 
     def _raw_fallback(self, node: nodes.Node) -> str:  # 由子类实现
@@ -1371,20 +1395,28 @@ class _Writer:
         pass
 
     def foot_block(self, ctx: _Context) -> str:
+        from notemanager import i18n
+
+        is_en = i18n.get_language() == "en"
         notes: list[str] = []
         for t in ctx.link_notes:
             if t and t not in notes:
                 notes.append(t)
         parts = []
         if notes:
-            parts.append("文中" + "".join(f"《{t}》" for t in notes) + "是作者私人笔记中的引用，未随本文提供。")
+            formatted_notes = ", ".join(f'"{t}"' for t in notes) if is_en else "".join(f"《{t}》" for t in notes)
+            parts.append(i18n.t("convert.foot.notes", notes=formatted_notes))
         if ctx.link_files:
-            parts.append("文中提到的文件 " + "、".join(dict.fromkeys(ctx.link_files)) + " 来自作者工程，未随本文提供。")
+            sep = ", " if is_en else "、"
+            parts.append(i18n.t("convert.foot.files", files=sep.join(dict.fromkeys(ctx.link_files))))
         if ctx.link_unresolved:
-            parts.append("文中 " + "、".join(f"「{t}」" for t in dict.fromkeys(ctx.link_unresolved)) + " 指向作者工程里的内容，未能定位。")
+            sep = ", " if is_en else "、"
+            formatted_unres = sep.join(f'"{t}"' if is_en else f"「{t}」" for t in dict.fromkeys(ctx.link_unresolved))
+            parts.append(i18n.t("convert.foot.unresolved", items=formatted_unres))
         if not parts:
             return ""
-        return self._foot("".join(parts))
+        joiner = " " if is_en else ""
+        return self._foot(joiner.join(p.strip() for p in parts) if is_en else "".join(parts))
 
     def _foot(self, text: str) -> str:  # 由子类实现
         raise NotImplementedError
@@ -1761,7 +1793,7 @@ class MdWriter(_Writer):
         if any(c is None for r in rows for c in r) or any(len(r) != len(rows[0]) for r in rows):
             self.fb.append("table:span")
             if self.ctx is not None:
-                self.ctx.report.append(ReportEntry("fallback", "带跨行跨列的表格写成 HTML 表格"))
+                self.ctx.report.append(ReportEntry("fallback", i18n.t("convert.rpt.table_span_html")))
             return head_block + [self._html_table(n)]
         ncols = len(rows[0])
         out = []
@@ -1979,7 +2011,7 @@ class RstWriter(_Writer):
         self._footnote_ids: dict[str, str] = {}
 
     def _raw_fallback(self, node: nodes.Node) -> str:
-        return ".. note::\n\n" + _indent("未支持的构造（" + type(node).__name__ + "），按纯文本写出：\n\n" + self.rs(node.astext()), 4) + "\n"
+        return ".. note::\n\n" + _indent(i18n.t("convert.rpt.raw_fallback_note", name=type(node).__name__) + self.rs(node.astext()), 4) + "\n"
 
     def _foot(self, text: str) -> str:
         return "----\n\n" + text + "\n"
@@ -2261,7 +2293,7 @@ class RstWriter(_Writer):
         if spans:
             self.fb.append("table:span")
             if self.ctx is not None:
-                self.ctx.report.append(ReportEntry("fallback", "跨行跨列的表格按 list-table 写出，跨行跨列信息丢失"))
+                self.ctx.report.append(ReportEntry("fallback", i18n.t("convert.rpt.table_span_list")))
         title = next((c for c in n.children if isinstance(c, nodes.title)), None)
         title_text = self.inline(title).strip() if title is not None else ""
         out = [".. list-table::" + (f" {title_text}" if title_text else "")]
@@ -2515,7 +2547,7 @@ def self_check(tree: nodes.document, output_text: str, to: str, ctx: _Context) -
     frag_g = got[max(0, o[3] - 10):o[4] + 10]
     ctx.report.append(ReportEntry(
         "warning",
-        f"自检：转出文件的文本与原文不一致（{len(ops)} 处），第一处：原文「{frag_e}」→ 转出「{frag_g}」",
+        i18n.t("convert.rpt.self_check_mismatch", count=len(ops), exp=frag_e, got=frag_g),
     ))
 
 
@@ -2529,18 +2561,20 @@ def convert_note(project_root: Path | None, source_path: Path, to: str = "md", *
 
     解析源文件得到节点树，删内部设施、改写链接、收集图片，写出，自检，打包。
     """
+    from notemanager import i18n
+
     opts = options or ConvertOptions()
     if to:
         opts.to = to
     if opts.to not in ("md", "rst"):
-        raise ConvertError("--to 只支持 md 或 rst")
+        raise ConvertError(i18n.t("convert.err.bad_to"))
     note = Path(source_path).expanduser().resolve()
     if not note.is_file():
-        raise ConvertError(f"笔记不存在：{note}")
+        raise ConvertError(i18n.t("convert.err.note_missing", note=note))
     if note.suffix.lower() not in NOTE_EXTS:
-        raise ConvertError(f"只支持 rst 和 md 笔记：{note.suffix}")
+        raise ConvertError(i18n.t("convert.err.bad_ext", ext=note.suffix))
     if opts.to == note.suffix.lower()[1:]:
-        raise ConvertError(f"笔记已经是 {opts.to} 格式")
+        raise ConvertError(i18n.t("convert.err.same_fmt", fmt=opts.to))
     root = Path(opts.project_root).resolve() if opts.project_root else find_project_root(note)
 
     text, enc_warning = _read_text(note)
@@ -2566,7 +2600,7 @@ def convert_note(project_root: Path | None, source_path: Path, to: str = "md", *
         for kind, note_text in getattr(tree, "_convert_notes", []) or []:
             ctx.report.append(ReportEntry(kind, note_text))
         if ctx._dropped_widths:
-            ctx.report.append(ReportEntry("image", f"{len(ctx._dropped_widths)} 处图片宽度没有保留（GFM 没有宽度语法）"))
+            ctx.report.append(ReportEntry("image", i18n.t("convert.rpt.dropped_widths", count=len(ctx._dropped_widths))))
         writer = writer_cls(ctx)
         out_name = f"{note.stem}.{opts.to}"
         body_text = writer.write(tree, with_foot=False)

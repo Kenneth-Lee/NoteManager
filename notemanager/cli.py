@@ -45,6 +45,15 @@ from notemanager.config_store import (
 )
 
 
+def _t(_key: str, /, *, lang: str | None = None, **kwargs) -> str:
+    return i18n.t(_key, lang=lang, **kwargs)
+
+
+def _list_sep(lang: str | None = None) -> str:
+    effective = lang or i18n.get_language()
+    return ", " if effective == "en" else "、"
+
+
 def _load_config_with_error() -> tuple[dict, Exception | None]:
     try:
         return _load_config(), None
@@ -100,7 +109,7 @@ def _ensure_daemon(
     """Make sure daemon is running and finished restoring projects. Start if needed."""
     if not is_daemon_running():
         start_port, start_web_port = _startup_ports(port, web_port)
-        print("Daemon 未运行，正在启动...")
+        print(_t("cli.daemon.starting"))
         daemon = NoteManagerDaemon(port=start_port, web_port=start_web_port)
         if not daemon.run_background():
             return False
@@ -116,7 +125,7 @@ def _ensure_daemon(
             return True
         if step > 0 and step % 60 == 0:
             print(
-                "仍在等待 daemon 完成首次构建与恢复监控…",
+                _t("cli.daemon.still_waiting"),
                 file=sys.stderr,
             )
     return False
@@ -189,16 +198,16 @@ def _print_stale_rebuild_hint() -> None:
     if not stale:
         return
     print("")
-    print("提示: 检测到工程文件或渲染资源有变化，启动时未自动重建：")
+    print(_t("cli.stale.header"))
     for item in stale:
         if isinstance(item, dict):
             path = item.get("directory", "")
             reason = item.get("reason", "")
-            print(f"  - {Path(path).name}: {path}（{reason}）")
+            print(_t("cli.stale.item_reason", name=Path(path).name, path=path, reason=reason))
         else:
             print(f"  - {item}")
-    print("  请执行: nmr rebuild")
-    print("  或只重建指定工程: nmr rebuild -p <工程目录>")
+    print(_t("cli.stale.run_rebuild"))
+    print(_t("cli.stale.run_rebuild_proj"))
 
 
 def cmd_start(args):
@@ -208,10 +217,10 @@ def cmd_start(args):
     pid = is_daemon_running()
     if pid:
         web_port = get_daemon_web_port()
-        print(f"Daemon 已在运行 (PID: {pid})")
+        print(_t("cli.daemon.already_running", pid=pid))
         if web_port:
             print(f"Web UI: http://localhost:{web_port}")
-        print("提示: 使用 nmr start --restart 重启")
+        print(_t("cli.daemon.restart_hint"))
         _print_stale_rebuild_hint()
         return
     port, web_port = _startup_ports(
@@ -227,7 +236,7 @@ def cmd_launch(args):
     """Start the daemon if needed and open its Web UI."""
     was_running = bool(is_daemon_running())
     if not _ensure_daemon():
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
     port = get_daemon_web_port() or DEFAULT_WEB_PORT
     url = f"http://localhost:{port}"
@@ -256,21 +265,24 @@ def cmd_skill(args):
         try:
             info = S.install(root, dry_run=args.dry_run)
         except S.SkillInstallError as e:
-            print(f"错误: {e}", file=sys.stderr)
+            print(_t("cli.err.prefix", err=e), file=sys.stderr)
             return 1
         if not args.dry_run:
             for name, i in info["installed"].items():
-                print(f"{'已更新' if i.get('replaced') else '已安装'} {name} skill: {i['path']}")
+                key = "skill.cli.updated" if i.get("replaced") else "skill.cli.installed"
+                print(_t(key, name=name, path=i["path"]))
             if not args.quiet:
-                print("\n".join(S.legacy_hints(root)))
-                print("\n".join(S.AGENT_HINTS))
+                hints = S.legacy_hints(root)
+                if hints:
+                    print("\n".join(hints))
+                print("\n".join(S.agent_hints()))
         return 0
     if action == "uninstall":
         info = S.uninstall(root, dry_run=args.dry_run)
         for p in info["removed"]:
-            print(f"已删除: {p}")
+            print(_t("skill.cli.removed", path=p))
         if not info["removed"] and not args.dry_run:
-            print("没有找到已安装的 skill。")
+            print(_t("skill.cli.none_found"))
         return 0
     if action == "status":
         st = S.status()
@@ -278,11 +290,11 @@ def cmd_skill(args):
             print(json.dumps(st, ensure_ascii=False, indent=2))
         else:
             for name, path in st["bundled"].items():
-                print(f"包内 {name} skill: {path}")
+                print(_t("skill.cli.bundled", name=name, path=path))
             if not st["installed"]:
-                print("未安装到任何 agent skills 目录。")
+                print(_t("skill.cli.not_installed"))
             for path, present in st["installed"].items():
-                print(f"{'存在' if present else '缺失'}  {path}")
+                print(_t("skill.cli.present" if present else "skill.cli.missing", path=path))
         return 0
     return 1
 
@@ -290,7 +302,7 @@ def cmd_skill(args):
 def cmd_stop(args):
     pid = is_daemon_running()
     if not pid:
-        print("Daemon 未运行")
+        print(_t("cli.daemon.not_running"))
         return
     port = _get_daemon_port()
     try:
@@ -300,9 +312,9 @@ def cmd_stop(args):
             timeout=3,
             socket_path=_get_daemon_socket_path(),
         )
-        print(resp.get("message", "已发送停止命令"))
+        print(resp.get("message", _t("cli.daemon.stop_sent")))
     except ConnectionError:
-        print("无法连接 Daemon，强制清理")
+        print(_t("cli.daemon.stop_force_clean"))
         from notemanager.daemon import _remove_daemon_info
         _remove_daemon_info()
 
@@ -320,7 +332,7 @@ def _restart_daemon(args):
     if pid:
         old_port = _get_daemon_port()
         old_web_port = get_daemon_web_port()
-        print(f"正在停止 Daemon (PID: {pid})...")
+        print(_t("cli.daemon.stopping_pid", pid=pid))
         try:
             resp = send_command(
                 {"cmd": "stop"},
@@ -328,9 +340,9 @@ def _restart_daemon(args):
                 timeout=3,
                 socket_path=_get_daemon_socket_path(),
             )
-            print(resp.get("message", "正在停止..."))
+            print(resp.get("message", _t("cli.daemon.stopping")))
         except (ConnectionError, TimeoutError):
-            print("错误: 无法连接 Daemon，无法确认其已停止；请先检查 nmr status")
+            print(_t("cli.daemon.stop_connect_err"))
             sys.exit(1)
 
         # The stop command only sets the shutdown event.  daemon.json is
@@ -342,10 +354,10 @@ def _restart_daemon(args):
                 break
             time.sleep(0.1)
         else:
-            print("错误: Daemon 未在预期时间内退出，未启动新实例")
+            print(_t("cli.daemon.stop_timeout_err"))
             sys.exit(1)
     else:
-        print("Daemon 未运行，直接启动")
+        print(_t("cli.daemon.not_running_starting"))
 
     port, web_port = _startup_ports(
         args.port,
@@ -365,17 +377,17 @@ def _format_age(timestamp) -> str:
     except (TypeError, ValueError):
         return "?"
     if delta < 60:
-        return f"{delta}s 前"
+        return _t("cli.age.sec", n=delta)
     if delta < 3600:
-        return f"{delta // 60}m 前"
-    return f"{delta // 3600}h 前"
+        return _t("cli.age.min", n=delta // 60)
+    return _t("cli.age.hour", n=delta // 3600)
 
 
 def _print_web_clients_hint(clients, directories=None) -> None:
     """列出当前在线窗口。"""
     clients = list(clients or [])
     if not clients:
-        print("  当前没有打开的窗口。")
+        print(_t("cli.win.none_open"))
         return
 
     def label_of(c):
@@ -385,12 +397,14 @@ def _print_web_clients_hint(clients, directories=None) -> None:
                 return f"[{project}] {Path(directories[project]).name}"
             return f"[{project}]"
         if str(c.get("path") or "").startswith("/temp/"):
-            return "(临时页)"
-        return "(控制台)"
+            return _t("cli.win.label_temp")
+        return _t("cli.win.label_console")
 
-    print("  在线窗口：")
+    print(_t("cli.win.online_header"))
+    default_mark = _t("cli.win.default_mark")
+    blank_mark = " " * (6 if default_mark == "[默认]" else len(default_mark))
     for c in clients:
-        mark = "[默认]" if c.get("is_main") else "      "
+        mark = default_mark if c.get("is_main") else blank_mark
         print(
             f"    {mark} {c.get('id')}  {label_of(c)}  {c.get('path')}  "
             f"{_format_age(c.get('last_active'))}"
@@ -400,8 +414,8 @@ def _print_web_clients_hint(clients, directories=None) -> None:
 def cmd_status(args):
     pid = is_daemon_running()
     if not pid:
-        print(f"NoteManager 版本: {__version__}")
-        print("Daemon 未运行")
+        print(_t("cli.status.version", version=__version__))
+        print(_t("cli.daemon.not_running"))
         return
     port = _get_daemon_port()
     try:
@@ -412,23 +426,23 @@ def cmd_status(args):
             socket_path=_get_daemon_socket_path(),
         )
         if not resp.get("ok"):
-            print(f"错误: {resp.get('error')}")
+            print(_t("cli.err.prefix", err=resp.get("error")))
             return
         data = resp["data"]
         if getattr(args, "json", False):
             print(json.dumps(data, ensure_ascii=False, indent=2))
             return
-        daemon_version = data.get("version") or "未知"
-        print(f"NoteManager 版本: {daemon_version}")
+        daemon_version = data.get("version") or _t("cli.status.unknown")
+        print(_t("cli.status.version", version=daemon_version))
         if daemon_version != __version__:
-            print(f"  CLI 版本: {__version__}（与 Daemon 不一致，建议重启 Daemon）")
+            print(_t("cli.status.cli_version_mismatch", version=__version__))
         print(f"Daemon PID: {data['pid']}")
         if data.get("transport") == "unix":
-            print(f"监听方式: unix ({data.get('socket_path')})")
+            print(_t("cli.status.listen_unix", socket_path=data.get("socket_path")))
         else:
-            print(f"监听端口: {data['port']}")
+            print(_t("cli.status.listen_tcp", port=data["port"]))
         print(f"Web UI: http://localhost:{data['web_port']}")
-        print(f"监控目录数: {data['directory_count']}")
+        print(_t("cli.status.dir_count", count=data["directory_count"]))
         default = data.get("default_project")
         for i, d in enumerate(data["directories"]):
             detail = data.get("details", {}).get(d, {})
@@ -446,71 +460,77 @@ def cmd_status(args):
                 print(f"  [{i}] {name}{marker} — {err}")
             else:
                 print(
-                    f"  [{i}] {name}{marker} — {files} 文件, {ref_lbl} 交叉引用, "
-                    f"{dtags} 文档标记, {index_count} 索引, {last[:19]}"
+                    _t(
+                        "cli.status.dir_stats",
+                        idx=i,
+                        name=name,
+                        marker=marker,
+                        files=files,
+                        refs=ref_lbl,
+                        dtags=dtags,
+                        indices=index_count,
+                        last=str(last)[:19],
+                    )
                 )
         if default:
-            print("  * = 默认工程")
+            print(_t("cli.status.default_legend"))
 
         stale = data.get("stale_projects") or []
         if stale:
-            print("需要重建的工程:")
+            print(_t("cli.status.stale_header"))
             for item in stale:
                 if isinstance(item, dict):
                     path = item.get("directory", "")
                     reason = item.get("reason", "")
-                    print(f"  - {Path(path).name}: {path}（{reason}）")
+                    print(_t("cli.stale.item_reason", name=Path(path).name, path=path, reason=reason))
                 else:
                     print(f"  - {item}")
-            print("  提示: 执行 nmr rebuild")
-            print("  或只重建指定工程: nmr rebuild -p <工程目录>")
+            print(_t("cli.status.stale_hint"))
+            print(_t("cli.stale.run_rebuild_proj"))
 
         clients = data.get("clients") or []
         main = data.get("main_client")
         main_connected = data.get("main_connected")
         if main and main_connected:
-            suffix = f"，默认窗口 {main}"
+            suffix = _t("cli.status.win_main_ok", main=main)
         elif main:
-            suffix = f"，默认窗口 {main} 正在重连"
+            suffix = _t("cli.status.win_main_reconnecting", main=main)
         else:
             suffix = ""
         max_windows = data.get("max_windows")
         if isinstance(max_windows, int) and max_windows > 0:
-            suffix += f"，可计数窗口 {data.get('window_count', 0)}/{max_windows}"
+            suffix += _t("cli.status.win_counted", count=data.get("window_count", 0), limit=max_windows)
         elif isinstance(max_windows, int):
-            suffix += "，窗口数不限"
-        print(f"窗口: {len(clients)}{suffix}")
+            suffix += _t("cli.status.win_unlimited")
+        print(_t("cli.status.win_line", count=len(clients), suffix=suffix))
         _print_web_clients_hint(clients, data.get("directories"))
         if main and not main_connected:
-            print("  提示: 默认窗口正在换页重连宽限期内；可用 nmr set-default-window <id> 手动切换。")
+            print(_t("cli.status.win_reconnect_hint"))
         if isinstance(max_windows, int) and max_windows > 0 and data.get("window_count", 0) >= max_windows:
-            print(f"  提示: 可计数窗口已达上限 {max_windows}，--new 将复用最旧窗口（nmr set-default-window 查看列表）。")
+            print(_t("cli.status.win_limit_hint", limit=max_windows))
 
         if data.get("config_pending_error"):
-            print(f"配置: 无法解析（{data.get('config_pending_error')}）")
+            print(_t("cli.status.cfg_parse_err", err=data.get("config_pending_error")))
         elif data.get("config_pending"):
-            labels = {
-                "port": "TCP 端口", "web_port": "Web 端口",
-                "transport": "传输方式", "socket_path": "Socket 路径",
-                "directories": "监控目录", "default_project": "默认工程",
-                "language": "界面语言",
-                "editor": "外部编辑器", "alias": "命令别名", "aliases": "命令别名",
-            }
-            fields = [labels.get(f, f) for f in (data.get("config_pending_fields") or [])]
-            print(f"配置: 有未重启修改（{'、'.join(fields)}）；执行 nmr start --restart 生效")
+            from notemanager import config_store
+            fields = [
+                config_store.key_label(f)
+                for f in (data.get("config_pending_fields") or [])
+            ]
+            print(_t("cli.status.cfg_pending", fields=_list_sep().join(fields)))
     except ConnectionError:
-        print("无法连接 Daemon（PID 存在但连接失败）")
+        print(_t("cli.daemon.connect_pid_failed"))
 
 
 def cmd_add(args):
     directory = str(Path(args.directory).resolve())
     if not Path(directory).is_dir():
-        print(f"错误: 目录不存在: {directory}")
+        print(_t("cli.add.dir_not_found", directory=directory))
         sys.exit(1)
     requested_port = args.port or None
     requested_web_port = args.web_port or None
     if not _ensure_daemon(requested_port, requested_web_port):
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
     port = _get_daemon_port()
     try:
@@ -522,7 +542,8 @@ def cmd_add(args):
         )
         if not resp.get("ok"):
             # Backward-compatible fallback for older daemon versions.
-            if "未知命令" in str(resp.get("error", "")):
+            err_str = str(resp.get("error", ""))
+            if "未知命令" in err_str or "Unknown command" in err_str:
                 legacy = send_command(
                     {"cmd": "add", "directory": directory},
                     port=port,
@@ -534,14 +555,14 @@ def cmd_add(args):
                     if web_port:
                         print(f"Web UI: http://localhost:{web_port}")
                     return
-                print(f"错误: {legacy.get('error')}")
+                print(_t("cli.err.prefix", err=legacy.get("error")))
                 return
-            print(f"错误: {resp.get('error')}")
+            print(_t("cli.err.prefix", err=resp.get("error")))
             return
 
         job_id = resp.get("job_id")
         if job_id is None:
-            print("错误: Daemon 未返回 add 任务 ID")
+            print(_t("cli.add.no_job_id"))
             sys.exit(1)
 
         since = 0
@@ -553,7 +574,7 @@ def cmd_add(args):
                 timeout=20,
             )
             if not st.get("ok"):
-                print(f"错误: {st.get('error')}")
+                print(_t("cli.err.prefix", err=st.get("error")))
                 sys.exit(1)
 
             new_lines = st.get("new_lines") or []
@@ -563,54 +584,55 @@ def cmd_add(args):
 
             if st.get("done"):
                 if st.get("success"):
-                    msg = st.get("message") or f"已添加监控: {directory}"
+                    msg = st.get("message") or _t("cli.add.done_fallback", directory=directory)
                     print(msg)
                     web_port = get_daemon_web_port()
                     if web_port:
                         print(f"Web UI: http://localhost:{web_port}")
                     return
-                print(f"错误: {st.get('error') or '添加失败'}")
+                print(_t("cli.err.prefix", err=st.get("error") or _t("cli.add.failed_fallback")))
                 sys.exit(1)
 
             time.sleep(0.2)
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
 
 
 def cmd_reload(args):
     """nmr reload：重读 config.json 并按配置模型套用（即时键生效、目录对账、启动参数提示重启）。"""
     if not is_daemon_running():
-        print("Daemon 未运行")
+        print(_t("cli.daemon.not_running"))
         sys.exit(1)
     try:
         resp = send_command({"cmd": "reload"}, port=_get_daemon_port(), timeout=30,
                             socket_path=_get_daemon_socket_path())
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
         sys.exit(1)
     if not resp.get("ok"):
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         sys.exit(1)
     applied = resp.get("applied") or []
     pending = resp.get("pending") or []
-    print("已重读配置文件。")
+    sep = _list_sep()
+    print(_t("cli.reload.done"))
     if applied:
-        print("  已生效: " + "、".join(applied))
+        print(_t("cli.reload.applied", fields=sep.join(applied)))
     for n in resp.get("notes") or []:
         print("  " + n)
     if pending:
-        print("  重启后生效: " + "、".join(pending) + f"（nmr start --restart）")
+        print(_t("cli.reload.pending", fields=sep.join(pending)))
     if not applied and not pending:
-        print("  没有变化。")
+        print(_t("cli.reload.no_changes"))
     for w in resp.get("warnings") or []:
-        print(f"提示: {w}")
+        print(_t("cli.hint.prefix", msg=w))
 
 
 def cmd_remove(args):
     directory = str(Path(args.directory).resolve())
     pid = is_daemon_running()
     if not pid:
-        print("Daemon 未运行")
+        print(_t("cli.daemon.not_running"))
         sys.exit(1)
     port = _get_daemon_port()
     try:
@@ -623,15 +645,15 @@ def cmd_remove(args):
         if resp.get("ok"):
             print(resp["message"])
         else:
-            print(f"错误: {resp.get('error')}")
+            print(_t("cli.err.prefix", err=resp.get("error")))
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
 
 
 def cmd_list(args):
     pid = is_daemon_running()
     if not pid:
-        print("Daemon 未运行")
+        print(_t("cli.daemon.not_running"))
         return
     port = _get_daemon_port()
     try:
@@ -642,24 +664,24 @@ def cmd_list(args):
             socket_path=_get_daemon_socket_path(),
         )
         if not resp.get("ok"):
-            print(f"错误: {resp.get('error')}")
+            print(_t("cli.err.prefix", err=resp.get("error")))
             return
         data = resp["data"]
         if data["count"] == 0:
-            print("没有监控中的目录")
+            print(_t("cli.list.empty"))
             return
         default = data.get("default_project")
-        print(f"监控目录 ({data['count']}):")
+        print(_t("cli.list.header", count=data["count"]))
         for i, d in enumerate(data["directories"]):
             marker = " *" if d == default else ""
             print(f"  [{i}] {Path(d).name}{marker} ({d})")
         if default:
-            print("  * = 默认工程")
+            print(_t("cli.status.default_legend"))
         web_port = get_daemon_web_port()
         if web_port:
             print(f"\nWeb UI: http://localhost:{web_port}")
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
 
 
 def _compile_search_regex(query: str) -> re.Pattern[str]:
@@ -739,14 +761,14 @@ def _resolve_project(args):
             socket_path=_get_daemon_socket_path(),
         )
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
         sys.exit(1)
     if not resp.get("ok"):
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         sys.exit(1)
     dirs = resp["data"]["directories"]
     if not dirs:
-        print("错误: 没有监控中的目录，请先使用 notemanager add 添加")
+        print(_t("cli.proj.none_watched"))
         sys.exit(1)
 
     project = getattr(args, "project", None)
@@ -764,8 +786,8 @@ def _resolve_project(args):
         for i, d in enumerate(dirs):
             if project.lower() in Path(d).name.lower():
                 return i
-        print(f"错误: 未找到工程 '{project}'")
-        print("可用工程:")
+        print(_t("cli.proj.not_found", project=project))
+        print(_t("cli.proj.available"))
         for i, d in enumerate(dirs):
             print(f"  [{i}] {Path(d).name}")
         sys.exit(1)
@@ -780,7 +802,7 @@ def _resolve_project(args):
 def cmd_search(args):
     """Send search query to the running web UI."""
     if not _ensure_daemon():
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
 
     port = _get_daemon_port()
@@ -800,11 +822,11 @@ def cmd_search(args):
             socket_path=sock,
         )
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
         sys.exit(1)
 
     if not resp.get("ok"):
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         _print_web_clients_hint(resp.get("clients"))
         sys.exit(1)
 
@@ -813,8 +835,8 @@ def cmd_search(args):
         url = resp.get("new_url") or resp.get("url")
         full_url = f"http://localhost:{web_port}{url}"
         webbrowser.open_new_tab(full_url)
-        print(f"已在新窗口打开: {full_url}")
-        print(f"新窗口 id: {resp['new_client_id']}（之后可用 --id 指定）")
+        print(_t("cli.win.opened_new", url=full_url))
+        print(_t("cli.win.new_id_hint", cid=resp["new_client_id"]))
     else:
         print(resp.get("message", ""))
     try:
@@ -825,17 +847,17 @@ def cmd_search(args):
             socket_path=sock,
         )
     except ConnectionError:
-        print("错误: 无法获取工程列表")
+        print(_t("cli.search.list_err"))
         sys.exit(1)
     if not list_resp.get("ok"):
-        print(f"错误: {list_resp.get('error')}")
+        print(_t("cli.err.prefix", err=list_resp.get("error")))
         sys.exit(1)
     dirs = list_resp["data"]["directories"]
 
     project_dir = Path(dirs[payload["project"]])
     index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
     if not index_file.is_file():
-        print(f"未找到索引文件: {index_file}")
+        print(_t("cli.search.index_missing", path=index_file))
         return
     data = json.loads(index_file.read_text(encoding="utf-8"))
     docs = data.get("documents", [])
@@ -863,13 +885,13 @@ def cmd_search(args):
 
     if not getattr(args, "target", None) and not resp.get("new_client_id") \
             and not resp.get("delivered") and not resp.get("reused"):
-        print("（没有可用的默认窗口，以上结果仅在终端显示）")
+        print(_t("cli.search.terminal_only_hint"))
 
 def cmd_default(args):
     """Set or show the default project (nmr set-default-project)."""
     pid = is_daemon_running()
     if not pid:
-        print("Daemon 未运行")
+        print(_t("cli.daemon.not_running"))
         sys.exit(1)
     port = _get_daemon_port()
     try:
@@ -880,13 +902,13 @@ def cmd_default(args):
             socket_path=_get_daemon_socket_path(),
         )
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
         sys.exit(1)
 
     if resp.get("ok"):
         print(resp["message"])
     else:
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         sys.exit(1)
 
 
@@ -927,61 +949,61 @@ def _resolve_dir_from_result(project_dir: Path, result: dict) -> Path | None:
 def cmd_searche(args):
     """Search and choose an entry to cd/edit source file."""
     if not _ensure_daemon():
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
 
     project_dir = Path(_resolve_project_dir(args))
     index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
     if not index_file.is_file():
-        print(f"错误: 搜索索引不存在: {index_file}")
+        print(_t("cli.searche.index_missing", path=index_file))
         sys.exit(1)
     data = json.loads(index_file.read_text(encoding="utf-8"))
     docs = data.get("documents", [])
     results = filter_search_documents(docs, args.query, limit=500)
 
     if not results:
-        print("没有搜索结果")
+        print(_t("cli.searche.no_results"))
         return
 
-    print(f"找到 {len(results)} 个结果（显示前 30 条）：")
+    print(_t("cli.searche.found_header", count=len(results)))
     shown = results[:30]
     for i, item in enumerate(shown, start=1):
         print(f"[{i}] {item.get('title', '')} ({item.get('type', '')})")
         print(f"    {item.get('path', '')}")
 
-    sel = input("选择编号（输入数字直接编辑，0 取消）: ").strip().lower()
+    sel = input(_t("cli.searche.prompt")).strip().lower()
     if not sel or sel == "0":
         return
     m = re.match(r"^(\d+)$", sel)
     if not m:
-        print("输入无效")
+        print(_t("cli.searche.invalid_input"))
         return
     idx = int(m.group(1)) - 1
     if idx < 0 or idx >= len(shown):
-        print("编号越界")
+        print(_t("cli.searche.out_of_range"))
         return
 
     chosen = shown[idx]
     if chosen.get("type") == "dir":
         dir_path = _resolve_dir_from_result(project_dir, chosen)
-        print(f"目录: {dir_path.resolve() if dir_path is not None else chosen.get('path', '')}")
+        print(_t("cli.searche.dir_result", path=dir_path.resolve() if dir_path is not None else chosen.get("path", "")))
         return
     target = _resolve_source_from_result(project_dir, chosen.get("path", ""))
     if target is None:
-        print("该结果无法映射到源文件")
+        print(_t("cli.searche.no_source_map"))
         return
 
     editor = os.environ.get("EDITOR")
     if not editor:
-        print("错误: 未设置 EDITOR 环境变量")
+        print(_t("cli.searche.no_editor_env"))
         sys.exit(1)
     try:
         editor_parts = _parse_editor_command(editor)
     except ValueError as e:
-        print(f"错误: 无法解析 EDITOR（检查引号与空格）: {e}")
+        print(_t("cli.searche.editor_parse_err", err=e))
         sys.exit(1)
     if not editor_parts:
-        print("错误: EDITOR 解析结果为空")
+        print(_t("cli.searche.editor_empty"))
         sys.exit(1)
     editor_parts = _resolve_windows_editor(editor_parts)
     cmd = editor_parts + [str(target)]
@@ -996,16 +1018,16 @@ def cmd_searche(args):
             except OSError:
                 pass
         exe = cmd[0] if cmd else editor
-        print(f"错误: 找不到编辑器「{exe}」。请确认其在 PATH 中。")
+        print(_t("cli.searche.editor_not_found", exe=exe))
         if os.name == "nt":
-            print("提示: VS Code 可设置 EDITOR=\"code --wait\"，或直接设为 code.cmd 的完整路径。")
+            print(_t("cli.searche.vscode_win_hint"))
         sys.exit(1)
 
 
 def cmd_rebuild(args):
     """重建监控工程（默认分级：只重做变化的文件），阻塞至完成并打印进度。"""
     if not _ensure_daemon():
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
     port = _get_daemon_port()
     sock = _get_daemon_socket_path()
@@ -1017,14 +1039,14 @@ def cmd_rebuild(args):
     try:
         resp = send_command(payload, port=port, timeout=30, socket_path=sock)
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
         sys.exit(1)
     if not resp.get("ok"):
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         sys.exit(1)
     job_id = resp.get("job_id")
     if job_id is None:
-        print("错误: 未返回 job_id")
+        print(_t("cli.rebuild.no_job_id"))
         sys.exit(1)
     since = 0
     while True:
@@ -1036,20 +1058,20 @@ def cmd_rebuild(args):
                 socket_path=sock,
             )
         except ConnectionError:
-            print("错误: 轮询进度时断开连接")
+            print(_t("cli.rebuild.poll_disconnected"))
             sys.exit(1)
         if not pr.get("ok"):
-            print(f"错误: {pr.get('error')}")
+            print(_t("cli.err.prefix", err=pr.get("error")))
             sys.exit(1)
         for line in pr.get("new_lines") or []:
             print(line, flush=True)
         since = pr.get("total_lines", since)
         if pr.get("done"):
             if pr.get("success") is not True:
-                err = pr.get("error") or "重建失败"
-                print(f"错误: {err}", file=sys.stderr)
+                err = pr.get("error") or _t("cli.rebuild.failed_fallback")
+                print(_t("cli.err.prefix", err=err), file=sys.stderr)
                 sys.exit(1)
-            print("重建全部完成。", flush=True)
+            print(_t("cli.rebuild.all_done"), flush=True)
             break
         time.sleep(0.15)
 
@@ -1057,7 +1079,7 @@ def cmd_rebuild(args):
 def cmd_export(args):
     """导出手机用 .html.zip（独立渲染树，不打包 .NoteManager/html）。"""
     if not _ensure_daemon():
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
     root = Path(_resolve_project_dir(args)).resolve()
     out = (
@@ -1070,7 +1092,7 @@ def cmd_export(args):
     try:
         path = export_mobile_html_zip(root, out, progress=print)
     except OSError as e:
-        print(f"错误: {e}")
+        print(_t("cli.err.prefix", err=e))
         sys.exit(1)
     print(path)
 
@@ -1082,7 +1104,7 @@ def cmd_convert(args):
     """
     note = Path(args.note).expanduser().resolve()
     if not note.is_file():
-        print(f"错误: 笔记不存在: {note}")
+        print(_t("cli.convert.note_missing", note=note))
         sys.exit(1)
     project_root = None
     if getattr(args, "project", None):
@@ -1100,14 +1122,14 @@ def cmd_convert(args):
     try:
         result = convert_note(project_root, note, args.to, options=options)
     except ConvertError as e:
-        print(f"错误: {e}")
+        print(_t("cli.err.prefix", err=e))
         sys.exit(1)
     report = result.report_text()
     if report:
         print(report)
         print()
-    kind = "目录" if args.dir else "zip"
-    print(f"已转换: {note} -> {result.output}（{kind}）")
+    kind = _t("cli.convert.kind_dir") if args.dir else "zip"
+    print(_t("cli.convert.done", note=note, output=result.output, kind=kind))
 
 
 def _downloads_dir() -> Path:
@@ -1142,14 +1164,14 @@ def _convert_project_dir(spec: str) -> str:
     for d in dirs:
         if Path(d).name == spec:
             return d
-    print(f"错误: 找不到工程 {spec}")
+    print(_t("cli.convert.proj_not_found", spec=spec))
     sys.exit(1)
 
 
 def cmd_view(args):
     """Open a source file in the main (or specified) browser page."""
     if not _ensure_daemon():
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
     src = str(Path(args.file).expanduser().resolve())
     port = _get_daemon_port()
@@ -1170,10 +1192,10 @@ def cmd_view(args):
             socket_path=_get_daemon_socket_path(),
         )
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
         sys.exit(1)
     if not resp.get("ok"):
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         _print_web_clients_hint(resp.get("clients"))
         sys.exit(1)
 
@@ -1182,16 +1204,16 @@ def cmd_view(args):
         url = resp.get("new_url") or resp.get("url")
         full_url = f"http://localhost:{web_port}{url}"
         webbrowser.open_new_tab(full_url)
-        print(f"已在新窗口打开: {full_url}")
-        print(f"新窗口 id: {resp['new_client_id']}（之后可用 --id 指定）")
+        print(_t("cli.win.opened_new", url=full_url))
+        print(_t("cli.win.new_id_hint", cid=resp["new_client_id"]))
         return
 
     if resp.get("delivered") or resp.get("reused"):
-        print(resp.get("message", "已发送查看请求"))
+        print(resp.get("message", _t("cli.win.sent_view")))
         return
 
     if getattr(args, "target", None):
-        print(resp.get("message", f"窗口 {args.target} 不可用"))
+        print(resp.get("message", _t("cli.win.target_unavailable", target=args.target)))
         _print_web_clients_hint(resp.get("clients"), directories=None)
         return
 
@@ -1200,24 +1222,24 @@ def cmd_view(args):
     if url:
         full_url = f"http://localhost:{web_port}{url}"
         webbrowser.open_new_tab(full_url)
-        print(f"已在浏览器打开: {full_url}")
+        print(_t("cli.win.opened_browser", url=full_url))
         if resp.get("message"):
             print(resp.get("message"))
     else:
-        print(resp.get("message", "没有可用的窗口"))
+        print(resp.get("message", _t("cli.win.none_available")))
 
 
 def cmd_temp(args):
     """List or clean temporary-page records through the daemon."""
     if not _ensure_daemon():
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
     op = getattr(args, "temp_op", None) or "list"
     payload = {"cmd": "temp", "op": op}
     if op == "delete":
         pattern = str(getattr(args, "pattern", "") or "")
         if not pattern:
-            print("错误: delete 需要 pattern（* 表示全部，建议加引号）")
+            print(_t("cli.temp.delete_need_pattern"))
             sys.exit(1)
         payload["pattern"] = pattern
     try:
@@ -1228,39 +1250,39 @@ def cmd_temp(args):
             socket_path=_get_daemon_socket_path(),
         )
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
         sys.exit(1)
     if not resp.get("ok"):
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         sys.exit(1)
     if op == "list":
         items = resp.get("items") or []
         if not items:
-            print("没有临时页面记录")
+            print(_t("cli.temp.empty"))
             return
-        print(f"临时页面 ({len(items)}):")
+        print(_t("cli.temp.header", count=len(items)))
         for item in items:
             flags = []
             if item.get("open"):
-                flags.append("正在打开")
+                flags.append(_t("cli.temp.flag_open"))
             if not item.get("source_exists"):
-                flags.append("源文件不存在")
+                flags.append(_t("cli.temp.flag_missing"))
             suffix = " [" + " / ".join(flags) + "]" if flags else ""
             print(f"  {item.get('key')}  {item.get('title')}{suffix}")
-            print(f"      源: {item.get('source_path')}")
+            print(_t("cli.temp.source_line", path=item.get("source_path")))
         return
     deleted = resp.get("deleted") or []
     skipped = resp.get("skipped_open") or []
-    message = f"已删除 {len(deleted)} 条临时记录"
+    message = _t("cli.temp.deleted_count", count=len(deleted))
     if skipped:
-        message += f"；跳过 {len(skipped)} 条正在打开的记录"
+        message += _t("cli.temp.skipped_open", count=len(skipped))
     print(message)
 
 
 def cmd_main(args):
     """Show or change the default window used by view/search (nmr set-default-window)."""
     if not is_daemon_running():
-        print("Daemon 未运行")
+        print(_t("cli.daemon.not_running"))
         sys.exit(1)
     port = _get_daemon_port()
     try:
@@ -1271,24 +1293,24 @@ def cmd_main(args):
             socket_path=_get_daemon_socket_path(),
         )
     except ConnectionError:
-        print("错误: 无法连接 Daemon")
+        print(_t("cli.daemon.connect_failed"))
         sys.exit(1)
     if not resp.get("ok"):
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         _print_web_clients_hint(resp.get("clients"))
         sys.exit(1)
     print(resp.get("message", ""))
     if not args.client:
         _print_web_clients_hint(resp.get("clients"))
         if resp.get("main_client") and not resp.get("main_connected"):
-            print("  默认窗口正在换页重连宽限期内。")
+            print(_t("cli.win.main_grace_hint"))
 
 
 def _cmd_diag_import(target: Path, args=None) -> None:
     """quickfix 清单 → 注册为临时列表（daemon 内存，不碰任何工程），再像 nmr view 一样
     打开第一条可解析记录的目标笔记，URL 带 qf=adhoc:<id>（见 docs/quickfix-diagnostics.md）。"""
     if not _ensure_daemon():
-        print("错误: 无法启动 Daemon")
+        print(_t("cli.daemon.start_failed"))
         sys.exit(1)
     text = target.read_text(encoding="utf-8") if target.is_file() else ""
     port, sock = _get_daemon_port(), _get_daemon_socket_path()
@@ -1297,38 +1319,38 @@ def _cmd_diag_import(target: Path, args=None) -> None:
         try:
             return send_command(payload, port=port, timeout=8, socket_path=sock)
         except ConnectionError:
-            print("错误: 无法连接 Daemon")
+            print(_t("cli.daemon.connect_failed"))
             sys.exit(1)
 
     if getattr(args, "list_lists", False):
         resp = call({"cmd": "quickfix", "op": "list"})
         for item in resp.get("lists") or []:
-            print(f"{item['id']}  {item['count']} 条  {item['created']}")
+            print(_t("cli.diag.list_item", id=item["id"], count=item["count"], created=item["created"]))
         if not resp.get("lists"):
-            print("没有临时列表")
+            print(_t("cli.diag.no_lists"))
         return
     drop = getattr(args, "drop", None)
     if drop:
         resp = call({"cmd": "quickfix", "op": "drop", "id": drop})
-        print("已丢弃" if resp.get("ok") else f"错误: {resp.get('error')}")
+        print(_t("cli.diag.dropped") if resp.get("ok") else _t("cli.err.prefix", err=resp.get("error")))
         return
 
     from notemanager.review import parse_quickfix
     records = parse_quickfix(text)
     resp = call({"cmd": "quickfix", "op": "register", "text": text, "base": str(Path.cwd())})
     if not resp.get("ok"):
-        print(f"错误: {resp.get('error')}")
+        print(_t("cli.err.prefix", err=resp.get("error")))
         sys.exit(1)
     qid = resp["id"]
     n = {"error": 0, "warn": 0, "info": 0}
     for r in records:
         n[r.level] = n.get(r.level, 0) + 1
-    print(f"已注册临时列表 {qid}：{len(records)} 条（error {n['error']} · warn {n['warn']} · info {n['info']}）")
+    print(_t("cli.diag.registered", qid=qid, total=len(records), err=n["error"], warn=n["warn"], info=n["info"]))
     unmatched = resp.get("unmatched") or []
     if resp.get("relocated"):
-        print(f"行号按锚点校正：{resp['relocated']} 条")
+        print(_t("cli.diag.relocated", count=resp["relocated"]))
     if unmatched:
-        print(f"锚点在文件里找不到（行号按清单原样，可能定位不准）：{len(unmatched)} 条")
+        print(_t("cli.diag.unmatched", count=len(unmatched)))
         for line in unmatched[:5]:
             print(f"  {line}")
     paths = []
@@ -1350,21 +1372,22 @@ def _cmd_diag_import(target: Path, args=None) -> None:
     kinds = {}
     for tg in targets.values():
         kinds[tg["kind"]] = kinds.get(tg["kind"], 0) + 1
-    print("目标解析：" + "，".join(f"{k} {v}" for k, v in kinds.items()) + f"（共 {len(paths)} 个文件）")
+    sep_comma = ", " if i18n.get_language() == "en" else "，"
+    print(_t("cli.diag.targets", kinds=sep_comma.join(f"{k} {v}" for k, v in kinds.items()), total=len(paths)))
     if getattr(args, "no_open", False):
         return
     first = next((r for r in records if r.level in ("error", "warn") and targets.get(r.path, {}).get("url")), None) or \
         next((r for r in records if targets.get(r.path, {}).get("url")), None)
     if not first:
-        print("提示: 没有能打开的目标（路径不在任何监控目录，也不在当前目录下）")
+        print(_t("cli.diag.no_openable"))
         return
     tg = targets[first.path]
     query = f"qf=adhoc:{qid}&nm_path={first.path}" + (f"&nm_line={first.line}" if first.line else "")
     resp = call({"cmd": "view", "file": tg.get("abs") or first.path, "query": query})
     if resp.get("ok"):
-        print(f"已在 Web UI 打开: {first.path}（quickfix 列表模式）")
+        print(_t("cli.diag.opened_webui", path=first.path))
     else:
-        print(f"提示: 未能打开页面: {resp.get('error')}")
+        print(_t("cli.diag.open_failed", err=resp.get("error")))
 
 
 def cmd_diag(args):
@@ -1378,11 +1401,11 @@ def cmd_diag(args):
         _cmd_diag_import(Path("."), args)
         return
     if not args.file:
-        print("错误: 请提供源文件路径或 quickfix 清单文件（或 --list / --drop）")
+        print(_t("cli.diag.need_file"))
         sys.exit(1)
     target = Path(args.file).expanduser().resolve()
     if not target.exists():
-        print(f"错误: 文件不存在: {args.file}")
+        print(_t("cli.diag.file_missing", path=args.file))
         sys.exit(1)
     cfg = _load_config_safe()
     try:
@@ -1400,16 +1423,16 @@ def cmd_diag(args):
             continue
         diag_file = root / ".NoteManager" / "html" / "_diag" / rel.with_suffix(".txt")
         if not diag_file.exists():
-            print(f"{rel} 尚无评审记录（尚未构建？先执行 nmr rebuild）")
+            print(_t("cli.diag.no_records", rel=rel))
             sys.exit(0)
         lines = diag_file.read_text(encoding="utf-8").splitlines()
         if args.level != "all":
             lines = [ln for ln in lines if f": {args.level}: " in ln]
         if lines:
             print("\n".join(lines))
-        print(f"-- {len(lines)} 条记录  ({diag_file})")
+        print(_t("cli.diag.record_count", count=len(lines), path=diag_file))
         return
-    print(f"错误: 文件不在任何监控目录内: {args.file}")
+    print(_t("cli.diag.not_in_watched", path=args.file))
     sys.exit(1)
 
 
@@ -1418,18 +1441,18 @@ def cmd_check(args):
     fmt = args.format.lower()
     scope = args.only.lower()
     if scope not in CHECK_SCOPES:
-        print(f"错误: 不支持的检查范围: {scope}")
+        print(_t("cli.check.bad_scope", scope=scope))
         sys.exit(1)
 
     if args.stdin:
         if args.file:
-            print("错误: 使用 --stdin 时不能同时提供文件路径")
+            print(_t("cli.check.stdin_with_file"))
             sys.exit(1)
         if fmt == "auto":
-            print("错误: 使用 --stdin 时必须通过 --format 指定输入格式（md/rst/mermaid/math）")
+            print(_t("cli.check.stdin_need_fmt"))
             sys.exit(1)
         if fmt not in INPUT_FORMATS:
-            print(f"错误: 不支持的输入格式: {fmt}")
+            print(_t("cli.check.bad_fmt", fmt=fmt))
             sys.exit(1)
         content = sys.stdin.read()
         from notemanager.checker import check_text
@@ -1438,20 +1461,20 @@ def cmd_check(args):
         source_label = "<stdin>"
     else:
         if not args.file:
-            print("错误: 请提供要检查的文件路径，或使用 --stdin 从标准输入读取")
+            print(_t("cli.check.need_input"))
             sys.exit(1)
         path = Path(args.file).expanduser()
         if not path.exists():
-            print(f"错误: 文件不存在: {path}")
+            print(_t("cli.diag.file_missing", path=path))
             sys.exit(1)
         if fmt not in {"auto", *INPUT_FORMATS}:
-            print(f"错误: 不支持的输入格式: {fmt}")
+            print(_t("cli.check.bad_fmt", fmt=fmt))
             sys.exit(1)
         diags = check_file_with_options(path, input_format=fmt, scope=scope)
         source_label = str(path)
 
     if not diags:
-        print(f"OK: {source_label} 没有检测到渲染语法问题")
+        print(_t("cli.check.ok", source=source_label))
         return
 
     for diag in diags:
@@ -1459,236 +1482,243 @@ def cmd_check(args):
     sys.exit(1)
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
     """命令行解析器（单独成函数，测试用它核对 SKILL.md / 帮助文档里写的命令都存在）。"""
+    def h(key: str) -> str:
+        return _t(key, lang=lang)
+
     parser = argparse.ArgumentParser(
         prog="notemanager",
-        description="本地笔记管理工具",
+        description=h("cli.app.description"),
     )
     parser.add_argument(
         "--version",
         action="version",
         version=f"NoteManager {__version__}",
-        help="显示 NoteManager 版本并退出",
+        help=h("cli.opt.version.help"),
     )
-    subparsers = parser.add_subparsers(dest="command", help="可用命令")
+    parser.add_argument(
+        "--lang",
+        choices=["zh", "en"],
+        default=None,
+        help=h("cli.opt.lang.help"),
+    )
+    subparsers = parser.add_subparsers(dest="command", help=h("cli.subcommands.help"))
 
-    start_p = subparsers.add_parser("start", help="启动后台 daemon")
+    start_p = subparsers.add_parser("start", help=h("cli.help.start"))
     start_p.add_argument("--port", type=int, default=0,
-                         help="TCP 端口（默认 19832；--restart 时默认沿用当前 daemon）")
+                         help=h("cli.help.start.port"))
     start_p.add_argument("--web-port", type=int, default=0,
-                         help="Web UI 端口（默认 19833；--restart 时默认沿用当前 daemon）")
+                         help=h("cli.help.start.web_port"))
     start_p.add_argument("--restart", "-r", action="store_true",
-                         help="先停止当前 daemon，再用相同端口启动新实例")
-    subparsers.add_parser("stop", help="停止后台 daemon")
-    subparsers.add_parser("launch", help="启动 daemon 并打开 Web UI")
+                         help=h("cli.help.start.restart"))
+    subparsers.add_parser("stop", help=h("cli.help.stop"))
+    subparsers.add_parser("launch", help=h("cli.help.launch"))
     desktop_p = subparsers.add_parser(
         "desktop",
-        help="安装/卸载 Windows 桌面集成（图标、右键菜单、用户 PATH）",
+        help=h("cli.help.desktop"),
     )
     desktop_sub = desktop_p.add_subparsers(dest="desktop_action")
 
     desktop_install_p = desktop_sub.add_parser(
-        "install", help="安装桌面集成功能（默认全部）"
+        "install", help=h("cli.help.desktop.install")
     )
     desktop_install_p.add_argument(
         "--features",
         default="all",
         metavar="LIST",
-        help="要安装的功能：all、icon、context-menu、path，可逗号分隔",
+        help=h("cli.help.desktop.install_features"),
     )
-    desktop_install_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
-    desktop_install_p.add_argument("--force", action="store_true", help="覆盖同名的非 NoteManager 项")
+    desktop_install_p.add_argument("--dry-run", action="store_true", help=h("cli.help.dry_run"))
+    desktop_install_p.add_argument("--force", action="store_true", help=h("cli.help.desktop.force_install"))
 
     desktop_uninstall_p = desktop_sub.add_parser(
-        "uninstall", help="卸载桌面集成功能（默认全部）"
+        "uninstall", help=h("cli.help.desktop.uninstall")
     )
     desktop_uninstall_p.add_argument(
         "--features",
         default="all",
         metavar="LIST",
-        help="要卸载的功能：all、icon、context-menu、path，可逗号分隔",
+        help=h("cli.help.desktop.uninstall_features"),
     )
-    desktop_uninstall_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
-    desktop_uninstall_p.add_argument("--yes", "-y", action="store_true", help="不询问，直接卸载")
-    desktop_uninstall_p.add_argument("--force", action="store_true", help="删除同名的非 NoteManager 项")
+    desktop_uninstall_p.add_argument("--dry-run", action="store_true", help=h("cli.help.dry_run"))
+    desktop_uninstall_p.add_argument("--yes", "-y", action="store_true", help=h("cli.help.desktop.yes"))
+    desktop_uninstall_p.add_argument("--force", action="store_true", help=h("cli.help.desktop.force_uninstall"))
 
-    desktop_status_p = desktop_sub.add_parser("status", help="查看桌面集成安装状态")
-    desktop_status_p.add_argument("--json", action="store_true", help="以 JSON 输出")
+    desktop_status_p = desktop_sub.add_parser("status", help=h("cli.help.desktop.status"))
+    desktop_status_p.add_argument("--json", action="store_true", help=h("cli.help.json"))
 
-    desktop_icon_p = desktop_sub.add_parser("icon", help="导出多尺寸吉祥物图标")
+    desktop_icon_p = desktop_sub.add_parser("icon", help=h("cli.help.desktop.icon"))
     desktop_icon_p.add_argument(
-        "--output", "-o", default="notemanager.ico", help="输出路径（默认当前目录 notemanager.ico）"
+        "--output", "-o", default="notemanager.ico", help=h("cli.help.desktop.icon_output")
     )
 
     skill_p = subparsers.add_parser(
         "skill",
-        help="安装/卸载随包的 Agent Skill：refer-to-code（位置清单格式）+ nmr（展示、自检、nmr diag）",
+        help=h("cli.help.skill"),
     )
     skill_sub = skill_p.add_subparsers(dest="skill_action")
-    skill_install_p = skill_sub.add_parser("install", help="复制到 ~/.agents/skills/<name>")
+    skill_install_p = skill_sub.add_parser("install", help=h("cli.help.skill.install"))
     skill_install_p.add_argument("--project", action="store_true",
-                                 help="装到当前仓库的 .agents/skills/（找不到仓库就用当前目录）")
-    skill_install_p.add_argument("--dir", metavar="DIR", help="装到指定目录（skills 根目录）")
-    skill_install_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
-    skill_install_p.add_argument("--quiet", "-q", action="store_true", help="不打印各 agent 位置提示")
-    skill_uninstall_p = skill_sub.add_parser("uninstall", help="删除已安装的随包 skill 目录")
-    skill_uninstall_p.add_argument("--dir", metavar="DIR", help="只删指定 skills 根目录下的")
-    skill_uninstall_p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
-    skill_status_p = skill_sub.add_parser("status", help="查看安装状态")
-    skill_status_p.add_argument("--json", action="store_true", help="以 JSON 输出")
+                                 help=h("cli.help.skill.project"))
+    skill_install_p.add_argument("--dir", metavar="DIR", help=h("cli.help.skill.dir"))
+    skill_install_p.add_argument("--dry-run", action="store_true", help=h("cli.help.dry_run"))
+    skill_install_p.add_argument("--quiet", "-q", action="store_true", help=h("cli.help.skill.quiet"))
+    skill_uninstall_p = skill_sub.add_parser("uninstall", help=h("cli.help.skill.uninstall"))
+    skill_uninstall_p.add_argument("--dir", metavar="DIR", help=h("cli.help.skill.uninstall_dir"))
+    skill_uninstall_p.add_argument("--dry-run", action="store_true", help=h("cli.help.dry_run"))
+    skill_status_p = skill_sub.add_parser("status", help=h("cli.help.skill.status"))
+    skill_status_p.add_argument("--json", action="store_true", help=h("cli.help.json"))
 
-    status_p = subparsers.add_parser("status", help="查看 daemon、项目与 Web 页面状态")
-    status_p.add_argument("--json", action="store_true", help="以 JSON 输出完整状态")
+    status_p = subparsers.add_parser("status", help=h("cli.help.status"))
+    status_p.add_argument("--json", action="store_true", help=h("cli.help.status.json"))
 
-    add_p = subparsers.add_parser("add", help="添加目录到监控")
-    add_p.add_argument("directory", help="要监控的目录路径")
-    add_p.add_argument("--port", type=int, default=0, help="TCP 端口")
-    add_p.add_argument("--web-port", type=int, default=0, help="Web UI 端口")
+    add_p = subparsers.add_parser("add", help=h("cli.help.add"))
+    add_p.add_argument("directory", help=h("cli.help.add.dir"))
+    add_p.add_argument("--port", type=int, default=0, help=h("cli.help.add.port"))
+    add_p.add_argument("--web-port", type=int, default=0, help=h("cli.help.add.web_port"))
 
-    reload_p = subparsers.add_parser("reload", help="重读配置文件并套用（即时项生效，启动参数提示重启）")
+    subparsers.add_parser("reload", help=h("cli.help.reload"))
 
-    rm_p = subparsers.add_parser("remove", help="移除目录监控")
-    rm_p.add_argument("directory", help="要移除的目录路径")
+    rm_p = subparsers.add_parser("remove", help=h("cli.help.remove"))
+    rm_p.add_argument("directory", help=h("cli.help.remove.dir"))
 
-    subparsers.add_parser("list", help="列出所有监控中的目录")
+    subparsers.add_parser("list", help=h("cli.help.list"))
 
     rebuild_p = subparsers.add_parser(
         "rebuild",
-        help="兜底重建（监控看不到的变化：样式/脚本/模板、停机期间的编辑等）；--full 强制整工程重建",
+        help=h("cli.help.rebuild"),
     )
     rebuild_p.add_argument(
         "--project",
         "-p",
-        help="仅重建指定工程（编号或目录名）；省略则重建全部监控目录",
+        help=h("cli.help.rebuild.project"),
     )
     rebuild_p.add_argument(
         "--full", action="store_true",
-        help="整工程重建（所有页面重新渲染）。默认只重做新增/修改/删除的文件，"
-             "变化太多或渲染器、模板、样式变过时才自动退回整工程重建",
+        help=h("cli.help.rebuild.full"),
     )
 
     export_p = subparsers.add_parser(
         "export",
-        help="导出手机本地管家用 .html.zip（仅阅读与离线索引查找，不含编辑与 grep）",
+        help=h("cli.help.export"),
     )
     export_p.add_argument(
         "--project",
         "-p",
-        help="指定工程（编号或目录名）；省略则用默认工程或列表第 0 项",
+        help=h("cli.help.export.project"),
     )
     export_p.add_argument(
         "--output",
         "-o",
         dest="output",
-        help="输出 zip 路径；默认当前目录下 <工程目录名>.html.zip",
+        help=h("cli.help.export.output"),
     )
 
     convert_p = subparsers.add_parser(
         "convert",
-        help="把一篇笔记转成 md 或 rst（图片随 zip 打包；:nmr convert 在页面命令栏同样可用）",
+        help=h("cli.help.convert"),
     )
-    convert_p.add_argument("note", help="要转换的笔记路径（.rst 或 .md）")
-    convert_p.add_argument("--to", required=True, choices=["md", "rst"], help="目标格式")
+    convert_p.add_argument("note", help=h("cli.help.convert.note"))
+    convert_p.add_argument("--to", required=True, choices=["md", "rst"], help=h("cli.help.convert.to"))
     convert_p.add_argument(
         "--output", "-o", dest="output",
-        help="产物路径：默认当前目录下 <笔记名>.<格式>.zip；--dir 时是目录",
+        help=h("cli.help.convert.output"),
     )
-    convert_p.add_argument("--dir", action="store_true", help="直接写出目录，不打包 zip")
+    convert_p.add_argument("--dir", action="store_true", help=h("cli.help.convert.dir"))
     convert_p.add_argument(
         "--links", choices=["foot", "inline"], default="foot",
-        help="跨笔记链接的说明放哪：foot（文末一段，默认）或 inline（每处行内标注）",
+        help=h("cli.help.convert.links"),
     )
-    convert_p.add_argument("--keep-docinfo", action="store_true", help="保留文档信息头（默认删除）")
+    convert_p.add_argument("--keep-docinfo", action="store_true", help=h("cli.help.convert.keep_docinfo"))
     convert_p.add_argument(
         "--static-images", dest="static_images", default="auto",
         choices=["auto", "png", "svg", "off"],
-        help="动态图和标注图怎么输出：auto（默认，mermaid 画成 SVG、标注图光栅化成 PNG）、"
-             "png / svg（指定图片格式）、off（保持原样：mermaid 代码块、合并 SVG）",
+        help=h("cli.help.convert.static_images"),
     )
     convert_p.add_argument(
         "--downloads", action="store_true",
-        help="没给 -o 时把产物放到下载目录（页面命令栏 :nmr convert %% 会自动带上），而不是当前目录",
+        help=h("cli.help.convert.downloads"),
     )
     convert_p.add_argument(
         "--project", "-p",
-        help="笔记所在工程（编号或目录）；省略则按配置的工程目录自动判断",
+        help=h("cli.help.convert.project"),
     )
 
-    search_p = subparsers.add_parser("search", help="在 Web UI 中搜索并显示结果")
+    search_p = subparsers.add_parser("search", help=h("cli.help.search"))
     search_p.add_argument(
         "query",
-        help="搜索关键词（正则）；grep: 为全局正文块搜索，chapter:/label:/ 等仅当前工程",
+        help=h("cli.help.search.query"),
     )
-    search_p.add_argument("--project", "-p", help="指定工程 (编号或目录名)")
+    search_p.add_argument("--project", "-p", help=h("cli.help.project_opt"))
     search_target = search_p.add_mutually_exclusive_group()
-    search_target.add_argument("--id", dest="target", help="发送到指定在线窗口 id（可用唯一前缀；不存在或无响应时报错）")
+    search_target.add_argument("--id", dest="target", help=h("cli.help.win_id"))
     search_target.add_argument(
         "--new", nargs="?", const="", default=None, metavar="ID",
-        help="在新窗口中打开搜索结果；可跟自定义窗口 id，已存在则直接复用该窗口；可计数窗口达到 max_windows 上限时复用最旧窗口并换成该 id",
+        help=h("cli.help.search.new"),
     )
-    searche_p = subparsers.add_parser("searche", help="搜索并交互选择后进入目录或编辑")
+    searche_p = subparsers.add_parser("searche", help=h("cli.help.searche"))
     searche_p.add_argument(
         "query",
-        help="搜索关键词（正则）；grep: 为当前工程正文块全局搜索",
+        help=h("cli.help.searche.query"),
     )
-    searche_p.add_argument("--project", "-p", help="指定工程 (编号或目录名)")
-    view_p = subparsers.add_parser("view", help="在 Web UI 查看指定 md/rst/txt 文件或源码文件（可用 文件#L11-28 定位行/范围）")
-    view_p.add_argument("file", help="要查看的 md/rst/txt 文件路径")
+    searche_p.add_argument("--project", "-p", help=h("cli.help.project_opt"))
+    view_p = subparsers.add_parser("view", help=h("cli.help.view"))
+    view_p.add_argument("file", help=h("cli.help.view.file"))
     view_p.add_argument(
         "--temp",
         action="store_true",
-        help="即使文件属于已监控工程，也强制使用临时单文件页渲染",
+        help=h("cli.help.view.temp"),
     )
     view_target = view_p.add_mutually_exclusive_group()
-    view_target.add_argument("--id", dest="target", help="发送到指定在线窗口 id（可用唯一前缀；不存在或无响应时报错）")
+    view_target.add_argument("--id", dest="target", help=h("cli.help.win_id"))
     view_target.add_argument(
         "--new", nargs="?", const="", default=None, metavar="ID",
-        help="在新窗口中打开；可跟自定义窗口 id，已存在则直接复用该窗口；可计数窗口达到 max_windows 上限时复用最旧窗口并换成该 id",
+        help=h("cli.help.view.new"),
     )
 
-    check_p = subparsers.add_parser("check", help="检查文件或标准输入中的渲染语法问题")
-    check_p.add_argument("file", nargs="?", help="要检查的文件路径（md/rst）。若使用 --stdin 可省略")
-    check_p.add_argument("--stdin", action="store_true", help="从标准输入读取内容进行检查")
+    check_p = subparsers.add_parser("check", help=h("cli.help.check"))
+    check_p.add_argument("file", nargs="?", help=h("cli.help.check.file"))
+    check_p.add_argument("--stdin", action="store_true", help=h("cli.help.check.stdin"))
     check_p.add_argument(
         "--format",
         default="auto",
         choices=["auto", "md", "rst", "mermaid", "math"],
-        help="输入格式：auto(仅文件)、md、rst、mermaid(纯 mermaid 文本)、math(纯数学片段)",
+        help=h("cli.help.check.format"),
     )
     check_p.add_argument(
         "--only",
         default="all",
         choices=["all", "math", "mermaid"],
-        help="检查范围：all(默认)、math(仅数学)、mermaid(仅 mermaid)。仅对 md 输入生效。",
+        help=h("cli.help.check.only"),
     )
 
-    diag_p = subparsers.add_parser("diag", help="诊断：打印源文件的构建期记录；quickfix 清单则注册为临时列表并在 Web UI 打开")
+    diag_p = subparsers.add_parser("diag", help=h("cli.help.diag"))
     diag_p.add_argument("file", nargs="?", default="",
-                        help="源文件路径（md/rst，打印其构建期记录）或 quickfix 清单文件（注册为临时列表并打开）")
-    diag_p.add_argument("--list", dest="list_lists", action="store_true", help="列出当前的临时 quickfix 列表")
-    diag_p.add_argument("--drop", metavar="ID", help="丢弃一个临时 quickfix 列表")
+                        help=h("cli.help.diag.file"))
+    diag_p.add_argument("--list", dest="list_lists", action="store_true", help=h("cli.help.diag.list"))
+    diag_p.add_argument("--drop", metavar="ID", help=h("cli.help.diag.drop"))
     diag_p.add_argument("--level", default="all", choices=["all", "error", "warn", "info"],
-                        help="只显示某一级别")
-    diag_p.add_argument("--no-open", action="store_true", help="注册后不在 Web UI 中打开页面")
-    temp_p = subparsers.add_parser("temp", help="查看或清理临时页面记录（只删记录，不删源文件）")
+                        help=h("cli.help.diag.level"))
+    diag_p.add_argument("--no-open", action="store_true", help=h("cli.help.diag.no_open"))
+    temp_p = subparsers.add_parser("temp", help=h("cli.help.temp"))
     temp_sub = temp_p.add_subparsers(dest="temp_op")
-    temp_sub.add_parser("list", help="列出临时页面记录")
-    temp_sub.add_parser("clean", help="清理源文件已不存在的记录")
-    temp_sub.add_parser("clear", help="清空临时记录（正在打开的会跳过）")
-    temp_del = temp_sub.add_parser("delete", help="按 pattern 删除记录（* 表示全部，建议加引号）")
-    temp_del.add_argument("pattern", help="匹配源路径、标题或唯一键；* 为全部")
+    temp_sub.add_parser("list", help=h("cli.help.temp.list"))
+    temp_sub.add_parser("clean", help=h("cli.help.temp.clean"))
+    temp_sub.add_parser("clear", help=h("cli.help.temp.clear"))
+    temp_del = temp_sub.add_parser("delete", help=h("cli.help.temp.delete"))
+    temp_del.add_argument("pattern", help=h("cli.help.temp.pattern"))
     # 名字直接说出动作与对象（docs/窗口管理设计.md §2.5）；旧名 default / main 由 main() 在
     # argparse 之前改名，照常可用但不出现在 --help 里。
     default_p = subparsers.add_parser(
-        "set-default-project", help="查看或设置默认工程（工程编号、目录名或路径；省略则查看）")
+        "set-default-project", help=h("cli.help.set_default_project"))
     default_p.add_argument("project", nargs="?", default="",
-                           help="工程编号、目录名或路径 (省略则查看当前默认)")
+                           help=h("cli.help.set_default_project.arg"))
     main_p = subparsers.add_parser(
         "set-default-window",
-        help="查看或设置默认窗口：view/search 不带 --id 时的目标（窗口 id 或唯一前缀；省略则查看）")
+        help=h("cli.help.set_default_window"))
     main_p.add_argument("client", nargs="?", default="",
-                        help="窗口 id（可用唯一前缀）；省略则查看当前默认窗口与窗口列表")
+                        help=h("cli.help.set_default_window.arg"))
 
     # Hidden entry point used by Explorer context-menu verbs.  Handling it
     # before argparse keeps it out of the user-facing help.
@@ -1710,7 +1740,23 @@ def build_parser() -> argparse.ArgumentParser:
 COMMAND_ALIASES = LEGACY_COMMAND_ALIASES
 
 
-def _format_aliases_epilog(aliases) -> str:
+def _extract_cli_lang_override(argv: list[str]) -> str | None:
+    """Pre-scan argv for `--lang <zh|en>` or `--lang=<zh|en>` before building argparse help."""
+    for idx, tok in enumerate(argv):
+        if tok == "--":
+            break
+        if tok == "--lang" and idx + 1 < len(argv):
+            mode = i18n.normalize_lang_mode(argv[idx + 1])
+            if mode in i18n.SUPPORTED_LANGS:
+                return mode
+        elif tok.startswith("--lang="):
+            mode = i18n.normalize_lang_mode(tok.split("=", 1)[1])
+            if mode in i18n.SUPPORTED_LANGS:
+                return mode
+    return None
+
+
+def _format_aliases_epilog(aliases, *, lang: str | None = None) -> str:
     """把当前配置中合法的命令别名整理为 --help 末尾提示段。"""
     if not isinstance(aliases, dict) or not aliases:
         return ""
@@ -1725,7 +1771,7 @@ def _format_aliases_epilog(aliases) -> str:
     if not rows:
         return ""
     width = max(18, min(28, max(len(name) for name, _ in rows) + 2))
-    lines = ["自定义命令别名 (~/.NoteManager/config.json):"]
+    lines = [_t("cli.epilog.aliases_title", lang=lang)]
     for name, val in rows:
         lines.append(f"  {name.ljust(width)} {val}")
     return "\n".join(lines)
@@ -1737,49 +1783,73 @@ def main(argv: list[str] | None = None):
     argv = list(argv)
     cfg, cfg_err = _load_config_with_error()
     i18n.set_configured_language(cfg.get("language") if isinstance(cfg, dict) else None)
-    parser = build_parser()
-    aliases = extract_aliases(cfg)
-    epilog = _format_aliases_epilog(aliases)
-    if epilog:
-        parser.formatter_class = argparse.RawDescriptionHelpFormatter
-        parser.epilog = epilog
-    if argv and not argv[0].startswith("-") and argv[0] not in RESERVED_COMMANDS and cfg_err is not None:
-        print(f"提示: 读取配置文件失败（{cfg_err}），自定义命令别名未加载", file=sys.stderr)
+    cli_lang = _extract_cli_lang_override(argv)
+    if cli_lang is not None:
+        i18n.set_default_language(cli_lang)
     try:
-        argv = expand_command_alias(argv, aliases)
-    except AliasExpansionError as e:
-        print(f"错误: {e}", file=sys.stderr)
-        sys.exit(2)
-    args = parser.parse_args(argv)
-    commands = {
-        "start": cmd_start,
-        "stop": cmd_stop,
-        "launch": cmd_launch,
-        "desktop": cmd_desktop,
-        "skill": cmd_skill,
-        "status": cmd_status,
-        "add": cmd_add,
-        "remove": cmd_remove,
-        "reload": cmd_reload,
-        "list": cmd_list,
-        "rebuild": cmd_rebuild,
-        "export": cmd_export,
-        "convert": cmd_convert,
-        "search": cmd_search,
-        "searche": cmd_searche,
-        "view": cmd_view,
-        "check": cmd_check,
-        "diag": cmd_diag,
-        "set-default-project": cmd_default,
-        "set-default-window": cmd_main,
-        "temp": cmd_temp,
-    }
-    handler = commands.get(args.command)
-    if handler:
-        handler(args)
-    else:
-        parser.print_help()
-        sys.exit(0)
+        active_lang = cli_lang or i18n.get_language()
+        parser = build_parser(lang=active_lang)
+        aliases = extract_aliases(cfg)
+        epilog = _format_aliases_epilog(aliases, lang=active_lang)
+        if epilog:
+            parser.formatter_class = argparse.RawDescriptionHelpFormatter
+            parser.epilog = epilog
+        # Expand alias on the first positional subcommand (even when preceded by --lang zh/en)
+        cmd_idx = 0
+        while cmd_idx < len(argv):
+            if argv[cmd_idx] == "--lang" and cmd_idx + 1 < len(argv):
+                cmd_idx += 2
+                continue
+            if argv[cmd_idx].startswith("--lang="):
+                cmd_idx += 1
+                continue
+            break
+        if (
+            cmd_idx < len(argv)
+            and not argv[cmd_idx].startswith("-")
+            and argv[cmd_idx] not in RESERVED_COMMANDS
+            and cfg_err is not None
+        ):
+            print(_t("cli.warn.config_read_failed_no_alias", lang=active_lang, err=cfg_err), file=sys.stderr)
+        try:
+            if cmd_idx < len(argv):
+                argv = argv[:cmd_idx] + expand_command_alias(argv[cmd_idx:], aliases)
+        except AliasExpansionError as e:
+            print(_t("cli.err.prefix", lang=active_lang, err=e), file=sys.stderr)
+            sys.exit(2)
+        args = parser.parse_args(argv)
+        commands = {
+            "start": cmd_start,
+            "stop": cmd_stop,
+            "launch": cmd_launch,
+            "desktop": cmd_desktop,
+            "skill": cmd_skill,
+            "status": cmd_status,
+            "add": cmd_add,
+            "remove": cmd_remove,
+            "reload": cmd_reload,
+            "list": cmd_list,
+            "rebuild": cmd_rebuild,
+            "export": cmd_export,
+            "convert": cmd_convert,
+            "search": cmd_search,
+            "searche": cmd_searche,
+            "view": cmd_view,
+            "check": cmd_check,
+            "diag": cmd_diag,
+            "set-default-project": cmd_default,
+            "set-default-window": cmd_main,
+            "temp": cmd_temp,
+        }
+        handler = commands.get(args.command)
+        if handler:
+            handler(args)
+        else:
+            parser.print_help()
+            sys.exit(0)
+    finally:
+        if cli_lang is not None:
+            i18n.set_default_language(None)
 
 
 if __name__ == "__main__":

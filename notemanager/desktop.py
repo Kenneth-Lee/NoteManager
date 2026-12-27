@@ -34,8 +34,12 @@ import webbrowser
 from pathlib import Path
 from typing import Iterable
 
-from notemanager import __version__
+from notemanager import __version__, i18n
 from notemanager.config_store import write_text_atomic
+
+
+def _t(key: str, **kwargs) -> str:
+    return i18n.t(key, **kwargs)
 
 APP_NAME = "NoteManager"
 HOME_NM_DIR = Path.home() / ".NoteManager"
@@ -163,7 +167,7 @@ def _load_state() -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        _log(f"忽略损坏的安装清单: {path}")
+        _log(_t("desktop.log.corrupt_manifest", path=path))
         return {"schema": _OWNER_SCHEMA, "app_version": __version__, "features": {}}
     if not isinstance(data, dict):
         return {"schema": _OWNER_SCHEMA, "app_version": __version__, "features": {}}
@@ -242,17 +246,17 @@ def parse_features(raw: str | None) -> list[str]:
         canonical = _FEATURE_ALIASES.get(name)
         if not canonical:
             known = ", ".join(ALL_FEATURES)
-            raise DesktopError(f"未知功能: {name}（可用: all, {known}）")
+            raise DesktopError(_t("desktop.err.unknown_feature", name=name, known=known))
         if canonical not in result:
             result.append(canonical)
     if not result:
-        raise DesktopError("没有指定任何桌面集成功能")
+        raise DesktopError(_t("desktop.err.no_features"))
     return result
 
 
 def _require_windows() -> None:
     if os.name != "nt":
-        raise DesktopError("desktop 命令目前仅支持 Windows")
+        raise DesktopError(_t("desktop.err.windows_only"))
 
 
 # ---------------------------------------------------------------------------
@@ -266,13 +270,13 @@ def _icon_source() -> Path:
 def _icon_bytes() -> bytes:
     path = _icon_source()
     if not path.is_file():
-        raise DesktopError(f"找不到内置图标: {path}")
+        raise DesktopError(_t("desktop.err.icon_missing", path=path))
     try:
         data = path.read_bytes()
     except OSError as e:
-        raise DesktopError(f"读取内置图标失败: {e}") from e
+        raise DesktopError(_t("desktop.err.icon_read", err=e)) from e
     if len(data) < 6 or data[:4] != b"\x00\x00\x01\x00":
-        raise DesktopError(f"内置图标格式无效: {path}")
+        raise DesktopError(_t("desktop.err.icon_format", path=path))
     return data
 
 
@@ -304,7 +308,7 @@ def _ensure_icon(*, dry_run: bool = False) -> Path:
         try:
             _write_bytes_atomic(target, _icon_bytes())
         except OSError as e:
-            raise DesktopError(f"写入图标失败: {e}") from e
+            raise DesktopError(_t("desktop.err.icon_write", err=e)) from e
     return target
 
 
@@ -357,9 +361,9 @@ def export_icon(output: str | Path) -> int:
     try:
         _write_bytes_atomic(dest, data)
     except OSError as e:
-        print(f"错误: 写入图标失败: {e}", file=sys.stderr)
+        print(_t("desktop.err.icon_write_cli", err=e), file=sys.stderr)
         return 1
-    print(f"已生成图标: {dest.resolve()}")
+    print(_t("desktop.msg.icon_exported", path=dest.resolve()))
     return 0
 
 
@@ -370,7 +374,7 @@ def export_icon(output: str | Path) -> int:
 def _pythonw_executable() -> Path:
     raw = sys.executable or shutil.which("pythonw") or shutil.which("python")
     if not raw:
-        raise DesktopError("找不到 Python 解释器，无法创建快捷方式")
+        raise DesktopError(_t("desktop.err.no_python"))
     exe = Path(raw)
     candidates = [exe]
     if exe.name.lower() == "python.exe":
@@ -390,7 +394,7 @@ def _ps_quote(value: str) -> str:
 def _run_powershell(script: str) -> str:
     exe = shutil.which("powershell") or shutil.which("powershell.exe")
     if not exe:
-        raise DesktopPowerShellError("找不到 PowerShell，无法创建快捷方式")
+        raise DesktopPowerShellError(_t("desktop.err.no_powershell"))
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     command = [
         exe,
@@ -415,11 +419,11 @@ def _run_powershell(script: str) -> str:
             **kwargs,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise DesktopPowerShellError(f"调用 PowerShell 失败: {e}") from e
+        raise DesktopPowerShellError(_t("desktop.err.ps_invoke", err=e)) from e
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
         raise DesktopPowerShellError(
-            f"PowerShell 创建快捷方式失败（退出码 {proc.returncode}）"
+            _t("desktop.err.ps_shortcut", code=proc.returncode)
             + (f": {detail}" if detail else "")
         )
     return proc.stdout
@@ -574,17 +578,13 @@ def _create_shortcut(icon: Path, *, force: bool = False, path: Path | None = Non
         owner = _shortcut_owner(info)
         if owner == OWNER_OTHER:
             # 另一份 NoteManager 安装留下的：直接接管（最后一次 install 为准），不算冲突
-            print(f"提示: {shortcut} 原由另一份 NoteManager 安装创建"
-                  f"（→ {(info or {}).get('target', '')}），将改为指向当前安装。")
+            print(_t("desktop.hint.takeover_shortcut", shortcut=shortcut, target=(info or {}).get("target", "")))
         elif owner == OWNER_FOREIGN:
             if not force:
-                raise DesktopConflict(
-                    f"桌面已存在 {shortcut}，且看起来不是 NoteManager 创建的；"
-                    "请先备份/删除它，或加 --force"
-                )
+                raise DesktopConflict(_t("desktop.err.foreign_shortcut", shortcut=shortcut))
             backup = _backup_path(shortcut)
             if backup is not None:
-                print(f"已备份原有快捷方式: {backup}")
+                print(_t("desktop.msg.shortcut_backed_up", backup=backup))
     target = _pythonw_executable()
     arguments = "-m notemanager.cli launch"
     working_directory = str(Path.home())
@@ -596,13 +596,13 @@ def _create_shortcut(icon: Path, *, force: bool = False, path: Path | None = Non
         f"$s.Arguments = {_ps_quote(arguments)}\n"
         f"$s.WorkingDirectory = {_ps_quote(working_directory)}\n"
         f"$s.IconLocation = {_ps_quote(icon_location)}\n"
-        f"$s.Description = {_ps_quote(f'{APP_NAME} 本地笔记管理器')}\n"
+        f"$s.Description = {_ps_quote(_t('desktop.shortcut.desc', app=APP_NAME))}\n"
         "$s.WindowStyle = 7\n"
         "$s.Save()\n"
     )
     _run_powershell(script)
     if not shortcut.is_file():
-        raise DesktopPowerShellError(f"快捷方式没有创建成功: {shortcut}")
+        raise DesktopPowerShellError(_t("desktop.err.shortcut_not_created", shortcut=shortcut))
     info = _read_shortcut(shortcut)
     if _shortcut_is_ours(info):
         return {
@@ -635,12 +635,12 @@ def _create_cmd_fallback(icon: Path) -> dict:
     try:
         cmd.write_text(content, encoding="utf-8")
     except OSError as e:
-        raise DesktopError(f"写入启动入口失败: {e}") from e
+        raise DesktopError(_t("desktop.err.cmd_write", err=e)) from e
     return {
         "kind": "cmd",
         "path": str(cmd),
         "icon": str(icon),
-        "note": "PowerShell 不可用，图标无法应用到 .cmd 启动入口",
+        "note": _t("desktop.note.cmd_no_icon"),
     }
 
 
@@ -673,16 +673,15 @@ def _delete_shortcut(*, force: bool = False) -> list[str]:
                 shortcut.unlink()
                 removed.append(str(shortcut))
             except OSError as e:
-                print(f"警告: 无法删除 {shortcut}: {e}", file=sys.stderr)
+                print(_t("desktop.warn.delete_failed", path=shortcut, err=e), file=sys.stderr)
         elif owner == OWNER_OTHER:
             print(
-                f"跳过 {shortcut}：它由另一份 NoteManager 安装创建"
-                f"（→ {(info or {}).get('target', '')}），未删除。",
+                _t("desktop.skip.other_shortcut", shortcut=shortcut, target=(info or {}).get("target", "")),
                 file=sys.stderr,
             )
         else:
             print(
-                f"保留不是 NoteManager 创建的快捷方式: {shortcut}",
+                _t("desktop.skip.foreign_shortcut", shortcut=shortcut),
                 file=sys.stderr,
             )
     legacy = _remove_legacy_cmd()
@@ -699,7 +698,7 @@ def _winreg():
     try:
         import winreg  # type: ignore
     except ImportError as e:  # pragma: no cover - only on non-Windows
-        raise DesktopError("注册表操作仅支持 Windows") from e
+        raise DesktopError(_t("desktop.err.winreg_only")) from e
     return winreg
 
 
@@ -841,17 +840,14 @@ def _install_context_menu(icon: Path, *, dry_run: bool, force: bool) -> dict:
     if reg.exists(open_key) and not force:
         marker = reg.get(open_key, _OWNER_VALUE)
         if marker is None:
-            raise DesktopConflict(
-                f"注册表项已存在且不是 NoteManager 创建的: HKCU\\{open_key}；"
-                "请先删除它，或加 --force"
-            )
+            raise DesktopConflict(_t("desktop.err.foreign_reg", key=open_key))
     if dry_run:
-        print(f"[dry-run] 将安装右键菜单: HKCU\\{open_key}")
+        print(_t("desktop.dry_run.install_menu", key=open_key))
         return {"extensions": list(_CONTEXT_EXTS), "dry_run": True}
 
     open_cmd = _invoke_command("open")
     icon_value = f"{icon},0"
-    reg.set(open_key, "MUIVerb", "在 NoteManager 中打开")
+    reg.set(open_key, "MUIVerb", _t("desktop.menu.verb"))
     reg.set(open_key, "Icon", icon_value)
     reg.set(open_key, "MultiSelectModel", "Single")
     reg.set(open_key, "AppliesTo", _CONTEXT_APPLIES_TO)
@@ -893,15 +889,17 @@ def _uninstall_context_menu(*, dry_run: bool, force: bool) -> dict:
         owner = _verb_owner(reg, key)
         if owner == OWNER_OTHER and not force:
             skipped.append(key)
-            action = "[dry-run] 将跳过" if dry_run else "跳过"
-            print(f"{action} HKCU\\{key}：它由另一份 NoteManager 安装创建{'，未删除' if not dry_run else ''}。", file=sys.stderr)
+            print(
+                _t("desktop.dry_run.skip_other_reg" if dry_run else "desktop.skip.other_reg", key=key),
+                file=sys.stderr,
+            )
             continue
         marker = reg.get(key, _OWNER_VALUE)
         if marker is None and not force:
             skipped.append(key)
             continue
         if dry_run:
-            print(f"[dry-run] 将删除右键菜单: HKCU\\{key}")
+            print(_t("desktop.dry_run.remove_menu", key=key))
             removed.append(key)
             continue
         if reg.delete_tree(key):
@@ -913,7 +911,7 @@ def _uninstall_context_menu(*, dry_run: bool, force: bool) -> dict:
     for key in skipped:
         if reg.get(key, _OWNER_VALUE) is None and reg.exists(key):
             print(
-                f"保留不是 NoteManager 创建的注册表项: HKCU\\{key}",
+                _t("desktop.skip.foreign_reg", key=key),
                 file=sys.stderr,
             )
     return {"removed": removed, "skipped": skipped}
@@ -931,7 +929,7 @@ def _read_user_path() -> tuple[str, int]:
     except FileNotFoundError:
         return "", reg.REG_EXPAND_SZ
     except OSError as e:
-        raise DesktopError(f"读取当前用户 PATH 失败: {e}") from e
+        raise DesktopError(_t("desktop.err.read_path", err=e)) from e
     return str(value), int(kind)
 
 
@@ -946,7 +944,7 @@ def _write_user_path(value: str, kind: int) -> None:
             )
             reg.SetValueEx(key, "Path", 0, safe_kind, value)
     except OSError as e:
-        raise DesktopError(f"写入当前用户 PATH 失败: {e}") from e
+        raise DesktopError(_t("desktop.err.write_path", err=e)) from e
     _broadcast_environment_change()
 
 
@@ -1044,33 +1042,26 @@ def _install_path(*, dry_run: bool) -> dict:
     on_path = shutil.which("nmr")
     if on_path:
         if not _is_my_launcher(on_path):
-            print(f"提示: PATH 里的 nmr 属于另一份安装（{on_path}），本安装不重复添加；"
-                  "要切换到本安装，请先在那份安装里执行 desktop uninstall --features path。")
+            print(_t("desktop.hint.other_nmr_on_path", path=on_path))
         else:
-            print(f"nmr 已在 PATH 中: {on_path}")
+            print(_t("desktop.msg.nmr_on_path", path=on_path))
         return {"added": False, "entry": str(Path(on_path).parent), "reason": "already-on-path"}
     launcher = _find_nmr_launcher()
     if launcher is None:
-        raise DesktopError(
-            "找不到 nmr 启动器，无法判断要加入 PATH 的目录；"
-            "请从已安装的 nmr 命令运行，或跳过 path 功能"
-        )
+        raise DesktopError(_t("desktop.err.no_launcher"))
     entry = str(launcher.parent)
     value, kind = _read_user_path()
     if _path_contains(value, entry):
-        print(f"当前用户 PATH 已包含: {entry}")
+        print(_t("desktop.msg.user_path_has", entry=entry))
         return {"added": False, "entry": entry, "reason": "already-in-user-path"}
     if len(value) > 30000:
-        raise DesktopError(
-            "当前用户 PATH 过长，为避免截断/破坏环境变量，已拒绝修改；"
-            "请手动把以下目录加入 PATH: " + entry
-        )
+        raise DesktopError(_t("desktop.err.path_too_long", entry=entry))
     if dry_run:
-        print(f"[dry-run] 将把以下目录加入当前用户 PATH: {entry}")
+        print(_t("desktop.dry_run.add_path", entry=entry))
         return {"added": True, "entry": entry, "dry_run": True}
     _write_user_path(_add_path_entry(value, entry), kind)
-    print(f"已将以下目录加入当前用户 PATH: {entry}")
-    print("新开的终端会生效；已经打开的终端需要重新打开。")
+    print(_t("desktop.msg.added_path", entry=entry))
+    print(_t("desktop.msg.reopen_terminal"))
     return {"added": True, "entry": entry}
 
 
@@ -1084,10 +1075,10 @@ def _uninstall_path(state_data: dict, *, dry_run: bool) -> dict:
     if not _path_contains(value, entry):
         return {"removed": False, "reason": "not-found"}
     if dry_run:
-        print(f"[dry-run] 将从当前用户 PATH 移除: {entry}")
+        print(_t("desktop.dry_run.remove_path", entry=entry))
         return {"removed": True, "entry": entry, "dry_run": True}
     _write_user_path(_remove_path_entry(value, entry), kind)
-    print(f"已从当前用户 PATH 移除: {entry}")
+    print(_t("desktop.msg.removed_path", entry=entry))
     return {"removed": True, "entry": entry}
 
 
@@ -1098,28 +1089,28 @@ def _uninstall_path(state_data: dict, *, dry_run: bool) -> dict:
 def _install_icon_feature(state: dict, *, dry_run: bool, force: bool) -> None:
     icon = _ensure_icon(dry_run=dry_run)
     if dry_run:
-        print(f"[dry-run] 将使用图标: {icon}")
-        print(f"[dry-run] 将创建快捷方式: {_shortcut_path()}")
+        print(_t("desktop.dry_run.use_icon", icon=icon))
+        print(_t("desktop.dry_run.create_shortcut", path=_shortcut_path()))
         return
     try:
         record = _create_shortcut(icon, force=force)
     except DesktopPowerShellError as e:
-        print(f"警告: {e}", file=sys.stderr)
-        print("回退为 .cmd 启动入口（没有自定义图标）。", file=sys.stderr)
+        print(_t("desktop.warn.prefix", err=e), file=sys.stderr)
+        print(_t("desktop.warn.fallback_cmd"), file=sys.stderr)
         record = _create_cmd_fallback(icon)
     if record.get("kind") == "lnk":
         removed_cmd = _remove_legacy_cmd()
         if removed_cmd is not None:
             record["legacy_cmd_removed"] = str(removed_cmd)
-            print(f"已移除旧的启动入口: {removed_cmd}")
+            print(_t("desktop.msg.removed_legacy_cmd", path=removed_cmd))
     _set_feature_state(state, FEATURE_ICON, record)
-    print(f"已安装桌面启动入口: {record.get('path')}")
+    print(_t("desktop.msg.installed_launcher", path=record.get("path")))
 
 
 def _install_startup_feature(state: dict, *, dry_run: bool, force: bool) -> None:
     path = _startup_shortcut_path()
     if dry_run:
-        print(f"[dry-run] 将创建登录自启快捷方式: {path}")
+        print(_t("desktop.dry_run.create_startup", path=path))
         return
     try:
         record = _create_shortcut(_ensure_icon(), force=force, path=path)
@@ -1132,24 +1123,24 @@ def _uninstall_startup_feature(state: dict, *, dry_run: bool) -> str:
     path = _startup_shortcut_path()
     if dry_run:
         if path.is_file() and _shortcut_owner(_read_shortcut(path)) == OWNER_OTHER:
-            print(f"[dry-run] 将跳过登录自启快捷方式（另一份安装的）: {path}")
+            print(_t("desktop.dry_run.skip_other_startup", path=path))
             return "skipped-other"
-        print(f"[dry-run] 将删除登录自启快捷方式: {path}")
+        print(_t("desktop.dry_run.remove_startup", path=path))
         return "removed"
     if path.is_file():
         owner = _shortcut_owner(_read_shortcut(path))
         if owner == OWNER_MINE:
             try:
                 path.unlink()
-                print(f"已删除: {path}")
+                print(_t("skill.cli.removed", path=path))
             except OSError as e:
-                print(f"警告: 无法删除 {path}: {e}", file=sys.stderr)
+                print(_t("desktop.warn.delete_failed", path=path, err=e), file=sys.stderr)
         elif owner == OWNER_OTHER:
-            print(f"跳过 {path}：它由另一份 NoteManager 安装创建，未删除。")
+            print(_t("desktop.skip.other_startup", path=path))
         else:
-            print(f"跳过 {path}：看起来不是 NoteManager 创建的。")
+            print(_t("desktop.skip.foreign_startup", path=path))
     else:
-        print("没有找到登录自启快捷方式。")
+        print(_t("desktop.msg.no_startup"))
     # 只有真的不在了才从清单里移除；还在（被跳过）就留着，status 才说实话
     if not path.is_file():
         _drop_feature_state(state, FEATURE_STARTUP)
@@ -1163,16 +1154,16 @@ def _uninstall_icon_feature(
     shortcut = _shortcut_path()
     if dry_run:
         if shortcut.is_file() and not force and _shortcut_owner(_read_shortcut(shortcut)) == OWNER_OTHER:
-            print(f"[dry-run] 将跳过快捷方式（另一份安装的）: {shortcut}")
+            print(_t("desktop.dry_run.skip_other_shortcut", path=shortcut))
             return "skipped-other"
-        print(f"[dry-run] 将删除快捷方式: {shortcut}")
-        print(f"[dry-run] 将删除旧启动入口: {_legacy_cmd_path()}")
+        print(_t("desktop.dry_run.remove_shortcut", path=shortcut))
+        print(_t("desktop.dry_run.remove_legacy_cmd", path=_legacy_cmd_path()))
         return "removed"
     removed = _delete_shortcut(force=force)
     for path in removed:
-        print(f"已删除: {path}")
+        print(_t("skill.cli.removed", path=path))
     if not removed and not _shortcut_path().is_file():
-        print("没有找到 NoteManager 创建的快捷方式。")
+        print(_t("desktop.msg.no_shortcut"))
     # .lnk 还在（被跳过）就留在清单里；.cmd 回退入口按内容判断，不是我们的删不掉也不该记
     if _shortcut_path().is_file():
         return "skipped-other" if _shortcut_owner(_read_shortcut(_shortcut_path())) == OWNER_OTHER else "skipped-foreign"
@@ -1187,10 +1178,10 @@ def _install_context_menu_feature(
     record = _install_context_menu(icon, dry_run=dry_run, force=force)
     if not dry_run:
         _set_feature_state(state, FEATURE_CONTEXT_MENU, record)
-        print("已安装资源管理器右键菜单（.md/.rst/.txt）。")
-        print("Windows 11 请在「显示更多选项」中查看。")
+        print(_t("desktop.msg.installed_menu"))
+        print(_t("desktop.msg.win11_menu_hint"))
     else:
-        print("[dry-run] 将安装资源管理器右键菜单（.md/.rst/.txt）。")
+        print(_t("desktop.dry_run.install_menu_summary"))
 
 
 def _uninstall_context_menu_feature(
@@ -1204,7 +1195,7 @@ def _uninstall_context_menu_feature(
     if not _Registry().exists(_context_verbs()[0]):
         _drop_feature_state(state, FEATURE_CONTEXT_MENU)
     if not record["removed"] and not record["skipped"]:
-        print("没有找到 NoteManager 右键菜单项。")
+        print(_t("desktop.msg.no_menu"))
         return "absent"
     return "removed" if record["removed"] else "skipped-foreign"
 
@@ -1226,7 +1217,7 @@ def _uninstall_path_feature(
         "already-present",
         "not-found",
     }:
-        print(f"未移除 PATH: {record.get('reason')}")
+        print(_t("desktop.msg.path_not_removed", reason=record.get("reason")))
     return "removed" if record.get("removed") else "absent"
 
 
@@ -1238,7 +1229,7 @@ def install(features: list[str], *, dry_run: bool = False, force: bool = False) 
     installed: list[str] = []
     owner = str(state.get("executable") or "")
     if state.get("features") and owner and not _same_install(owner, sys.executable):
-        print(f"提示: 桌面集成当前指向另一份安装（{owner}），将改为指向当前安装（{sys.executable}）。")
+        print(_t("desktop.hint.takeover_install", owner=owner, current=sys.executable))
     needs_icon = FEATURE_ICON in ordered or FEATURE_CONTEXT_MENU in ordered or FEATURE_STARTUP in ordered
     icon = _ensure_icon(dry_run=dry_run) if needs_icon else None
     for feature in ordered:
@@ -1267,26 +1258,22 @@ def install(features: list[str], *, dry_run: bool = False, force: bool = False) 
             _cleanup_icons(keep=icon, also_keep=_referenced_icons())
     if errors:
         for error in errors:
-            print(f"错误: {error}", file=sys.stderr)
+            print(_t("cli.err.prefix", err=error), file=sys.stderr)
         return 1
     if dry_run:
-        print("dry-run 完成，未写入系统。")
+        print(_t("desktop.msg.dry_run_no_write"))
         return 0
     if not installed:
-        print("没有安装任何功能。")
+        print(_t("desktop.msg.nothing_installed"))
         return 1
-    print("已安装: " + ", ".join(installed))
+    print(_t("desktop.msg.installed_list", features=", ".join(installed)))
     return 0
 
 
 def _confirm_uninstall(features: list[str]) -> bool:
     if not sys.stdin or not getattr(sys.stdin, "isatty", lambda: False)():
         return False
-    answer = input(
-        "将卸载 NoteManager 桌面集成（"
-        + ", ".join(features)
-        + "）。继续？[y/N] "
-    ).strip().lower()
+    answer = input(_t("desktop.prompt.uninstall", features=", ".join(features))).strip().lower()
     return answer in {"y", "yes"}
 
 
@@ -1301,21 +1288,21 @@ def uninstall(
     ordered = [f for f in ALL_FEATURES if f in features]
     if not dry_run and not yes and not _confirm_uninstall(ordered):
         if not sys.stdin or not getattr(sys.stdin, "isatty", lambda: False)():
-            print("非交互环境，请加 --yes 确认卸载。", file=sys.stderr)
+            print(_t("desktop.err.noninteractive_yes"), file=sys.stderr)
             return 1
-        print("已取消。")
+        print(_t("desktop.msg.cancelled"))
         return 0
     state = _load_state()
     if not ordered:
-        print("没有指定要卸载的功能。")
+        print(_t("desktop.msg.no_uninstall_features"))
         return 1
     owner = str(state.get("executable") or "")
     foreign_manifest = bool(state.get("features")) and bool(owner) and not _same_install(owner, sys.executable)
     if foreign_manifest:
         if force:
-            print(f"提示: 桌面集成指向另一份安装（{owner}），--force 会连同属于它的项一起删除。", file=sys.stderr)
+            print(_t("desktop.hint.foreign_force", owner=owner), file=sys.stderr)
         else:
-            print(f"提示: 桌面集成指向另一份安装（{owner}）；只移除属于当前安装（{sys.executable}）的项，其余保留。", file=sys.stderr)
+            print(_t("desktop.hint.foreign_keep", owner=owner, current=sys.executable), file=sys.stderr)
     errors: list[str] = []
     skipped_other: list[str] = []
     # Remove menu/shortcut before the icon file they reference.
@@ -1338,7 +1325,7 @@ def uninstall(
         except OSError as e:
             errors.append(f"{feature}: {e}")
     if dry_run:
-        print("dry-run 完成，未修改系统。")
+        print(_t("desktop.msg.dry_run_no_mod"))
         return 0
     remaining = set(state.get("features", {}))
     _save_state(state)
@@ -1354,13 +1341,13 @@ def uninstall(
             pass
     if errors:
         for error in errors:
-            print(f"错误: {error}", file=sys.stderr)
-        print("卸载未完全完成，请查看上面的错误。")
+            print(_t("cli.err.prefix", err=error), file=sys.stderr)
+        print(_t("desktop.msg.uninstall_incomplete"))
         return 1
     if skipped_other:
-        print(f"以下项属于另一份安装，未删除: {', '.join(skipped_other)}。要一并删除请加 --force。", file=sys.stderr)
+        print(_t("desktop.msg.skipped_other", items=", ".join(skipped_other)), file=sys.stderr)
         return 1
-    print("卸载完成。")
+    print(_t("desktop.msg.uninstall_done"))
     return 0
 
 
@@ -1466,62 +1453,62 @@ def status(as_json: bool = False) -> int:
     menu = report["features"][FEATURE_CONTEXT_MENU]
     path = report["features"][FEATURE_PATH]
     startup = report["features"][FEATURE_STARTUP]
-    print(f"NoteManager 桌面集成（{__version__}）")
-    items = {"快捷方式": icon, "右键菜单": menu, "登录自启": startup, "用户 PATH": path}
+    print(_t("desktop.status.header", version=__version__))
+    lbl_icon = _t("desktop.status.item_icon")
+    lbl_menu = _t("desktop.status.item_menu")
+    lbl_startup = _t("desktop.status.item_startup")
+    lbl_path = _t("desktop.status.item_path")
+    items = {lbl_icon: icon, lbl_menu: menu, lbl_startup: startup, lbl_path: path}
     present = {k: v["owner"] for k, v in items.items() if v["owner"] != OWNER_FOREIGN or v.get("exists")}
     mine = [k for k, v in present.items() if v == OWNER_MINE]
     other = [k for k, v in present.items() if v == OWNER_OTHER]
     if mine and not other:
-        print("  归属: 本安装")
+        print(_t("desktop.status.owner_mine"))
     elif other and not mine:
         points_to = icon["target"] or _interpreter_in_command(menu["command"]) or report["owner"]
-        print(f"  归属: 另一份安装（{points_to}）")
+        print(_t("desktop.status.owner_other", target=points_to))
     elif mine and other:
-        print(f"  归属: 混合——本安装: {', '.join(mine)}；另一份安装: {', '.join(other)}")
+        print(_t("desktop.status.owner_mixed", mine=", ".join(mine), other=", ".join(other)))
 
     def _line(name: str, item: dict, points_to: str = "") -> None:
         if item["owner"] == OWNER_OTHER:
-            print(f"  {name}: 由另一份安装创建" + (f" → {points_to}" if points_to else ""))
+            arrow = f" → {points_to}" if points_to else ""
+            print(_t("desktop.status.line_other", name=name, arrow=arrow))
         elif item["owner"] == OWNER_FOREIGN and item.get("exists"):
-            print(f"  {name}: 存在，但不是 NoteManager 创建的")
+            print(_t("desktop.status.line_foreign", name=name))
         else:
-            print(f"  {name}: {'已安装' if item['installed'] else '未安装'}")
+            st = _t("desktop.status.installed" if item["installed"] else "desktop.status.not_installed")
+            print(f"  {name}: {st}")
 
     if icon["shortcut_matches"]:
-        print("  快捷方式: 已安装（.lnk）")
+        print(_t("desktop.status.icon_lnk"))
     elif icon["legacy_cmd_ours"]:
-        print("  快捷方式: 旧版 .cmd（运行 install 可升级为带图标的 .lnk）")
+        print(_t("desktop.status.icon_legacy_cmd"))
     else:
-        _line("快捷方式", icon, icon["target"])
+        _line(lbl_icon, icon, icon["target"])
     if icon["shortcut_exists"]:
         print(f"    {icon['shortcut']}")
     if menu["owner"] == OWNER_OTHER:
-        print(f"  右键菜单: 由另一份安装创建 → {_interpreter_in_command(menu['command'])}")
+        print(_t("desktop.status.menu_other", exe=_interpreter_in_command(menu["command"])))
     else:
-        print(
-            "  右键菜单: "
-            + ("已安装" if menu["installed"] else "未安装")
-            + (
-                f"（{', '.join(menu['extensions'])}）"
-                if menu["extensions"]
-                else ""
-            )
-        )
+        st_menu = _t("desktop.status.installed" if menu["installed"] else "desktop.status.not_installed")
+        exts = ""
+        if menu["extensions"]:
+            exts = (f" ({', '.join(menu['extensions'])})" if i18n.get_language() == "en"
+                    else f"（{', '.join(menu['extensions'])}）")
+        print(_t("desktop.status.menu_line", state=st_menu, exts=exts))
     if menu["missing"]:
-        print(f"    缺少: {', '.join(menu['missing'])}")
-    _line("登录自启", startup)
+        print(_t("desktop.status.menu_missing", missing=", ".join(menu["missing"])))
+    _line(lbl_startup, startup)
     if startup["exists"]:
         print(f"    {startup['path']}")
-    whose = "（另一份安装的）" if path["launcher_owner"] == OWNER_OTHER else ""
+    whose = _t("desktop.status.whose_other") if path["launcher_owner"] == OWNER_OTHER else ""
     if path["entry"]:
-        print(
-            "  用户 PATH: "
-            + ("已包含 " if path["in_user_path"] else "未包含 ")
-            + path["entry"] + whose
-        )
+        st_path = _t("desktop.status.path_included" if path["in_user_path"] else "desktop.status.path_excluded")
+        print(_t("desktop.status.path_line", state=st_path, entry=path["entry"], whose=whose))
     elif path["nmr"]:
         print(f"  nmr: {path['nmr']}{whose}")
-    print(f"  安装清单: {report['state_file']}")
+    print(_t("desktop.status.manifest", path=report["state_file"]))
     return 0
 
 # ---------------------------------------------------------------------------
@@ -1566,14 +1553,11 @@ def _invoke_view(path: str, *, force_temp: bool) -> int:
 
     source = Path(path).expanduser().resolve()
     if not source.is_file():
-        raise DesktopError(f"文件不存在: {source}")
+        raise DesktopError(_t("desktop.err.file_missing", path=source))
     if source.suffix.lower() not in _SOURCE_SUFFIXES:
-        raise DesktopError("仅支持 .md/.rst/.txt 文件")
+        raise DesktopError(_t("desktop.err.unsupported_ext"))
     if not _ensure_daemon(timeout_seconds=60):
-        raise DesktopError(
-            "NoteManager 后台启动超时。请运行 `nmr status` 或查看 "
-            f"{_log_path()} 排查。"
-        )
+        raise DesktopError(_t("desktop.err.daemon_timeout", log=_log_path()))
     payload = {"cmd": "view", "file": str(source), "prefer_active": True}
     if force_temp:
         payload["temp"] = True
@@ -1585,43 +1569,43 @@ def _invoke_view(path: str, *, force_temp: bool) -> int:
             socket_path=_get_daemon_socket_path(),
         )
     except (ConnectionError, TimeoutError) as e:
-        raise DesktopError(f"无法连接 NoteManager 后台: {e}") from e
+        raise DesktopError(_t("desktop.err.daemon_connect", err=e)) from e
     if not resp.get("ok"):
-        raise DesktopError(str(resp.get("error") or "查看请求失败"))
+        raise DesktopError(str(resp.get("error") or _t("desktop.err.view_failed")))
     web_port = resp.get("web_port") or get_daemon_web_port() or DEFAULT_WEB_PORT
     url = resp.get("new_url") or resp.get("url")
     if resp.get("new_client_id") and url:
         full_url = f"http://localhost:{web_port}{url}"
         _open_url(full_url)
-        _log(f"已在浏览器打开: {full_url}")
+        _log(_t("cli.win.opened_browser", url=full_url))
         return 0
     if resp.get("delivered") or resp.get("reused"):
-        _log(str(resp.get("message") or f"已发送查看请求: {source}"))
+        _log(str(resp.get("message") or f"{_t('cli.win.sent_view')}: {source}"))
         return 0
     if url:
         # 旧版 daemon 的响应（新版在 daemon 里就已决定 new_url / 复用）：按原样打开
         full_url = f"http://localhost:{web_port}{url}"
         _open_url(full_url)
-        _log(f"已在浏览器打开: {full_url}")
+        _log(_t("cli.win.opened_browser", url=full_url))
         return 0
-    raise DesktopError(str(resp.get("message") or "没有可用的窗口"))
+    raise DesktopError(str(resp.get("message") or _t("cli.win.none_available")))
 
 
 def invoke(action: str, path: str) -> int:
     try:
         if os.name != "nt":
-            raise DesktopError("desktop invoke 仅支持 Windows")
+            raise DesktopError(_t("desktop.err.invoke_windows_only"))
         if action == "open":
             return _invoke_view(path, force_temp=False)
         if action == "temp":
             return _invoke_view(path, force_temp=True)
-        raise DesktopError(f"未知的右键动作: {action}")
+        raise DesktopError(_t("desktop.err.unknown_verb", action=action))
     except DesktopError as e:
-        _show_error(f"NoteManager 无法打开文件\n\n{path}\n\n{e}\n\n日志: {_log_path()}")
+        _show_error(_t("desktop.dlg.cannot_open", path=path, err=e, log=_log_path()))
         return 1
     except Exception as e:  # pragma: no cover - defensive for pythonw
         _log(traceback.format_exc())
-        _show_error(f"NoteManager 发生意外错误\n\n{path}\n\n{e}\n\n日志: {_log_path()}")
+        _show_error(_t("desktop.dlg.unexpected_err", path=path, err=e, log=_log_path()))
         return 1
 
 
@@ -1631,15 +1615,12 @@ def invoke(action: str, path: str) -> int:
 
 def run(args) -> int:
     if os.name != "nt":
-        print("desktop 命令目前仅支持 Windows。")
+        print(_t("desktop.msg.windows_only"))
         return 0
     action = getattr(args, "desktop_action", None)
     try:
         if action is None:
-            print(
-                "提示: `nmr desktop` 等同于 `nmr desktop install --features icon`；"
-                "完整安装请用 `nmr desktop install`。"
-            )
+            print(_t("desktop.hint.bare_command"))
             return install([FEATURE_ICON])
         if action == "install":
             features = parse_features(getattr(args, "features", "all"))
@@ -1665,7 +1646,7 @@ def run(args) -> int:
                 str(getattr(args, "action", "")),
                 str(getattr(args, "path", "")),
             )
-        raise DesktopError(f"未知 desktop 子命令: {action}")
+        raise DesktopError(_t("desktop.err.unknown_subcmd", action=action))
     except DesktopError as e:
-        print(f"错误: {e}", file=sys.stderr)
+        print(_t("cli.err.prefix", err=e), file=sys.stderr)
         return 1

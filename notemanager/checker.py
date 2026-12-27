@@ -12,6 +12,7 @@ from pathlib import Path
 
 from docutils.core import publish_doctree
 
+from notemanager import i18n
 from notemanager.renderer.md_renderer import render_md
 
 
@@ -78,7 +79,7 @@ def _check_markdown_math(content: str, path: str) -> list[Diagnostic]:
                 path=path,
                 line=dol_line,
                 kind="Markdown Math",
-                message="LaTeX 显示公式未闭合：缺少结束的 $$，请检查行内/块级公式边界。",
+                message=i18n.t("check.math.unclosed_dollar"),
             )
         )
 
@@ -96,10 +97,7 @@ def _check_markdown_math(content: str, path: str) -> list[Diagnostic]:
                         path=path,
                         line=i,
                         kind="Markdown Math",
-                        message=(
-                            f"LaTeX 环境缺少匹配的 \\begin{{{env_name}}}："
-                            f"发现 \\end{{{env_name}}} 但未开启。"
-                        ),
+                        message=i18n.t("check.math.unmatched_end", env=env_name),
                     )
                 )
                 continue
@@ -110,9 +108,11 @@ def _check_markdown_math(content: str, path: str) -> list[Diagnostic]:
                         path=path,
                         line=i,
                         kind="Markdown Math",
-                        message=(
-                            f"LaTeX 环境不匹配：在 L{open_line} 启动的是 \\begin{{{open_name}}}，"
-                            f"但这里关闭的是 \\end{{{env_name}}}。"
+                        message=i18n.t(
+                            "check.math.mismatched_env",
+                            line=open_line,
+                            open_env=open_name,
+                            close_env=env_name,
                         ),
                     )
                 )
@@ -122,15 +122,16 @@ def _check_markdown_math(content: str, path: str) -> list[Diagnostic]:
                 path=path,
                 line=env_line,
                 kind="Markdown Math",
-                message=f"LaTeX 环境未闭合：\\begin{{{env_name}}} 缺少对应的 \\end{{{env_name}}}。",
+                message=i18n.t("check.math.unclosed_env", env=env_name),
             )
         )
 
     # Inline/Display math in \( ... \), \[ ... \]
-    for open_pat, close_pat, open_token, close_token, label in (
-        (r"(?<!\\)\\\(", r"(?<!\\)\\\)", r"\(", r"\)", "行内公式"),
-        (r"(?<!\\)\\\[", r"(?<!\\)\\\]", r"\[", r"\]", "块级公式"),
+    for open_pat, close_pat, open_token, close_token, label_key in (
+        (r"(?<!\\)\\\(", r"(?<!\\)\\\)", r"\(", r"\)", "check.math.label_inline"),
+        (r"(?<!\\)\\\[", r"(?<!\\)\\\]", r"\[", r"\]", "check.math.label_display"),
     ):
+        label = i18n.t(label_key)
         opens = []
         for i, line in enumerate(lines, start=1):
             for match in re.finditer(open_pat, line):
@@ -142,7 +143,7 @@ def _check_markdown_math(content: str, path: str) -> list[Diagnostic]:
                             path=path,
                             line=i,
                             kind="Markdown Math",
-                            message=f"LaTeX {label} 缺少对应的开启符号 {open_token}。",
+                            message=i18n.t("check.math.missing_open", label=label, token=open_token),
                         )
                     )
                     continue
@@ -154,7 +155,7 @@ def _check_markdown_math(content: str, path: str) -> list[Diagnostic]:
                     path=path,
                     line=line,
                     kind="Markdown Math",
-                    message=f"LaTeX {label} 未闭合：缺少结束符号 {close_token}。",
+                    message=i18n.t("check.math.missing_close", label=label, token=close_token),
                 )
             )
 
@@ -270,15 +271,18 @@ def _classify_mermaid_message(msg: str, label: str = "Markdown") -> tuple[str, s
         "运行环境缺失",
         "解析器执行失败",
         "输出不可解析",
+        "mermaid runtime missing",
+        "mermaid parser execution failed",
+        "mermaid parser returned unparseable output",
     )
     if any(marker in lowered for marker in runtime_markers):
         return (
             f"{label} Mermaid Runtime",
-            f"Mermaid 运行环境错误（非文档语法错误）：{msg}",
+            i18n.t("check.mermaid.runtime_err", msg=msg),
         )
     if "parse error" in lowered:
-        return (f"{label} Mermaid", f"Mermaid 语法错误：{msg}")
-    return (f"{label} Mermaid", f"Mermaid 错误：{msg}")
+        return (f"{label} Mermaid", i18n.t("check.mermaid.syntax_err", msg=msg))
+    return (f"{label} Mermaid", i18n.t("check.mermaid.generic_err", msg=msg))
 
 
 def _is_ignorable_mermaid_runtime_noise(msg: str) -> bool:
@@ -339,7 +343,7 @@ def _list_mermaid_start_lines(markdown_content: str) -> list[int]:
 def _run_mermaid_parse(block_code: str) -> list[str]:
     js_path = Path(__file__).resolve().parent / "renderer" / "assets" / "mermaid.min.js"
     if not js_path.is_file():
-        return ["Mermaid 运行时缺失：未找到 renderer/assets/mermaid.min.js"]
+        return [i18n.t("check.mermaid.missing_bundle")]
 
     script = r"""
 const fs = require('fs');
@@ -510,21 +514,21 @@ const mermaid = sandbox.module.exports || sandbox.mermaid || sandbox.window.merm
             check=False,
         )
     except FileNotFoundError:
-        return ["Mermaid 运行环境缺失：未找到 node 可执行文件"]
+        return [i18n.t("check.mermaid.missing_node")]
 
     stdout = (proc.stdout or "").strip()
     if not stdout:
         err = (proc.stderr or "").strip()
         if err:
-            return [f"Mermaid 解析器执行失败：{err.splitlines()[0]}"]
+            return [i18n.t("check.mermaid.exec_failed", err=err.splitlines()[0])]
         return []
     try:
         payload = json.loads(stdout)
     except json.JSONDecodeError:
-        return [f"Mermaid 解析器输出不可解析：{stdout[:120]}"]
+        return [i18n.t("check.mermaid.bad_output", out=stdout[:120])]
     messages: list[str] = []
     for item in payload:
-        msg = str(item.get("message") or "Mermaid 解析失败").strip()
+        msg = str(item.get("message") or i18n.t("check.mermaid.parse_failed")).strip()
         if msg:
             messages.append(msg)
     return messages
@@ -547,7 +551,7 @@ def _check_rst_content(content: str, source_name: str) -> list[Diagnostic]:
     try:
         result = render_rst(content, source_name)
     except Exception as exc:  # pragma: no cover - renderer crash conversion path
-        msg = str(exc).strip() or "docutils 解析失败"
+        msg = str(exc).strip() or i18n.t("check.rst.docutils_failed")
         line = _extract_line_number_from_warning(msg)
         return [Diagnostic(path=source_name, line=line, kind="RST Error", message=msg)]
 
@@ -605,9 +609,9 @@ def check_text(content: str, *, input_format: str, source_name: str = "<stdin>",
     fmt = input_format.lower().strip()
     scp = scope.lower().strip()
     if fmt not in INPUT_FORMATS:
-        return [Diagnostic(path=source_name, line=1, kind="Check", message=f"未知输入格式: {input_format}")]
+        return [Diagnostic(path=source_name, line=1, kind="Check", message=i18n.t("check.err.unknown_format", fmt=input_format))]
     if scp not in CHECK_SCOPES:
-        return [Diagnostic(path=source_name, line=1, kind="Check", message=f"未知检查范围: {scope}")]
+        return [Diagnostic(path=source_name, line=1, kind="Check", message=i18n.t("check.err.unknown_scope", scope=scope))]
 
     if fmt == "math":
         return sorted(_check_markdown_math(content, source_name), key=lambda d: (d.line, d.kind, d.message))
@@ -620,7 +624,7 @@ def check_text(content: str, *, input_format: str, source_name: str = "<stdin>",
                     path=source_name,
                     line=1,
                     kind="Check",
-                    message="RST 输入仅支持 scope=all（math/mermaid 仅适用于 Markdown）。",
+                    message=i18n.t("check.err.rst_scope_only_all"),
                 )
             ]
         diags = _check_rst_content(content, source_name)
@@ -665,7 +669,7 @@ def check_file(path: str | Path) -> list[Diagnostic]:
     """
     p = Path(path)
     if not p.is_file():
-        return [Diagnostic(path=str(p), line=1, kind="File", message="文件不存在或不可访问。")]
+        return [Diagnostic(path=str(p), line=1, kind="File", message=i18n.t("check.err.file_missing"))]
 
     suffix = p.suffix.lower()
     if suffix in SUPPORTED_MARKDOWN_SUFFIXES:
@@ -678,7 +682,7 @@ def check_file(path: str | Path) -> list[Diagnostic]:
 def check_file_with_options(path: str | Path, *, input_format: str = "auto", scope: str = "all") -> list[Diagnostic]:
     p = Path(path)
     if not p.is_file():
-        return [Diagnostic(path=str(p), line=1, kind="File", message="文件不存在或不可访问。")]
+        return [Diagnostic(path=str(p), line=1, kind="File", message=i18n.t("check.err.file_missing"))]
 
     fmt = input_format.lower().strip()
     if fmt == "auto":
@@ -688,7 +692,7 @@ def check_file_with_options(path: str | Path, *, input_format: str = "auto", sco
         elif suffix in SUPPORTED_RST_SUFFIXES:
             fmt = "rst"
         else:
-            return [Diagnostic(path=str(p), line=1, kind="File", message="无法自动识别格式，请使用 --format 指定。")]
+            return [Diagnostic(path=str(p), line=1, kind="File", message=i18n.t("check.err.auto_format_unknown"))]
 
     content = p.read_text(encoding="utf-8", errors="replace")
     return check_text(content, input_format=fmt, source_name=str(p), scope=scope)

@@ -42,6 +42,26 @@ KEY_LABELS = {
     "alias": "命令别名",
     "aliases": "命令别名",
 }
+_KEY_LABEL_KEYS = {
+    "port": "config.label.port",
+    "web_port": "config.label.web_port",
+    "transport": "config.label.transport",
+    "socket_path": "config.label.socket_path",
+    "language": "config.label.language",
+    "editor": "config.label.editor",
+    "image_editors": "config.label.image_editors",
+    "default_project": "config.label.default_project",
+    "directories": "config.label.directories",
+    "appearance": "config.label.appearance",
+    "max_windows": "config.label.max_windows",
+    "alias": "config.label.alias",
+    "aliases": "config.label.aliases",
+}
+
+
+def key_label(key: str, *, lang: str | None = None) -> str:
+    label_key = _KEY_LABEL_KEYS.get(key)
+    return i18n.t(label_key, lang=lang) if label_key else key
 
 KNOWN_KEYS = {
     "directories",
@@ -85,13 +105,13 @@ def parse_alias_tokens(raw) -> tuple[list[str] | None, str | None]:
     if isinstance(raw, str):
         text = raw.strip()
         if not text:
-            return None, "定义不能为空"
+            return None, i18n.t("config.alias.empty")
         if text.startswith("!"):
-            return None, "不支持 ! 外部 shell 命令，只能展开为 nmr 子命令"
+            return None, i18n.t("config.alias.no_shell")
         try:
             tokens = shlex.split(text, posix=(os.name != "nt"))
         except ValueError as e:
-            return None, f"引号或分词错误: {e}"
+            return None, i18n.t("config.alias.quote_err", err=e)
         if os.name == "nt":
             cleaned = []
             for token in tokens:
@@ -101,25 +121,25 @@ def parse_alias_tokens(raw) -> tuple[list[str] | None, str | None]:
             tokens = cleaned
     elif isinstance(raw, (list, tuple)):
         if not raw:
-            return None, "定义不能为空"
+            return None, i18n.t("config.alias.empty")
         if not all(isinstance(x, str) for x in raw):
-            return None, "数组中的每一项都必须是字符串"
+            return None, i18n.t("config.alias.array_str")
         tokens = [str(x) for x in raw]
         if not tokens[0].strip():
-            return None, "首个子命令不能为空"
+            return None, i18n.t("config.alias.first_empty")
     else:
-        return None, "定义必须是字符串或字符串数组（如 \"view --new tmp\"）"
+        return None, i18n.t("config.alias.bad_type")
 
     if not tokens:
-        return None, "定义不能为空"
+        return None, i18n.t("config.alias.empty")
     if tokens[0].lstrip().startswith("!"):
-        return None, "不支持 ! 外部 shell 命令，只能展开为 nmr 子命令"
+        return None, i18n.t("config.alias.no_shell")
     if any(("\n" in t) or ("\r" in t) or ("\x00" in t) for t in tokens):
-        return None, "包含不允许的控制字符"
+        return None, i18n.t("config.alias.ctrl_char")
     if any(t in _FORBIDDEN_ALIAS_TOKENS for t in tokens):
-        return None, "不支持管道或重定向符号"
+        return None, i18n.t("config.alias.no_pipe")
     if tokens[0] in _CLI_PROGRAM_NAMES:
-        return None, f"定义无需写开头的 {tokens[0]}，请直接写子命令（如 view --new tmp）"
+        return None, i18n.t("config.alias.no_prog_prefix", prog=tokens[0])
     return tokens, None
 
 
@@ -142,21 +162,19 @@ def validate_aliases(aliases, *, field_name: str = "alias") -> list[str]:
     if aliases is None:
         return []
     if not isinstance(aliases, dict):
-        return [f"{field_name} 必须是对象（别名名称到子命令的映射）"]
+        return [i18n.t("config.alias.must_be_object", field=field_name)]
     errors: list[str] = []
     parsed: dict[str, list[str]] = {}
     for name, raw in aliases.items():
         if not isinstance(name, str) or not ALIAS_NAME_RE.match(name):
-            errors.append(
-                f"命令别名 '{name}' 名称无效（只能包含字母、数字、点、下划线或连字符，且以字母或数字开头）"
-            )
+            errors.append(i18n.t("config.alias.bad_name", name=name))
             continue
         if name in RESERVED_COMMANDS:
-            errors.append(f"命令别名 '{name}' 不能覆盖内置命令")
+            errors.append(i18n.t("config.alias.builtin_override", name=name))
             continue
         tokens, err = parse_alias_tokens(raw)
         if err or not tokens:
-            errors.append(f"命令别名 '{name}' {err or '定义无效'}")
+            errors.append(i18n.t("config.alias.item_err", name=name, err=err or i18n.t("config.alias.invalid_def")))
             continue
         parsed[name] = tokens
 
@@ -168,7 +186,7 @@ def validate_aliases(aliases, *, field_name: str = "alias") -> list[str]:
                 break
             if cur_first in parsed:
                 if cur_first in seen:
-                    errors.append(f"命令别名 '{name}' 存在循环引用")
+                    errors.append(i18n.t("config.alias.cycle", name=name))
                     break
                 seen.add(cur_first)
                 cur_first = parsed[cur_first][0]
@@ -176,7 +194,7 @@ def validate_aliases(aliases, *, field_name: str = "alias") -> list[str]:
             if cur_first in aliases:
                 # 指向了另一条本轮已报错的别名，不重复报“未知子命令”
                 break
-            errors.append(f"命令别名 '{name}' 指向未知的 nmr 子命令 '{cur_first}'")
+            errors.append(i18n.t("config.alias.unknown_target", name=name, target=cur_first))
             break
     return errors
 
@@ -206,11 +224,11 @@ def expand_command_alias(argv: list[str], aliases: dict | None) -> list[str]:
     while out and not out[0].startswith("-") and out[0] not in RESERVED_COMMANDS and out[0] in aliases:
         name = out[0]
         if name in seen:
-            raise AliasExpansionError(f"命令别名 '{origin}' 存在循环引用")
+            raise AliasExpansionError(i18n.t("config.alias.cycle", name=origin))
         seen.add(name)
         tokens, err = parse_alias_tokens(aliases[name])
         if err or not tokens:
-            raise AliasExpansionError(f"命令别名 '{name}' {err or '定义无效'}")
+            raise AliasExpansionError(i18n.t("config.alias.item_err", name=name, err=err or i18n.t("config.alias.invalid_def")))
         out = [*tokens, *out[1:]]
 
     if out and out[0] in LEGACY_COMMAND_ALIASES:
@@ -450,10 +468,10 @@ def parse_config_text(text: str) -> dict:
         data = json.loads(text)
     except json.JSONDecodeError as e:
         raise ConfigValidationError(
-            f"JSON 语法错误（第 {e.lineno} 行第 {e.colno} 列）：{e.msg}"
+            i18n.t("config.err.json_syntax", line=e.lineno, col=e.colno, msg=e.msg)
         ) from e
     if not isinstance(data, dict):
-        raise ConfigValidationError("配置文件顶层必须是 JSON 对象")
+        raise ConfigValidationError(i18n.t("config.err.top_not_object"))
     return data
 
 
@@ -469,47 +487,48 @@ def validate_config_data(data: dict) -> tuple[list[str], list[str]]:
     """
     errors: list[str] = []
     warnings: list[str] = []
+    sep = ", " if i18n.get_language() == "en" else "、"
 
     directories = data.get("directories", [])
     if not isinstance(directories, list) or not all(isinstance(d, str) for d in directories):
-        errors.append("directories 必须是字符串数组")
+        errors.append(i18n.t("config.err.directories_type"))
         directories = []
     else:
         missing = [d for d in directories if d and not Path(d).expanduser().is_dir()]
         if missing:
-            warnings.append("目录不存在（启动时会跳过）：" + "、".join(missing))
+            warnings.append(i18n.t("config.warn.missing_dirs", dirs=sep.join(missing)))
 
     default_project = data.get("default_project")
     max_windows = data.get("max_windows")
     if max_windows is not None and (not _is_int(max_windows) or max_windows < 0):
-        errors.append("max_windows 必须是非负整数（0 表示不限）")
+        errors.append(i18n.t("config.err.max_windows"))
     if "appearance" in data and not isinstance(data["appearance"], dict):
-        errors.append("appearance 必须是对象（字体、字号、行高、颜色等）")
+        errors.append(i18n.t("config.err.appearance_type"))
     if default_project is not None and not isinstance(default_project, str):
-        errors.append("default_project 必须是字符串")
+        errors.append(i18n.t("config.err.default_project_type"))
     elif default_project and directories and default_project not in directories:
-        warnings.append("default_project 不在 directories 中")
+        warnings.append(i18n.t("config.warn.default_project_unlisted"))
 
     for key in ("port", "web_port"):
         value = data.get(key)
         if value is None:
             continue
         if not _is_int(value):
-            errors.append(f"{key} 必须是整数")
+            errors.append(i18n.t("config.err.port_int", key=key))
         elif not 1 <= value <= 65535:
-            errors.append(f"{key} 必须在 1–65535 之间")
+            errors.append(i18n.t("config.err.port_range", key=key))
 
     port = data.get("port")
     web_port = data.get("web_port")
     if _is_int(port) and _is_int(web_port) and port == web_port:
-        errors.append("port 与 web_port 不能相同")
+        errors.append(i18n.t("config.err.ports_equal"))
 
     transport = data.get("transport")
     if transport is not None:
         if not isinstance(transport, str) or transport.lower() not in ("unix", "tcp"):
-            errors.append('transport 只能是 "unix" 或 "tcp"')
+            errors.append(i18n.t("config.err.transport_invalid"))
         elif os.name == "nt" and transport.lower() == "unix":
-            errors.append("Windows 上不支持 transport=\"unix\"")
+            errors.append(i18n.t("config.err.transport_win_unix"))
         else:
             transport = transport.lower()
 
@@ -517,20 +536,20 @@ def validate_config_data(data: dict) -> tuple[list[str], list[str]]:
     effective_transport = transport or ("tcp" if os.name == "nt" else "unix")
     if socket_path is not None:
         if not isinstance(socket_path, str):
-            errors.append("socket_path 必须是字符串")
+            errors.append(i18n.t("config.err.socket_path_type"))
         elif effective_transport == "unix" and socket_path and not Path(socket_path).is_absolute():
-            errors.append("transport=unix 时 socket_path 必须是绝对路径")
+            errors.append(i18n.t("config.err.socket_path_abs"))
 
     editor = data.get("editor")
     if editor is not None:
         if isinstance(editor, str):
             if not editor.strip():
-                warnings.append("editor 为空字符串")
+                warnings.append(i18n.t("config.warn.editor_empty_str"))
         elif isinstance(editor, (list, tuple)):
             if not all(isinstance(x, str) for x in editor):
-                errors.append("editor 数组中的每一项都必须是字符串")
+                errors.append(i18n.t("config.err.editor_array_str"))
         else:
-            errors.append("editor 必须是字符串或字符串数组")
+            errors.append(i18n.t("config.err.editor_type"))
 
     if "language" in data and data.get("language") is not None:
         if not i18n.is_valid_lang_mode(data.get("language")):
@@ -558,11 +577,11 @@ def editor_command_warning(data: dict) -> str | None:
             editor, Path("__nm_config_check__.md"),
         )
     except Exception as e:
-        return f"editor 配置无法解析: {e}"
+        return i18n.t("config.warn.editor_parse", err=e)
     if err:
-        return f"editor 不可用: {err}"
+        return i18n.t("config.warn.editor_unavailable", err=err)
     if not command:
-        return "editor 配置为空"
+        return i18n.t("config.warn.editor_empty")
     return None
 
 

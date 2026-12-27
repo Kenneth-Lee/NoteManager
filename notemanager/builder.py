@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from html import escape as html_escape
 from pathlib import Path
 
+from notemanager import i18n
 from notemanager.scanner import scan_directory, FileInfo, load_ignore_rules
 from notemanager.page_paths import page_rel_path
 from notemanager.encoding import read_source_text, SourceDecodeError
@@ -142,7 +143,7 @@ def _add_output_conflict_warnings(files, rendered: dict) -> None:
         if len(sources) < 2:
             continue
         names = ", ".join(str(x) for x in sources)
-        msg = f"输出路径冲突: {html_rel} 由多个源文件生成 ({names})，请重命名其中一个"
+        msg = i18n.t("build.warn.output_conflict", html_rel=html_rel, names=names)
         for source in sources:
             item = rendered.get(source)
             if item is not None:
@@ -216,7 +217,7 @@ def full_build(
     ui_plugin = _load_ui_plugin_bundle(project_root)
     files = scan_directory(project_root)
     n = len(files)
-    p(f"  已扫描 {n} 个源文件")
+    p(i18n.t("build.progress.scanned", count=n))
 
     nm_dir = project_root / ".NoteManager"
     html_dir = nm_dir / "html"
@@ -245,16 +246,17 @@ def full_build(
             rendered[fi.rel_path] = _failed_file_placeholder(fi, str(e))
         except Exception as e:  # noqa: BLE001 — 渲染器内部错误也只影响这一个文件
             logger.exception("渲染失败，已跳过: %s", fi.path)
-            failed.append((fi, f"渲染器错误: {type(e).__name__}: {e}"))
-            rendered[fi.rel_path] = _failed_file_placeholder(fi, f"渲染器错误: {type(e).__name__}: {e}")
+            r_err = i18n.t("build.err.renderer", etype=type(e).__name__, err=e)
+            failed.append((fi, r_err))
+            rendered[fi.rel_path] = _failed_file_placeholder(fi, r_err)
     if n:
-        p(f"  语法转换完成 ({n} 个文件)")
+        p(i18n.t("build.progress.converted", count=n))
     for fi, err in failed:
-        p(f"  ⚠ 跳过 {fi.rel_path}：{err}")
+        p(i18n.t("build.progress.skipped", path=fi.rel_path, err=err))
     _add_output_conflict_warnings(files, rendered)
 
     # Extract labels
-    p("  解析标签、交叉引用与 index 指令…")
+    p(i18n.t("build.progress.refs"))
     ref_labels, ref_candidates = extract_labels(
         project_root, files, with_candidates=True
     )
@@ -303,14 +305,14 @@ def full_build(
         documents.append(doc)
         k = j + 1
         if n and (k == n or k <= 2 or k - last_report >= step):
-            p(f"  生成 HTML {k}/{n} {fi.rel_path}")
+            p(i18n.t("build.progress.html", done=k, total=n, path=fi.rel_path))
             last_report = k
 
     # Build dtag index (tag -> list of html paths)
     dtag_index = _build_dtag_index(all_dtags)
 
     # Build search index (includes labels and index directives)
-    p("  构建搜索索引…")
+    p(i18n.t("build.progress.search_index"))
     index_count = build_index(
         documents, index_dir, ref_labels, rst_index_dirs, all_dtags,
         rst_title_index_roles,
@@ -334,7 +336,7 @@ def full_build(
     _build_assets_safe(project_root, html_dir, documents)
 
     # Copy static assets
-    p("  写入 _static（notemanager.js / css 等）…")
+    p(i18n.t("build.progress.static"))
     _copy_static_assets(static_dir)
     _copy_ui_plugin_assets(static_dir, ui_plugin)
 
@@ -345,7 +347,7 @@ def full_build(
     overview_data = _build_overview_safe(project_root, html_dir, documents)
 
     # Generate landing page
-    p("  生成首页与状态…")
+    p(i18n.t("build.progress.landing"))
     # 主页“第一次来？”引导条只在该次整体重建后首次访问时显示：重建换一个 build_id
     try:
         (nm_dir / "build_id").write_text(str(int(time.time())), encoding="utf-8")
@@ -497,7 +499,7 @@ def _update_pages(
         if rel.suffix.lower() in note_exts:
             wanted_removed.append(rel)
     if not wanted and not wanted_removed:
-        return {"rendered": 0, "removed": 0, "rerendered": 0, "skipped": "非笔记文件"}, None
+        return {"rendered": 0, "removed": 0, "rerendered": 0, "skipped": i18n.t("build.skip.not_note")}, None
 
     ui_plugin = _load_ui_plugin_bundle(project_root)
 
@@ -536,7 +538,7 @@ def _update_pages(
 
     if not targets and not removed_rels:
         # 文件被 .nmrignore 排除、或写到了扫描范围外：没有页面要动，也不需要重建全局产物。
-        return {"rendered": 0, "removed": 0, "rerendered": 0, "skipped": "不在构建范围内"}, None
+        return {"rendered": 0, "removed": 0, "rerendered": 0, "skipped": i18n.t("build.skip.out_of_scope")}, None
 
     rendered: dict[Path, dict] = {}
     for fi in targets:
@@ -545,7 +547,7 @@ def _update_pages(
         except Exception as e:  # noqa: BLE001 — 外部编辑器存成了别的编码等：出占位页，不中断增量构建
             logger.exception("渲染失败，已跳过: %s", fi.path)
             rendered[fi.rel_path] = _failed_file_placeholder(
-                fi, str(e) if isinstance(e, SourceDecodeError) else f"渲染器错误: {type(e).__name__}: {e}"
+                fi, str(e) if isinstance(e, SourceDecodeError) else i18n.t("build.err.renderer", etype=type(e).__name__, err=e)
             )
 
     # Re-extract global source facts (labels, index directives, dtags).
@@ -852,7 +854,7 @@ def _rebuild_globals(
 
     index_dir.mkdir(parents=True, exist_ok=True)
     if write_search_relations:
-        p("  重建搜索索引…")
+        p(i18n.t("build.progress.rebuild_search"))
         index_count = build_index(
             documents, index_dir, ref_labels, rst_index_dirs, dtags_per_doc,
             rst_title_index_roles,
@@ -887,7 +889,7 @@ def _rebuild_globals(
     _build_activity_safe(project_root, html_dir, documents)
     _build_assets_safe(project_root, html_dir, documents)
 
-    p("  更新首页与概览…")
+    p(i18n.t("build.progress.update_landing"))
     overview_data = _build_overview_safe(project_root, html_dir, documents)
     _generate_landing_page(html_dir, documents, ui_plugin, overview_data)
     _write_status(
@@ -1108,8 +1110,7 @@ def _replace_html(tmp_path: Path, html_path: Path, full_html: str) -> None:
                 f.write(full_html)
         except OSError:
             raise PermissionError(
-                f"无法写入页面 {html_path}：文件被其他程序占用或没有写入权限"
-                "（请关闭正在查看/编辑该页面的程序后重试）"
+                i18n.t("build.err.write_locked", path=html_path)
             ) from exc
 
 
@@ -1210,7 +1211,7 @@ def file_info_for(project_root: str | Path, rel_path: str | Path) -> FileInfo:
     path = (root / Path(rel_path)).resolve()
     rel = path.relative_to(root)
     if path.suffix.lower() not in (".md", ".rst", ".txt"):
-        raise ValueError(f"不是笔记文件: {rel}")
+        raise ValueError(i18n.t("build.err.not_note", rel=rel))
     st = path.stat()
     return FileInfo(
         path=path,

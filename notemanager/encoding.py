@@ -14,6 +14,8 @@ import codecs
 import os
 from pathlib import Path
 
+from notemanager import i18n
+
 _BOM_UTF32_LE = b"\xff\xfe\x00\x00"
 _BOM_UTF32_BE = b"\x00\x00\xfe\xff"
 
@@ -25,8 +27,7 @@ class SourceDecodeError(Exception):
         self.path = str(path)
         self.head = head
         super().__init__(
-            f"无法识别文件编码（前几个字节 {head[:8].hex(' ')}），不是 UTF-8/UTF-16/GB18030；"
-            f"请用编辑器另存为 UTF-8：{path}"
+            i18n.t("encoding.err.decode", head=head[:8].hex(" "), path=path)
         )
 
 
@@ -44,8 +45,12 @@ class SourceTooLargeError(SourceDecodeError):
         self.head = b""
         self.size = size
         super(SourceDecodeError, self).__init__(
-            f"文件 {size / 1048576:.1f} MB 超过上限 {MAX_SOURCE_BYTES / 1048576:.0f} MB，未当作笔记读取；"
-            f"如确需处理，设置环境变量 NMR_MAX_SOURCE_BYTES：{path}"
+            i18n.t(
+                "encoding.err.too_large",
+                size_mb=f"{size / 1048576:.1f}",
+                max_mb=f"{MAX_SOURCE_BYTES / 1048576:.0f}",
+                path=path,
+            )
         )
 
 
@@ -66,13 +71,13 @@ def read_source_text(path: Path | str) -> tuple[str, str | None]:
     if raw.startswith(_BOM_UTF32_LE) or raw.startswith(_BOM_UTF32_BE):
         enc = "utf-32-le" if raw.startswith(_BOM_UTF32_LE) else "utf-32-be"
         try:
-            return raw.decode(enc), f"文件是 UTF-32 编码，已按 BOM 读取；建议另存为 UTF-8"
+            return raw.decode(enc), i18n.t("encoding.warn.utf32")
         except UnicodeDecodeError:
             raise SourceDecodeError(p, raw[:8])   # 有 BOM 但内容坏：按解码失败处理，别炸整次构建
     if raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
         enc = "utf-16"  # 带 BOM 的 utf-16 自动判断字节序并去掉 BOM
         try:
-            return raw.decode(enc), f"文件是 UTF-16 编码，已按 BOM 读取；建议另存为 UTF-8"
+            return raw.decode(enc), i18n.t("encoding.warn.utf16")
         except UnicodeDecodeError:
             raise SourceDecodeError(p, raw[:8])
     try:
@@ -83,6 +88,6 @@ def read_source_text(path: Path | str) -> tuple[str, str | None]:
         # 无 BOM 但含 NUL：多半是无 BOM 的 UTF-16 或二进制，GB18030 试出来也是乱码
         raise SourceDecodeError(p, raw[:8])
     try:
-        return raw.decode("gb18030"), "文件不是 UTF-8，已按 GB18030 读取；建议另存为 UTF-8"
+        return raw.decode("gb18030"), i18n.t("encoding.warn.gb18030")
     except UnicodeDecodeError:
         raise SourceDecodeError(p, raw[:8]) from None

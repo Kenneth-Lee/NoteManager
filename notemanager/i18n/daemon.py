@@ -1,14 +1,968 @@
-"""Daemon & config validation domain message catalog (`zh` / `en`)."""
+"""Daemon, config validation, checker, builder/rebuild, table, and note conversion message catalog (`zh` / `en`)."""
 
 from __future__ import annotations
 
 MESSAGES: dict[str, dict[str, str]] = {
-    "config.label.language": {
-        "zh": "界面语言",
-        "en": "UI language",
+    # ---- Config Store (config_store.py) ----
+    "config.label.port": {"zh": "TCP 端口", "en": "TCP port"},
+    "config.label.web_port": {"zh": "Web 端口", "en": "Web port"},
+    "config.label.transport": {"zh": "传输方式", "en": "Transport"},
+    "config.label.socket_path": {"zh": "Socket 路径", "en": "Socket path"},
+    "config.label.language": {"zh": "界面语言", "en": "UI language"},
+    "config.label.editor": {"zh": "外部编辑器", "en": "External editor"},
+    "config.label.image_editors": {"zh": "图片/资源外部编辑器", "en": "Image/asset external editors"},
+    "config.label.default_project": {"zh": "默认工程", "en": "Default project"},
+    "config.label.directories": {"zh": "监控目录", "en": "Watched directories"},
+    "config.label.appearance": {"zh": "外观", "en": "Appearance"},
+    "config.label.max_windows": {"zh": "窗口数上限", "en": "Max windows"},
+    "config.label.alias": {"zh": "命令别名", "en": "Command aliases"},
+    "config.label.aliases": {"zh": "命令别名", "en": "Command aliases"},
+    "config.alias.empty": {"zh": "定义不能为空", "en": "definition cannot be empty"},
+    "config.alias.no_shell": {
+        "zh": "不支持 ! 外部 shell 命令，只能展开为 nmr 子命令",
+        "en": "external '!shell' commands are not supported; aliases can only expand to nmr subcommands",
+    },
+    "config.alias.quote_err": {"zh": "引号或分词错误: {err}", "en": "quote or tokenization error: {err}"},
+    "config.alias.array_str": {"zh": "数组中的每一项都必须是字符串", "en": "every item in array must be a string"},
+    "config.alias.first_empty": {"zh": "首个子命令不能为空", "en": "first subcommand token cannot be empty"},
+    "config.alias.bad_type": {
+        "zh": '定义必须是字符串或字符串数组（如 "view --new tmp"）',
+        "en": 'definition must be a string or string array (e.g. "view --new tmp")',
+    },
+    "config.alias.ctrl_char": {"zh": "包含不允许的控制字符", "en": "contains disallowed control characters"},
+    "config.alias.no_pipe": {"zh": "不支持管道或重定向符号", "en": "pipes and redirection operators are not supported"},
+    "config.alias.no_prog_prefix": {
+        "zh": "定义无需写开头的 {prog}，请直接写子命令（如 view --new tmp）",
+        "en": "omit leading '{prog}' in alias definition; start directly with the subcommand (e.g. view --new tmp)",
+    },
+    "config.alias.must_be_object": {
+        "zh": "{field} 必须是对象（别名名称到子命令的映射）",
+        "en": "{field} must be an object mapping alias names to subcommands",
+    },
+    "config.alias.bad_name": {
+        "zh": "命令别名 '{name}' 名称无效（只能包含字母、数字、点、下划线或连字符，且以字母或数字开头）",
+        "en": "command alias '{name}' has an invalid name (use letters, digits, '.', '_', or '-', starting with letter/digit)",
+    },
+    "config.alias.builtin_override": {
+        "zh": "命令别名 '{name}' 不能覆盖内置命令",
+        "en": "command alias '{name}' cannot override a built-in command",
+    },
+    "config.alias.invalid_def": {"zh": "定义无效", "en": "has an invalid definition"},
+    "config.alias.item_err": {"zh": "命令别名 '{name}' {err}", "en": "command alias '{name}' {err}"},
+    "config.alias.cycle": {"zh": "命令别名 '{name}' 存在循环引用", "en": "command alias '{name}' has a circular reference"},
+    "config.alias.unknown_target": {
+        "zh": "命令别名 '{name}' 指向未知的 nmr 子命令 '{target}'",
+        "en": "command alias '{name}' targets unknown nmr subcommand '{target}'",
+    },
+    "config.err.json_syntax": {
+        "zh": "JSON 语法错误（第 {line} 行第 {col} 列）：{msg}",
+        "en": "JSON syntax error (line {line}, column {col}): {msg}",
+    },
+    "config.err.top_not_object": {
+        "zh": "配置文件顶层必须是 JSON 对象",
+        "en": "Top-level value of config file must be a JSON object",
+    },
+    "config.err.directories_type": {
+        "zh": "directories 必须是字符串数组",
+        "en": "directories must be an array of strings",
+    },
+    "config.warn.missing_dirs": {
+        "zh": "目录不存在（启动时会跳过）：{dirs}",
+        "en": "Directories do not exist (will be skipped on startup): {dirs}",
+    },
+    "config.err.max_windows": {
+        "zh": "max_windows 必须是非负整数（0 表示不限）",
+        "en": "max_windows must be a non-negative integer (0 means unlimited)",
+    },
+    "config.err.appearance_type": {
+        "zh": "appearance 必须是对象（字体、字号、行高、颜色等）",
+        "en": "appearance must be an object (font, size, line height, colors, etc.)",
+    },
+    "config.err.default_project_type": {
+        "zh": "default_project 必须是字符串",
+        "en": "default_project must be a string",
+    },
+    "config.warn.default_project_unlisted": {
+        "zh": "default_project 不在 directories 中",
+        "en": "default_project is not listed in directories",
+    },
+    "config.err.port_int": {"zh": "{key} 必须是整数", "en": "{key} must be an integer"},
+    "config.err.port_range": {"zh": "{key} 必须在 1–65535 之间", "en": "{key} must be between 1 and 65535"},
+    "config.err.ports_equal": {"zh": "port 与 web_port 不能相同", "en": "port and web_port cannot be identical"},
+    "config.err.transport_invalid": {
+        "zh": 'transport 只能是 "unix" 或 "tcp"',
+        "en": 'transport must be "unix" or "tcp"',
+    },
+    "config.err.transport_win_unix": {
+        "zh": 'Windows 上不支持 transport="unix"',
+        "en": 'transport="unix" is not supported on Windows',
+    },
+    "config.err.socket_path_type": {"zh": "socket_path 必须是字符串", "en": "socket_path must be a string"},
+    "config.err.socket_path_abs": {
+        "zh": "transport=unix 时 socket_path 必须是绝对路径",
+        "en": "socket_path must be an absolute path when transport=unix",
+    },
+    "config.warn.editor_empty_str": {"zh": "editor 为空字符串", "en": "editor is an empty string"},
+    "config.err.editor_array_str": {
+        "zh": "editor 数组中的每一项都必须是字符串",
+        "en": "every item in editor array must be a string",
+    },
+    "config.err.editor_type": {
+        "zh": "editor 必须是字符串或字符串数组",
+        "en": "editor must be a string or an array of strings",
     },
     "config.err.language_invalid": {
         "zh": 'language 只能是 "auto"、"zh" 或 "en"',
         "en": 'language must be "auto", "zh", or "en"',
+    },
+    "config.warn.editor_parse": {"zh": "editor 配置无法解析: {err}", "en": "cannot parse editor setting: {err}"},
+    "config.warn.editor_unavailable": {"zh": "editor 不可用: {err}", "en": "editor unavailable: {err}"},
+    "config.warn.editor_empty": {"zh": "editor 配置为空", "en": "editor setting is empty"},
+
+    # ---- Editor Launcher (editor_launcher.py) ----
+    "editor.err.no_gvim_win": {
+        "zh": '未找到 gvim.exe。请安装 gvim，或在 ~/.NoteManager/config.json 中配置 "editor": ["gvim.exe", "{{file}}"]',
+        "en": 'gvim.exe not found. Install gvim or configure "editor": ["gvim.exe", "{{file}}"] in ~/.NoteManager/config.json',
+    },
+    "editor.err.no_gvim_mac": {
+        "zh": '未找到 gvim 或 MacVim。请安装 MacVim/gvim，或在 ~/.NoteManager/config.json 中配置 "editor"',
+        "en": 'gvim or MacVim not found. Install MacVim/gvim or configure "editor" in ~/.NoteManager/config.json',
+    },
+    "editor.err.no_gvim_posix": {
+        "zh": '未找到 gvim。请安装 gvim，或在 ~/.NoteManager/config.json 中配置 "editor": ["gvim", "{{file}}"]',
+        "en": 'gvim not found. Install gvim or configure "editor": ["gvim", "{{file}}"] in ~/.NoteManager/config.json',
+    },
+    "editor.err.no_display": {
+        "zh": "没有可用的图形会话（DISPLAY / WAYLAND_DISPLAY 未设置），无法启动 gvim；请从桌面终端启动 daemon",
+        "en": "No graphical session available (DISPLAY / WAYLAND_DISPLAY unset); start daemon from a desktop terminal",
+    },
+    "editor.err.config_type": {
+        "zh": 'editor 配置必须是字符串或字符串数组，例如 ["gvim", "{{file}}"]',
+        "en": 'editor setting must be a string or string array, e.g. ["gvim", "{{file}}"]',
+    },
+    "editor.err.cmd_empty": {"zh": "编辑器命令为空", "en": "Editor command is empty"},
+    "editor.err.not_found_win": {
+        "zh": "找不到编辑器命令: {exe}（PATH 里没有 {exe}.exe / {exe}.cmd；VS Code 需在安装时勾选“添加到 PATH”并重新登录，或直接写完整路径，如 C:\\Users\\<用户名>\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe）",
+        "en": "Editor command not found: {exe} ({exe}.exe / {exe}.cmd not on PATH; for VS Code enable 'Add to PATH' or specify the full path to Code.exe)",
+    },
+    "editor.err.not_found_posix": {
+        "zh": "找不到编辑器命令: {exe}（不在 PATH 中；可用 which 检查，或写完整路径）",
+        "en": "Editor command not found: {exe} (not on PATH; check with 'which' or specify an absolute path)",
+    },
+    "editor.hint.winerr_2": {
+        "zh": "系统找不到可执行文件——命令名可能没在 PATH 里，或写的是 .cmd/.bat 却没走 cmd.exe",
+        "en": "Executable not found — command may not be on PATH, or a .cmd/.bat script was invoked directly",
+    },
+    "editor.hint.winerr_3": {
+        "zh": "路径不存在——检查编辑器路径和要打开的文件",
+        "en": "Path does not exist — check editor path and target file",
+    },
+    "editor.hint.winerr_5": {
+        "zh": "拒绝访问——没有执行权限，或杀毒软件拦截",
+        "en": "Access denied — missing execute permission or blocked by antivirus",
+    },
+    "editor.hint.winerr_87": {
+        "zh": "参数无效——路径里可能有无法处理的字符（引号、&、^ 等）",
+        "en": "Invalid parameter — path may contain unhandled characters (quotes, &, ^)",
+    },
+    "editor.hint.winerr_193": {
+        "zh": "不是有效的可执行文件——.cmd/.bat 需要通过 cmd.exe 启动，或请改用真正的 .exe",
+        "en": "Not a valid Win32 executable — .cmd/.bat must run via cmd.exe, or specify the .exe binary",
+    },
+    "editor.hint.winerr_123": {
+        "zh": "文件名、目录名或卷标语法不正确——路径里有非法字符",
+        "en": "Invalid filename, directory name, or volume label syntax",
+    },
+    "editor.err.launch_failed": {
+        "zh": "启动编辑器失败（{exe}）：{err}{hint}",
+        "en": "Failed to launch editor ({exe}): {err}{hint}",
+    },
+    "editor.err.no_editor": {"zh": "未找到可用的编辑器", "en": "No available external editor found"},
+    "editor.err.file_missing": {"zh": "文件不存在: {path}", "en": "File does not exist: {path}"},
+    "editor.default_opener": {"zh": "系统默认程序", "en": "system default app"},
+
+    # ---- Source Encoding (encoding.py) ----
+    "encoding.err.decode": {
+        "zh": "无法识别文件编码（前几个字节 {head}），不是 UTF-8/UTF-16/GB18030；请用编辑器另存为 UTF-8：{path}",
+        "en": "Unrecognized file encoding (leading bytes {head}), not UTF-8/UTF-16/GB18030; re-save as UTF-8: {path}",
+    },
+    "encoding.err.too_large": {
+        "zh": "文件 {size_mb} MB 超过上限 {max_mb} MB，未当作笔记读取；如确需处理，设置环境变量 NMR_MAX_SOURCE_BYTES：{path}",
+        "en": "File size {size_mb} MB exceeds limit {max_mb} MB and was not read as a note; set NMR_MAX_SOURCE_BYTES if needed: {path}",
+    },
+    "encoding.warn.utf32": {
+        "zh": "文件是 UTF-32 编码，已按 BOM 读取；建议另存为 UTF-8",
+        "en": "File is UTF-32 encoded (read via BOM); re-saving as UTF-8 is recommended",
+    },
+    "encoding.warn.utf16": {
+        "zh": "文件是 UTF-16 编码，已按 BOM 读取；建议另存为 UTF-8",
+        "en": "File is UTF-16 encoded (read via BOM); re-saving as UTF-8 is recommended",
+    },
+    "encoding.warn.gb18030": {
+        "zh": "文件不是 UTF-8，已按 GB18030 读取；建议另存为 UTF-8",
+        "en": "File is not UTF-8 (decoded as GB18030); re-saving as UTF-8 is recommended",
+    },
+
+    # ---- Syntax Checker (checker.py) ----
+    "check.math.unclosed_dollar": {
+        "zh": "LaTeX 显示公式未闭合：缺少结束的 $$，请检查行内/块级公式边界。",
+        "en": "Unclosed LaTeX display math: missing closing $$; check inline/display math boundaries.",
+    },
+    "check.math.unmatched_end": {
+        "zh": "LaTeX 环境缺少匹配的 \\begin{{{env}}}：发现 \\end{{{env}}} 但未开启。",
+        "en": "LaTeX environment missing matching \\begin{{{env}}}: found \\end{{{env}}} without opening.",
+    },
+    "check.math.mismatched_env": {
+        "zh": "LaTeX 环境不匹配：在 L{line} 启动的是 \\begin{{{open_env}}}，但这里关闭的是 \\end{{{close_env}}}。",
+        "en": "Mismatched LaTeX environment: opened \\begin{{{open_env}}} at L{line}, but closed \\end{{{close_env}}} here.",
+    },
+    "check.math.unclosed_env": {
+        "zh": "LaTeX 环境未闭合：\\begin{{{env}}} 缺少对应的 \\end{{{env}}}。",
+        "en": "Unclosed LaTeX environment: \\begin{{{env}}} is missing matching \\end{{{env}}}.",
+    },
+    "check.math.label_inline": {"zh": "行内公式", "en": "inline math"},
+    "check.math.label_display": {"zh": "块级公式", "en": "display math"},
+    "check.math.missing_open": {
+        "zh": "LaTeX {label} 缺少对应的开启符号 {token}。",
+        "en": "LaTeX {label} is missing matching opening delimiter {token}.",
+    },
+    "check.math.missing_close": {
+        "zh": "LaTeX {label} 未闭合：缺少结束符号 {token}。",
+        "en": "Unclosed LaTeX {label}: missing closing delimiter {token}.",
+    },
+    "check.mermaid.runtime_err": {
+        "zh": "Mermaid 运行环境错误（非文档语法错误）：{msg}",
+        "en": "Mermaid runtime environment error (not a document syntax error): {msg}",
+    },
+    "check.mermaid.syntax_err": {"zh": "Mermaid 语法错误：{msg}", "en": "Mermaid syntax error: {msg}"},
+    "check.mermaid.generic_err": {"zh": "Mermaid 错误：{msg}", "en": "Mermaid error: {msg}"},
+    "check.mermaid.missing_bundle": {
+        "zh": "Mermaid 运行时缺失：未找到 renderer/assets/mermaid.min.js",
+        "en": "Mermaid runtime missing: renderer/assets/mermaid.min.js not found",
+    },
+    "check.mermaid.missing_node": {
+        "zh": "Mermaid 运行环境缺失：未找到 node 可执行文件",
+        "en": "Mermaid runtime missing: 'node' executable not found",
+    },
+    "check.mermaid.exec_failed": {
+        "zh": "Mermaid 解析器执行失败：{err}",
+        "en": "Mermaid parser execution failed: {err}",
+    },
+    "check.mermaid.bad_output": {
+        "zh": "Mermaid 解析器输出不可解析：{out}",
+        "en": "Mermaid parser returned unparseable output: {out}",
+    },
+    "check.mermaid.parse_failed": {"zh": "Mermaid 解析失败", "en": "Mermaid parse failed"},
+    "check.rst.docutils_failed": {"zh": "docutils 解析失败", "en": "docutils parse failed"},
+    "check.err.unknown_format": {"zh": "未知输入格式: {fmt}", "en": "Unknown input format: {fmt}"},
+    "check.err.unknown_scope": {"zh": "未知检查范围: {scope}", "en": "Unknown check scope: {scope}"},
+    "check.err.rst_scope_only_all": {
+        "zh": "RST 输入仅支持 scope=all（math/mermaid 仅适用于 Markdown）。",
+        "en": "RST input only supports scope=all (math/mermaid scopes apply to Markdown only).",
+    },
+    "check.err.file_missing": {"zh": "文件不存在或不可访问。", "en": "File does not exist or is not accessible."},
+    "check.err.auto_format_unknown": {
+        "zh": "无法自动识别格式，请使用 --format 指定。",
+        "en": "Cannot detect file format automatically; specify --format explicitly.",
+    },
+
+    # ---- Rebuild & Builder (rebuild.py & builder.py) ----
+    "rebuild.summary.uptodate": {
+        "zh": "监控已经把改动都建好了，不用重建（{total} 篇；要强制重来请用 --full）",
+        "en": "All changes are already built ({total} notes; pass --full to force a full rebuild)",
+    },
+    "rebuild.summary.full": {
+        "zh": "整工程重建：{reason}（{total} 篇）",
+        "en": "Full rebuild: {reason} ({total} notes)",
+    },
+    "rebuild.reason.globals_only_default": {
+        "zh": "只影响全局产物的改动",
+        "en": "Changes affecting global artifacts only",
+    },
+    "rebuild.summary.globals_only": {
+        "zh": "{reason}：页面不重写，只重建索引/概览/资源索引",
+        "en": "{reason}: pages kept as-is, refreshing indexes and overview only",
+    },
+    "rebuild.summary.catchup": {
+        "zh": "补齐监控遗漏的改动：{dirty} 篇（新增 {added}、修改 {changed}、删除 {removed}），其余 {reuse} 篇复用",
+        "en": "Catch-up rebuild: {dirty} note(s) (added {added}, modified {changed}, removed {removed}), reusing {reuse}",
+    },
+    "rebuild.reason.force_full": {"zh": "指定了 --full", "en": "--full specified"},
+    "rebuild.reason.incomplete": {
+        "zh": "产物不完整，没有可复用的页面",
+        "en": "previous build artifacts are incomplete",
+    },
+    "rebuild.reason.no_manifest": {
+        "zh": "没有上次构建的逐篇摘要（构建产物来源不明）",
+        "en": "no per-file build manifest found",
+    },
+    "rebuild.reason.runtime_changed": {
+        "zh": "样式/脚本/模板或渲染器变过（监控看不到这类改动）",
+        "en": "styles, scripts, templates, or renderer updated",
+    },
+    "rebuild.reason.missed_changes": {
+        "zh": "监控没看到这些改动（daemon 停机期间的编辑、漏掉的事件等）",
+        "en": "changes made while daemon was stopped or missed by watcher",
+    },
+    "rebuild.reason.search_stale": {
+        "zh": "搜索/关系静态回退需要刷新",
+        "en": "static search/relations fallback needs refresh",
+    },
+    "rebuild.reason.ignore_changed": {
+        "zh": "忽略规则变过（文件集合没变，只刷新全局产物）",
+        "en": "ignore rules changed (note set unchanged; refreshing global artifacts only)",
+    },
+    "rebuild.reason.too_many_dirty": {
+        "zh": "要补的改动太多（{dirty} 篇超过门槛 {limit}），整工程重建更快",
+        "en": "too many changed notes ({dirty} > threshold {limit}); full rebuild is faster",
+    },
+    "rebuild.index.uptodate": {
+        "zh": "  索引库已是最新，跳过重建",
+        "en": "  SQLite index is up to date; skipping rebuild",
+    },
+    "rebuild.index.building": {"zh": "  重建索引库…", "en": "  Rebuilding SQLite index…"},
+    "rebuild.index.ready": {
+        "zh": "  索引库就绪：{notes} 篇、{entries} 条搜索条目（{mode}）",
+        "en": "  SQLite index ready: {notes} notes, {entries} search entries ({mode})",
+    },
+    "rebuild.index.mode_fts5": {"zh": "FTS5", "en": "FTS5"},
+    "rebuild.index.mode_scan": {"zh": "表扫描", "en": "table scan"},
+    "rebuild.summary.elapsed": {
+        "zh": "{summary}，用时 {elapsed} 秒",
+        "en": "{summary}, took {elapsed}s",
+    },
+    "build.warn.output_conflict": {
+        "zh": "输出路径冲突: {html_rel} 由多个源文件生成 ({names})，请重命名其中一个",
+        "en": "Output path conflict: {html_rel} is generated by multiple source files ({names}); rename one of them",
+    },
+    "build.progress.scanned": {"zh": "  已扫描 {count} 个源文件", "en": "  Scanned {count} source file(s)"},
+    "build.err.renderer": {"zh": "渲染器错误: {etype}: {err}", "en": "Renderer error: {etype}: {err}"},
+    "build.progress.converted": {
+        "zh": "  语法转换完成 ({count} 个文件)",
+        "en": "  Rendered markup ({count} file(s))",
+    },
+    "build.progress.skipped": {"zh": "  ⚠ 跳过 {path}：{err}", "en": "  ⚠ Skipped {path}: {err}"},
+    "build.progress.refs": {
+        "zh": "  解析标签、交叉引用与 index 指令…",
+        "en": "  Resolving tags, cross-references, and index directives…",
+    },
+    "build.progress.html": {
+        "zh": "  生成 HTML {done}/{total} {path}",
+        "en": "  Writing HTML {done}/{total} {path}",
+    },
+    "build.progress.search_index": {"zh": "  构建搜索索引…", "en": "  Building search index…"},
+    "build.progress.static": {
+        "zh": "  写入 _static（notemanager.js / css 等）…",
+        "en": "  Writing _static assets (notemanager.js / css, etc.)…",
+    },
+    "build.progress.landing": {"zh": "  生成首页与状态…", "en": "  Generating overview and status…"},
+    "build.skip.not_note": {"zh": "非笔记文件", "en": "not a note file"},
+    "build.skip.out_of_scope": {"zh": "不在构建范围内", "en": "outside build scope"},
+    "build.progress.rebuild_search": {"zh": "  重建搜索索引…", "en": "  Rebuilding search index…"},
+    "build.progress.update_landing": {"zh": "  更新首页与概览…", "en": "  Updating overview and landing page…"},
+    "build.err.write_locked": {
+        "zh": "无法写入页面 {path}：文件被其他程序占用或没有写入权限（请关闭正在查看/编辑该页面的程序后重试）",
+        "en": "Cannot write page {path}: file is locked by another process or lacks write permission",
+    },
+    "build.err.not_note": {"zh": "不是笔记文件: {rel}", "en": "Not a note file: {rel}"},
+
+    # ---- Table Editor Backend (table_editor.py) ----
+    "table.err.empty": {"zh": "表格没有内容", "en": "Table has no content"},
+    "table.err.html_unsupported": {
+        "zh": "光标处的 HTML 表格暂不支持图形编辑（第 {start}-{end} 行）",
+        "en": "HTML tables are not supported in the graphical editor (lines {start}-{end})",
+    },
+    "table.err.not_in_md": {
+        "zh": "光标不在 Markdown 管道表格内",
+        "en": "Cursor is not inside a Markdown pipe table",
+    },
+    "table.err.md_col_mismatch": {
+        "zh": "Markdown 表格各行列数不一致",
+        "en": "Markdown table rows have inconsistent column counts",
+    },
+    "table.err.md_no_delim": {
+        "zh": "Markdown 表格缺少分隔行",
+        "en": "Markdown table is missing its delimiter row",
+    },
+    "table.err.md_header_delim_mismatch": {
+        "zh": "Markdown 表格表头和分隔行列数不一致",
+        "en": "Markdown table header and delimiter row have different column counts",
+    },
+    "table.issue.md_loose_normalized": {
+        "zh": "缺少分隔行的 Markdown 管道表格将补全为标准表格",
+        "en": "Loose Markdown pipe table without delimiter row will be normalized to a standard table",
+    },
+    "table.err.rst_parse_failed": {"zh": "无法解析 reST 表格", "en": "Failed to parse reST table"},
+    "table.err.rst_empty": {"zh": "reST 表格没有内容", "en": "reST table has no content"},
+    "table.err.rst_border": {"zh": "reST 表格边框不完整", "en": "Incomplete reST table border"},
+    "table.err.rst_grid_row": {
+        "zh": "reST grid table 行格式不正确",
+        "en": "Malformed row in reST grid table",
+    },
+    "table.err.legacy_no_span": {
+        "zh": "暂不支持合并单元格或跨列单元格",
+        "en": "Merged or spanning cells are not supported in legacy grid fallback",
+    },
+    "table.err.rst_directive_unsupported": {
+        "zh": ".. {name}:: 指令表格暂不支持图形编辑（第 {start}-{end} 行），已保留源码编辑",
+        "en": "'.. {name}::' directive tables are not supported in graphical editor (lines {start}-{end}); edit in source",
+    },
+    "table.err.not_in_rst": {"zh": "光标不在 reST 表格内", "en": "Cursor is not inside a reST table"},
+    "table.err.rst_simple_failed": {
+        "zh": "无法解析 reST simple table",
+        "en": "Failed to parse reST simple table",
+    },
+    "table.issue.simple_to_grid": {
+        "zh": "reST simple table 应用后将写成 grid table",
+        "en": "reST simple table will be written back as a grid table when applied",
+    },
+    "table.issue.blocks_readonly": {
+        "zh": "部分单元格包含块级内容，保持原文只读",
+        "en": "Some cells contain multi-block content and are kept read-only",
+    },
+    "table.err.source_empty": {"zh": "源文件为空", "en": "Source file is empty"},
+    "table.err.bad_line": {"zh": "光标行号无效", "en": "Invalid cursor line number"},
+    "table.err.line_oob": {"zh": "光标行号超出文件范围", "en": "Cursor line number is out of range"},
+    "table.err.unsupported_ext": {"zh": "仅支持 .md/.rst 表格", "en": "Only .md/.rst tables are supported"},
+    "table.err.unsupported_fmt": {"zh": "不支持的表格格式", "en": "Unsupported table format"},
+    "table.err.legacy_span": {
+        "zh": "表格包含合并单元格，旧接口不支持，请使用表格编辑器",
+        "en": "Table contains merged cells not supported by legacy API; use the table editor",
+    },
+    "table.err.legacy_blocks": {
+        "zh": "表格包含块级单元格，旧接口不支持，请使用表格编辑器",
+        "en": "Table contains block-level cells not supported by legacy API; use the table editor",
+    },
+    "table.err.bad_payload": {"zh": "表格数据格式不正确", "en": "Invalid table document payload"},
+    "table.err.bad_dimensions": {"zh": "表格行列数无效", "en": "Invalid table row or column count"},
+    "table.issue.md_no_span": {
+        "zh": "Markdown 管道表格不支持合并单元格",
+        "en": "Markdown pipe tables do not support merged cells",
+    },
+    "table.issue.md_no_blocks": {
+        "zh": "Markdown 管道表格不支持块级单元格",
+        "en": "Markdown pipe tables do not support block-level cell content",
+    },
+    "table.issue.md_header_one": {
+        "zh": "Markdown 表格必须有且只有一行表头",
+        "en": "Markdown pipe tables must have exactly one header row",
+    },
+    "table.issue.md_no_caption": {
+        "zh": "Markdown 管道表格不支持表题",
+        "en": "Markdown pipe tables do not support captions",
+    },
+    "table.err.md_cannot_represent": {
+        "zh": "Markdown 管道表格无法表达当前表格结构",
+        "en": "Markdown pipe table syntax cannot represent this table structure",
+    },
+    "table.err.span_overlap": {"zh": "合并单元格范围重叠", "en": "Merged cell spans overlap"},
+
+    # ---- Note Format Conversion (convert_note.py) ----
+    "convert.rpt.dropped_head": {"zh": "已删除的内部设施：{items}", "en": "Removed internal constructs: {items}"},
+    "convert.rpt.links_head": {"zh": "改写的链接：", "en": "Rewritten links:"},
+    "convert.rpt.images_head": {"zh": "图片：", "en": "Images:"},
+    "convert.rpt.fallback_head": {"zh": "兜底处理的构造：", "en": "Fallback constructs:"},
+    "convert.rpt.warnings_head": {"zh": "警告：", "en": "Warnings:"},
+    "convert.rpt.index_count": {"zh": "索引指令 {count} 处", "en": "{count} index directive(s)"},
+    "convert.rpt.unsupported_role": {
+        "zh": "不支持的 role :{role}: 按“{text}”纯文本写出",
+        "en": "unsupported role :{role}: written as plain text \"{text}\"",
+    },
+    "convert.rpt.unknown_construct": {
+        "zh": "解析器不认识一段构造，已按代码块原样保留：{line}",
+        "en": "unrecognized construct preserved as literal code block: {line}",
+    },
+    "convert.rpt.parse_error": {
+        "zh": "源文件解析报错（对方工具也会报）：{line}",
+        "en": "source parse error (will also affect downstream tools): {line}",
+    },
+    "convert.item.sys_msg": {"zh": "解析消息", "en": "system message"},
+    "convert.item.comment": {"zh": "注释", "en": "comment"},
+    "convert.item.target": {"zh": "锚点", "en": "anchor target"},
+    "convert.item.subst_def": {"zh": "替换定义", "en": "substitution definition"},
+    "convert.item.docinfo": {"zh": "文档信息头", "en": "docinfo header"},
+    "convert.item.dtag": {"zh": "标签", "en": "tag"},
+    "convert.item.index_term": {"zh": "索引词", "en": "index term"},
+    "convert.item.tag_list": {"zh": "标签列表", "en": "tag bar"},
+    "convert.rpt.item_count": {"zh": "{name} {count} 处", "en": "{name} ({count})"},
+    "convert.link.inline_suffix": {
+        "zh": "（作者私人笔记，未随文提供）",
+        "en": " (author's private note, not included)",
+    },
+    "convert.link.line_single": {"zh": "第 {a} 行", "en": "line {a}"},
+    "convert.link.line_range": {"zh": "第 {a} 到 {b} 行", "en": "lines {a}–{b}"},
+    "convert.link.file_text": {"zh": "{label}（{rel}，{rng}）", "en": "{label} ({rel}, {rng})"},
+    "convert.link.file_ref": {"zh": "{rel}（{rng}）", "en": "{rel} ({rng})"},
+    "convert.rpt.link_file": {
+        "zh": "「{shown}」→ 工程内文件 {rel} {rng}，改成文字",
+        "en": "\"{shown}\" → project file {rel} ({rng}), converted to plain text",
+    },
+    "convert.rpt.link_unresolved": {
+        "zh": "「{shown}」未能在工程索引里定位，保留文字",
+        "en": "\"{shown}\" could not be located in project index; kept as plain text",
+    },
+    "convert.link.quoted_title": {"zh": "「{title}」", "en": "\"{title}\""},
+    "convert.rpt.link_note": {
+        "zh": "「{shown}」→ 笔记《{title}》（{src}），改成文字",
+        "en": "\"{shown}\" → note \"{title}\" ({src}), converted to plain text",
+    },
+    "convert.rpt.link_candidates": {"zh": "，有 {count} 个候选", "en": " ({count} candidates)"},
+    "convert.err.ann_svg_parse": {"zh": "标注 SVG 解析失败: {err}", "en": "Failed to parse annotation SVG: {err}"},
+    "convert.err.ann_no_viewbox": {"zh": "标注 SVG 缺少 viewBox", "en": "Annotation SVG is missing viewBox"},
+    "convert.err.ann_bad_viewbox": {"zh": "标注 SVG 的 viewBox 无效", "en": "Invalid viewBox in annotation SVG"},
+    "convert.err.ann_bad_size": {"zh": "标注 SVG 的尺寸无效", "en": "Invalid dimensions in annotation SVG"},
+    "convert.err.bad_img_type": {"zh": "无法识别图片类型", "en": "Unrecognized image MIME type"},
+    "convert.err.read_img": {"zh": "读取图片失败: {err}", "en": "Failed to read image: {err}"},
+    "convert.rpt.mermaid_kept_code": {
+        "zh": "第 {idx} 个 mermaid 图没有转成图片，保留原始代码块：{err}",
+        "en": "Mermaid diagram #{idx} could not be rendered to image (kept as code block): {err}",
+    },
+    "convert.rpt.mermaid_fallback_svg": {
+        "zh": "第 {idx} 个 mermaid 图没能转成 PNG，改用 SVG：{err}",
+        "en": "Mermaid diagram #{idx} could not be rasterized to PNG (using SVG instead): {err}",
+    },
+    "convert.img.mermaid_alt": {"zh": "mermaid 图 {idx}", "en": "mermaid diagram {idx}"},
+    "convert.rpt.mermaid_ok": {"zh": "mermaid 图 {idx} → {name}", "en": "mermaid diagram #{idx} → {name}"},
+    "convert.rpt.drawio_kept": {
+        "zh": "{src} 没有转成图片，保留 drawio 源文件：{err}",
+        "en": "{src} could not be rendered to image (kept .drawio source): {err}",
+    },
+    "convert.rpt.drawio_fallback_svg": {
+        "zh": "{src} 没能转成 PNG，改用 SVG：{err}",
+        "en": "{src} could not be rasterized to PNG (using SVG instead): {err}",
+    },
+    "convert.rpt.ann_merge_failed": {
+        "zh": "{src} 的标注层没有合并：{err}",
+        "en": "Failed to merge annotation layer for {src}: {err}",
+    },
+    "convert.rpt.ann_arrow": {"zh": "{src} 带标注层 → {out}", "en": "{src} (with annotations) → {out}"},
+    "convert.rpt.img_missing": {
+        "zh": "找不到图片 {uri}，引用保留原样",
+        "en": "Image {uri} not found; reference kept as-is",
+    },
+    "convert.rpt.drawio_used_exported": {
+        "zh": "{src} 改用导出的图 {exported}",
+        "en": "{src} replaced with exported image {exported}",
+    },
+    "convert.rpt.drawio_raw_warn": {
+        "zh": "{src} 是 drawio 源文件，接收方多半无法渲染；建议用 draw.io 导出一张 PNG 放在旁边",
+        "en": "{src} is a raw .drawio file that recipients may not be able to view; consider exporting a PNG next to it",
+    },
+    "convert.rpt.ann_merged": {
+        "zh": "{src} 带标注层，已合并成 {out}",
+        "en": "{src} merged with annotation layer into {out}",
+    },
+    "convert.rpt.ann_png_fallback": {
+        "zh": "{src} 的标注图没能转成 PNG，保留 SVG：{err}",
+        "en": "Annotated image for {src} could not be rasterized to PNG (kept SVG): {err}",
+    },
+    "convert.rpt.ann_to_png": {"zh": "{src} 的标注图 → {out}", "en": "Annotated {src} → {out}"},
+    "convert.rpt.node_raw_fallback": {
+        "zh": "{name} 节点按原始格式写出",
+        "en": "{name} node written in raw source format",
+    },
+    "convert.rpt.table_span_html": {
+        "zh": "带跨行跨列的表格写成 HTML 表格",
+        "en": "Table with row/column spans written as HTML table",
+    },
+    "convert.rpt.table_span_list": {
+        "zh": "跨行跨列的表格按 list-table 写出，跨行跨列信息丢失",
+        "en": "Table with row/column spans written as list-table (span info omitted)",
+    },
+    "convert.rpt.raw_fallback_note": {
+        "zh": "未支持的构造（{name}），按纯文本写出：\n\n",
+        "en": "Unsupported construct ({name}), written as plain text:\n\n",
+    },
+    "convert.rpt.self_check_mismatch": {
+        "zh": "自检：转出文件的文本与原文不一致（{count} 处），第一处：原文「{exp}」→ 转出「{got}」",
+        "en": "Self-check: converted text differs from source ({count} place(s)); first diff: \"{exp}\" → \"{got}\"",
+    },
+    "convert.foot.notes": {
+        "zh": "文中{notes}是作者私人笔记中的引用，未随本文提供。",
+        "en": "Referenced note(s) {notes} are from the author's private notes and are not included.",
+    },
+    "convert.foot.files": {
+        "zh": "文中提到的文件 {files} 来自作者工程，未随本文提供。",
+        "en": "Referenced file(s) {files} are from the author's project and are not included.",
+    },
+    "convert.foot.unresolved": {
+        "zh": "文中 {items} 指向作者工程里的内容，未能定位。",
+        "en": "Reference(s) {items} point to items in the author's project that could not be resolved.",
+    },
+    "convert.err.bad_to": {"zh": "--to 只支持 md 或 rst", "en": "--to only supports 'md' or 'rst'"},
+    "convert.err.note_missing": {"zh": "笔记不存在：{note}", "en": "Note does not exist: {note}"},
+    "convert.err.bad_ext": {"zh": "只支持 rst 和 md 笔记：{ext}", "en": "Only .rst and .md notes are supported: {ext}"},
+    "convert.err.same_fmt": {"zh": "笔记已经是 {fmt} 格式", "en": "Note is already in {fmt} format"},
+    "convert.rpt.dropped_widths": {
+        "zh": "{count} 处图片宽度没有保留（GFM 没有宽度语法）",
+        "en": "{count} image width setting(s) omitted (GFM has no image width syntax)",
+    },
+
+    # ---- Daemon Responses & Lifecycle (daemon.py) ----
+    "daemon.svg.ann_too_large": {"zh": "标注文件过大", "en": "Annotation SVG is too large"},
+    "daemon.svg.file_too_large": {"zh": "SVG 文件过大", "en": "SVG file is too large"},
+    "daemon.svg.invalid": {"zh": "不是有效的 SVG", "en": "Not a valid SVG document"},
+    "daemon.svg.disallowed_tag": {"zh": "SVG 包含不允许的内容", "en": "SVG contains disallowed elements or scripts"},
+    "daemon.svg.disallowed_event": {"zh": "SVG 包含不允许的事件属性", "en": "SVG contains disallowed event attributes"},
+    "daemon.to.project_detail": {"zh": "工程 #{index}", "en": "Project #{index}"},
+    "daemon.to.note_detail": {"zh": "#{index} {name} · 笔记", "en": "#{index} {name} · Note"},
+    "daemon.to.dir_detail": {"zh": "#{index} {name} · 目录", "en": "#{index} {name} · Directory"},
+    "daemon.err.path_outside": {"zh": "路径不能超出工程目录", "en": "Path cannot escape project directory"},
+    "daemon.err.bad_window_id": {"zh": "无效的窗口 id", "en": "Invalid window ID"},
+    "daemon.err.window_id_format": {
+        "zh": "窗口 id 只能包含字母、数字、下划线和连字符，长度 1-40",
+        "en": "Window ID may only contain letters, digits, underscores, and hyphens (length 1–40)",
+    },
+    "daemon.win.sent_existing": {"zh": "已发送到已有窗口: {cid}", "en": "Sent to existing window: {cid}"},
+    "daemon.win.pending_jump": {
+        "zh": "窗口 {cid} 正在打开，加载完成后立即跳转",
+        "en": "Window {cid} is opening; will navigate as soon as it connects",
+    },
+    "daemon.win.opened_new": {"zh": "已在新窗口打开: {url}", "en": "Opened in new window: {url}"},
+    "daemon.win.all_protected_note": {
+        "zh": "可计数的窗口全是命名窗口或有未保存修改，不计入上限；已新开窗口",
+        "en": "All open windows are named or have unsaved edits; opened a new window instead of reusing",
+    },
+    "daemon.win.note_suffix": {"zh": "（{note}）", "en": " ({note})"},
+    "daemon.win.reused_oldest": {
+        "zh": "已达窗口上限 {limit}，复用最旧窗口 {old}，新窗口 {new_id}",
+        "en": "Reached window limit ({limit}); reused oldest window {old} as {new_id}",
+    },
+    "daemon.win.current_default": {"zh": "当前默认窗口: {main}", "en": "Current default window: {main}"},
+    "daemon.win.no_default": {"zh": "当前没有默认窗口", "en": "No default window currently set"},
+    "daemon.win.not_found": {"zh": "找不到已连接的窗口: {target}", "en": "Connected window not found: {target}"},
+    "daemon.win.set_default_ok": {"zh": "默认窗口已设为 {cid}", "en": "Default window set to {cid}"},
+    "daemon.win.unresponsive": {"zh": "窗口 {target} 无响应或已关闭", "en": "Window {target} is unresponsive or closed"},
+    "daemon.win.suffix": {"zh": "（窗口 {target}）", "en": " (window {target})"},
+    "daemon.win.no_window_prefix": {"zh": "没有可用的窗口，{msg}", "en": "No available window; {msg}"},
+    "daemon.err.bad_request": {"zh": "无效的请求", "en": "Invalid request"},
+    "daemon.err.bad_request_short": {"zh": "无效请求", "en": "Invalid request"},
+    "daemon.err.bad_temp_id": {"zh": "无效的临时页面 id", "en": "Invalid temporary page ID"},
+    "daemon.err.bad_temp_num": {"zh": "无效的临时页面编号", "en": "Invalid temporary page key"},
+    "daemon.err.temp_expired": {"zh": "临时页面不存在或已过期", "en": "Temporary page does not exist or has expired"},
+    "daemon.err.temp_expired_reopen": {"zh": "临时页面已过期，请重新打开", "en": "Temporary page has expired; reopen it"},
+    "daemon.err.temp_read_meta": {"zh": "无法读取临时页面信息", "en": "Failed to read temporary page metadata"},
+    "daemon.err.temp_no_source": {"zh": "临时页面没有源文件路径", "en": "Temporary page has no source file path"},
+    "daemon.err.temp_missing_source": {"zh": "临时页面缺少源文件", "en": "Temporary page is missing its source file"},
+    "daemon.err.temp_source_mismatch": {"zh": "临时页面与源文件不匹配", "en": "Temporary page does not match source file"},
+    "daemon.err.temp_not_found": {"zh": "临时页面不存在", "en": "Temporary page does not exist"},
+    "daemon.err.temp_open_cannot_del": {"zh": "临时页正在打开，不能删除", "en": "Temporary page is currently open and cannot be deleted"},
+    "daemon.err.temp_path_escape": {"zh": "临时页面路径越界", "en": "Temporary page path escapes allowed directory"},
+    "daemon.err.only_note_exts": {"zh": "仅支持 .md/.rst/.txt 文件", "en": "Only .md/.rst/.txt files are supported"},
+    "daemon.err.file_not_found": {"zh": "文件不存在: {path}", "en": "File does not exist: {path}"},
+    "daemon.err.file_missing_short": {"zh": "文件不存在", "en": "File does not exist"},
+    "daemon.err.source_missing": {"zh": "源文件不存在", "en": "Source file does not exist"},
+    "daemon.err.invalid_project": {"zh": "无效工程编号", "en": "Invalid project index"},
+    "daemon.err.bad_source_path": {"zh": "非法源文件路径", "en": "Invalid source file path"},
+    "daemon.err.bad_asset_path": {"zh": "无效资源路径", "en": "Invalid asset path"},
+    "daemon.err.bad_path": {"zh": "非法路径", "en": "Invalid path"},
+    "daemon.err.path_denied": {"zh": "拒绝路径", "en": "Path rejected"},
+    "daemon.err.source_use_ext_editor": {
+        "zh": "源文件请用外部编辑器（源文件工具栏 / Ctrl+Alt+E）",
+        "en": "Open source notes via the external editor action (Source toolbar / Ctrl+Alt+E)",
+    },
+    "daemon.err.missing_grep": {"zh": "缺少 grep 查询", "en": "Missing grep query"},
+    "daemon.err.bad_grep_job": {"zh": "无效或已结束的 grep 任务", "en": "Invalid or finished grep job"},
+    "daemon.err.not_watched": {"zh": "不在监控列表中: {path}", "en": "Directory is not watched: {path}"},
+    "daemon.err.bad_project_spec": {"zh": "无效的工程标识: {proj}", "en": "Invalid project identifier: {proj}"},
+    "daemon.err.no_rebuild_dirs": {"zh": "没有可重建的目录", "en": "No watched directories to rebuild"},
+    "daemon.rebuild.start_full": {
+        "zh": "开始全量重建，共 {count} 个工程（默认只重做变化的文件，变化太大或运行时变过才整工程重建）",
+        "en": "Starting full rebuild for {count} project(s)",
+    },
+    "daemon.rebuild.start_tiered": {
+        "zh": "开始重建，共 {count} 个工程（默认只重做变化的文件，变化太大或运行时变过才整工程重建）",
+        "en": "Starting rebuild for {count} project(s) (incremental by default; full rebuild when assets/runtime changed)",
+    },
+    "daemon.rebuild.project_done": {"zh": "  ✓ 工程完成", "en": "  ✓ Project done"},
+    "daemon.err.no_watched_dirs": {"zh": "没有监控中的目录", "en": "No watched directories"},
+    "daemon.err.rebuild_busy": {"zh": "已有重建任务进行中", "en": "A rebuild job is already running"},
+    "daemon.err.need_job_id": {"zh": "需要 job_id", "en": "Missing job_id"},
+    "daemon.err.bad_job_id": {"zh": "无效或已结束的 job_id", "en": "Invalid or finished job_id"},
+    "daemon.err.need_directory": {"zh": "需要 directory", "en": "Missing directory"},
+    "daemon.err.dir_not_found": {"zh": "目录不存在: {path}", "en": "Directory does not exist: {path}"},
+    "daemon.err.already_watched": {"zh": "已在监控中: {path}", "en": "Already watching: {path}"},
+    "daemon.add.starting": {"zh": "开始添加监控: {path}", "en": "Adding watched directory: {path}"},
+    "daemon.add.building": {"zh": "  构建目录（首次可能较慢）…", "en": "  Building project (initial build may take a moment)…"},
+    "daemon.err.build_failed": {"zh": "构建失败: {err}", "en": "Build failed: {err}"},
+    "daemon.add.starting_watch": {"zh": "  启动目录监控…", "en": "  Starting file watcher…"},
+    "daemon.err.watch_failed": {"zh": "启动监控失败: {err}", "en": "Failed to start file watcher: {err}"},
+    "daemon.add.updating_cfg": {"zh": "  更新配置…", "en": "  Updating configuration…"},
+    "daemon.add.done_step": {"zh": "  ✓ 添加完成", "en": "  ✓ Added"},
+    "daemon.add.done_msg": {"zh": "已添加监控: {path}", "en": "Added watched directory: {path}"},
+    "daemon.add.done_short": {"zh": "添加完成", "en": "Added"},
+    "daemon.add.failed_short": {"zh": "添加失败", "en": "Failed to add directory"},
+    "daemon.err.read_log": {"zh": "无法读取日志: {err}", "en": "Failed to read log: {err}"},
+    "daemon.err.prefix": {"zh": "错误: {err}", "en": "Error: {err}"},
+    "daemon.err.add_busy": {"zh": "已有添加目录任务进行中", "en": "An add-directory job is already running"},
+    "daemon.err.bad_add_job": {"zh": "无效或已结束的 add 任务", "en": "Invalid or finished add job"},
+    "daemon.remove.done": {"zh": "已移除: {path}", "en": "Removed watched directory: {path}"},
+    "daemon.rebuild.single_done": {
+        "zh": "重建完成: {path}（{summary}）",
+        "en": "Rebuild completed: {path} ({summary})",
+    },
+    "daemon.err.rebuild_failed": {"zh": "重建失败: {err}", "en": "Rebuild failed: {err}"},
+    "daemon.err.export_busy": {
+        "zh": "导出正在进行中，请等待当前导出完成",
+        "en": "An export is already in progress; wait for it to finish",
+    },
+    "daemon.export.preparing": {"zh": "准备导出…", "en": "Preparing export…"},
+    "daemon.export.done": {"zh": "完成", "en": "Done"},
+    "daemon.err.bad_note_path": {"zh": "非法笔记路径", "en": "Invalid note path"},
+    "daemon.err.only_rst_md": {"zh": "只支持 rst 和 md 笔记", "en": "Only .rst and .md notes are supported"},
+    "daemon.err.note_missing": {"zh": "笔记不存在: {path}", "en": "Note does not exist: {path}"},
+    "daemon.warn.port_in_use": {
+        "zh": "{key} {value} 当前可能已被占用或无权限绑定",
+        "en": "{key} {value} may already be in use or lacks bind permission",
+    },
+    "daemon.err.save_cfg": {"zh": "保存配置失败: {err}", "en": "Failed to save configuration: {err}"},
+    "daemon.err.read_cfg": {"zh": "读取配置失败: {err}", "en": "Failed to read configuration: {err}"},
+    "daemon.err.cfg_missing": {"zh": "配置文件不存在", "en": "Configuration file does not exist"},
+    "daemon.err.cfg_must_be_str": {"zh": "配置内容必须是字符串", "en": "Configuration content must be a string"},
+    "daemon.err.cfg_conflict": {
+        "zh": "配置文件已被外部修改，请重新加载后再保存",
+        "en": "Configuration file was modified externally; reload before saving",
+    },
+    "daemon.reload.dirs_differ_note": {
+        "zh": "配置文件里的监控目录与运行中的不同：目录请用控制台或 nmr add/remove 增减（在线生效），或 nmr start --restart 按文件重新加载。",
+        "en": "Watched directories in config.json differ from running state: add/remove directories live via Console or 'nmr add/remove', or run 'nmr start --restart' to reload from file.",
+    },
+    "daemon.warn.dirs_reset_to_running": {
+        "zh": "监控目录以运行中的为准（只在控制台/命令增减），配置里的 directories 已按运行实例重置。",
+        "en": "Watched directories follow the running daemon (use Console or nmr add/remove); 'directories' in config.json was synced to the running list.",
+    },
+    "daemon.warn.appearance_clamped": {
+        "zh": "外观参数已按范围归一化（超范围的取边界，非法颜色/字体已忽略）。",
+        "en": "Appearance values were normalized to valid ranges (out-of-range values clamped, invalid colors/fonts ignored).",
+    },
+    "daemon.warn.web_port_changed": {
+        "zh": "web_port 已从 {old} 改为 {new}；重启后请访问 http://localhost:{new}/",
+        "en": "web_port changed from {old} to {new}; visit http://localhost:{new}/ after restarting",
+    },
+    "daemon.err.bg_img_type": {
+        "zh": "只支持 png / jpg / webp / gif 图片",
+        "en": "Only png / jpg / webp / gif images are supported",
+    },
+    "daemon.err.bg_img_empty": {"zh": "图片内容为空", "en": "Image content is empty"},
+    "daemon.err.bg_img_too_large": {"zh": "图片超过 8 MB", "en": "Image exceeds 8 MB"},
+    "daemon.err.bg_img_save": {"zh": "保存背景图失败: {err}", "en": "Failed to save background image: {err}"},
+    "daemon.status.err_read": {"zh": "无法读取状态", "en": "Cannot read status"},
+    "daemon.status.not_built": {"zh": "尚未构建", "en": "Not built yet"},
+    "daemon.nmr.only_self": {
+        "zh": "只能运行 nmr（或 notemanager）自己的子命令，例如 :nmr status",
+        "en": "Only nmr (or notemanager) subcommands are allowed, e.g. :nmr status",
+    },
+    "daemon.nmr.bad_chars": {"zh": "参数里有不允许的字符", "en": "Arguments contain disallowed characters"},
+    "daemon.nmr.no_pipe": {
+        "zh": "页面里只能运行 nmr 的子命令，不支持管道和重定向",
+        "en": "Only nmr subcommands can run from the page; pipes and redirections are not supported",
+    },
+    "daemon.nmr.start_failed": {"zh": "无法启动 nmr: {err}", "en": "Failed to launch nmr: {err}"},
+    "daemon.nmr.no_job": {"zh": "没有这个任务: {job_id}", "en": "No such job: {job_id}"},
+    "daemon.search.need_query": {"zh": "需要搜索关键词", "en": "Search query is required"},
+    "daemon.search.opened_new": {"zh": "已在新页面打开搜索: {query}", "en": "Opened search in new window: {query}"},
+    "daemon.search.sent": {"zh": "已发送搜索: {query}", "en": "Sent search query: {query}"},
+    "daemon.search.terminal_only": {
+        "zh": "没有可用的默认窗口，搜索结果仅在终端显示",
+        "en": "No default window available; search results shown in terminal only",
+    },
+    "daemon.default.current": {"zh": "当前默认工程: {default}", "en": "Current default project: {default}"},
+    "daemon.default.unset": {"zh": "未设置默认工程", "en": "No default project set"},
+    "daemon.default.proj_not_found": {"zh": "未找到工程: {project}", "en": "Project not found: {project}"},
+    "daemon.default.set_ok": {
+        "zh": "已设置默认工程: [{idx}] {name}",
+        "en": "Default project set to: [{idx}] {name}",
+    },
+    "daemon.qf.empty_list": {"zh": "清单里没有 quickfix 记录", "en": "No quickfix entries found in list"},
+    "daemon.qf.no_such_list": {"zh": "没有这个临时列表: {qid}", "en": "No such ad-hoc quickfix list: {qid}"},
+    "daemon.qf.unknown_op": {"zh": "未知 quickfix 操作: {op}", "en": "Unknown quickfix operation: {op}"},
+    "daemon.view.need_file": {"zh": "缺少文件路径", "en": "Missing file path"},
+    "daemon.view.unsupported_ext": {
+        "zh": "仅支持 .md/.rst/.txt 笔记和源码/配置文件",
+        "en": "Only .md/.rst/.txt notes and source/config text files are supported",
+    },
+    "daemon.view.jumped": {"zh": "已跳转: {url}", "en": "Navigated: {url}"},
+    "daemon.view.temp_rendered": {"zh": "已临时渲染: {url}", "en": "Rendered temporary page: {url}"},
+    "daemon.temp.bad_clean_mode": {"zh": "无效的清理方式", "en": "Invalid cleanup mode"},
+    "daemon.temp.delete_failed": {"zh": "删除失败: {err}", "en": "Delete failed: {err}"},
+    "daemon.temp.empty_pattern": {"zh": "pattern 不能为空", "en": "pattern cannot be empty"},
+    "daemon.temp.need_pattern": {
+        "zh": "delete 需要 pattern（* 表示全部）",
+        "en": "'delete' requires a pattern ('*' for all)",
+    },
+    "daemon.temp.unknown_op": {"zh": "未知临时页面操作: {op}", "en": "Unknown temporary page operation: {op}"},
+    "daemon.temp.read_src_failed": {"zh": "读取源文件失败: {err}", "en": "Failed to read source file: {err}"},
+    "daemon.temp.save_failed": {"zh": "保存失败: {err}", "en": "Save failed: {err}"},
+    "daemon.temp.code_file_banner": {
+        "zh": '<p class="nm-quickfix-note">这是代码文件 <code>{name}</code>，可在「源文件」页签里查看和编辑（按后缀高亮）。</p>',
+        "en": '<p class="nm-quickfix-note">This is a code file <code>{name}</code>; view or edit it in the "Source" tab with syntax highlighting.</p>',
+    },
+    "daemon.to.no_projects": {"zh": "没有监控中的工程", "en": "No watched projects"},
+    "daemon.to.bad_proj_num": {"zh": "无效的工程编号: {num}", "en": "Invalid project number: {num}"},
+    "daemon.to.proj_num_missing": {"zh": "工程编号不存在: {idx}", "en": "Project index out of range: {idx}"},
+    "daemon.to.need_proj_name": {"zh": "缺少工程名", "en": "Missing project name"},
+    "daemon.to.no_default_proj": {"zh": "没有可用的默认工程", "en": "No default project available"},
+    "daemon.to.target_not_found": {"zh": "未找到目标: {target}", "en": "Target not found: {target}"},
+    "daemon.save.e32": {"zh": "E32: 没有文件名", "en": "E32: No file name"},
+    "daemon.save.e212_is_dir": {
+        "zh": 'E212: 无法打开并写入文件 "{path}"（它是个目录）',
+        "en": 'E212: Cannot open file for writing "{path}" (is a directory)',
+    },
+    "daemon.save.e13_exists": {
+        "zh": "E13: 文件已存在 (请加 ! 强制执行): {path}",
+        "en": "E13: File exists (add ! to override): {path}",
+    },
+    "daemon.save.e212_no_parent": {
+        "zh": 'E212: 无法打开并写入文件 "{path}"（目录 {parent} 不存在）',
+        "en": 'E212: Cannot open file for writing "{path}" (directory {parent} does not exist)',
+    },
+    "daemon.save.e212_err": {
+        "zh": 'E212: 无法打开并写入文件 "{path}"（{err}）',
+        "en": 'E212: Cannot open file for writing "{path}" ({err})',
+    },
+    "daemon.err.render_failed": {"zh": "渲染失败: {err}", "en": "Render failed: {err}"},
+    "daemon.tpl.rst_created": {"zh": ":创建日期: {today}\n\n", "en": ":Created: {today}\n\n"},
+    "daemon.tpl.txt_created": {"zh": "{title}\n\n创建日期：{today}\n", "en": "{title}\n\nCreated: {today}\n"},
+    "daemon.tpl.md_created": {"zh": "创建日期：{today}\n\n", "en": "Created: {today}\n\n"},
+    "daemon.note.bad_dir": {"zh": "非法目录路径", "en": "Invalid directory path"},
+    "daemon.note.deny_nm_dir": {
+        "zh": "拒绝在 .NoteManager 内创建笔记",
+        "en": "Cannot create notes inside .NoteManager",
+    },
+    "daemon.note.deny_dir": {"zh": "拒绝目录路径", "en": "Directory path rejected"},
+    "daemon.note.dir_missing": {"zh": "目标目录不存在", "en": "Target directory does not exist"},
+    "daemon.note.empty_name": {"zh": "文件名为空", "en": "Filename is empty"},
+    "daemon.note.new_empty_name": {"zh": "新文件名为空", "en": "New filename is empty"},
+    "daemon.note.bad_name": {"zh": "无效文件名", "en": "Invalid filename"},
+    "daemon.note.illegal_chars": {
+        "zh": "文件名含有非法字符或路径分隔符",
+        "en": "Filename contains illegal characters or path separators",
+    },
+    "daemon.note.name_too_long": {"zh": "文件名过长", "en": "Filename is too long"},
+    "daemon.note.single_name_only": {
+        "zh": "仅允许单个文件名，不要包含路径",
+        "en": "Enter a filename only, without directory path",
+    },
+    "daemon.note.exists": {"zh": "文件已存在", "en": "File already exists"},
+    "daemon.note.target_exists": {"zh": "目标文件已存在", "en": "Target file already exists"},
+    "daemon.note.html_conflict": {
+        "zh": "同目录已有 {sibling}，会生成同一个 HTML 路径；请换一个文件名",
+        "en": "{sibling} already exists in this directory and maps to the same HTML path; choose another filename",
+    },
+    "daemon.note.only_note_exts": {
+        "zh": "仅支持 .md / .rst / .txt 文件",
+        "en": "Only .md / .rst / .txt files are supported",
+    },
+    "daemon.note.rename_rebuild_err": {
+        "zh": "重命名后重建失败: {err}",
+        "en": "Renamed file, but rebuild failed: {err}",
+    },
+    "daemon.trash.move_failed": {"zh": "移动到回收站失败: {err}", "en": "Failed to move to trash: {err}"},
+    "daemon.trash.index_failed": {"zh": "更新索引失败: {err}", "en": "Failed to update index: {err}"},
+    "daemon.trash.no_assets": {"zh": "没有可删除的资源", "en": "No assets to delete"},
+    "daemon.trash.orphan_cleanup_title": {"zh": "未引用图片清理", "en": "Unreferenced image cleanup"},
+    "daemon.trash.clean_failed": {"zh": "清理图片失败: {err}", "en": "Failed to clean up images: {err}"},
+    "daemon.trash.bad_id": {"zh": "非法回收站编号", "en": "Invalid trash item ID"},
+    "daemon.trash.not_found": {"zh": "回收站条目不存在", "en": "Trash item does not exist"},
+    "daemon.trash.no_images": {"zh": "回收站条目没有图片", "en": "Trash item contains no images"},
+    "daemon.trash.deny_asset_path": {"zh": "拒绝资源路径", "en": "Asset path rejected"},
+    "daemon.trash.img_exists": {
+        "zh": "图片已存在，未覆盖: {asset}",
+        "en": "Image already exists, not overwritten: {asset}",
+    },
+    "daemon.trash.img_missing": {
+        "zh": "回收站中的图片不存在: {asset}",
+        "en": "Image missing from trash item: {asset}",
+    },
+    "daemon.trash.restore_failed": {"zh": "恢复失败: {err}", "en": "Restore failed: {err}"},
+    "daemon.trash.no_source": {"zh": "回收站条目没有源文件", "en": "Trash item contains no source file"},
+    "daemon.trash.deny_restore_path": {"zh": "拒绝恢复路径", "en": "Restore path rejected"},
+    "daemon.trash.target_exists": {
+        "zh": "目标文件已存在，未覆盖",
+        "en": "Target file already exists; not overwritten",
+    },
+    "daemon.trash.source_missing": {
+        "zh": "回收站中的源文件不存在",
+        "en": "Source file missing from trash item",
+    },
+    "daemon.trash.restore_rebuild_err": {
+        "zh": "恢复后重建失败: {err}",
+        "en": "Restored files, but rebuild failed: {err}",
+    },
+    "daemon.asset.disallowed_ext": {
+        "zh": "不允许导入该类型文件: {ext}",
+        "en": "Importing files of type '{ext}' is not allowed",
+    },
+    "daemon.svg.bad_path": {"zh": "非法 SVG 路径", "en": "Invalid SVG path"},
+    "daemon.svg.only_svg": {"zh": "只支持 SVG 文件", "en": "Only .svg files are supported"},
+    "daemon.svg.deny_internal": {"zh": "拒绝保存到内部目录", "en": "Cannot save into internal directory"},
+    "daemon.svg.missing": {"zh": "SVG 文件不存在", "en": "SVG file does not exist"},
+    "daemon.svg.write_failed": {"zh": "写入 SVG 失败: {err}", "en": "Failed to write SVG: {err}"},
+    "daemon.img.bad_path": {"zh": "非法图片路径", "en": "Invalid image path"},
+    "daemon.img.only_image": {"zh": "只支持图片文件", "en": "Only image files are supported"},
+    "daemon.img.missing": {"zh": "图片不存在", "en": "Image does not exist"},
+    "daemon.img.bad_width": {"zh": "无效宽度", "en": "Invalid image width"},
+    "daemon.img.width_fmt_only": {
+        "zh": "只有 Markdown/reST 支持图片宽度",
+        "en": "Image width syntax is supported for Markdown and reST only",
+    },
+    "daemon.img.del_fmt_only": {
+        "zh": "只有 Markdown/reST 支持删除图片引用",
+        "en": "Deleting image references is supported for Markdown and reST only",
+    },
+    "daemon.img.read_src_err": {"zh": "读取源码失败: {err}", "en": "Failed to read source file: {err}"},
+    "daemon.img.ref_not_found": {"zh": "没有找到对应的图片引用", "en": "Matching image reference not found"},
+    "daemon.img.no_change": {"zh": "没有修改", "en": "No changes made"},
+    "daemon.img.write_src_err": {"zh": "写入源码失败: {err}", "en": "Failed to write source file: {err}"},
+    "daemon.img.src_updated_rebuild_err": {
+        "zh": "已修改源码，但重建失败: {err}",
+        "en": "Updated source file, but rebuild failed: {err}",
+    },
+    "daemon.img.still_referenced_warn": {
+        "zh": "图片仍被其他位置引用，已只删除引用并保留图片。",
+        "en": "Image is still referenced elsewhere; removed this reference and kept the image file.",
+    },
+    "daemon.svg.exported_del_err": {
+        "zh": "SVG 已导出，但删除 {path} 失败: {err}",
+        "en": "Exported SVG, but failed to remove {path}: {err}",
+    },
+    "daemon.asset.too_large": {"zh": "资源过大", "en": "Asset file is too large"},
+    "daemon.asset.bad_save_dir": {"zh": "非法保存目录", "en": "Invalid destination directory"},
+    "daemon.asset.tpl_types": {
+        "zh": "模板图片类型只支持 jpg / png / svg / drawio",
+        "en": "Template image kind must be jpg, png, svg, or drawio",
+    },
+    "daemon.asset.tpl_unavailable": {
+        "zh": "模板图片资源不可用: {err}",
+        "en": "Template image asset unavailable: {err}",
+    },
+    "daemon.asset.static_not_dir": {"zh": "_static 不是目录", "en": "_static is not a directory"},
+    "daemon.asset.http_only": {"zh": "只支持 http/https URL", "en": "Only http/https URLs are supported"},
+    "daemon.asset.download_err": {"zh": "下载失败: {err}", "en": "Download failed: {err}"},
+    "daemon.asset.bad_img_ct": {"zh": "不支持的图片类型: {ct}", "en": "Unsupported image content type: {ct}"},
+    "daemon.asset.img_too_large": {"zh": "图片过大", "en": "Image is too large"},
+    "daemon.index.unavailable": {"zh": "索引库不可用", "en": "SQLite index unavailable"},
+    "daemon.cmd.stopping": {"zh": "正在停止...", "en": "Stopping..."},
+    "daemon.cmd.startup_timeout": {
+        "zh": "Daemon 启动超时（恢复监控目录未完成）",
+        "en": "Daemon startup timed out while restoring watched directories",
+    },
+    "daemon.cmd.unknown": {"zh": "未知命令: {action}", "en": "Unknown command: {action}"},
+    "daemon.stale.startup_reason": {
+        "zh": "启动时检测到源文件或渲染资源变化",
+        "en": "source files or renderer assets changed before startup",
+    },
+    "daemon.bg.started": {"zh": "Daemon 已启动 (PID: {pid})", "en": "Daemon started (PID: {pid})"},
+    "daemon.bg.exited_err": {
+        "zh": "Daemon 启动失败：后台进程已退出，请查看 {log} 末尾的 traceback。",
+        "en": "Daemon failed to start: background process exited; check the traceback at the end of {log}.",
+    },
+    "daemon.bg.still_waiting": {
+        "zh": "仍在等待 daemon 完成首次构建与恢复监控…",
+        "en": "Still waiting for daemon to finish initial build and restore watchers…",
+    },
+    "daemon.bg.timeout_err": {
+        "zh": "Daemon 启动失败（等待超时，可能仍在后台构建，请稍后 nmr status）",
+        "en": "Daemon startup timed out (initial build may still be running in background; check 'nmr status' shortly)",
     },
 }

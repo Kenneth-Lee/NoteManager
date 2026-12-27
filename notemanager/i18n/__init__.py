@@ -247,14 +247,14 @@ def html_lang_attr(lang: str | None = None) -> str:
     return "zh-CN" if effective == "zh" else "en"
 
 
-def t(key: str, *, lang: str | None = None, **kwargs: Any) -> str:
-    """Look up localized message *key* and format `{name}` placeholders."""
+def t(_key: str, /, *, lang: str | None = None, **kwargs: Any) -> str:
+    """Look up localized message *_key* and format `{name}` placeholders."""
     effective = (_parse_explicit_lang(lang) if lang else None) or get_language()
-    entry = _CATALOG.get(key)
+    entry = _CATALOG.get(_key)
     if entry is None:
-        text = key
+        text = _key
     else:
-        text = entry.get(effective) or entry.get("zh") or entry.get("en") or key
+        text = entry.get(effective) or entry.get("zh") or entry.get("en") or _key
     if kwargs:
         return text.format(**kwargs)
     return text

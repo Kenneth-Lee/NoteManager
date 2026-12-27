@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 from .config_store import write_text_atomic
+from . import i18n
 
 HOME_NM_DIR = Path.home() / ".NoteManager"
 # 随包的 skill，按安装顺序：refer-to-code 定义通用的位置清单格式，nmr 引用它并加 nmr diag 一步
@@ -93,15 +94,14 @@ def is_ours(skill_dir: Path, name: str | None = None) -> bool:
 def install_one(target: Path, name: str, *, dry_run: bool = False) -> dict:
     src = bundled_skill_dir(name)
     if not (src / "SKILL.md").is_file():
-        raise SkillInstallError(f"安装包里缺少 skill: {src}")
+        raise SkillInstallError(i18n.t("skill.err.missing_bundled", src=src))
     existed = target.exists()
     if existed and not is_ours(target, name) and not dry_run:
         raise SkillInstallError(
-            f"{target} 已存在且看起来不是 {name} 的 skill（SKILL.md 没有 name: {name}），不覆盖；"
-            "请先手动处理该目录"
+            i18n.t("skill.err.foreign_exists", target=target, name=name)
         )
     if dry_run:
-        print(f"[dry-run] 将复制 {src} -> {target}")
+        print(i18n.t("skill.dry_run.copy", src=src, target=target))
         return {"path": str(target), "dry_run": True}
     if target.exists():
         shutil.rmtree(target)
@@ -138,11 +138,11 @@ def uninstall(root: Path | None = None, *, dry_run: bool = False) -> dict:
             recorded.pop(p, None)
             continue
         if not is_ours(t, recorded[p].get("name") if isinstance(recorded[p], dict) else None):
-            print(f"跳过 {t}：不是 nmr 安装的 skill。", file=sys.stderr)
+            print(i18n.t("skill.skip_foreign", target=t), file=sys.stderr)
             recorded.pop(p, None)
             continue
         if dry_run:
-            print(f"[dry-run] 将删除 {t}")
+            print(i18n.t("skill.dry_run.remove", target=t))
         else:
             shutil.rmtree(t)
             removed.append(str(t))
@@ -163,16 +163,16 @@ def status() -> dict:
 
 # 旧 skill：功能已由随包 skill 取代。存在时提示用户删除（或由 install 覆盖升级）。
 LEGACY_SKILLS = {
-    "nmr-check-markup": "nmr check 自检已并入 nmr skill（§3）",
+    "nmr-check-markup": "skill.legacy.nmr_check_why",
 }
 
 
 def legacy_hints(root: Path | None = None) -> list[str]:
     root = root or skills_root()
     hints = []
-    for name, why in LEGACY_SKILLS.items():
+    for name, why_key in LEGACY_SKILLS.items():
         if (root / name / "SKILL.md").is_file():
-            hints.append(f"提示：{root / name} 与随包 skill 重叠（{why}），建议删除以免触发冲突。")
+            hints.append(i18n.t("skill.legacy.overlap_hint", path=root / name, why=i18n.t(why_key)))
     return hints
 
 
@@ -183,6 +183,10 @@ AGENT_HINTS = (
     "  Codex         ~/.codex/skills/ 或在 AGENTS.md 里写明 skill 路径",
     "  其他 agent    查其文档中的 skills 目录，把本目录复制/链接过去即可",
 )
+
+
+def agent_hints(lang: str | None = None) -> tuple[str, ...]:
+    return tuple(i18n.t("skill.agent_hints.block", lang=lang).splitlines())
 
 
 def _now() -> str:

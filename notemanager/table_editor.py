@@ -14,6 +14,8 @@ import re
 import unicodedata
 from typing import Iterable
 
+from notemanager import i18n
+
 _ALIGN_RE = re.compile(r"^:?-{3,}:?$")
 _GRID_BORDER_RE = re.compile(r"^\+(?:[-=]+\+)+$")
 _MD_SPLIT_RE = re.compile(r"(?<!\\)\|")
@@ -177,7 +179,7 @@ def _matrix_to_document(rows: list[list[str]], *, format_name: str,
                         align: list[str] | None = None) -> dict:
     n_cols = max((len(r) for r in rows), default=0)
     if n_cols <= 0:
-        raise TableError("表格没有内容")
+        raise TableError(i18n.t("table.err.empty"))
     cols = align if align is not None else ["default"] * n_cols
     cols = (list(cols) + ["default"] * n_cols)[:n_cols]
     cells = []
@@ -213,7 +215,7 @@ def _parse_markdown_document(lines: list[str], cursor: int) -> tuple[dict, dict,
     if html_range:
         start, end = html_range
         raise TableUnsupported(
-            f"光标处的 HTML 表格暂不支持图形编辑（第 {start + 1}-{end + 1} 行）",
+            i18n.t("table.err.html_unsupported", start=start + 1, end=end + 1),
             location={"start_line": start, "end_line": end},
         )
     block = _md_block(lines, cursor)
@@ -222,7 +224,7 @@ def _parse_markdown_document(lines: list[str], cursor: int) -> tuple[dict, dict,
         block = _md_loose_block(lines, cursor)
         loose = block is not None
     if not block:
-        raise TableNotFound("光标不在 Markdown 管道表格内")
+        raise TableNotFound(i18n.t("table.err.not_in_md"))
     start, end = block
     if loose:
         header = _md_cells(lines[start])
@@ -231,21 +233,21 @@ def _parse_markdown_document(lines: list[str], cursor: int) -> tuple[dict, dict,
         for line in lines[start + 1:end + 1]:
             cells = _md_cells(line)
             if len(cells) != len(header):
-                raise TableError("Markdown 表格各行列数不一致")
+                raise TableError(i18n.t("table.err.md_col_mismatch"))
             rows.append(cells)
     else:
         header = _md_cells(lines[start])
         delim = _md_delimiter(lines[start + 1])
         if not delim:
-            raise TableError("Markdown 表格缺少分隔行")
+            raise TableError(i18n.t("table.err.md_no_delim"))
         if len(header) != len(delim):
-            raise TableError("Markdown 表格表头和分隔行列数不一致")
+            raise TableError(i18n.t("table.err.md_header_delim_mismatch"))
         align = [_md_alignment(c) for c in delim]
         rows = [header]
         for line in lines[start + 2:end + 1]:
             cells = _md_cells(line)
             if len(cells) != len(header):
-                raise TableError("Markdown 表格各行列数不一致")
+                raise TableError(i18n.t("table.err.md_col_mismatch"))
             rows.append(cells)
     doc = _matrix_to_document(
         rows,
@@ -258,7 +260,7 @@ def _parse_markdown_document(lines: list[str], cursor: int) -> tuple[dict, dict,
     )
     issues = []
     if loose:
-        message = "缺少分隔行的 Markdown 管道表格将补全为标准表格"
+        message = i18n.t("table.issue.md_loose_normalized")
         issues.append(_issue("info", "normalize_format", message))
         doc["issues"] = list(issues)
     caps = _capabilities("markdown", normalize_on_write=loose)
@@ -373,7 +375,7 @@ def _docutils_grid_document(block_text: str, *, format_name: str,
     document = publish_doctree(processed, source_path="<table>", settings_overrides=settings)
     table = next(document.findall(nodes.table), None)
     if table is None:
-        raise TableError("无法解析 reST 表格")
+        raise TableError(i18n.t("table.err.rst_parse_failed"))
 
     def raw_node(node: nodes.Node) -> str:
         raw = getattr(node, "rawsource", "")
@@ -428,7 +430,7 @@ def _docutils_grid_document(block_text: str, *, format_name: str,
                 if isinstance(row, nodes.row):
                     row_entries.append((row, False))
     if not row_entries:
-        raise TableError("reST 表格没有内容")
+        raise TableError(i18n.t("table.err.rst_empty"))
     header_rows = 0
     for _, is_head in row_entries:
         if is_head:
@@ -488,7 +490,7 @@ def _legacy_grid_rows(lines: list[str], start: int, end: int) -> list[list[str]]
     first = lines[start].strip()
     boundaries = [i for i, ch in enumerate(first) if ch == "+"]
     if len(boundaries) < 2:
-        raise TableError("reST 表格边框不完整")
+        raise TableError(i18n.t("table.err.rst_border"))
     width = len(boundaries) - 1
     before: list[list[str]] = []
     after: list[list[str]] = []
@@ -519,17 +521,17 @@ def _legacy_grid_rows(lines: list[str], start: int, end: int) -> list[list[str]]
                 seen_header = True
             continue
         if not line.startswith("|") or not line.endswith("|"):
-            raise TableError("reST grid table 行格式不正确")
+            raise TableError(i18n.t("table.err.rst_grid_row"))
         cells = _grid_cells_by_display(line, boundaries)
         if cells is None:
             cells = [cell.strip() for cell in line[1:-1].split("|")]
             if len(cells) != width:
-                raise TableError("暂不支持合并单元格或跨列单元格")
+                raise TableError(i18n.t("table.err.legacy_no_span"))
         current.append(cells)
     flush()
     rows = (before if seen_header else []) + (after if seen_header else before)
     if not rows:
-        raise TableError("reST 表格没有内容")
+        raise TableError(i18n.t("table.err.rst_empty"))
     return rows
 
 
@@ -538,7 +540,7 @@ def _parse_rst_document(lines: list[str], cursor: int) -> tuple[dict, dict, list
     if directive:
         name, start, end = directive
         raise TableUnsupported(
-            f".. {name}:: 指令表格暂不支持图形编辑（第 {start + 1}-{end + 1} 行），已保留源码编辑",
+            i18n.t("table.err.rst_directive_unsupported", name=name, start=start + 1, end=end + 1),
             location={"start_line": start, "end_line": end},
         )
     block = _grid_block(lines, cursor)
@@ -547,7 +549,7 @@ def _parse_rst_document(lines: list[str], cursor: int) -> tuple[dict, dict, list
         block = _simple_block(lines, cursor)
         kind = "rst-simple"
     if not block:
-        raise TableNotFound("光标不在 reST 表格内")
+        raise TableNotFound(i18n.t("table.err.not_in_rst"))
     start, end = block
     raw_lines = lines[start:end + 1]
     non_empty = [ln for ln in raw_lines if ln.strip()]
@@ -576,14 +578,14 @@ def _parse_rst_document(lines: list[str], cursor: int) -> tuple[dict, dict, list
             )
             doc["source"]["indent"] = indent
         else:
-            raise TableError("无法解析 reST simple table")
+            raise TableError(i18n.t("table.err.rst_simple_failed"))
     issues: list[dict] = []
     caps = _capabilities(kind, normalize_on_write=(kind == "rst-simple"))
     if kind == "rst-simple":
-        issues.append(_issue("info", "normalize_format", "reST simple table 应用后将写成 grid table"))
+        issues.append(_issue("info", "normalize_format", i18n.t("table.issue.simple_to_grid")))
     has_blocks = any(c["kind"] != "inline" for c in doc["cells"])
     if has_blocks:
-        issues.append(_issue("info", "cell_blocks_readonly", "部分单元格包含块级内容，保持原文只读"))
+        issues.append(_issue("info", "cell_blocks_readonly", i18n.t("table.issue.blocks_readonly")))
     doc["issues"] = list(issues)
     return doc, caps, issues
 
@@ -596,20 +598,20 @@ def parse_table_document(content: str, line: int, ext: str) -> dict:
     """Parse the table containing ``line`` into the document table model."""
     lines = _lines(content)
     if not lines:
-        raise TableError("源文件为空")
+        raise TableError(i18n.t("table.err.source_empty"))
     try:
         cursor = int(line)
     except (TypeError, ValueError):
-        raise TableError("光标行号无效")
+        raise TableError(i18n.t("table.err.bad_line"))
     if cursor < 0 or cursor >= len(lines):
-        raise TableError("光标行号超出文件范围")
+        raise TableError(i18n.t("table.err.line_oob"))
     suffix = (ext or "").lower()
     if suffix in (".md", ".markdown", ".mdown"):
         doc, caps, issues = _parse_markdown_document(lines, cursor)
     elif suffix in (".rst", ".txt"):
         doc, caps, issues = _parse_rst_document(lines, cursor)
     else:
-        raise TableError("仅支持 .md/.rst 表格")
+        raise TableError(i18n.t("table.err.unsupported_ext"))
     return {"status": "ok", "document": doc, "capabilities": caps, "issues": issues}
 
 
@@ -623,11 +625,11 @@ def parse_table(content: str, line: int, ext: str) -> dict:
     elif fmt in ("rst-grid", "rst-simple"):
         legacy_format = "rst-grid"
     else:
-        raise TableError("不支持的表格格式")
+        raise TableError(i18n.t("table.err.unsupported_fmt"))
     if any(c.get("row_span", 1) > 1 or c.get("col_span", 1) > 1 for c in doc["cells"]):
-        raise TableError("表格包含合并单元格，旧接口不支持，请使用表格编辑器")
+        raise TableError(i18n.t("table.err.legacy_span"))
     if any(c.get("kind", "inline") != "inline" for c in doc["cells"]):
-        raise TableError("表格包含块级单元格，旧接口不支持，请使用表格编辑器")
+        raise TableError(i18n.t("table.err.legacy_blocks"))
     rows = [["" for _ in range(doc["n_cols"])] for _ in range(doc["n_rows"])]
     for cell in doc["cells"]:
         rows[cell["row"]][cell["col"]] = cell.get("text", "")
@@ -705,12 +707,12 @@ def _document_from_legacy(data: dict) -> dict:
     elif fmt in ("rst-grid", "rst-simple"):
         doc_format = "rst-grid"
     else:
-        raise TableError("不支持的表格格式")
+        raise TableError(i18n.t("table.err.unsupported_fmt"))
     raw_rows = data.get("rows") or []
     columns = max(1, len(raw_rows[0]) if raw_rows else 1)
     rows = _normalize_rows(raw_rows, columns)
     if not rows:
-        raise TableError("表格没有内容")
+        raise TableError(i18n.t("table.err.empty"))
     align = list(data.get("align") or [])
     align = (align + ["default"] * columns)[:columns]
     return {
@@ -735,21 +737,21 @@ def _document_from_legacy(data: dict) -> dict:
 
 def _normalize_document(data: dict) -> dict:
     if not isinstance(data, dict):
-        raise TableError("表格数据格式不正确")
+        raise TableError(i18n.t("table.err.bad_payload"))
     if "document" in data and isinstance(data["document"], dict):
         data = data["document"]
     if "rows" in data and "cells" not in data:
         return _document_from_legacy(data)
     fmt = str(data.get("format") or "").lower()
     if fmt not in ("markdown", "rst-grid", "rst-simple"):
-        raise TableError("不支持的表格格式")
+        raise TableError(i18n.t("table.err.unsupported_fmt"))
     try:
         n_rows = int(data.get("n_rows") or 0)
         n_cols = int(data.get("n_cols") or 0)
     except (TypeError, ValueError):
-        raise TableError("表格行列数无效")
+        raise TableError(i18n.t("table.err.bad_dimensions"))
     if n_rows <= 0 or n_cols <= 0:
-        raise TableError("表格没有内容")
+        raise TableError(i18n.t("table.err.empty"))
     header_rows = int(data.get("header_rows") or 0)
     if header_rows < 0:
         header_rows = 0
@@ -791,7 +793,7 @@ def _normalize_document(data: dict) -> dict:
             cell["raw"] = str(raw.get("raw"))
         cells.append(cell)
     if not cells:
-        raise TableError("表格没有内容")
+        raise TableError(i18n.t("table.err.empty"))
     return {
         "format": fmt,
         "source": data.get("source") if isinstance(data.get("source"), dict) else {},
@@ -811,21 +813,21 @@ def _serialize_markdown(doc: dict) -> str:
         if cell.get("row_span", 1) > 1 or cell.get("col_span", 1) > 1:
             issues.append(_issue(
                 "error", "span_unsupported",
-                "Markdown 管道表格不支持合并单元格",
+                i18n.t("table.issue.md_no_span"),
                 row=cell["row"], col=cell["col"],
             ))
         if cell.get("kind", "inline") != "inline":
             issues.append(_issue(
                 "error", "blocks_unsupported",
-                "Markdown 管道表格不支持块级单元格",
+                i18n.t("table.issue.md_no_blocks"),
                 row=cell["row"], col=cell["col"],
             ))
     if doc.get("header_rows") != 1:
-        issues.append(_issue("error", "header_required", "Markdown 表格必须有且只有一行表头"))
+        issues.append(_issue("error", "header_required", i18n.t("table.issue.md_header_one")))
     if doc.get("caption"):
-        issues.append(_issue("error", "caption_unsupported", "Markdown 管道表格不支持表题"))
+        issues.append(_issue("error", "caption_unsupported", i18n.t("table.issue.md_no_caption")))
     if issues:
-        raise TableWriteError("Markdown 管道表格无法表达当前表格结构", issues)
+        raise TableWriteError(i18n.t("table.err.md_cannot_represent"), issues)
     matrix = [["" for _ in range(doc["n_cols"])] for _ in range(doc["n_rows"])]
     for cell in doc["cells"]:
         matrix[cell["row"]][cell["col"]] = cell.get("text", "")
@@ -883,9 +885,10 @@ def _serialize_rst_grid(doc: dict) -> str:
         for rr in range(r, min(n_rows, r + rs)):
             for cc in range(c, min(n_cols, c + cs)):
                 if (rr, cc) in occupancy and occupancy[(rr, cc)] is not cell:
+                    msg = i18n.t("table.err.span_overlap")
                     raise TableWriteError(
-                        "合并单元格范围重叠",
-                        [_issue("error", "span_overlap", "合并单元格范围重叠", row=r, col=c)],
+                        msg,
+                        [_issue("error", "span_overlap", msg, row=r, col=c)],
                     )
                 occupancy[(rr, cc)] = cell
     cells_by_anchor: dict[tuple[int, int], dict] = {}
@@ -1039,7 +1042,7 @@ def serialize_table_document(data: dict) -> dict:
         text = _serialize_rst_grid(doc)
         format_changed = fmt == "rst-simple"
     else:
-        raise TableError("不支持的表格格式")
+        raise TableError(i18n.t("table.err.unsupported_fmt"))
     return {"text": text, "issues": issues, "format_changed": format_changed}
 
 

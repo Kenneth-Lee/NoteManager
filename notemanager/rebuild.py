@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from notemanager import i18n
 from notemanager.builder import full_build, read_project_state, rebuild_globals_only, update_files
 from notemanager.scan_manifest import build_manifest_payload, runtime_fingerprint
 from notemanager.scanner import FileInfo, scan_directory
@@ -55,16 +56,20 @@ class RebuildPlan:
 
     def summary(self) -> str:
         if self.tier == UPTODATE:
-            return f"监控已经把改动都建好了，不用重建（{self.total} 篇；要强制重来请用 --full）"
+            return i18n.t("rebuild.summary.uptodate", total=self.total)
         if self.tier == FULL:
-            return f"整工程重建：{self.reason}（{self.total} 篇）"
+            return i18n.t("rebuild.summary.full", reason=self.reason, total=self.total)
         if self.dirty_count == 0:
-            return f"{self.reason or '只影响全局产物的改动'}：页面不重写，只重建索引/概览/资源索引"
+            reason = self.reason or i18n.t("rebuild.reason.globals_only_default")
+            return i18n.t("rebuild.summary.globals_only", reason=reason)
         reuse = max(0, self.total - self.dirty_count)
-        return (
-            f"补齐监控遗漏的改动：{self.dirty_count} 篇"
-            f"（新增 {len(self.added)}、修改 {len(self.changed)}、删除 {len(self.removed)}），"
-            f"其余 {reuse} 篇复用"
+        return i18n.t(
+            "rebuild.summary.catchup",
+            dirty=self.dirty_count,
+            added=len(self.added),
+            changed=len(self.changed),
+            removed=len(self.removed),
+            reuse=reuse,
         )
 
 
@@ -79,20 +84,20 @@ def plan_rebuild(project_root: str | Path, *, force_full: bool = False) -> Rebui
     total = len(files)
 
     if force_full:
-        return RebuildPlan(tier=FULL, reason="指定了 --full", files=files, total=total)
+        return RebuildPlan(tier=FULL, reason=i18n.t("rebuild.reason.force_full"), files=files, total=total)
 
     nm_dir = root / ".NoteManager"
     html_dir = nm_dir / "html"
     if not (html_dir / "index.html").is_file() or not (html_dir / "_index").is_dir():
-        return RebuildPlan(tier=FULL, reason="产物不完整，没有可复用的页面", files=files, total=total)
+        return RebuildPlan(tier=FULL, reason=i18n.t("rebuild.reason.incomplete"), files=files, total=total)
 
     state = read_project_state(root)
     if not state or not isinstance(state.get("files"), dict):
-        return RebuildPlan(tier=FULL, reason="没有上次构建的逐篇摘要（构建产物来源不明）", files=files, total=total)
+        return RebuildPlan(tier=FULL, reason=i18n.t("rebuild.reason.no_manifest"), files=files, total=total)
     if str(state.get("runtime_fingerprint") or "") != runtime_fingerprint():
         # 页面里嵌着 ?v=<asset_version>，样式/脚本/模板改过之后只能重写页面
         return RebuildPlan(
-            tier=FULL, reason="样式/脚本/模板或渲染器变过（监控看不到这类改动）", files=files, total=total
+            tier=FULL, reason=i18n.t("rebuild.reason.runtime_changed"), files=files, total=total
         )
 
     prev: dict[str, list] = {}
@@ -114,27 +119,27 @@ def plan_rebuild(project_root: str | Path, *, force_full: bool = False) -> Rebui
     removed = [Path(rel) for rel in prev if rel not in live]
 
     plan = RebuildPlan(
-        tier=CATCHUP, reason="监控没看到这些改动（daemon 停机期间的编辑、漏掉的事件等）", files=files,
+        tier=CATCHUP, reason=i18n.t("rebuild.reason.missed_changes"), files=files,
         added=added, changed=changed, removed=removed, total=total,
     )
     if plan.dirty_count == 0:
         if (nm_dir / "search_relations_stale").is_file():
             # 日常保存走 SQLite，不再重写大 JSON；nmr rebuild 要把静态回退补烘焙。
             plan.tier = CATCHUP
-            plan.reason = "搜索/关系静态回退需要刷新"
+            plan.reason = i18n.t("rebuild.reason.search_stale")
         elif str(state.get("ignore_digest") or "") == build_manifest_payload(root, files).get("ignore_digest", ""):
             plan.tier = UPTODATE
         else:
             # 忽略规则变了但文件集合没变（比如 ignore 的只是非笔记文件）：只要刷新全局产物
             plan.tier = CATCHUP
-            plan.reason = "忽略规则变过（文件集合没变，只刷新全局产物）"
+            plan.reason = i18n.t("rebuild.reason.ignore_changed")
         return plan
 
     limit = max(FULL_MIN_COUNT, int(total * FULL_RATIO))
     if plan.dirty_count > limit:
         return RebuildPlan(
             tier=FULL,
-            reason=f"要补的改动太多（{plan.dirty_count} 篇超过门槛 {limit}），整工程重建更快",
+            reason=i18n.t("rebuild.reason.too_many_dirty", dirty=plan.dirty_count, limit=limit),
             files=files, total=total,
         )
     return plan
@@ -146,13 +151,13 @@ def _rebuild_index_safe(root: Path, progress, *, force: bool = True) -> None:
         from notemanager.index_db import needs_rebuild, rebuild_index
 
         if not force and not needs_rebuild(root):
-            progress("  索引库已是最新，跳过重建")
+            progress(i18n.t("rebuild.index.uptodate"))
             return
-        progress("  重建索引库…")
+        progress(i18n.t("rebuild.index.building"))
         status = rebuild_index(root)
+        mode = i18n.t("rebuild.index.mode_fts5" if status.fts5 else "rebuild.index.mode_scan")
         progress(
-            f"  索引库就绪：{status.note_count} 篇、{status.entry_count} 条搜索条目"
-            + ("（FTS5）" if status.fts5 else "（表扫描）")
+            i18n.t("rebuild.index.ready", notes=status.note_count, entries=status.entry_count, mode=mode)
         )
     except Exception as exc:  # noqa: BLE001 - index DB is optional
         logger.warning("索引库重建失败，继续使用 JSON 路径: %s", exc)
@@ -201,7 +206,7 @@ def tiered_build(
 
     _rebuild_index_safe(root, p)
     elapsed = time.perf_counter() - started
-    summary = f"{plan.summary()}，用时 {elapsed:.1f} 秒"
+    summary = i18n.t("rebuild.summary.elapsed", summary=plan.summary(), elapsed=f"{elapsed:.1f}")
     p("  ✓ " + summary)
     return {"tier": plan.tier, "reason": plan.reason, "plan": plan, "elapsed": elapsed,
             "summary": summary}

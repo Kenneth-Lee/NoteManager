@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from notemanager import i18n
+
 _SOURCE_SUFFIXES = {".md", ".rst", ".txt"}
 
 
@@ -58,10 +60,7 @@ def _default_editor_tokens() -> tuple[list[str] | None, str | None]:
     if sys.platform == "win32":
         exe = _find_windows_gvim()
         if not exe:
-            return None, (
-                "未找到 gvim.exe。请安装 gvim，或在 ~/.NoteManager/config.json "
-                '中配置 "editor": ["gvim.exe", "{file}"]'
-            )
+            return None, i18n.t("editor.err.no_gvim_win")
         return [exe, "{file}"], None
 
     if sys.platform == "darwin":
@@ -73,23 +72,14 @@ def _default_editor_tokens() -> tuple[list[str] | None, str | None]:
             return [mvim, "{file}"], None
         if Path("/Applications/MacVim.app").exists():
             return ["open", "-a", "MacVim", "{file}"], None
-        return None, (
-            "未找到 gvim 或 MacVim。请安装 MacVim/gvim，或在 "
-            '~/.NoteManager/config.json 中配置 "editor"'
-        )
+        return None, i18n.t("editor.err.no_gvim_mac")
 
     # Linux and other POSIX desktops: gvim needs an X11/Wayland session.
     gvim = shutil.which("gvim")
     if not gvim:
-        return None, (
-            "未找到 gvim。请安装 gvim，或在 ~/.NoteManager/config.json "
-            '中配置 "editor": ["gvim", "{file}"]'
-        )
+        return None, i18n.t("editor.err.no_gvim_posix")
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        return None, (
-            "没有可用的图形会话（DISPLAY / WAYLAND_DISPLAY 未设置），"
-            "无法启动 gvim；请从桌面终端启动 daemon"
-        )
+        return None, i18n.t("editor.err.no_display")
     return [gvim, "{file}"], None
 
 
@@ -103,7 +93,7 @@ def _parse_editor_config(config) -> tuple[list[str] | None, str | None]:
         try:
             tokens = shlex.split(text, posix=(os.name != "nt"))
         except ValueError as e:
-            return None, f"editor 配置无法解析: {e}"
+            return None, i18n.t("config.warn.editor_parse", err=e)
         if os.name == "nt":
             # shlex(posix=False) keeps surrounding quotes on Windows tokens.
             cleaned = []
@@ -115,7 +105,7 @@ def _parse_editor_config(config) -> tuple[list[str] | None, str | None]:
         return tokens, None
     if isinstance(config, (list, tuple)):
         return [str(item) for item in config], None
-    return None, 'editor 配置必须是字符串或字符串数组，例如 ["gvim", "{file}"]'
+    return None, i18n.t("editor.err.config_type")
 
 
 def _substitute(tokens: list[str], abs_path: str) -> list[str]:
@@ -142,7 +132,7 @@ def _resolve_executable(exe: str) -> tuple[str | None, str | None]:
     解析到的绝对路径真正用上；找不到时给出带平台提示的说明。
     """
     if not exe:
-        return None, "编辑器命令为空"
+        return None, i18n.t("editor.err.cmd_empty")
     if Path(exe).is_file():
         # 保持用户写的路径（不 resolve：/bin/echo 这类符号链接不该被改写成 /usr/bin/echo）
         return str(Path(exe).absolute()), None
@@ -150,10 +140,8 @@ def _resolve_executable(exe: str) -> tuple[str | None, str | None]:
     if found:
         return found, None
     if os.name == "nt":
-        return None, (f"找不到编辑器命令: {exe}（PATH 里没有 {exe}.exe / {exe}.cmd；"
-                      f"VS Code 需在安装时勾选“添加到 PATH”并重新登录，或直接写完整路径，"
-                      f"如 C:\\Users\\<用户名>\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe）")
-    return None, f"找不到编辑器命令: {exe}（不在 PATH 中；可用 which 检查，或写完整路径）"
+        return None, i18n.t("editor.err.not_found_win", exe=exe)
+    return None, i18n.t("editor.err.not_found_posix", exe=exe)
 
 
 def _is_cmd_script(exe: str) -> bool:
@@ -174,16 +162,18 @@ def _friendly_launch_error(e: BaseException, exe: str) -> str:
     text = str(e).strip() or repr(e)
     getattr_e = getattr(e, "winerror", None)
     code = getattr_e if getattr_e is not None else None
-    hints = {
-        2: "系统找不到可执行文件——命令名可能没在 PATH 里，或写的是 .cmd/.bat 却没走 cmd.exe",
-        3: "路径不存在——检查编辑器路径和要打开的文件",
-        5: "拒绝访问——没有执行权限，或杀毒软件拦截",
-        87: "参数无效——路径里可能有无法处理的字符（引号、&、^ 等）",
-        193: "不是有效的可执行文件——.cmd/.bat 需要通过 cmd.exe 启动，或请改用真正的 .exe",
-        123: "文件名、目录名或卷标语法不正确——路径里有非法字符",
+    hint_keys = {
+        2: "editor.hint.winerr_2",
+        3: "editor.hint.winerr_3",
+        5: "editor.hint.winerr_5",
+        87: "editor.hint.winerr_87",
+        193: "editor.hint.winerr_193",
+        123: "editor.hint.winerr_123",
     }
-    hint = hints.get(code, "") if isinstance(code, int) else ""
-    return f"启动编辑器失败（{exe}）：{text}" + (f"。{hint}" if hint else "")
+    hkey = hint_keys.get(code) if isinstance(code, int) else None
+    sep = ". " if i18n.get_language() == "en" else "。"
+    hint = f"{sep}{i18n.t(hkey)}" if hkey else ""
+    return i18n.t("editor.err.launch_failed", exe=exe, err=text, hint=hint)
 
 
 def build_editor_command(
@@ -197,10 +187,10 @@ def build_editor_command(
         if err:
             return None, err
         if not tokens:
-            return None, "editor 配置为空"
+            return None, i18n.t("config.warn.editor_empty")
         command = _substitute(tokens, abs_path)
         if not command:
-            return None, "editor 配置为空"
+            return None, i18n.t("config.warn.editor_empty")
         exe, err = _resolve_executable(command[0])
         if err:
             return None, err
@@ -211,7 +201,7 @@ def build_editor_command(
     if err:
         return None, err
     if not tokens:
-        return None, "未找到可用的编辑器"
+        return None, i18n.t("editor.err.no_editor")
     return _substitute(tokens, abs_path), None
 
 
@@ -219,7 +209,7 @@ def launch_editor(command: list[str], file_path: str | Path) -> dict:
     """Start the editor detached and return immediately."""
     path = Path(file_path).expanduser().resolve()
     if not path.is_file():
-        return {"ok": False, "error": f"文件不存在: {path}"}
+        return {"ok": False, "error": i18n.t("editor.err.file_missing", path=path)}
 
     kwargs = {
         "cwd": str(path.parent),
@@ -291,11 +281,12 @@ def build_asset_command(image_editors_cfg, file_path: str | Path) -> tuple[list[
             command = _substitute(tokens, str(path))
             exe, err = _resolve_executable(command[0])
             if err:
-                return None, f"{err}（image_editors[{ext!r}]）"
+                suffix = f" (image_editors[{ext!r}])" if i18n.get_language() == "en" else f"（image_editors[{ext!r}]）"
+                return None, f"{err}{suffix}"
             command[0] = exe
             return command, f"image_editors[{ext!r}]"
     tokens = _default_opener_tokens()
-    return _substitute(tokens, str(path)), "系统默认程序"
+    return _substitute(tokens, str(path)), i18n.t("editor.default_opener")
 
 
 def open_asset(image_editors_cfg, file_path: str | Path) -> dict:
