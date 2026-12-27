@@ -181,6 +181,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
             f'<script src="{prefix}_static/codemirror/addon/search/searchcursor.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/addon/dialog/dialog.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/codemirror/keymap/vim.js?v={asset_version}"></script>\n'
+            f'<script src="{prefix}_static/nm-i18n.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-icons.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-command-core.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-source-view.js?v={asset_version}"></script>\n'
@@ -235,6 +236,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
         # 无 CodeMirror 也加载共享核心：mount/registerModes 自行按缺失退出，
         # 但命令分发（runEx）、命令行补全与帮助路由在首页同样可用。
         cm_foot = (
+            f'<script src="{prefix}_static/nm-i18n.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-icons.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-command-core.js?v={asset_version}"></script>\n'
             f'<script src="{prefix}_static/nm-source-view.js?v={asset_version}"></script>\n'

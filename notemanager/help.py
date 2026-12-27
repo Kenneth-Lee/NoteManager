@@ -54,6 +54,7 @@ def _help_signature() -> str:
                 digest.update(f.relative_to(_PACKAGE_HELP).as_posix().encode("utf-8"))
                 digest.update(f.read_bytes())
     for f in (
+        _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-i18n.js",
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-help.js",
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-annotations.js",
         _PACKAGE_HELP.parent / "renderer" / "assets" / "nm-icons.js",

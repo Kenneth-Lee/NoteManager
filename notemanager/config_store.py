@@ -18,6 +18,7 @@ import threading
 from pathlib import Path
 
 from notemanager import editor_launcher
+from notemanager import i18n
 
 CONFIG_WRITE_LOCK = threading.Lock()
 
@@ -29,10 +30,11 @@ CONFIG_WRITE_LOCK = threading.Lock()
 # - 即时生效：改内存即生效，不提示
 # - 运行时状态：可在线增删（directories），reload 时对账
 STARTUP_KEYS = ("port", "web_port", "transport", "socket_path")
-LIVE_KEYS = ("editor", "image_editors", "default_project", "appearance", "max_windows", "alias", "aliases")
+LIVE_KEYS = ("language", "editor", "image_editors", "default_project", "appearance", "max_windows", "alias", "aliases")
 STATE_KEYS = ("directories",)
 KEY_LABELS = {
     "port": "TCP 端口", "web_port": "Web 端口", "transport": "传输方式", "socket_path": "Socket 路径",
+    "language": "界面语言",
     "editor": "外部编辑器", "image_editors": "图片/资源外部编辑器", "default_project": "默认工程",
     "directories": "监控目录",
     "appearance": "外观",
@@ -44,6 +46,7 @@ KEY_LABELS = {
 KNOWN_KEYS = {
     "directories",
     "default_project",
+    "language",
     "editor",
     "image_editors",
     "port",
@@ -528,6 +531,10 @@ def validate_config_data(data: dict) -> tuple[list[str], list[str]]:
                 errors.append("editor 数组中的每一项都必须是字符串")
         else:
             errors.append("editor 必须是字符串或字符串数组")
+
+    if "language" in data and data.get("language") is not None:
+        if not i18n.is_valid_lang_mode(data.get("language")):
+            errors.append(i18n.t("config.err.language_invalid"))
 
     has_alias = "alias" in data
     has_aliases = "aliases" in data

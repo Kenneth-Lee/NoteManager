@@ -1790,6 +1790,7 @@ _ASSET_EXTENSIONS = {
 _RUNTIME_STATIC_TOP_LEVEL = {
     "notemanager.css",
     "notemanager.js",
+    "nm-i18n.js",
     "nm-command-core.js",
     "nm-source-view.js",
     "nm-editor.js",
@@ -1998,6 +1999,7 @@ def _ensure_overview_assets(html_dir) -> None:
         object_editor_js = ""
     if (
         ".nm-overview" not in css
+        or not (static_dir / "nm-i18n.js").is_file()
         or "nmRevealSidebarDir" not in js
         or "/api/ws" not in js
         or "Radial directory graph" not in overview_js

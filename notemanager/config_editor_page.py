@@ -127,6 +127,15 @@ textarea {
 
   <div class="card">
     <h2>工程与窗口</h2>
+    <div class="field">
+      <label data-i18n="web.config.language.label">界面语言</label>
+      <select id="language">
+        <option value="auto" data-i18n="web.config.language.auto">自动（跟随系统 Locale）</option>
+        <option value="zh" data-i18n="web.config.language.zh">简体中文</option>
+        <option value="en" data-i18n="web.config.language.en">English</option>
+      </select>
+      <div class="hint" data-i18n="web.config.language.hint">仅控制 CLI、WebUI 界面元素与内置帮助的显示语言，保存后立即对所有打开的页面生效；不影响笔记正文内容的中英文渲染、排版与搜索。</div>
+    </div>
     <div class="grid">
       <div class="field">
         <label>默认工程</label>
@@ -297,6 +306,7 @@ textarea {
   var pathEl = document.getElementById('config-path');
   var pendingEl = document.getElementById('pending-config');
   var runtimeEl = document.getElementById('runtime');
+  var languageSel = document.getElementById('language');
   var defaultSel = document.getElementById('default-project');
   var maxWindowsEl = document.getElementById('max-windows');
   var portEl = document.getElementById('port');
@@ -356,6 +366,7 @@ textarea {
     default_project: '默认工程',
     editor: '外部编辑器',
     image_editors: '图片/资源外部编辑器',
+    language: '界面语言',
     alias: '命令别名',
     aliases: '命令别名',
     default_project: '默认工程',
@@ -852,6 +863,7 @@ textarea {
     // directories 不在表单里：从加载时的数据原样带上，daemon 保存时会按运行实例写回（绝不能删掉这个键，
     // 否则文件里就没有监控目录了）
     delete data.default_project;
+    delete data.language;
     delete data.port;
     delete data.web_port;
     delete data.transport;
@@ -863,6 +875,7 @@ textarea {
     delete data.max_windows;
 
     // directories 不在表单里：原样保留（由控制台 / nmr add|remove 在线管理）
+    if (languageSel.value && languageSel.value !== 'auto') data.language = languageSel.value;
     if (defaultSel.value) data.default_project = defaultSel.value;
     var mw = (maxWindowsEl.value || '').trim();
     if (mw !== '') {
@@ -920,6 +933,10 @@ textarea {
     renderAliases(state.aliasesOriginal);
     apFillForm(data ? data.appearance : {});
 
+    var rawLang = String((data && data.language) || '').trim().toLowerCase();
+    if (rawLang.indexOf('zh') === 0) languageSel.value = 'zh';
+    else if (rawLang.indexOf('en') === 0) languageSel.value = 'en';
+    else languageSel.value = 'auto';
     updateDefaultOptions(data.default_project || '');
     maxWindowsEl.value = (data.max_windows !== undefined && data.max_windows !== null) ? data.max_windows : '';
     portEl.value = (data.port !== undefined && data.port !== null) ? data.port : '';
@@ -1047,7 +1064,7 @@ textarea {
       return;
     }
     var text = JSON.stringify(data, null, 2) + '\n';
-    saveText(text, function () {
+    saveText(text, function (d) {
       state.baseData = data;
       state.editorOriginal = data.editor;
       state.editorInitialText = editorTextFromValue(data.editor);
@@ -1058,6 +1075,9 @@ textarea {
       state.formDirty = false;
       state.rawDirty = false;
       rawEditor.value = text;
+      if (window.NmI18n && d && d.language) {
+        window.NmI18n.setLanguage(d.language);
+      }
       refreshDirtyLabel();
     });
   }
@@ -1076,11 +1096,14 @@ textarea {
       return;
     }
     var text = rawEditor.value;
-    saveText(text, function () {
+    saveText(text, function (d) {
       formSaveBtn.disabled = false;
       populateForm(data);
       state.formDirty = false;
       state.rawDirty = false;
+      if (window.NmI18n && d && d.language) {
+        window.NmI18n.setLanguage(d.language);
+      }
       refreshDirtyLabel();
     });
   }
@@ -1160,6 +1183,11 @@ textarea {
       }
     });
   });
+  languageSel.addEventListener('change', function () {
+    state.formDirty = true;
+    refreshDirtyLabel();
+    syncRawFromFormQuiet();
+  });
   defaultSel.addEventListener('change', function () {
     state.formDirty = true;
     refreshDirtyLabel();
@@ -1216,6 +1244,7 @@ textarea {
   load('config');
 })();
 </script>
+<script src="/console/nm-i18n.js"></script>
 </body>
 </html>
 """

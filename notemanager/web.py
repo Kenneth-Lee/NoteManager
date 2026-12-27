@@ -36,6 +36,7 @@ from notemanager.table_editor import (
 from notemanager import config_editor_page
 from notemanager import __version__ as NOTEMANAGER_VERSION
 from notemanager import config_store
+from notemanager import i18n
 from notemanager.links import TEMP_CODE_EXTS as _TEMP_CODE_EXTS, signature_ok
 from notemanager.encoding import SourceDecodeError, read_source_text
 
@@ -1330,7 +1331,10 @@ class WebHandler(BaseHTTPRequestHandler):
                 injected = _inject_after_body_open(
                     text, _stale_banner_html(str(project_dir), reason)
                 )
-                data = _appearance_inject(injected).encode("utf-8")   # 过期提醒横幅与用户外观两条注入都要
+                data = _inject_html_lang_and_boot(
+                    _appearance_inject(injected),
+                    lang=self._current_language(),
+                ).encode("utf-8")   # 过期提醒横幅、用户外观与语言引导一并注入
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache, must-revalidate")
@@ -1341,7 +1345,14 @@ class WebHandler(BaseHTTPRequestHandler):
 
         self._send_file(target)
 
+    def _current_language(self) -> str:
+        accept = self.headers.get("Accept-Language") if getattr(self, "headers", None) else None
+        if self.daemon_ref is not None and hasattr(self.daemon_ref, "current_language"):
+            return self.daemon_ref.current_language(accept_language=accept)
+        return i18n.resolve_language(accept_language=accept)
+
     def _send_html(self, html):
+        html = _inject_html_lang_and_boot(html, lang=self._current_language())
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -1378,7 +1389,12 @@ class WebHandler(BaseHTTPRequestHandler):
         # 重验证以 ETag（纳秒 mtime + 大小）为准：Last-Modified 只有秒级精度，
         # 同一秒内重建两次（保存后紧接着 :wq 再保存）时浏览器拿着旧的 If-Modified-Since
         # 来问，按秒比较会误答 304，页面就停在旧内容上。
-        etag = '"%d-%d"' % (stat.st_mtime_ns, stat.st_size)
+        html_lang = self._current_language() if ext == ".html" else ""
+        etag = (
+            '"%d-%d-%s"' % (stat.st_mtime_ns, stat.st_size, html_lang)
+            if ext == ".html"
+            else '"%d-%d"' % (stat.st_mtime_ns, stat.st_size)
+        )
         inm = self.headers.get("If-None-Match")
         if inm and etag in [tag.strip() for tag in inm.split(",")]:
             self.send_response(304)
@@ -1389,7 +1405,7 @@ class WebHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         ims = self.headers.get("If-Modified-Since")
-        if ims and last_modified and not inm:
+        if ims and last_modified and not inm and ext != ".html":
             try:
                 since = email.utils.parsedate_to_datetime(ims).timestamp()
                 if int(since) >= int(stat.st_mtime):
@@ -1406,11 +1422,14 @@ class WebHandler(BaseHTTPRequestHandler):
         if last_modified:
             self.send_header("Last-Modified", last_modified)
         data = None
-        if ext == ".html" and _appearance_style_cached():
-            # 用户外观（docs/appearance.md）在服务时注入：所有送出的 HTML（工程页/临时页/帮助页）
-            # 都走这里，产物不动；外观没改过时和以前一样直接发文件
+        if ext == ".html":
+            # 所有送出的 HTML（工程页/临时页/帮助页）都在服务时注入 window.NM_LANG 与用户外观（若有）：
+            # 切换中英文与改外观一样即时生效，落盘 HTML 不必重建。
             try:
-                data = _appearance_inject(path.read_text(encoding="utf-8", errors="replace")).encode("utf-8")
+                data = _inject_page_head(
+                    path.read_text(encoding="utf-8", errors="replace"),
+                    lang=html_lang,
+                ).encode("utf-8")
             except OSError:
                 data = None
         if data is not None:
@@ -1444,7 +1463,7 @@ class WebHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    _CONSOLE_ASSETS = {"nm-console.js", "nm-command-core.js", "nm-source-view.js"}
+    _CONSOLE_ASSETS = {"nm-i18n.js", "nm-console.js", "nm-command-core.js", "nm-source-view.js"}
 
     def _serve_console_asset(self, name: str) -> None:
         """控制台页面的脚本（`/console/nm-console.js`）。
@@ -1603,6 +1622,7 @@ function nmTempClean(mode, key) {{
 }}
 </script>
 <script>__NM_CLIENT_BOOTSTRAP__</script>
+<script src="/console/nm-i18n.js"></script>
 <script src="/console/nm-command-core.js"></script>
 <script src="/console/nm-source-view.js"></script>
 <script src="/console/nm-console.js"></script>
@@ -1849,6 +1869,21 @@ def invalidate_appearance_cache() -> None:
 
 
 _PREFIX_RE = None
+_HTML_LANG_RE = re.compile(r'(<html\b[^>]*?\blang=")[^"]*(")', re.IGNORECASE)
+
+
+def _inject_html_lang_and_boot(text: str, *, lang: str) -> str:
+    """设置 <html lang="..."> 并在 </head> 前注入 window.NM_LANG 引导脚本（幂等）。"""
+    effective = "zh" if str(lang or "").startswith("zh") else "en"
+    bcp47 = i18n.html_lang_attr(effective)
+    text = _HTML_LANG_RE.sub(rf"\g<1>{bcp47}\2", text, count=1)
+    if 'id="nm-i18n-boot"' in text:
+        return text
+    i = text.find("</head>")
+    if i < 0:
+        return text
+    boot = f'<script id="nm-i18n-boot">window.NM_LANG="{effective}";</script>'
+    return text[:i] + boot + text[i:]
 
 
 def _appearance_inject(text: str) -> str:
@@ -1871,6 +1906,11 @@ def _appearance_inject(text: str) -> str:
     except Exception:
         link = ""
     return text[:i] + link + style + text[i:]
+
+
+def _inject_page_head(text: str, *, lang: str) -> str:
+    """服务期统一注入页面语言引导脚本与用户外观样式。"""
+    return _appearance_inject(_inject_html_lang_and_boot(text, lang=lang))
 
 
 def notify_event(event_type: str, data: dict = None):
@@ -2633,6 +2673,7 @@ window.addEventListener('pageshow', function(e) {{
     if (e.persisted) window.location.reload();
 }});
 </script>
+<script src="/console/nm-i18n.js"></script>
 <script src="/console/nm-command-core.js"></script>
 <script src="/console/nm-source-view.js"></script>
 <script src="/console/nm-console.js"></script>

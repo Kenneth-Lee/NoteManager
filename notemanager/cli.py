@@ -13,6 +13,7 @@ import webbrowser
 from pathlib import Path
 
 from notemanager import __version__
+from notemanager import i18n
 from notemanager.daemon import (
     is_daemon_running,
     NoteManagerDaemon,
@@ -492,6 +493,7 @@ def cmd_status(args):
                 "port": "TCP 端口", "web_port": "Web 端口",
                 "transport": "传输方式", "socket_path": "Socket 路径",
                 "directories": "监控目录", "default_project": "默认工程",
+                "language": "界面语言",
                 "editor": "外部编辑器", "alias": "命令别名", "aliases": "命令别名",
             }
             fields = [labels.get(f, f) for f in (data.get("config_pending_fields") or [])]
@@ -1730,11 +1732,12 @@ def _format_aliases_epilog(aliases) -> str:
 
 
 def main(argv: list[str] | None = None):
-    parser = build_parser()
     if argv is None:
         argv = sys.argv[1:]
     argv = list(argv)
     cfg, cfg_err = _load_config_with_error()
+    i18n.set_configured_language(cfg.get("language") if isinstance(cfg, dict) else None)
+    parser = build_parser()
     aliases = extract_aliases(cfg)
     epilog = _format_aliases_epilog(aliases)
     if epilog:

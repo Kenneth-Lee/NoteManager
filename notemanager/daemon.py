@@ -47,6 +47,7 @@ from notemanager.web import broadcaster, notify_event
 from notemanager.indexer import filter_search_documents
 from notemanager import editor_launcher
 from notemanager import config_store
+from notemanager import i18n
 from notemanager.renderer.rst_renderer import render_rst
 from notemanager.renderer.md_renderer import render_md
 from notemanager.renderer.txt_renderer import render_txt
@@ -726,6 +727,7 @@ class NoteManagerDaemon:
             self.config = _default_config()
         if not isinstance(self.config.get("directories"), list):
             self.config["directories"] = []
+        i18n.set_configured_language(self.config.get("language"))
         self._config_file_sha: str | None = None   # nmrd 最后一次写入/读入的文件指纹；变了 = 有人手改
         try:
             _txt, self._config_file_sha = config_store.read_text(CONFIG_FILE)
@@ -1431,6 +1433,17 @@ class NoteManagerDaemon:
     def current_config(self, key: str):
         """即时键：内存是真相（程序修改改内存，手改经 nmr reload 进内存）。"""
         return self.config.get(key)
+
+    def configured_language(self) -> str:
+        """返回配置中的语言模式：'auto' | 'zh' | 'en'。"""
+        return i18n.normalize_lang_mode(self.config.get("language"))
+
+    def current_language(self, accept_language: str | None = None) -> str:
+        """返回当前生效的界面语言：'zh' | 'en'。"""
+        return i18n.resolve_language(
+            self.config.get("language"),
+            accept_language=accept_language,
+        )
 
     def open_editor(self, payload: dict) -> dict:
         """Open the source associated with a Web page in the configured editor.
@@ -2357,6 +2370,15 @@ class NoteManagerDaemon:
         notes: list[str] = []
         if "appearance" in data:
             data["appearance"] = config_store.normalize_appearance(data.get("appearance"))
+        new_lang_mode = i18n.normalize_lang_mode(data.get("language"))
+        cur_lang_mode = self.configured_language()
+        if new_lang_mode != cur_lang_mode:
+            if new_lang_mode == "auto":
+                self.config.pop("language", None)
+            else:
+                self.config["language"] = new_lang_mode
+            i18n.set_configured_language(new_lang_mode)
+            applied.append("language")
         new_alias = config_store.extract_aliases(data)
         cur_alias = config_store.extract_aliases(self.config)
         if new_alias != cur_alias:
@@ -2367,7 +2389,7 @@ class NoteManagerDaemon:
                 self.config.pop("alias", None)
             applied.append("alias")
         for key in config_store.LIVE_KEYS:
-            if key in ("alias", "aliases"):
+            if key in ("alias", "aliases", "language"):
                 continue
             new, cur = data.get(key), self.config.get(key)
             same = (new == cur) or (new in (None, "") and cur in (None, ""))   # 缺省与空串视为相同
@@ -2396,6 +2418,8 @@ class NoteManagerDaemon:
             except Exception:
                 pass
             self._broadcast_appearance()
+        if "language" in applied:
+            self._broadcast_language()
         return {"applied": applied, "pending": pending, "notes": notes}
 
     _APPEARANCE_SAMPLE = r"""外观示例
@@ -2526,6 +2550,20 @@ class NoteManagerDaemon:
         except Exception as e:
             logger.debug("广播外观变更失败: %s", e)
 
+    def _broadcast_language(self) -> None:
+        """界面语言变了：经 WebSocket 通知所有打开的页面即时切换，无需重建工程。"""
+        try:
+            from notemanager.web import notify_event
+            notify_event(
+                "language_changed",
+                {
+                    "language": self.current_language(),
+                    "configured": self.configured_language(),
+                },
+            )
+        except Exception as e:
+            logger.debug("广播语言变更失败: %s", e)
+
     def reload_config(self) -> dict:
         """nmr reload：重读 config.json（手改的入口），按配置模型套用。"""
         with self._reload_lock:
@@ -2546,6 +2584,7 @@ class NoteManagerDaemon:
             self._config_file_sha = sha
             pending = self.get_pending_config_changes()
             return {"ok": True, "changed": True, "sha256": sha, "runtime": self._runtime_config_info(),
+                    "language": self.current_language(),
                     "applied": result["applied"], "pending": result["pending"], "notes": result["notes"],
                     "warnings": warnings, "restart_required": pending["changed"],
                     "pending_fields": pending["fields"], "pending_error": pending["error"],
@@ -2698,6 +2737,7 @@ class NoteManagerDaemon:
             "sha256": self._config_file_sha,
             "backup_path": str(backup_path) if backup_path else "",
             "runtime": self._runtime_config_info(),
+            "language": self.current_language(),
             "saved": saved,
             "warnings": warnings,
             "applied": result["applied"],
@@ -2767,6 +2807,8 @@ class NoteManagerDaemon:
                 "directory_count": len(dirs),
                 "details": status_info,
                 "default_project": self.config.get("default_project"),
+                "language": self.current_language(),
+                "configured_language": self.configured_language(),
                 "startup_complete": self._startup_complete_event.is_set(),
                 "clients": web_clients,
                 "client_count": len(web_clients),
@@ -2832,6 +2874,7 @@ class NoteManagerDaemon:
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
         env.setdefault("NMR_NO_COLOR", "1")
+        env.setdefault("NMR_LANG", self.current_language())
         popen_kwargs = {}
         if os.name == "nt":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
