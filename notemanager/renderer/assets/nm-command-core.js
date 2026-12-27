@@ -86,7 +86,9 @@
     window.NmI18n.register(_CATALOG);
   }
   function _isEn() {
-    return !!(window.NmI18n && typeof window.NmI18n.lang === 'function' && window.NmI18n.lang() === 'en');
+    if (!window.NmI18n) return window.NM_LANG === 'en';
+    var l = typeof window.NmI18n.getLang === 'function' ? window.NmI18n.getLang() : window.NmI18n.lang;
+    return l === 'en';
   }
   function _t(key, params) {
     if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);
@@ -737,6 +739,91 @@
     'nmr-alias': 'hotkey_cmd.html#命令别名',
   };
 
+  var COMMAND_HELP_PATHS_EN = {
+    'help': 'hotkey_cmd.html#cmd-namespace',
+    'h': 'hotkey_cmd.html#cmd-namespace',
+    'vimhelp': 'hotkey_cmd.html#cmd-namespace',
+    'q': 'hotkey_cmd.html#cmd-namespace',
+    'quit': 'hotkey_cmd.html#cmd-namespace',
+    'to': 'navigation.html',
+    'nmr': 'hotkey_cmd.html#nmr-cmd',
+    'config': 'setting.html',
+    'object': 'objects.html#obj-cmd',
+    'editobject': 'objects.html#obj-cmd',
+    'tab': 'objects.html#obj-table',
+    'table': 'objects.html#obj-table',
+    'math': 'objects.html#obj-math',
+    'formula': 'objects.html#obj-math',
+    'mermaid': 'objects.html#obj-mermaid',
+    'png': 'objects.html#obj-image',
+    'jpg': 'objects.html#obj-image',
+    'svg': 'objects.html#obj-image',
+    'drawio': 'objects.html#obj-image',
+    'dgrep': 'workspace.html#search-syntax',
+    'fn': 'workspace.html#search-syntax',
+    'fname': 'workspace.html#search-syntax',
+    'split': 'hotkey_cmd.html#cmd-namespace',
+    'diag': 'hotkey_cmd.html#cmd-namespace',
+    'sync': 'hotkey_cmd.html#cmd-namespace',
+    'external': 'hotkey_cmd.html#cmd-namespace',
+    'ext': 'hotkey_cmd.html#cmd-namespace',
+    'sidebar': 'hotkey_cmd.html#cmd-namespace',
+    'sb': 'hotkey_cmd.html#cmd-namespace',
+    'w': 'hotkey_cmd.html#cmd-namespace',
+    'write': 'hotkey_cmd.html#cmd-namespace',
+    'wq': 'hotkey_cmd.html#cmd-namespace',
+    'x': 'hotkey_cmd.html#cmd-namespace',
+    'next': 'hotkey_cmd.html#cmd-namespace',
+    'cn': 'hotkey_cmd.html#cmd-namespace',
+    'n': 'hotkey_cmd.html#cmd-namespace',
+    'prev': 'hotkey_cmd.html#cmd-namespace',
+    'cp': 'hotkey_cmd.html#cmd-namespace',
+    'p': 'hotkey_cmd.html#cmd-namespace',
+    'first': 'hotkey_cmd.html#cmd-namespace',
+    'cfirst': 'hotkey_cmd.html#cmd-namespace',
+    'last': 'hotkey_cmd.html#cmd-namespace',
+    'clast': 'hotkey_cmd.html#cmd-namespace',
+    'goto': 'hotkey_cmd.html#cmd-namespace',
+    'cc': 'hotkey_cmd.html#cmd-namespace',
+    'filter': 'hotkey_cmd.html#cmd-namespace',
+    'set': 'hotkey_cmd.html#cmd-namespace',
+    'abandon': 'hotkey_cmd.html#cmd-namespace',
+    'qa': 'hotkey_cmd.html#cmd-namespace',
+    'convert': 'hotkey_cmd.html#cmd-namespace',
+    'exportmd': 'hotkey_cmd.html#cmd-namespace',
+    'exportrst': 'hotkey_cmd.html#cmd-namespace',
+    'add': 'hotkey_cmd.html#nmr-cmd',
+    'remove': 'hotkey_cmd.html#nmr-cmd',
+    'rm': 'hotkey_cmd.html#nmr-cmd',
+    'rebuild': 'hotkey_cmd.html#nmr-cmd',
+    'export': 'hotkey_cmd.html#nmr-cmd',
+    'default': 'hotkey_cmd.html#nmr-cmd',
+    'status': 'hotkey_cmd.html#nmr-cmd',
+    'view': 'hotkey_cmd.html#nmr-cmd',
+    'search': 'hotkey_cmd.html#nmr-cmd',
+    'temp': 'hotkey_cmd.html#nmr-cmd',
+    'check': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-add': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-remove': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-rm': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-rebuild': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-export': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-default': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-status': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-view': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-search': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-temp': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-check': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-diag': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-convert': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-reload': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-main': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-set-default-window': 'hotkey_cmd.html#nmr-cmd',
+    'nmr-set-default-project': 'hotkey_cmd.html#nmr-cmd',
+    'alias': 'hotkey_cmd.html#cmd-alias',
+    'nmr-alias': 'hotkey_cmd.html#cmd-alias',
+  };
+
   function commandHelpTopic(query) {
     var s = String(query || '').trim().toLowerCase();
     if (!s) return null;
@@ -746,7 +833,8 @@
     var parts = s.split(/\s+/);
     var key = parts[0];
     if (key === 'nmr' && parts.length > 1) key = 'nmr-' + parts[1];
-    var path = COMMAND_HELP_PATHS[key];
+    var map = _isEn() ? COMMAND_HELP_PATHS_EN : COMMAND_HELP_PATHS;
+    var path = map[key];
     if (!path) return null;
     return {path: path, title: _t('cmd_core.help_title', {cmd: s})};
   }
@@ -762,9 +850,24 @@
      the sidebar keeps listing the remaining hits). */
   (function () {
     var helpIndexPromise = null;
+    var helpIndexLang = null;
+    if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
+      window.NmI18n.onChange(function () { helpIndexPromise = null; helpIndexLang = null; });
+    }
+
+    var BUILTIN_TOPIC_EN = {
+      '快捷键': 'hotkeys',
+      '热键': 'hotkeys',
+      '搜索': 'search',
+      '诊断': 'diagnostics',
+      '索引': 'indexes',
+      '编辑器': 'editor'
+    };
 
     function fetchHelpIndex() {
-      if (helpIndexPromise) return helpIndexPromise;
+      var curLang = _isEn() ? 'en' : 'zh';
+      if (helpIndexPromise && helpIndexLang === curLang) return helpIndexPromise;
+      helpIndexLang = curLang;
       helpIndexPromise = fetch('/help/_index/search_index.json')
         .then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; });
@@ -800,6 +903,7 @@
 
     function resolveHelpTopic(query) {
       var raw = String(query || '').trim().toLowerCase();
+      if (_isEn() && BUILTIN_TOPIC_EN[raw]) raw = BUILTIN_TOPIC_EN[raw];
       var typeFilter = null;
       var m = raw.match(/^(chapter|label|index|fname|grep):\s*(.*)$/);
       if (m) { typeFilter = m[1]; raw = (m[2] || '').trim(); }

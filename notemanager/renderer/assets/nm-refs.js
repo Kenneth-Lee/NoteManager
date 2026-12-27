@@ -179,7 +179,10 @@
     event.preventDefault();
     /* 关键字在标题里说一次，列表只列目标（dtag/chapter 的候选标题都是同一个词） */
     var query = link.getAttribute('data-nm-ref-query') || '';
-    var qSuffix = query ? ((window.NmI18n && window.NmI18n.lang() === 'en') ? ' (' + query + ')' : '（' + query + '）') : '';
+    var isEn = window.NmI18n
+      ? ((typeof window.NmI18n.getLang === 'function' ? window.NmI18n.getLang() : window.NmI18n.lang) === 'en')
+      : (window.NM_LANG === 'en');
+    var qSuffix = query ? (isEn ? ' (' + query + ')' : '（' + query + '）') : '';
     openChooser(link, candidates, _t('refs.multi_targets', {
       label: (link.textContent || '').trim(),
       query: qSuffix,

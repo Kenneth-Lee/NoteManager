@@ -64,7 +64,9 @@
         window.NmI18n.register(_CATALOG);
     }
     function _isEn() {
-        return !!(window.NmI18n && typeof window.NmI18n.lang === 'function' && window.NmI18n.lang() === 'en');
+        if (!window.NmI18n) return window.NM_LANG === 'en';
+        var l = typeof window.NmI18n.getLang === 'function' ? window.NmI18n.getLang() : window.NmI18n.lang;
+        return l === 'en';
     }
     function _t(key, params) {
         if (window.NmI18n && typeof window.NmI18n.t === 'function') return window.NmI18n.t(key, params);

@@ -49,8 +49,17 @@
     hint.textContent = _t('help_chrome.hint');
   }
   syncHelpBarText();
+  var initialHelpLang = window.NmI18n
+    ? (typeof window.NmI18n.getLang === 'function' ? window.NmI18n.getLang() : window.NmI18n.lang)
+    : (window.NM_LANG || null);
   if (window.NmI18n && typeof window.NmI18n.onChange === 'function') {
-    window.NmI18n.onChange(syncHelpBarText);
+    window.NmI18n.onChange(function (newLang) {
+      syncHelpBarText();
+      if (initialHelpLang && newLang && newLang !== initialHelpLang &&
+          (location.pathname.indexOf('/help/') === 0 || location.pathname === '/help')) {
+        window.location.reload();
+      }
+    });
   }
   document.body.appendChild(bar);
 

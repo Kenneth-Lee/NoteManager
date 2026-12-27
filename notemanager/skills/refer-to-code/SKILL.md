@@ -1,6 +1,6 @@
 ---
 name: refer-to-code
-description: 把成批的代码或文本位置写成一份 vim quickfix 格式的清单文件，供人逐条查看、定位和修改。用于 AI 评审文档的输出（校对清单、体例检查、多处修改点、Sphinx/.rst 校对）和分析代码后指出业务流位置（调用链、相关位置、问题点）。用户要求“成批指出位置”“评审一下哪里有问题”“给出位置清单/校对清单/调用链”，或消息里出现 refer-to-code、quickfix、位置文件、LOC 时使用。
+description: 把成批的代码或文本位置写成一份 vim quickfix 格式的清单文件，供人逐条查看、定位和修改。用于 AI 评审文档的输出（校对清单、体例检查、多处修改点、Sphinx/.rst 校对）和分析代码后指出业务流位置（调用链、相关位置、问题点）。用户要求“成批指出位置”“评审一下哪里有问题”“给出位置清单/校对清单/调用链”，或消息里出现 refer-to-code、quickfix、位置文件、LOC 时使用。Write batch code or document locations to a Vim quickfix LOC checklist file with exact source-line anchors for proofreading reviews, call chains, and multi-spot findings.
 ---
 
 # 成批指出代码或文本的位置（LOC 清单）
@@ -63,3 +63,12 @@ nmr diag LOC-proofread-doc-20261207-143052.txt
 ```
 
 细节见 nmr skill。代码清单或不装 nmr 时，按上面的方式交付即可。
+
+## English Summary
+
+- **When to use**: whenever delivering batch source locations (document proofreading checklists, style/cross-reference audits, code call chains, or multi-spot review findings), or when the user mentions `refer-to-code`, `quickfix`, or `LOC`.
+- **File naming**: write a new file at workspace root named `LOC-<purpose>-<YYYYMMDD-HHMMSS>.txt` (never overwrite existing files unless explicitly asked).
+- **Line format**: one entry per line in Vim quickfix format with a mandatory trailing line-text anchor after ` | `:
+  `relative/path:line:col: level: explanation | exact trimmed source line`
+  (`level` is `error`, `warn`, or `info`; use `?` for `line` if uncertain, as tools relocate lines by matching the anchor text; do not use ` | ` inside `explanation`).
+- **Delivery**: report the relative path, counts per severity, and 3–5 sample lines in chat without pasting the entire file or modifying target files unprompted. When targets are `.md` / `.rst` / `.txt` notes and `nmr` is installed, open the checklist in the WebUI via `nmr diag LOC-...txt`.

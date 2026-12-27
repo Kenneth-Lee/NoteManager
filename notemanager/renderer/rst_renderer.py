@@ -646,12 +646,13 @@ def render_rst(content: str, source_path: str = "<string>", diag=None, *, note_p
 
     warnings = []
     if ignored_roles:
+        from notemanager import i18n
         unique = sorted(set(r[0] for r in ignored_roles))
         if unique:
             details = "; ".join(f":{r[0]}:`{r[1]}`" for r in ignored_roles if r[1])
-            msg = f"已忽略不支持的 role: {', '.join(unique)}"
+            msg = i18n.t("check.rst.ignored_roles", roles=", ".join(unique))
             if details:
-                msg += f" (如: {details})"
+                msg += i18n.t("check.rst.ignored_roles_eg", details=details)
             warnings.append(msg)
 
     warning_stream = io.StringIO()

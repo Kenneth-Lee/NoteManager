@@ -1,5 +1,7 @@
 # NoteManager
 
+**简体中文** | [English](README.en.md)
+
 ## 一句话介绍
 
 NoteManager是一个基于命令行和WebUI的，以个人充分掌控信息，不被任何商业盈利目的绑定的笔记管理软件.

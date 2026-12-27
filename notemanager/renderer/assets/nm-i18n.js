@@ -721,6 +721,8 @@
   var api = {
     get lang() { return currentLang; },
     set lang(v) { setLanguage(v); },
+    getLang: function () { return currentLang; },
+    isEn: function () { return currentLang === 'en'; },
     catalog: catalog,
     register: register,
     t: t,

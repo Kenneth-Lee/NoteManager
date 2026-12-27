@@ -5,6 +5,7 @@ and on HTTP for web UI, manages watchers for all registered directories.
 """
 
 import fnmatch
+import inspect
 import json
 import logging
 import os
@@ -910,7 +911,7 @@ class NoteManagerDaemon:
                 self._web_cond.wait(remaining)
                 client = broadcaster.get_client(cid)
 
-            if not client.supports_ack:
+            if not getattr(client, "supports_ack", False):
                 data = dict(payload or {})
                 needs_ack = False
             else:
@@ -2183,7 +2184,14 @@ class NoteManagerDaemon:
 
         logger.info("导出 mobile zip: %s", root)
         try:
-            blob, name = export_mobile_html_zip_bytes(root, progress=progress, lang=self.current_language())
+            params = inspect.signature(export_mobile_html_zip_bytes).parameters
+            supports_lang = "lang" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            if supports_lang:
+                blob, name = export_mobile_html_zip_bytes(root, progress=progress, lang=self.current_language())
+            else:
+                blob, name = export_mobile_html_zip_bytes(root, progress=progress)
         except Exception as exc:
             with lock:
                 self._export_progress[project_idx] = {
@@ -3433,10 +3441,11 @@ Mathematics
             "clients": clients,
         }
 
-    def get_help_html_dir(self) -> Path:
-        """Return the lazily-built packaged help project HTML directory."""
+    def get_help_html_dir(self, lang: str | None = None) -> Path:
+        """Return the lazily-built packaged help project HTML directory for *lang*."""
         from notemanager.help import ensure_help_html
-        return ensure_help_html()
+        effective = lang or self.current_language()
+        return ensure_help_html(lang=effective)
 
     def get_temp_view_dir(self) -> Path:
         """Directory for temporary rendered single-file pages."""

@@ -1,4 +1,4 @@
-"""Build the packaged, read-only help project on demand."""
+"""Build the packaged, read-only help project on demand (bilingual `zh` / `en`)."""
 
 from __future__ import annotations
 
@@ -14,18 +14,34 @@ HOME_NM_DIR = Path.home() / ".NoteManager"
 _PACKAGE_HELP = Path(__file__).with_name("help")
 _LOCK = threading.Lock()
 _BUILT: Path | None = None
+_BUILT_BY_LANG: dict[str, Path] = {}
 
 
-def help_root() -> Path:
-    return HOME_NM_DIR / "help"
+def _norm_lang(lang: str | None) -> str:
+    return "en" if str(lang or "").strip().lower().startswith("en") else "zh"
 
 
-def help_source_dir() -> Path:
-    return help_root() / "source"
+def help_root(lang: str = "zh") -> Path:
+    norm = _norm_lang(lang)
+    base = HOME_NM_DIR / "help"
+    return base / "en" if norm == "en" else base
 
 
-def help_html_dir() -> Path:
-    return help_source_dir() / ".NoteManager" / "html"
+def help_source_dir(lang: str = "zh") -> Path:
+    return help_root(lang) / "source"
+
+
+def help_html_dir(lang: str = "zh") -> Path:
+    return help_source_dir(lang) / ".NoteManager" / "html"
+
+
+def _package_rst_dir(lang: str = "zh") -> Path:
+    norm = _norm_lang(lang)
+    if norm == "en":
+        en_dir = _PACKAGE_HELP / "en"
+        if en_dir.is_dir():
+            return en_dir
+    return _PACKAGE_HELP
 
 
 def history_md() -> Path | None:
@@ -37,9 +53,12 @@ def history_md() -> Path | None:
     return None
 
 
-def _help_signature() -> str:
+def _help_signature(lang: str = "zh") -> str:
+    norm = _norm_lang(lang)
+    rst_dir = _package_rst_dir(norm)
     digest = hashlib.sha1()
-    for src in sorted(_PACKAGE_HELP.glob("*.rst")):
+    digest.update(f"lang:{norm}".encode("utf-8"))
+    for src in sorted(rst_dir.glob("*.rst")):
         digest.update(src.name.encode("utf-8"))
         digest.update(src.read_bytes())
     hist = history_md()
@@ -68,17 +87,39 @@ def _help_signature() -> str:
     return digest.hexdigest()
 
 
-def _copy_sources(source_dir: Path) -> None:
+def _format_english_history(raw: str) -> str:
+    lines = raw.splitlines()
+    if lines and lines[0].lstrip().startswith("# "):
+        lines = lines[1:]
+        while lines and not lines[0].strip():
+            lines.pop(0)
+    body = "\n".join(lines).rstrip() + "\n"
+    header = (
+        "# Version History\n\n"
+        "> Note: Repository release notes (`HISTORY.md`) are maintained in Chinese.\n\n"
+    )
+    return header + body
+
+
+def _copy_sources(source_dir: Path, lang: str = "zh") -> None:
+    norm = _norm_lang(lang)
+    rst_dir = _package_rst_dir(norm)
     source_dir.mkdir(parents=True, exist_ok=True)
     for old in source_dir.glob("*.rst"):
         old.unlink()
     for old in source_dir.glob("*.md"):
         old.unlink()
-    for src in _PACKAGE_HELP.glob("*.rst"):
+    for src in rst_dir.glob("*.rst"):
         shutil.copy2(src, source_dir / src.name)
     hist = history_md()
     if hist is not None:
-        shutil.copy2(hist, source_dir / "版本历史.md")
+        if norm == "en":
+            raw_hist = hist.read_text(encoding="utf-8")
+            (source_dir / "history.md").write_text(
+                _format_english_history(raw_hist), encoding="utf-8"
+            )
+        else:
+            shutil.copy2(hist, source_dir / "版本历史.md")
     # 帮助正文里用到的图片/标注等工程资源（例如 `_static/xxx.png`）；它们不在
     # `.rst` glob 里，但渲染整篇帮助时必须跟源文件一起复制。
     assets = _PACKAGE_HELP / "_static"
@@ -89,35 +130,43 @@ def _copy_sources(source_dir: Path) -> None:
         shutil.copytree(assets, dst)
 
 
-def ensure_help_html() -> Path:
-    """Build packaged help once per application version and return its HTML dir."""
+def ensure_help_html(lang: str = "zh") -> Path:
+    """Build packaged help once per language & version and return its HTML dir."""
     global _BUILT
-    if _BUILT is not None and (_BUILT / "index.html").is_file():
-        return _BUILT
+    norm = _norm_lang(lang)
+    if _BUILT is None:
+        _BUILT_BY_LANG.clear()
+    cached = _BUILT_BY_LANG.get(norm)
+    if cached is not None and (cached / "index.html").is_file():
+        return cached
     with _LOCK:
-        if _BUILT is not None and (_BUILT / "index.html").is_file():
-            return _BUILT
-        root = help_root()
-        source_dir = help_source_dir()
-        html_dir = help_html_dir()
+        if _BUILT is None:
+            _BUILT_BY_LANG.clear()
+        cached = _BUILT_BY_LANG.get(norm)
+        if cached is not None and (cached / "index.html").is_file():
+            return cached
+        root = help_root(norm)
+        source_dir = help_source_dir(norm)
+        html_dir = help_html_dir(norm)
         marker = root / "built.json"
+        sig = _help_signature(norm)
         marker_ok = False
         if marker.is_file() and (html_dir / "index.html").is_file():
             try:
                 data = json.loads(marker.read_text(encoding="utf-8"))
-                marker_ok = (data.get("version") == __version__ and
-                             data.get("signature") == _help_signature())
+                marker_ok = (
+                    data.get("version") == __version__
+                    and data.get("signature") == sig
+                    and data.get("lang", "zh") == norm
+                )
             except (OSError, json.JSONDecodeError):
                 marker_ok = False
         if not marker_ok:
-            _copy_sources(source_dir)
+            _copy_sources(source_dir, norm)
             from notemanager.builder import full_build
             # 帮助页直接烘烙 "help" 页型：只读 Profile + nm-help.js 都在
             # 模板里生成，不再做事后字符串补丁。
             full_build(source_dir, page_flavor="help", project_name="NoteManager WebUI")
-            # 根目录的 index.rst 就是帮助首页，由 full_build 的 landing page
-            # 直接嵌入 index.html；不再需要把 home.html 复制成首页。旧版本留下的
-            # home.html 要清掉，否则它会作为一个过期的帮助页继续存在。
             try:
                 (html_dir / "home.html").unlink()
             except FileNotFoundError:
@@ -127,10 +176,11 @@ def ensure_help_html() -> Path:
             root.mkdir(parents=True, exist_ok=True)
             marker.write_text(
                 json.dumps(
-                    {"version": __version__, "signature": _help_signature()},
+                    {"version": __version__, "lang": norm, "signature": sig},
                     ensure_ascii=False,
                 ),
                 encoding="utf-8",
             )
+        _BUILT_BY_LANG[norm] = html_dir
         _BUILT = html_dir
         return html_dir

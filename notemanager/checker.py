@@ -565,7 +565,7 @@ def _check_rst_content(content: str, source_name: str) -> list[Diagnostic]:
             continue
         if not text or text.startswith("[RST诊断]"):   # 页面诊断用的源码块，不是问题
             continue
-        if text.startswith("已忽略不支持的 role"):
+        if text.startswith(("已忽略不支持的 role", "Ignored unsupported role")):
             diagnostics.append(Diagnostic(path=source_name, line=1, kind="RST Info", message=text))
             continue
         m = re.match(r"^(?P<pfx>.*?):(?P<ln>\d+):\s*(?:\((?P<lvl>[A-Z]+)/\d+\)\s*)?(?P<msg>.*)$", text)

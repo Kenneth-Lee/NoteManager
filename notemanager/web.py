@@ -1505,8 +1505,12 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _serve_help_file(self, path):
         """Serve the lazily-built, read-only packaged help project."""
+        lang = self._current_language()
         try:
-            root = self.daemon_ref.get_help_html_dir().resolve()
+            try:
+                root = self.daemon_ref.get_help_html_dir(lang=lang).resolve()
+            except TypeError:
+                root = self.daemon_ref.get_help_html_dir().resolve()
         except Exception as exc:
             self._send_error(500, f"Help build failed: {exc}")
             return
@@ -1519,8 +1523,9 @@ class WebHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._send_error(403, "Forbidden")
             return
-        if not target.is_file() and rel == "history.html":
-            alt = (root / "版本历史.html").resolve()
+        if not target.is_file() and rel in ("history.html", "版本历史.html"):
+            alt_name = "版本历史.html" if rel == "history.html" else "history.html"
+            alt = (root / alt_name).resolve()
             if alt.is_file():
                 target = alt
         if not target.is_file():
@@ -1689,10 +1694,6 @@ function nmTempClean(mode, key) {{
         if not str(target).startswith(str(temp_root)):
             self._send_error(403, "Forbidden")
             return
-        if not target.is_file() and rel == "history.html":
-            alt = (root / "版本历史.html").resolve()
-            if alt.is_file():
-                target = alt
         if not target.is_file():
             self._send_error(404, "File not found")
             return
@@ -1768,10 +1769,6 @@ function nmTempClean(mode, key) {{
         if not self._within_base(target, base_raw):
             self._send_error(403, "Forbidden")
             return
-        if not target.is_file() and rel == "history.html":
-            alt = (root / "版本历史.html").resolve()
-            if alt.is_file():
-                target = alt
         if not target.is_file():
             self._send_error(404, "File not found")
             return

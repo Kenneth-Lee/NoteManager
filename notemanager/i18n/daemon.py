@@ -254,6 +254,14 @@ MESSAGES: dict[str, dict[str, str]] = {
     },
     "check.mermaid.parse_failed": {"zh": "Mermaid 解析失败", "en": "Mermaid parse failed"},
     "check.rst.docutils_failed": {"zh": "docutils 解析失败", "en": "docutils parse failed"},
+    "check.rst.ignored_roles": {
+        "zh": "已忽略不支持的 role: {roles}",
+        "en": "Ignored unsupported role(s): {roles}",
+    },
+    "check.rst.ignored_roles_eg": {
+        "zh": " (如: {details})",
+        "en": " (e.g. {details})",
+    },
     "check.err.unknown_format": {"zh": "未知输入格式: {fmt}", "en": "Unknown input format: {fmt}"},
     "check.err.unknown_scope": {"zh": "未知检查范围: {scope}", "en": "Unknown check scope: {scope}"},
     "check.err.rst_scope_only_all": {

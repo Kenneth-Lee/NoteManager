@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- 多语言支持（i18n）阶段一底座落地（设计见 `docs/多语言支持设计.md`）：新增零外部依赖的 `notemanager.i18n` 并列词典核心与前端共享 `nm-i18n.js` 运行时（支持 `data-i18n*` 原地免重建切换），`config.json` 与 `/config` 页面新增即时生效的 `language`（`auto` / `zh` / `en`）配置项及 `NMR_LANG` 环境变量覆盖，切换后通过 WebSocket `language_changed` 即时同步所有在线标签页，Web 服务按生效语言注入 `window.NM_LANG` 与 HTML `ETag`，测试套件默认固定 `NMR_LANG=zh` 保持存量测试确定性。
+- 全面支持中英双语界面与内置帮助（设计见 `docs/多语言支持设计.md`）：新增零外部依赖的 `notemanager.i18n` 并列词典核心与前端共享 `nm-i18n.js` 运行时，`config.json` 与 `/config` 页面首项新增即时生效的 `language`（`auto` / `zh` / `en`，默认 `auto` 跟随系统 Locale、未知回退英文），并支持 `--lang zh|en` 与 `NMR_LANG` 覆盖；全面完成 CLI（含 `--help`、子命令输出、语法诊断、格式转换、桌面集成及安装包文案）、`nmrd` 守护进程消息、WebUI（控制台、配置编辑器、临时页列表、静态页面壳、20 个前端交互模块及 `.html.zip` 离线导出包）、内置 `/help/` 帮助手册（中英两套 `.rst` 按需构建与联动切换）、`README.en.md` 与随包 Agent Skills 的双语化。切换语言后通过 WebSocket `language_changed` 即时同步所有在线标签页且无需重建笔记工程；界面语言与用户笔记正文完全正交，不改变笔记内容的中英文渲染、折行排版、编码识别与搜索索引行为。
 - 补齐内置帮助手册对近期新功能的说明：涵盖窗口常驻 WebSocket 在线保活与 `--id` / `--new [窗口id]` 选窗复用语义、侧边栏 `→` 按钮及 `o` 键进入子目录主页与完整内嵌入口文档、自定义命令别名（`alias`）配置规则与边界，以及可视化表格编辑器的跨格式合并/拆分与块级保护能力。
 - 支持仿 Git 风格的自定义命令别名（`config.json` 的 `alias` 字段，兼容 `aliases`，以及 `/config` 页面的“命令别名”卡片，修改配置文件或页面保存后立即生效）：可将常用子命令与选项组合定义为简写（例如 `"tv": "view --new tmp"`，执行 `nmr tv mynote.md` 或页面 `:nmr tv %` 自动展开为 `nmr view --new tmp …`），支持引号分词、数组写法与多层别名链并在 `nmr --help` 中列出当前别名；严格限制为 `nmr` 内部子命令前缀展开，禁止覆盖内置命令、外部 `!` shell 命令与循环引用。
 - 窗口推送通道改为每窗口常驻 WebSocket 并彻底取消“后台窗口”概念：页面不再因切到非活动标签页或浏览器最小化而断连，绕开 HTTP/1.1 同源 6 连接限制并由服务端每 25 秒发送 WebSocket 协议层 `Ping` 控制帧跨后台 JS 定时器节流持续保活；下发 `cli_view` / `cli_search` 后同步等待客户端回传跳转 `ack`（含 3 秒同页换页宽限与 1.5 秒无响应超时保护），`--id` 指向已关闭或无响应窗口时直接报错，复用选窗遇到僵死窗口自动顺延；同名窗口冲突改由握手期通过单标签页 `tab_token` 零延迟集中仲裁，编辑器未保存状态经长连接实时上行同步，移除旧 `/api/events` SSE 与 `/api/client_sleep`、`/api/client_gone`、`/api/client_active` 接口及所有后台排队/中转状态。

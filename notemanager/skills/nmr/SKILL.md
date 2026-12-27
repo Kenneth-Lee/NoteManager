@@ -1,6 +1,6 @@
 ---
 name: nmr
-description: nmr（NoteManager）本地笔记服务的命令行用法。四类场景使用：(1) 向用户展示 md/rst/txt 笔记、搜索笔记（“给我看看这个 md”“帮我找笔记”）；(2) 写代码分析/设计报告给用户看时，写成 md/rst，用路径 + #L 行号引用来源笔记和代码，再用 nmr view 展示，链接由 nmr 负责打开并定位；(3) 写完含 Mermaid 或数学公式的 md/rst 后用 nmr check 自检并默默修好，用户要求“检查文档格式/渲染语法/mermaid/math”时也用它；(4) 评审文档或分析代码后要成批指出位置（校对清单、多处修改点、调用链）时，写 refer-to-code 格式的 LOC 清单（vim quickfix 格式 + 行文本锚点）；目标是 md/rst/txt 文档时用 nmr diag 在 Web UI 里打开给用户逐条处理。
+description: nmr（NoteManager）本地笔记服务的命令行用法。四类场景使用：(1) 向用户展示 md/rst/txt 笔记、搜索笔记（“给我看看这个 md”“帮我找笔记”）；(2) 写代码分析/设计报告给用户看时，写成 md/rst，用路径 + #L 行号引用来源笔记和代码，再用 nmr view 展示，链接由 nmr 负责打开并定位；(3) 写完含 Mermaid 或数学公式的 md/rst 后用 nmr check 自检并默默修好，用户要求“检查文档格式/渲染语法/mermaid/math”时也用它；(4) 评审文档或分析代码后要成批指出位置（校对清单、多处修改点、调用链）时，写 refer-to-code 格式的 LOC 清单（vim quickfix 格式 + 行文本锚点）；目标是 md/rst/txt 文档时用 nmr diag 在 Web UI 里打开给用户逐条处理。CLI usages for NoteManager (nmr): preview notes/reports with #L source anchors (nmr view), search notes (nmr search), self-check Markdown/reST/Mermaid/LaTeX syntax (nmr check), and open quickfix review checklists in WebUI (nmr diag).
 ---
 
 # 用 nmr 展示笔记、自检渲染、交付位置清单
@@ -204,3 +204,12 @@ nmr convert 路径/笔记.md --to rst --dir -o 输出目录/
 - 不要用 `nmr searche`、`nmr desktop`。
 - §3 修好的问题不要再向用户提起；§4 的清单不要替用户改源文件。
 - 文件内容类问题（总结、翻译、改写）用读写文件工具；nmr 只负责展示、自检、评审清单。
+
+## English Summary
+
+- **Environment check**: run `nmr status` once per session; if `nmrd` is not running, start it with `nmr start`. CLI/WebUI messages support both Chinese and English (pass `--lang en` before the subcommand or set `NMR_LANG=en` if English CLI output is needed).
+- **Show notes & analysis reports (`nmr view`)**: render `.md` / `.rst` / `.txt` (or read-only code files) in the user's browser. When delivering code/design analysis reports, write them as `.md` or `.rst` with GitHub-style `#L10` / `#L10-25` source anchors and open them via `nmr view <report.md>` rather than pasting long walls of text in chat.
+- **Search (`nmr search`)**: query headings/tags/filenames (`nmr search <query>`) or full-text blocks (`nmr search grep:<regex>`); never invoke interactive `nmr searche`.
+- **Silent markup self-check (`nmr check`)**: after writing or editing Markdown/reST containing Mermaid diagrams or LaTeX math, always run `nmr check <file>` (or `--stdin --format mermaid|math|md|rst`) and fix any reported syntax issues silently before replying.
+- **Batch review locations (`nmr diag`)**: format multi-location findings as `LOC-<topic>-<YYYYMMDD-HHMMSS>.txt` in Vim quickfix format with exact line-text anchors (`path:line:col: level: message | exact source line`), then open document checklists in the WebUI with `nmr diag LOC-...txt`.
+- **Do not mutate user environment**: never run `nmr stop`, `nmr remove`, `nmr reload`, `nmr set-default-project`, `nmr set-default-window`, or `nmr desktop`, and never edit `~/.NoteManager/config.json` or `.nmrignore`.

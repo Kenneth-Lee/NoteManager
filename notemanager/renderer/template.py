@@ -81,7 +81,7 @@ def wrap_html(body: str, title: str, html_rel_path: str,
     doc_label = "首页" if is_home_doc else title
     doc_i18n_attr = ' data-i18n="renderer.crumb.home"' if is_home_doc else ""
     project_crumb_html = (
-        '<a href="' + _escape(home_href) + '" title="项目首页" data-i18n-title="renderer.crumb.project_title">' +
+        '<a data-i18n-title="renderer.crumb.project_title" href="' + _escape(home_href) + '" title="项目首页">' +
         _escape(project_name) + '</a><span class="nm-crumb-sep">›</span>'
         if project_name else ""
     )
@@ -930,7 +930,7 @@ window.NM_PROFILE = (function () {{
 </style>
 <div class="nm-sidebar" tabindex="-1" aria-label="工程侧边栏" data-i18n-aria-label="renderer.sidebar.aria">
 <div class="nm-sidebar-crumbs">
-<a href="/" title="返回控制台" data-i18n="renderer.crumb.console" data-i18n-title="renderer.crumb.console_title">控制台</a>
+<a data-i18n="renderer.crumb.console" data-i18n-title="renderer.crumb.console_title" href="/" title="返回控制台">控制台</a>
 <span class="nm-crumb-sep">›</span>
 {project_crumb_html}{dir_crumb_html}<span class="nm-crumb-doc" id="nm-sidebar-current" title="{_escape(title)}"{doc_i18n_attr}>{_escape(doc_label)}</span>
 </div>

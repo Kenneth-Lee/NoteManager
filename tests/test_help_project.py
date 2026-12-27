@@ -176,3 +176,155 @@ window.addEventListener('load', function () { setTimeout(function () {
     assert result["layer"] is True, result
     assert result["children"] > 0, result
     assert result["image"] is True, result
+
+
+def test_builtin_english_help_project_builds_zero_cjk_and_valid_refs(tmp_path, monkeypatch):
+    import json
+    import re
+
+    monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
+    monkeypatch.setattr(help_mod, "_BUILT", None)
+    html_dir = help_mod.ensure_help_html(lang="en")
+    expected_pages = (
+        "index.html",
+        "editor.html",
+        "hotkey_cmd.html",
+        "navigation.html",
+        "nmrignore.html",
+        "note_format.html",
+        "objects.html",
+        "ref.html",
+        "setting.html",
+        "workspace.html",
+        "history.html",
+    )
+    for name in expected_pages:
+        assert (html_dir / name).is_file(), f"Missing English help page: {name}"
+
+    index_html = (html_dir / "index.html").read_text(encoding="utf-8")
+    assert "Quick Start" in index_html and "How It Works" in index_html
+    assert 'href="history.html"' in index_html
+
+    # Verify zero CJK in all 10 English .rst source files and their rendered content
+    cjk_re = re.compile(r"[\u4e00-\u9fff]")
+    for src in sorted((help_mod._PACKAGE_HELP / "en").glob("*.rst")):
+        assert not cjk_re.search(src.read_text(encoding="utf-8")), f"CJK in {src.name}"
+
+    for name in expected_pages:
+        if name == "history.html":
+            hist_html = (html_dir / name).read_text(encoding="utf-8")
+            assert "Version History" in hist_html
+            assert "maintained in Chinese" in hist_html
+            continue
+        raw = (html_dir / name).read_text(encoding="utf-8")
+        if name == "index.html":
+            m = re.search(r'<div class="nm-dir-index-body">(.*?)<section id="nm-reading-home"', raw, re.S)
+        else:
+            m = re.search(r'<div id="nm-panel-render"[^>]*>(.*?)(?:<div id="nm-related"|</article>)', raw, re.S)
+        assert m is not None, f"Could not extract rendered body from {name}"
+        # Strip code-frame/quote-frame data-i18n static fallback labels (translated at runtime by nm-i18n.js)
+        body_no_chrome = re.sub(r'data-i18n="[^"]*"[^>]*>[^<]*<', '><', m.group(1))
+        assert not cjk_re.search(body_no_chrome), f"Unexpected CJK in English help body {name}"
+
+    # Verify zero error/warn build diagnostics on the 10 English .rst files
+    review_dir = html_dir / "_index" / "reviews"
+    if review_dir.is_dir():
+        for rf in review_dir.glob("*.json"):
+            if "history" in rf.name:
+                continue
+            data = json.loads(rf.read_text(encoding="utf-8"))
+            bad = [r for r in (data.get("records") or []) if r.get("level") in ("error", "warn")]
+            assert not bad, f"Build warnings/errors in English help {rf.name}: {bad}"
+
+
+def test_help_route_switches_between_zh_and_en_and_maps_history(tmp_path, monkeypatch):
+    import urllib.request
+
+    monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
+    monkeypatch.setattr(help_mod, "_BUILT", None)
+
+    class FakeBilingualDaemon:
+        lang = "zh"
+
+        def current_language(self, accept_language=None):
+            return self.lang
+
+        def configured_language(self):
+            return self.lang
+
+        def get_help_html_dir(self, lang=None):
+            return help_mod.ensure_help_html(lang=lang or self.lang)
+
+    daemon = FakeBilingualDaemon()
+    from notemanager import web as web_mod
+    from notemanager.web import start_web_server
+
+    prev_daemon_ref = web_mod.WebHandler.daemon_ref
+    server = start_web_server(daemon, 0)
+    try:
+        port = server.server_address[1]
+        zh_index = urllib.request.urlopen(f"http://127.0.0.1:{port}/help/", timeout=10).read().decode("utf-8")
+        assert "快速开始" in zh_index
+
+        daemon.lang = "en"
+        en_index = urllib.request.urlopen(f"http://127.0.0.1:{port}/help/", timeout=10).read().decode("utf-8")
+        assert "Quick Start" in en_index
+        assert "快速开始" not in en_index
+
+        # Requesting /help/版本历史.html under English falls back cleanly to history.html
+        hist_url = f"http://127.0.0.1:{port}/help/" + urllib.parse.quote("版本历史.html")
+        en_hist = urllib.request.urlopen(hist_url, timeout=10).read().decode("utf-8")
+        assert "Version History" in en_hist
+    finally:
+        server.shutdown()
+        server.server_close()
+        web_mod.WebHandler.daemon_ref = prev_daemon_ref
+
+
+def test_english_help_browser_dom_zero_visible_cjk_and_command_anchors(tmp_path, monkeypatch):
+    import re
+    from test_browser_editor_smoke import _run_browser
+
+    monkeypatch.setattr(help_mod, "HOME_NM_DIR", tmp_path)
+    monkeypatch.setattr(help_mod, "_BUILT", None)
+    html_dir = help_mod.ensure_help_html(lang="en")
+    page = html_dir / "hotkey_cmd.html"
+    raw = page.read_text(encoding="utf-8").replace(
+        "<head>",
+        '<head><script>window.NM_LANG="en";window.NM_CONFIGURED_LANG="en";</script>',
+        1,
+    )
+    page.write_text(raw, encoding="utf-8")
+
+    result = _run_browser(
+        page,
+        """<script>
+window.addEventListener('load', function () { setTimeout(function () {
+  var out = {};
+  try {
+    out.htmlLang = document.documentElement.getAttribute('lang');
+    out.helpBar = (document.querySelector('.nm-help-back-bar') || {}).innerText || '';
+    out.nmrCmdAnchor = !!document.getElementById('nmr-cmd');
+    out.aliasAnchor = !!document.getElementById('cmd-alias');
+    out.namespaceAnchor = !!document.getElementById('cmd-namespace');
+    out.cmdHelpNmr = window.nmCommandHelp && window.nmCommandHelp.path(':nmr add');
+    out.cmdHelpAlias = window.nmCommandHelp && window.nmCommandHelp.path(':alias');
+    out.readonlyWrite = window.NmEx && window.NmEx.run('source', 'w');
+    // Visible text excluding hidden history link if any
+    out.visibleText = document.body.innerText || '';
+    document.title = JSON.stringify(out);
+  } catch (e) { document.title = JSON.stringify({error: String(e)}); }
+}, 900); });
+</script>""",
+        url_path="/help/",
+    )
+    assert result.get("error") is None, result
+    assert result["htmlLang"] == "en"
+    assert "Built-in Help · Read-only · Press q to close" in result["helpBar"]
+    assert result["nmrCmdAnchor"] is True
+    assert result["aliasAnchor"] is True
+    assert result["namespaceAnchor"] is True
+    assert result["cmdHelpNmr"]["path"] == "hotkey_cmd.html#nmr-cmd"
+    assert result["cmdHelpAlias"]["path"] == "hotkey_cmd.html#cmd-alias"
+    assert "read-only" in (result["readonlyWrite"]["message"] or "").lower()
+    assert not re.search(r"[\u4e00-\u9fff]", result["visibleText"]), result["visibleText"][:500]
