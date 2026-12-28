@@ -45,7 +45,8 @@ from notemanager.scan_manifest import (
 from notemanager.watcher import start_watcher
 from notemanager.watcher import suppress_path
 from notemanager.web import broadcaster, notify_event
-from notemanager.indexer import filter_search_documents
+from notemanager.indexer import filter_search_documents, search_project_entries
+from notemanager.page_paths import page_rel_path
 from notemanager import editor_launcher
 from notemanager import config_store
 from notemanager import i18n
@@ -179,21 +180,27 @@ _PASTE_IMAGE_TYPES: dict[str, str] = {
 
 
 def _first_search_hit_open_url(project_idx: int, project_dir: Path, query: str) -> str | None:
-    """仅当搜索恰好命中 1 条时返回该条目的 URL；多条命中返回 None，由前端展示列表。"""
-    index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
-    if not index_file.is_file():
+    """当搜索结果唯一指向同一篇目标文档（或唯一目录）时返回首条命中的打开 URL；多篇文档命中返回 None，由前端展示列表。"""
+    results = search_project_entries(project_dir, query, limit=200)
+    if not results:
         return None
-    try:
-        data = json.loads(index_file.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    doc_bases: set[str] = set()
+    for item in results:
+        rel_item = (item.get("path") or "").strip()
+        if not rel_item:
+            continue
+        if item.get("type") == "dir":
+            doc_bases.add(rel_item)
+        else:
+            base_part = rel_item.partition("#")[0].strip().strip("/")
+            if base_part:
+                doc_bases.add(base_part)
+        if len(doc_bases) > 1:
+            return None
+    if len(doc_bases) != 1:
         return None
-    docs = data.get("documents") or []
-    if not docs:
-        return None
-    results = filter_search_documents(docs, query, limit=200)
-    if len(results) != 1:
-        return None
-    rel = (results[0].get("path") or "").strip()
+    first = results[0]
+    rel = (first.get("path") or "").strip()
     if not rel:
         return None
     base, _, frag = rel.partition("#")
@@ -201,9 +208,14 @@ def _first_search_hit_open_url(project_idx: int, project_dir: Path, query: str) 
     if not base:
         return None
     path_enc = "/".join(quote(seg, safe="") for seg in Path(base).parts)
-    url = f"/p/{project_idx}/{path_enc}"
+    q_params = [f"q={quote(str(query), safe='')}", "nm_search=1"]
+    line_start = first.get("line_start")
+    if first.get("type") in ("grep", "dgrep") and line_start:
+        q_params.append(f"highlight={quote(str(line_start), safe='')}")
+    url = f"/p/{project_idx}/{path_enc}?{'&'.join(q_params)}"
     if frag:
-        url += "#" + quote(frag, safe="")
+        frag_enc = frag if frag.startswith("nm-dir=") else quote(frag, safe="")
+        url += "#" + frag_enc
     return url
 
 # 父进程等子进程写完索引再返回；首次 full_build 可能远超 1 分钟。
@@ -1666,24 +1678,17 @@ class NoteManagerDaemon:
                     else:
                         matched_paths &= cur
                 allowed_html = matched_paths if matched_paths is not None else set()
+            from notemanager.scanner import scan_directory
+
             files: list[Path] = []
-            for p in project_root.rglob("*"):
-                if not p.is_file():
-                    continue
-                try:
-                    rel = p.relative_to(project_root)
-                except ValueError:
-                    continue
-                if any(part in SKIP_DIRS for part in rel.parts):
-                    continue
-                if p.suffix.lower() not in _TEMP_NOTE_EXTS:
-                    continue
+            for fi in scan_directory(project_root):
+                rel = fi.rel_path
                 if scope and not rel.as_posix().startswith(scope):
                     continue
-                html_rel = str(rel.with_suffix(".html").as_posix())
+                html_rel = page_rel_path(rel).as_posix()
                 if allowed_html is not None and html_rel not in allowed_html:
                     continue
-                files.append(p)
+                files.append(fi.path)
             with job["lock"]:
                 job["total"] = len(files)
             for i, fp in enumerate(files, start=1):
@@ -1698,7 +1703,7 @@ class NoteManagerDaemon:
                         job["scanned"] = i
                     continue
                 rel = fp.relative_to(project_root)
-                html_path = rel.with_suffix(".html").as_posix()
+                html_path = page_rel_path(rel).as_posix()
                 truncated = False
                 # 每一条命中行都是一条结果，便于定位源码中的角色、指令和注释；
                 # 结果用 highlight= 链到渲染页对应源码行。
@@ -3032,7 +3037,7 @@ Mathematics
             payload["open_url"] = open_url
 
         if cmd.get("new"):
-            base_url = open_url or f"/p/{idx}/?q={quote(str(query), safe='')}"
+            base_url = open_url or f"/p/{idx}/?q={quote(str(query), safe='')}&nm_search=1&nm_auto=1"
             result = self._new_page_with_optional_id(
                 cmd, base_url, "cli_search", payload
             )

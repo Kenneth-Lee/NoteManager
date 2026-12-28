@@ -130,6 +130,8 @@ def filter_search_documents(
         if fn_mode:
             if e.get("type") not in ("fname", "dir"):
                 continue
+        elif typ is None and e.get("type") == "grep":
+            continue
         elif typ and e.get("type") != typ:
             continue
         title = e.get("title", "") or ""
@@ -140,6 +142,107 @@ def filter_search_documents(
             if len(results) >= limit:
                 break
     return results
+
+
+def grep_project_sources(
+    project_root: str | Path,
+    pattern: str,
+    *,
+    limit: int = 5000,
+    scope: str = "",
+    search_type: str = "grep",
+    allowed_html: set[str] | None = None,
+) -> list[dict]:
+    """逐行扫描工程内笔记源文件（与 WebUI `/api/grep_start` 完全同源）。"""
+    from notemanager.scanner import scan_directory
+
+    pat = (pattern or "").strip()
+    if not pat:
+        return []
+    try:
+        rgx = re.compile(pat, re.IGNORECASE)
+    except re.error:
+        rgx = re.compile(re.escape(pat), re.IGNORECASE)
+
+    scope_prefix = str(scope or "").replace("\\", "/").strip("/")
+    if scope_prefix:
+        scope_prefix += "/"
+
+    root = Path(project_root).resolve()
+    if not root.is_dir():
+        return []
+
+    results: list[dict] = []
+    cap = max(1, int(limit))
+    for fi in scan_directory(root):
+        rel_posix = fi.rel_path.as_posix()
+        if scope_prefix and not rel_posix.startswith(scope_prefix):
+            continue
+        html_path = page_rel_path(fi.rel_path).as_posix()
+        if allowed_html is not None and html_path not in allowed_html:
+            continue
+        try:
+            text = read_source_text(fi.path)[0]
+        except (OSError, UnicodeDecodeError, SourceDecodeError):
+            continue
+        for lineno, ltext in enumerate(text.split("\n"), 1):
+            if not rgx.search(ltext):
+                continue
+            sn = re.sub(r"\s+", " ", ltext).strip()
+            if len(sn) > 200:
+                mpos = rgx.search(sn)
+                s = max(0, mpos.start() - 90) if mpos else 0
+                sn = ("…" if s else "") + sn[s : s + 200]
+            results.append({
+                "type": search_type,
+                "title": f"{fi.rel_path.stem}:{lineno}",
+                "path": html_path,
+                "text": rel_posix,
+                "snippet": sn,
+                "source_path": rel_posix,
+                "line_start": lineno,
+            })
+            if len(results) >= cap:
+                return results
+    return results
+
+
+def search_project_entries(
+    project_root: str | Path,
+    query: str,
+    *,
+    limit: int = 200,
+    scope: str = "",
+) -> list[dict]:
+    """统一执行工程搜索（`grep:` 扫源文件，映射查询优先查 SQLite `index.db` 并回退静态 JSON）。"""
+    raw = str(query or "").strip()
+    if not raw:
+        return []
+    typ, core = parse_search_query(raw)
+    if not core:
+        return []
+    if typ == "grep":
+        stype = "dgrep" if raw.lower().startswith("dgrep:") else "grep"
+        return grep_project_sources(
+            project_root, core, limit=limit, scope=scope, search_type=stype
+        )
+
+    from notemanager import index_query
+
+    root = Path(project_root).resolve()
+    live = index_query.search(root, raw, limit=limit, scope=scope)
+    if live is not None:
+        return live
+
+    index_file = root / ".NoteManager" / "html" / "_index" / "search_index.json"
+    if not index_file.is_file():
+        return []
+    try:
+        data = json.loads(index_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    docs = data.get("documents") or []
+    return filter_search_documents(docs, raw, limit=limit)
 
 
 class _GrepBlockExtractor(HTMLParser):

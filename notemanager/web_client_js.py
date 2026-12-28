@@ -347,9 +347,30 @@ CLIENT_BOOTSTRAP_JS = r"""
         window.location.href = data.url;
     }
 
+    function handleCliSearchFallback(e) {
+        if (document.getElementById('nm-search')) return;
+        var data;
+        try {
+            data = JSON.parse(e.data || '{}');
+        } catch (err) {
+            return;
+        }
+        if (!data) return;
+        persistTabToken();
+        try { sessionStorage.setItem('nm-sidebar-view', 'results'); } catch (err) {}
+        if (data.open_url) {
+            window.location.href = data.open_url;
+            return;
+        }
+        if (!data.query) return;
+        var project = (data.project !== undefined && data.project !== null) ? data.project : 0;
+        window.location.href = '/p/' + project + '/?q=' + encodeURIComponent(data.query) + '&nm_search=1&nm_auto=1';
+    }
+
     window.NM_ON_EVENT('init', handleInit);
     window.NM_ON_EVENT('reid', handleReid);
     window.NM_ON_EVENT('cli_view', handleCliView);
+    window.NM_ON_EVENT('cli_search', handleCliSearchFallback);
     window.NM_ON_EVENT('appearance_changed', function (e) {
         try { window.NM_APPLY_APPEARANCE(JSON.parse(e.data).appearance); } catch (err) {}
     });

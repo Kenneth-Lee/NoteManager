@@ -220,9 +220,16 @@
             var chip = document.createElement('span');
             chip.className = 'nm-saved-view';
             var a = document.createElement('a');
-            a.href = '?q=' + encodeURIComponent(view.query);
+            a.href = '?q=' + encodeURIComponent(view.query) + '&nm_search=1';
             a.textContent = view.name;
             a.title = view.query;
+            a.addEventListener('click', function (event) {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                if (typeof window.nmRunSearch === 'function') {
+                    event.preventDefault();
+                    window.nmRunSearch(view.query);
+                }
+            });
             chip.appendChild(a);
             var btn = document.createElement('button');
             btn.type = 'button';

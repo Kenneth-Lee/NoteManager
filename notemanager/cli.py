@@ -31,6 +31,7 @@ from notemanager.protocol import (
 from notemanager.indexer import (
     filter_search_documents,
     parse_search_query,
+    search_project_entries,
 )
 from notemanager.checker import check_file_with_options, CHECK_SCOPES, INPUT_FORMATS
 from notemanager.config_store import (
@@ -855,13 +856,14 @@ def cmd_search(args):
     dirs = list_resp["data"]["directories"]
 
     project_dir = Path(dirs[payload["project"]])
-    index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
-    if not index_file.is_file():
-        print(_t("cli.search.index_missing", path=index_file))
-        return
-    data = json.loads(index_file.read_text(encoding="utf-8"))
-    docs = data.get("documents", [])
-    results = filter_search_documents(docs, args.query, limit=200)
+    typ, _ = parse_search_query(args.query)
+    if typ != "grep":
+        index_db_file = project_dir / ".NoteManager" / "index.db"
+        index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
+        if not index_db_file.is_file() and not index_file.is_file():
+            print(_t("cli.search.index_missing", path=index_file))
+            return
+    results = search_project_entries(project_dir, args.query, limit=200)
     search_rex = _compile_search_regex(args.query)
     use_color = _stdout_supports_color()
 
@@ -871,17 +873,29 @@ def cmd_search(args):
             if dir_path is not None:
                 print(f"{dir_path.resolve()}: {item.get('text', '')}")
             continue
-        src = _resolve_source_from_result(project_dir, item.get("path", ""))
+        source_rel = item.get("source_path")
+        src = (project_dir / source_rel) if source_rel else _resolve_source_from_result(project_dir, item.get("path", ""))
+        if src is None or not src.is_file():
+            src = _resolve_source_from_result(project_dir, item.get("path", ""))
         if src is None:
             continue
         full = str(src.resolve())
+        line_start = item.get("line_start")
+        raw_text = (
+            item.get("snippet", "")
+            if item.get("type") in ("grep", "dgrep") and line_start
+            else (item.get("text", "") or item.get("snippet", "") or "")
+        )
         body = _format_search_result_text(
-            item.get("text", "") or "",
+            raw_text,
             search_rex,
             max_len=80,
             use_color=use_color,
         )
-        print(f"{full}: {body}")
+        if line_start:
+            print(f"{full}:{line_start}: {body}")
+        else:
+            print(f"{full}: {body}")
 
     if not getattr(args, "target", None) and not resp.get("new_client_id") \
             and not resp.get("delivered") and not resp.get("reused"):
@@ -931,10 +945,14 @@ def _resolve_source_from_result(project_dir: Path, result_path: str) -> Path | N
     # 只去掉末尾 .html，再依次试 .rst/.md/.txt：文件名本身带点（easytxt.vim.rst）
     # 时 Path.with_suffix() 会把 .vim 当后缀替换掉，结果找不到源文件。
     base_rel = html_rel[:-len(".html")]
-    for ext in (".rst", ".md", ".txt"):
-        candidate = project_dir / (base_rel + ext)
-        if candidate.is_file():
-            return candidate
+    candidates_base = [base_rel]
+    if base_rel == "index-note":
+        candidates_base.append("index")
+    for cand_base in candidates_base:
+        for ext in (".rst", ".md", ".txt"):
+            candidate = project_dir / (cand_base + ext)
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -953,13 +971,14 @@ def cmd_searche(args):
         sys.exit(1)
 
     project_dir = Path(_resolve_project_dir(args))
-    index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
-    if not index_file.is_file():
-        print(_t("cli.searche.index_missing", path=index_file))
-        sys.exit(1)
-    data = json.loads(index_file.read_text(encoding="utf-8"))
-    docs = data.get("documents", [])
-    results = filter_search_documents(docs, args.query, limit=500)
+    typ, _ = parse_search_query(args.query)
+    if typ != "grep":
+        index_db_file = project_dir / ".NoteManager" / "index.db"
+        index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
+        if not index_db_file.is_file() and not index_file.is_file():
+            print(_t("cli.searche.index_missing", path=index_file))
+            sys.exit(1)
+    results = search_project_entries(project_dir, args.query, limit=500)
 
     if not results:
         print(_t("cli.searche.no_results"))

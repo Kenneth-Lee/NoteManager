@@ -1321,10 +1321,6 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_error(403, "Forbidden")
             return
 
-        if not target.is_file() and rel == "history.html":
-            alt = (root / "版本历史.html").resolve()
-            if alt.is_file():
-                target = alt
         if not target.is_file():
             self._send_error(404, "File not found")
             return
@@ -2739,13 +2735,14 @@ onSse('language_changed', function() {{
 onSse('cli_search', function(e) {{
     var data = JSON.parse(e.data);
     if (!data) return;
+    try {{ sessionStorage.setItem('nm-sidebar-view', 'results'); }} catch (err) {{}}
     if (data.open_url) {{
         window.location.href = data.open_url;
         return;
     }}
     if (!data.query) return;
     var project = (data.project !== undefined && data.project !== null) ? data.project : 0;
-    window.location.href = '/p/' + project + '/?q=' + encodeURIComponent(data.query);
+    window.location.href = '/p/' + project + '/?q=' + encodeURIComponent(data.query) + '&nm_search=1&nm_auto=1';
 }});
 onSse('cli_view', function(e) {{
     var data = JSON.parse(e.data);
