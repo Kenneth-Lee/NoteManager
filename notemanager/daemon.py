@@ -4,6 +4,7 @@ Runs as a background process, listens on TCP for CLI commands
 and on HTTP for web UI, manages watchers for all registered directories.
 """
 
+import errno
 import fnmatch
 import inspect
 import json
@@ -457,6 +458,25 @@ def get_daemon_web_port() -> int | None:
         return None
 
 
+def _win32_kernel32():
+    """Return kernel32 with explicit 64-bit HANDLE/DWORD/BOOL ctypes prototypes."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    kernel32.TerminateProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32
+
+
 def _pid_exists(pid: int) -> bool:
     """Check if a process with given PID exists.
 
@@ -477,15 +497,26 @@ def _pid_exists(pid: int) -> bool:
             from ctypes import wintypes
 
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            SYNCHRONIZE = 0x00100000
             STILL_ACTIVE = 259
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            WAIT_OBJECT_0 = 0
+            kernel32 = _win32_kernel32()
             handle = kernel32.OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION, False, pid
+                PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, pid
             )
+            has_sync = bool(handle)
+            if not handle:
+                handle = kernel32.OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION, False, pid
+                )
             if not handle:
                 # ERROR_ACCESS_DENIED means the process exists but is protected.
                 return ctypes.get_last_error() == 5
             try:
+                if has_sync:
+                    wait_rc = kernel32.WaitForSingleObject(handle, 0)
+                    if wait_rc == WAIT_OBJECT_0:
+                        return False
                 code = wintypes.DWORD()
                 if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
                     return False
@@ -499,6 +530,55 @@ def _pid_exists(pid: int) -> bool:
         return True
     except (OSError, ProcessLookupError):
         return False
+
+
+def terminate_process(pid: int, *, wait_seconds: float = 3.0) -> bool:
+    """Force-terminate *pid* after a graceful stop timeout and return True once dead."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return True
+    if pid <= 0 or not _pid_exists(pid):
+        return True
+    if os.name == "nt":
+        try:
+            PROCESS_TERMINATE = 0x0001
+            SYNCHRONIZE = 0x00100000
+            WAIT_OBJECT_0 = 0
+            kernel32 = _win32_kernel32()
+            handle = kernel32.OpenProcess(
+                PROCESS_TERMINATE | SYNCHRONIZE, False, pid
+            )
+            has_sync = bool(handle)
+            if not handle:
+                handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+            if handle:
+                try:
+                    kernel32.TerminateProcess(handle, 1)
+                    if has_sync:
+                        wait_ms = max(0, int(wait_seconds * 1000))
+                        if kernel32.WaitForSingleObject(handle, wait_ms) == WAIT_OBJECT_0:
+                            return True
+                finally:
+                    kernel32.CloseHandle(handle)
+        except Exception:
+            pass
+    else:
+        try:
+            import signal
+
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            pass
+
+    steps = max(1, int(wait_seconds / 0.05))
+    for _ in range(steps):
+        if not _pid_exists(pid):
+            return True
+        time.sleep(0.05)
+    return not _pid_exists(pid)
 
 
 _GREP_MAX_HITS = 5000
@@ -6392,9 +6472,24 @@ Mathematics
                 sock_path.unlink()
             self._tcp_server = ReuseUnixServer(self.socket_path, TCPHandler)
         else:
-            self._tcp_server = QuietTCPServer(
-                (DEFAULT_HOST, self.port), TCPHandler,
-            )
+            tcp_deadline = time.time() + 5.0
+            while True:
+                try:
+                    self._tcp_server = QuietTCPServer(
+                        (DEFAULT_HOST, self.port), TCPHandler,
+                    )
+                    break
+                except OSError as exc:
+                    in_use = exc.errno in (
+                        errno.EADDRINUSE,
+                        errno.EACCES,
+                        getattr(errno, "WSAEADDRINUSE", 10048),
+                        getattr(errno, "WSAEACCES", 10013),
+                    )
+                    if in_use and time.time() < tcp_deadline:
+                        time.sleep(0.2)
+                        continue
+                    raise
         self._tcp_server.daemon_threads = True
 
         def _tcp_serve_with_guard() -> None:
@@ -6459,21 +6554,110 @@ Mathematics
 
         # Wait for shutdown signal
         self._shutdown.wait()
+        self._shutdown_cleanup()
 
-        # Cleanup
+    def _cancel_save_globals_timers(self) -> None:
+        lock = getattr(self, "_save_build_lock", None)
+        timers_map = getattr(self, "_save_globals_timers", None)
+        gen_map = getattr(self, "_save_globals_gen", None)
+        if lock is None or timers_map is None:
+            return
+        with lock:
+            if isinstance(gen_map, dict):
+                for key in list(gen_map.keys()):
+                    gen_map[key] = gen_map.get(key, 0) + 1
+            timers = list(timers_map.values())
+            timers_map.clear()
+        for timer in timers:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
+
+    def _shutdown_cleanup(self, *, stop_timeout: float = 3.0) -> None:
+        """Concurrently shut down TCP/Web servers, WebSocket streams, and watchers.
+
+        On Windows, ``watchdog``'s ``observer.stop()`` synchronously joins its
+        ``WindowsApiEmitter``, which can block up to ``DEFAULT_EMITTER_TIMEOUT``
+        (1.0s) per directory on ``_buf_queue.get(timeout=1.0)``.  Stopping all
+        observers and servers concurrently reduces ``O(N)`` seconds to <= ~1s.
+        """
         logger.info("正在关闭...")
-        self._tcp_server.shutdown()
-        self._tcp_server.server_close()
-        self._web_server.shutdown()
-        # shutdown() stops serve_forever() but does not close the listening
-        # socket.  Without server_close() the old process can still hold the
-        # Web port while the parent starts a replacement daemon.
-        self._web_server.server_close()
+        try:
+            from notemanager import idle_refresh
+
+            idle_refresh.cancel_all()
+        except Exception:
+            pass
+        self._cancel_save_globals_timers()
+
+        try:
+            from notemanager.web import broadcaster
+
+            broadcaster.close_all()
+        except Exception:
+            pass
+
         with self._lock:
-            for observer in self._observers.values():
-                observer.stop()
-            for observer in self._observers.values():
-                observer.join(timeout=5)
+            observers = list(self._observers.values())
+
+        workers: list[threading.Thread] = []
+
+        def _spawn_cleanup(fn, name: str) -> None:
+            t = threading.Thread(target=fn, name=name, daemon=True)
+            workers.append(t)
+            t.start()
+
+        tcp_srv = getattr(self, "_tcp_server", None)
+        if tcp_srv is not None:
+            def _stop_tcp() -> None:
+                try:
+                    tcp_srv.shutdown()
+                except Exception:
+                    pass
+                try:
+                    tcp_srv.server_close()
+                except Exception:
+                    pass
+
+            _spawn_cleanup(_stop_tcp, "nm-stop-tcp")
+
+        web_srv = getattr(self, "_web_server", None)
+        if web_srv is not None:
+            def _stop_web() -> None:
+                try:
+                    web_srv.shutdown()
+                except Exception:
+                    pass
+                # shutdown() stops serve_forever() but does not close the
+                # listening socket; server_close() releases the Web port.
+                try:
+                    web_srv.server_close()
+                except Exception:
+                    pass
+
+            _spawn_cleanup(_stop_web, "nm-stop-web")
+
+        for idx, obs in enumerate(observers):
+            def _stop_obs(o=obs) -> None:
+                try:
+                    o.stop()
+                except Exception:
+                    pass
+                try:
+                    o.join(timeout=2.0)
+                except Exception:
+                    pass
+
+            _spawn_cleanup(_stop_obs, f"nm-stop-obs-{idx}")
+
+        deadline = time.monotonic() + max(0.1, float(stop_timeout))
+        for t in workers:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            t.join(timeout=remaining)
+
         _remove_daemon_info()
         logger.info("Daemon 已停止")
 

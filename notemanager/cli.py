@@ -23,7 +23,9 @@ from notemanager.daemon import (
     DAEMON_ENSURE_WAIT_STEPS,
     _daemon_responded_startup_complete,
     _pid_exists,
+    _remove_daemon_info,
     _load_config,
+    terminate_process,
 )
 from notemanager.protocol import (
     send_command, DEFAULT_PORT, DEFAULT_UNIX_SOCKET,
@@ -320,6 +322,13 @@ def cmd_stop(args):
         _remove_daemon_info()
 
 
+# Allow up to 25s (250 * 0.1s) for graceful exit so even an older daemon
+# (e.g. v0.13.0 on Windows stopping many directories serially during upgrade)
+# can exit cleanly before we fall back to forced termination.
+_RESTART_STOP_WAIT_STEPS = 250
+_RESTART_STOP_POLL_S = 0.1
+
+
 def _restart_daemon(args):
     """Stop the running daemon (if any) and start a fresh one.
 
@@ -350,13 +359,23 @@ def _restart_daemon(args):
         # removed during cleanup, before the process has necessarily exited
         # and released the Web port.  Wait for the actual PID too, not just
         # for the metadata file to disappear.
-        for _ in range(100):  # up to ~10s
+        exited = False
+        for _ in range(_RESTART_STOP_WAIT_STEPS):
             if not _pid_exists(pid) and not is_daemon_running():
+                exited = True
                 break
-            time.sleep(0.1)
-        else:
-            print(_t("cli.daemon.stop_timeout_err"))
-            sys.exit(1)
+            time.sleep(_RESTART_STOP_POLL_S)
+
+        if not exited:
+            # The old daemon already acknowledged our 'stop' command above, so
+            # we know PID belongs to the shutting-down NoteManager daemon.
+            # Force-terminate as a last resort so upgrades/restarts never stall.
+            print(_t("cli.daemon.stop_force_kill", pid=pid))
+            if terminate_process(pid) and not _pid_exists(pid):
+                _remove_daemon_info()
+            else:
+                print(_t("cli.daemon.stop_timeout_err"))
+                sys.exit(1)
     else:
         print(_t("cli.daemon.not_running_starting"))
 

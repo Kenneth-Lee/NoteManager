@@ -60,21 +60,27 @@ WEB_WS_PING_SECONDS = 25.0
 WEB_WS_TIMEOUT_SECONDS = 60.0
 
 
-def _shutdown_stream(wfile) -> None:
+def _shutdown_stream(wfile, *, close_socket: bool = False) -> None:
     """Best-effort shutdown of one browser connection socket.
 
-    Only the socket is shut down, never the file object: the owning handler
-    thread still has to flush/close ``wfile`` itself, and closing it here makes
-    ``BaseHTTPRequestHandler.handle_one_request()`` raise
-    ``ValueError: I/O operation on closed file``.
+    During normal live replacement only ``shutdown(SHUT_RDWR)`` is called so the
+    owning handler thread can still finish closing ``wfile`` cleanly.  During
+    daemon process exit on Windows (``close_socket=True``), ``sock.close()`` is
+    also called because Winsock may otherwise keep ``recv()`` blocked until
+    ``closesocket()`` runs.
     """
-    sock = getattr(wfile, "_sock", None)
+    sock = getattr(wfile, "_sock", None) or getattr(getattr(wfile, "raw", None), "_sock", None)
     if sock is None:
         return
     try:
         sock.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass
+    if close_socket:
+        try:
+            sock.close()
+        except OSError:
+            pass
 
 
 def ws_compute_accept(sec_key: str) -> str:
@@ -359,6 +365,22 @@ class EventBroadcaster:
             _shutdown_stream(target.wfile)
             return True
         return False
+
+    def close_all(self) -> None:
+        """Disconnect all active WebSocket tabs promptly on daemon shutdown."""
+        with self._lock:
+            clients = list(self._clients.values())
+            self._clients.clear()
+        if not clients:
+            return
+        close_frame = ws_encode_frame(b"", WS_OP_CLOSE)
+        force_close_sock = os.name == "nt"
+        for client in clients:
+            try:
+                self.send_raw(client, close_frame)
+            except Exception:
+                pass
+            _shutdown_stream(client.wfile, close_socket=force_close_sock)
 
     def remove_client(self, wfile) -> WebClient | None:
         """Remove the client owning *wfile*. Old takeover connections are ignored."""

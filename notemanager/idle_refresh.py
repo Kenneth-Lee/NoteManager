@@ -48,6 +48,20 @@ def schedule(
         timer.start()
 
 
+def cancel_all() -> None:
+    """Cancel all pending idle refresh timers during daemon shutdown."""
+    with _LOCK:
+        for key in list(_GENERATION.keys()):
+            _GENERATION[key] = _GENERATION.get(key, 0) + 1
+        timers = list(_TIMERS.values())
+        _TIMERS.clear()
+    for timer in timers:
+        try:
+            timer.cancel()
+        except Exception:
+            pass
+
+
 def _run(key: str, gen: int, on_complete, on_error, repair_index: bool) -> None:
     with _LOCK:
         if _GENERATION.get(key) != gen:

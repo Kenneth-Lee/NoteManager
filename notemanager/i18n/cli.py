@@ -94,6 +94,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "zh": "错误: Daemon 未在预期时间内退出，未启动新实例",
         "en": "Error: daemon did not exit in time; new instance was not started",
     },
+    "cli.daemon.stop_force_kill": {
+        "zh": "Daemon (PID: {pid}) 退出超时，正在强制终止旧进程...",
+        "en": "Daemon (PID: {pid}) exit timed out; force-terminating old process...",
+    },
     "cli.daemon.not_running_starting": {
         "zh": "Daemon 未运行，直接启动",
         "en": "Daemon is not running; starting directly",
