@@ -801,14 +801,27 @@ def _resolve_project(args):
 
 
 def cmd_search(args):
-    """Send search query to the running web UI."""
+    """Run search via nmrd and display results in CLI, WebUI, or both."""
+    only_cli = bool(getattr(args, "cli", False))
+    only_web = bool(getattr(args, "web", False))
+    if only_cli and (getattr(args, "target", None) or getattr(args, "new", None) is not None):
+        print(_t("cli.search.err.cli_with_window"))
+        sys.exit(2)
+    ui_mode = "cli" if only_cli else ("web" if only_web else "both")
+
     if not _ensure_daemon():
         print(_t("cli.daemon.start_failed"))
         sys.exit(1)
 
     port = _get_daemon_port()
     sock = _get_daemon_socket_path()
-    payload: dict = {"cmd": "search", "query": args.query, "project": _resolve_project(args)}
+    proj_arg = _resolve_project(args) if getattr(args, "project", None) else None
+    payload: dict = {
+        "cmd": "search",
+        "query": args.query,
+        "project": proj_arg,
+        "ui_mode": ui_mode,
+    }
     if getattr(args, "target", None):
         payload["target"] = args.target
     if getattr(args, "new", None) is not None:
@@ -819,7 +832,7 @@ def cmd_search(args):
         resp = send_command(
             payload,
             port=port,
-            timeout=5,
+            timeout=15,
             socket_path=sock,
         )
     except ConnectionError:
@@ -831,39 +844,57 @@ def cmd_search(args):
         _print_web_clients_hint(resp.get("clients"))
         sys.exit(1)
 
-    if resp.get("new_client_id"):
-        web_port = resp.get("web_port") or get_daemon_web_port() or DEFAULT_WEB_PORT
-        url = resp.get("new_url") or resp.get("url")
-        full_url = f"http://localhost:{web_port}{url}"
-        webbrowser.open_new_tab(full_url)
-        print(_t("cli.win.opened_new", url=full_url))
-        print(_t("cli.win.new_id_hint", cid=resp["new_client_id"]))
-    else:
-        print(resp.get("message", ""))
-    try:
-        list_resp = send_command(
-            {"cmd": "list"},
-            port=port,
-            timeout=3,
-            socket_path=sock,
-        )
-    except ConnectionError:
-        print(_t("cli.search.list_err"))
-        sys.exit(1)
-    if not list_resp.get("ok"):
-        print(_t("cli.err.prefix", err=list_resp.get("error")))
-        sys.exit(1)
-    dirs = list_resp["data"]["directories"]
+    if ui_mode != "cli":
+        if resp.get("new_client_id"):
+            web_port = resp.get("web_port") or get_daemon_web_port() or DEFAULT_WEB_PORT
+            url = resp.get("new_url") or resp.get("url")
+            full_url = f"http://localhost:{web_port}{url}"
+            webbrowser.open_new_tab(full_url)
+            print(_t("cli.win.opened_new", url=full_url))
+            print(_t("cli.win.new_id_hint", cid=resp["new_client_id"]))
+        elif resp.get("message"):
+            print(resp.get("message", ""))
 
-    project_dir = Path(dirs[payload["project"]])
-    typ, _ = parse_search_query(args.query)
-    if typ != "grep":
-        index_db_file = project_dir / ".NoteManager" / "index.db"
-        index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
-        if not index_db_file.is_file() and not index_file.is_file():
-            print(_t("cli.search.index_missing", path=index_file))
+    if ui_mode == "web":
+        if not resp.get("new_client_id") and not resp.get("delivered") and not resp.get("reused"):
+            sys.exit(1)
+        return
+
+    if "project_dir" in resp and "results" in resp:
+        project_dir = Path(resp["project_dir"])
+        if not resp.get("index_available", True):
+            fallback_idx = resp.get("index_path") or (
+                project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
+            )
+            print(_t("cli.search.index_missing", path=fallback_idx))
             return
-    results = search_project_entries(project_dir, args.query, limit=200)
+        results = resp.get("results") or []
+    else:
+        try:
+            list_resp = send_command(
+                {"cmd": "list"},
+                port=port,
+                timeout=3,
+                socket_path=sock,
+            )
+        except ConnectionError:
+            print(_t("cli.search.list_err"))
+            sys.exit(1)
+        if not list_resp.get("ok"):
+            print(_t("cli.err.prefix", err=list_resp.get("error")))
+            sys.exit(1)
+        dirs = list_resp["data"]["directories"]
+        resolved_idx = proj_arg if isinstance(proj_arg, int) else 0
+        project_dir = Path(dirs[resolved_idx])
+        typ, _ = parse_search_query(args.query)
+        if typ != "grep":
+            index_db_file = project_dir / ".NoteManager" / "index.db"
+            index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
+            if not index_db_file.is_file() and not index_file.is_file():
+                print(_t("cli.search.index_missing", path=index_file))
+                return
+        results = search_project_entries(project_dir, args.query, limit=200)
+
     search_rex = _compile_search_regex(args.query)
     use_color = _stdout_supports_color()
 
@@ -897,7 +928,7 @@ def cmd_search(args):
         else:
             print(f"{full}: {body}")
 
-    if not getattr(args, "target", None) and not resp.get("new_client_id") \
+    if ui_mode == "both" and not getattr(args, "target", None) and not resp.get("new_client_id") \
             and not resp.get("delivered") and not resp.get("reused"):
         print(_t("cli.search.terminal_only_hint"))
 
@@ -1670,6 +1701,17 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
         help=h("cli.help.search.query"),
     )
     search_p.add_argument("--project", "-p", help=h("cli.help.project_opt"))
+    search_ui = search_p.add_mutually_exclusive_group()
+    search_ui.add_argument(
+        "--cli", "-c",
+        action="store_true",
+        help=h("cli.help.search.cli"),
+    )
+    search_ui.add_argument(
+        "--web", "-w",
+        action="store_true",
+        help=h("cli.help.search.web"),
+    )
     search_target = search_p.add_mutually_exclusive_group()
     search_target.add_argument("--id", dest="target", help=h("cli.help.win_id"))
     search_target.add_argument(

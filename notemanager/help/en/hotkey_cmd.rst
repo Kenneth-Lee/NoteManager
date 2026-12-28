@@ -264,8 +264,12 @@ confirmation first. Common subcommands:
   all open tabs stay connected over WebSocket, ``--id`` errors immediately if a
   window is closed, while ``--new <win-id>`` reuses an existing named window in
   place or opens a new one.
-- ``nmr search <query> [-p project] [--id win] [--new [win-id]]``: run a search
-  in the WebUI and print matches; ``nmr searche <query>`` interactively opens a
+- ``nmr search <query> [-p project] [-c|--cli | -w|--web] [--id win] [--new [win-id]]``:
+  run a single search inside ``nmrd`` and, by default, both show/navigate results
+  in the WebUI (auto-jumping to the first hit when a single note matches) and
+  print matches in the terminal; ``-c/--cli`` prints in the terminal only
+  without touching browser windows, while ``-w/--web`` drives the WebUI only
+  without printing match lines. ``nmr searche <query>`` interactively opens a
   match in ``$EDITOR`` from a terminal.
 - ``nmr diag <file-or-list>``: print build-time diagnostics for a note, or
   register and open a Vim quickfix list in the WebUI (``--list`` / ``--drop ID``

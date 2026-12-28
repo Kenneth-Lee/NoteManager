@@ -52,25 +52,114 @@ def test_cli_and_daemon_grep_use_live_source_lines_and_unique_open_url(tmp_path:
     (proj / "intro.md").write_text("# 简介\n\n入门 Linux 环境准备。\n", encoding="utf-8")
     assert daemon_mod._first_search_hit_open_url(0, proj, "grep:Linux") is None
 
-    # CLI cmd_search prints exact file:line: snippet for every live source match
+    # CLI cmd_search consumes nmrd's single search response directly (0 extra RPCs, 0 duplicate scans!)
+    daemon = daemon_mod.NoteManagerDaemon()
+    daemon._observers[str(proj)] = None
+    scan_calls = []
+    real_search_fn = daemon_mod.search_project_entries
+
+    def counting_search(*a, **kw):
+        scan_calls.append((a, kw))
+        return real_search_fn(*a, **kw)
+
+    monkeypatch.setattr(daemon_mod, "search_project_entries", counting_search)
     monkeypatch.setattr(cli, "_ensure_daemon", lambda: True)
     monkeypatch.setattr(cli, "_get_daemon_port", lambda: 19832)
     monkeypatch.setattr(cli, "_get_daemon_socket_path", lambda: None)
 
+    rpc_cmds = []
+
     def fake_send_command(payload, **kwargs):
-        if payload.get("cmd") == "list":
-            return {"ok": True, "data": {"directories": [str(proj)], "default_project": str(proj)}}
+        rpc_cmds.append(payload.get("cmd"))
         if payload.get("cmd") == "search":
-            return {"ok": True, "message": "已发送搜索", "delivered": True}
-        raise AssertionError(f"Unexpected payload: {payload}")
+            return daemon.handle_search(payload)
+        raise AssertionError(f"Unexpected extra RPC payload: {payload}")
 
     monkeypatch.setattr(cli, "send_command", fake_send_command)
-    args = SimpleNamespace(query="grep:Linux", project=None, target=None, new=None)
+    args = SimpleNamespace(query="grep:Linux", project=None, target=None, new=None, cli=False, web=False)
     cli.cmd_search(args)
     out = capsys.readouterr().out
+    assert rpc_cmds == ["search"], f"Expected a single search RPC, got {rpc_cmds}"
+    assert len(scan_calls) == 1, f"Expected nmrd to scan project once, got {len(scan_calls)}"
     assert f"{(proj / 'intro.md').resolve()}:3:" in out
     assert f"{(proj / 'os' / 'kernel.md').resolve()}:5:" in out
     assert f"{(proj / 'os' / 'kernel.md').resolve()}:7:" in out
+
+
+def test_cli_only_and_web_only_search_flags(tmp_path: Path, monkeypatch, capsys):
+    nm_home = tmp_path / ".NoteManager"
+    nm_home.mkdir()
+    monkeypatch.setattr(daemon_mod, "HOME_NM_DIR", nm_home)
+    monkeypatch.setattr(daemon_mod, "CONFIG_FILE", nm_home / "config.json")
+    monkeypatch.setattr(daemon_mod, "CONFIG_BACKUP_FILE", nm_home / "config.json.bak")
+
+    proj = tmp_path / "notes"
+    proj.mkdir()
+    (proj / "a.md").write_text("# 甲\n\nLinux CLI flag test\n", encoding="utf-8")
+    full_build(proj)
+
+    daemon = daemon_mod.NoteManagerDaemon()
+    daemon._observers[str(proj)] = None
+    daemon._main_id = "nm-main"
+
+    ws_events = []
+    fake_client = SimpleNamespace(
+        id="nm-main",
+        path="/p/0/index.html",
+        project=0,
+        connected_at=1.0,
+        last_active=2.0,
+        dirty=False,
+        supports_ack=False,
+    )
+    monkeypatch.setattr(daemon_mod.broadcaster, "list_clients", lambda: [fake_client])
+    monkeypatch.setattr(
+        daemon_mod.broadcaster,
+        "get_client",
+        lambda cid: fake_client if cid == "nm-main" else None,
+    )
+    monkeypatch.setattr(
+        daemon_mod.broadcaster,
+        "send_to",
+        lambda cid, ev, data: ws_events.append((cid, ev, data)) or True,
+    )
+
+    monkeypatch.setattr(cli, "_ensure_daemon", lambda: True)
+    monkeypatch.setattr(cli, "_get_daemon_port", lambda: 19832)
+    monkeypatch.setattr(cli, "_get_daemon_socket_path", lambda: None)
+    monkeypatch.setattr(cli, "send_command", lambda payload, **kw: daemon.handle_search(payload))
+
+    # 1. `--cli` / `-c`: prints matches in terminal, sends ZERO WebSocket events to browser!
+    cli.cmd_search(SimpleNamespace(query="grep:Linux", project=None, target=None, new=None, cli=True, web=False))
+    out_cli = capsys.readouterr().out
+    assert f"{(proj / 'a.md').resolve()}:3:" in out_cli
+    assert "没有可用的默认窗口" not in out_cli
+    assert ws_events == []
+
+    # 2. `--web` / `-w`: delivers to WebUI (with cached sid + results), prints ONLY status line in terminal!
+    cli.cmd_search(SimpleNamespace(query="grep:Linux", project=None, target=None, new=None, cli=False, web=True))
+    out_web = capsys.readouterr().out
+    assert "grep:Linux" in out_web
+    assert f"{(proj / 'a.md').resolve()}:3:" not in out_web
+    assert len(ws_events) == 1
+    assert ws_events[0][1] == "cli_search"
+    assert ws_events[0][2]["sid"]
+    assert len(ws_events[0][2]["results"]) == 1
+
+    # 3. `--cli` combined with `--new` or `--id` is rejected with exit code 2
+    with pytest.raises(SystemExit) as exc_info:
+        cli.cmd_search(SimpleNamespace(query="grep:Linux", project=None, target=None, new="tmp", cli=True, web=False))
+    assert exc_info.value.code == 2
+    capsys.readouterr()
+
+    # 4. `--web` when NO browser window is open exits with code 1 and clear hint
+    monkeypatch.setattr(daemon_mod.broadcaster, "list_clients", lambda: [])
+    monkeypatch.setattr(daemon_mod.broadcaster, "get_client", lambda cid: None)
+    with pytest.raises(SystemExit) as exc_info2:
+        cli.cmd_search(SimpleNamespace(query="grep:Linux", project=None, target=None, new=None, cli=False, web=True))
+    assert exc_info2.value.code == 1
+    out_nowin = capsys.readouterr().out
+    assert "--new" in out_nowin
 
 
 def test_mapped_search_unique_doc_with_fname_and_chapter_still_auto_opens(tmp_path: Path):
@@ -217,6 +306,14 @@ def test_e2e_cli_search_grep_from_console_and_unique_auto_jump_in_real_browser(t
 
     daemon = daemon_mod.NoteManagerDaemon()
     daemon._observers[str(proj)] = None
+    grep_start_calls = []
+    orig_start_grep = daemon.start_grep_search
+
+    def tracked_start_grep(*a, **kw):
+        grep_start_calls.append((a, kw))
+        return orig_start_grep(*a, **kw)
+
+    daemon.start_grep_search = tracked_start_grep
     prev_daemon_ref = web.WebHandler.daemon_ref
     server = web.start_web_server(daemon, 0)
     port = server.server_address[1]
@@ -303,6 +400,8 @@ def test_e2e_cli_search_grep_from_console_and_unique_auto_jump_in_real_browser(t
         assert unique_state is not None, "Unique grep hit did not auto-jump and highlight"
         assert unique_state["q"] == "grep:UniqueKernelToken"
         assert unique_state["visible"] is True
+        # Both CLI-driven WebUI searches reused nmrd's single search snapshot without calling /api/grep_start!
+        assert grep_start_calls == [], f"WebUI re-triggered duplicate /api/grep_start: {grep_start_calls}"
 
         # 3. Navigate to /p/0/a.html, type `grep:UniqueKernelToken` in #nm-search and press Enter -> frontend openFirst jumps to /p/0/b.html!
         ws.call(30, "Page.navigate", {"url": f"{base}/p/0/a.html"})

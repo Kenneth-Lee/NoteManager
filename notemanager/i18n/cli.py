@@ -326,6 +326,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "zh": "（没有可用的默认窗口，以上结果仅在终端显示）",
         "en": "(No default window available; results shown in terminal only)",
     },
+    "cli.search.err.cli_with_window": {
+        "zh": "错误: --cli/-c（仅终端显示）不能与 --id 或 --new（WebUI 窗口参数）同时使用",
+        "en": "Error: --cli/-c (terminal only) cannot be combined with --id or --new (WebUI window options)",
+    },
     "cli.searche.index_missing": {
         "zh": "错误: 搜索索引不存在: {path}",
         "en": "Error: search index does not exist: {path}",
@@ -745,12 +749,20 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Owning project (index or path); auto-detected from watched directories when omitted",
     },
     "cli.help.search": {
-        "zh": "在 Web UI 中搜索并显示结果",
-        "en": "Search in Web UI and print matching results",
+        "zh": "由 nmrd 搜索笔记（默认同时在终端与 WebUI 显示结果，可用 -c/-w 指定单端）",
+        "en": "Search notes via nmrd (shows results in both terminal and WebUI by default; use -c/-w for one side)",
     },
     "cli.help.search.query": {
-        "zh": "搜索关键词（正则）；grep: 为全局正文块搜索，chapter:/label:/ 等仅当前工程",
-        "en": "Search regex; prefix grep: for full-text body search, chapter:/label:/dtag:/fn: for scoped search",
+        "zh": "搜索关键词（正则）；grep: 为源文件逐行全文搜索，chapter:/label:/dtag:/fn: 等为分类映射搜索",
+        "en": "Search regex; prefix grep: for line-by-line source search, chapter:/label:/dtag:/fn: for scoped search",
+    },
+    "cli.help.search.cli": {
+        "zh": "仅在终端输出搜索结果，不操作 WebUI 浏览器窗口",
+        "en": "Print search results in terminal only without touching WebUI browser windows",
+    },
+    "cli.help.search.web": {
+        "zh": "仅在 WebUI 浏览器窗口中展示/跳转搜索结果，不在终端逐行打印匹配列表",
+        "en": "Show/navigate search results in WebUI only without printing match lines in terminal",
     },
     "cli.help.project_opt": {
         "zh": "指定工程 (编号或目录名)",

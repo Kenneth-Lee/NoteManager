@@ -45,7 +45,11 @@ from notemanager.scan_manifest import (
 from notemanager.watcher import start_watcher
 from notemanager.watcher import suppress_path
 from notemanager.web import broadcaster, notify_event
-from notemanager.indexer import filter_search_documents, search_project_entries
+from notemanager.indexer import (
+    filter_search_documents,
+    parse_search_query,
+    search_project_entries,
+)
 from notemanager.page_paths import page_rel_path
 from notemanager import editor_launcher
 from notemanager import config_store
@@ -179,9 +183,21 @@ _PASTE_IMAGE_TYPES: dict[str, str] = {
 }
 
 
-def _first_search_hit_open_url(project_idx: int, project_dir: Path, query: str) -> str | None:
+_SEARCH_CACHE_TTL_S = 30.0
+_SEARCH_CACHE_MAX = 16
+
+
+def _first_search_hit_open_url(
+    project_idx: int,
+    project_dir: Path,
+    query: str,
+    *,
+    results: list[dict] | None = None,
+    search_id: str = "",
+) -> str | None:
     """当搜索结果唯一指向同一篇目标文档（或唯一目录）时返回首条命中的打开 URL；多篇文档命中返回 None，由前端展示列表。"""
-    results = search_project_entries(project_dir, query, limit=200)
+    if results is None:
+        results = search_project_entries(project_dir, query, limit=200)
     if not results:
         return None
     doc_bases: set[str] = set()
@@ -212,6 +228,8 @@ def _first_search_hit_open_url(project_idx: int, project_dir: Path, query: str) 
     line_start = first.get("line_start")
     if first.get("type") in ("grep", "dgrep") and line_start:
         q_params.append(f"highlight={quote(str(line_start), safe='')}")
+    if search_id:
+        q_params.append(f"nm_sid={quote(str(search_id), safe='')}")
     url = f"/p/{project_idx}/{path_enc}?{'&'.join(q_params)}"
     if frag:
         frag_enc = frag if frag.startswith("nm-dir=") else quote(frag, safe="")
@@ -809,7 +827,57 @@ class NoteManagerDaemon:
         # 清理临时记录时跳过租约内的记录；页面 pagehide 时主动撤租，异常退出由 TTL 兜底。
         self._temp_open: dict[str, dict[str, float]] = {}
         self._temp_open_lock = threading.Lock()
+        self._search_cache: dict[str, dict] = {}
+        self._search_cache_lock = threading.Lock()
         self._init_save_build_state()
+
+    def _ensure_search_cache_state(self) -> tuple[threading.Lock, dict[str, dict]]:
+        lock = getattr(self, "_search_cache_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._search_cache_lock = lock
+        cache = getattr(self, "_search_cache", None)
+        if cache is None:
+            cache = {}
+            self._search_cache = cache
+        return lock, cache
+
+    def _put_search_cache(self, sid: str, entry: dict) -> None:
+        lock, cache = self._ensure_search_cache_state()
+        now = time.monotonic()
+        with lock:
+            expired = [k for k, v in cache.items() if now - float(v.get("created") or 0) > _SEARCH_CACHE_TTL_S]
+            for k in expired:
+                cache.pop(k, None)
+            while len(cache) >= _SEARCH_CACHE_MAX:
+                oldest = next(iter(cache))
+                cache.pop(oldest, None)
+            cache[sid] = {**entry, "created": now}
+
+    def get_search_cache(self, sid: str) -> dict:
+        sid = str(sid or "").strip()
+        if not sid:
+            return {"ok": False}
+        lock, cache = self._ensure_search_cache_state()
+        now = time.monotonic()
+        with lock:
+            entry = cache.get(sid)
+            if not entry:
+                return {"ok": False}
+            if now - float(entry.get("created") or 0) > _SEARCH_CACHE_TTL_S:
+                cache.pop(sid, None)
+                return {"ok": False}
+            return {
+                "ok": True,
+                "project": entry.get("project"),
+                "query": entry.get("query"),
+                "results": entry.get("results") or [],
+            }
+
+    def clear_search_cache(self) -> None:
+        lock, cache = self._ensure_search_cache_state()
+        with lock:
+            cache.clear()
 
     def _init_save_build_state(self) -> None:
         """编辑器保存的两阶段构建状态（见 save_managed_source）。
@@ -3014,10 +3082,14 @@ Mathematics
         return {"ok": True}
 
     def handle_search(self, cmd: dict) -> dict:
-        """Handle CLI 'search' command: send it to the main/specified page."""
+        """Handle CLI 'search' command: run search once in nmrd and share results with CLI & WebUI."""
         query = cmd.get("query", "")
         if not query:
             return {"ok": False, "error": i18n.t("daemon.search.need_query")}
+
+        ui_mode = str(cmd.get("ui_mode") or "both").strip().lower()
+        if ui_mode not in ("both", "cli", "web"):
+            ui_mode = "both"
 
         with self._lock:
             dirs = list(self._observers.keys())
@@ -3031,18 +3103,66 @@ Mathematics
             return {"ok": False, "error": i18n.t("daemon.err.bad_project_spec", proj=project)}
 
         project_dir = Path(dirs[idx])
-        payload: dict = {"query": query, "project": idx}
-        open_url = _first_search_hit_open_url(idx, project_dir, query)
+        typ, _ = parse_search_query(query)
+        index_db_file = project_dir / ".NoteManager" / "index.db"
+        index_file = project_dir / ".NoteManager" / "html" / "_index" / "search_index.json"
+        index_available = (typ == "grep") or index_db_file.is_file() or index_file.is_file()
+        results = search_project_entries(project_dir, query, limit=200) if index_available else []
+
+        if ui_mode == "cli":
+            return {
+                "ok": True,
+                "ui_mode": "cli",
+                "project": idx,
+                "project_dir": str(project_dir),
+                "index_available": index_available,
+                "index_path": str(index_file),
+                "results": results,
+                "delivered": False,
+            }
+
+        sid = secrets.token_hex(8)
+        self._put_search_cache(
+            sid,
+            {"project": idx, "query": query, "results": results},
+        )
+
+        hit_params = inspect.signature(_first_search_hit_open_url).parameters
+        if "results" in hit_params:
+            open_url = _first_search_hit_open_url(
+                idx, project_dir, query, results=results, search_id=sid
+            )
+        else:
+            open_url = _first_search_hit_open_url(idx, project_dir, query)
+
+        payload: dict = {
+            "query": query,
+            "project": idx,
+            "sid": sid,
+            "results": results,
+        }
         if open_url:
             payload["open_url"] = open_url
 
         if cmd.get("new"):
-            base_url = open_url or f"/p/{idx}/?q={quote(str(query), safe='')}&nm_search=1&nm_auto=1"
+            base_url = (
+                open_url
+                or f"/p/{idx}/?q={quote(str(query), safe='')}&nm_search=1&nm_auto=1&nm_sid={sid}"
+            )
             result = self._new_page_with_optional_id(
                 cmd, base_url, "cli_search", payload
             )
-            if result.get("ok") and result.get("new_client_id"):
-                result["message"] = i18n.t("daemon.search.opened_new", query=query)
+            if result.get("ok"):
+                if result.get("new_client_id"):
+                    result["message"] = i18n.t("daemon.search.opened_new", query=query)
+                result["ui_mode"] = ui_mode
+                result["project"] = idx
+                result["project_dir"] = str(project_dir)
+                result["index_available"] = index_available
+                result["index_path"] = str(index_file)
+                result["sid"] = sid
+                if ui_mode != "web":
+                    result["results"] = results
             return result
 
         raw_target = str(cmd.get("target", "") or "").strip()
@@ -3110,10 +3230,13 @@ Mathematics
             message = i18n.t("daemon.search.sent", query=query)
             if target:
                 message += i18n.t("daemon.win.suffix", target=target)
+        elif ui_mode == "web":
+            message = i18n.t("daemon.search.web_no_window")
         else:
             message = i18n.t("daemon.search.terminal_only")
         return {
             "ok": True,
+            "ui_mode": ui_mode,
             "message": message,
             "url": open_url,
             "web_port": self.web_port,
@@ -3122,6 +3245,12 @@ Mathematics
             "main_client": main_client,
             "main_connected": main_connected,
             "clients": clients,
+            "project": idx,
+            "project_dir": str(project_dir),
+            "index_available": index_available,
+            "index_path": str(index_file),
+            "sid": sid,
+            "results": results if ui_mode != "web" else [],
         }
 
     def handle_default(self, cmd: dict) -> dict:
@@ -6146,6 +6275,8 @@ Mathematics
 
     def _notify_change(self, event_type: str, extra: dict | None = None):
         """Push an event to all connected web UI clients."""
+        if event_type in ("build_complete", "directories_changed"):
+            self.clear_search_cache()
         try:
             status = self.get_status()
             payload = dict(status.get("data", {}))

@@ -3704,7 +3704,7 @@ window.nmRevealSidebarDir = function(id) {
         return docCount === 1 ? buildResultHref(results[0], query) : '';
     }
 
-    function maybeAutoNavigate(targetHref) {
+    function maybeAutoNavigate(targetHref, sid) {
         if (!targetHref) return false;
         try {
             var targetUrl = new URL(targetHref, window.location.href);
@@ -3719,6 +3719,9 @@ window.nmRevealSidebarDir = function(id) {
                     if (ln > 0) window.__nmHighlightSourceRange(ln, ln);
                 }
                 return false;
+            }
+            if (sid && !targetUrl.searchParams.get('nm_sid')) {
+                targetUrl.searchParams.set('nm_sid', sid);
             }
             setSidebarView('results', true);
             window.location.href = targetUrl.pathname + targetUrl.search + targetUrl.hash;
@@ -3853,7 +3856,7 @@ window.nmRevealSidebarDir = function(id) {
         }
     }
 
-    function renderSearchResults(q, results, openFirst) {
+    function renderSearchResults(q, results, openFirst, sid) {
         var html = renderResults(q, results);
         var parsedNow = parseQuery(q);
         if (!parsedNow.type && parsedNow.query && results.length < 3) {
@@ -3866,8 +3869,16 @@ window.nmRevealSidebarDir = function(id) {
         setSidebarView('results', true);
         restoreSearchScrollAndSelection(q);
         if (openFirst) {
-            maybeAutoNavigate(uniqueAutoOpenHref(q, results));
+            maybeAutoNavigate(uniqueAutoOpenHref(q, results), sid || '');
         }
+    }
+
+    function renderCachedSearchResults(query, results, openFirst, sid) {
+        var q = String(query || '').trim();
+        ++searchSeq;
+        stopGrepJob();
+        updateSearchMode(parseQuery(q));
+        renderSearchResults(q, Array.isArray(results) ? results : [], !!openFirst, sid || '');
     }
 
     function resolveIndexSearch(q) {
@@ -4038,11 +4049,13 @@ window.nmRevealSidebarDir = function(id) {
         var q = params.get('q');
         var forceSearch = params.get('nm_search') === '1';
         var autoOpen = params.get('nm_auto') === '1';
-        if (forceSearch || autoOpen) {
+        var sid = params.get('nm_sid') || '';
+        if (forceSearch || autoOpen || sid) {
             try {
                 var cleanUrl = new URL(window.location.href);
                 cleanUrl.searchParams.delete('nm_search');
                 cleanUrl.searchParams.delete('nm_auto');
+                cleanUrl.searchParams.delete('nm_sid');
                 history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
             } catch (e) {}
         }
@@ -4051,7 +4064,22 @@ window.nmRevealSidebarDir = function(id) {
             if (forceSearch || autoOpen || storedSidebarView !== 'toc') {
                 initialSearchActive = true;
                 setSidebarView('results', true);
-                showSearchResults(q, autoOpen);
+                if (sid) {
+                    fetch('/api/search_cache?sid=' + encodeURIComponent(sid), {cache: 'no-store'})
+                        .then(function(r) { return r.ok ? r.json() : null; })
+                        .then(function(d) {
+                            if (d && d.ok && Array.isArray(d.results)) {
+                                renderCachedSearchResults(q, d.results, autoOpen, sid);
+                            } else {
+                                showSearchResults(q, autoOpen);
+                            }
+                        })
+                        .catch(function() {
+                            showSearchResults(q, autoOpen);
+                        });
+                } else {
+                    showSearchResults(q, autoOpen);
+                }
             }
         }
     })();
@@ -4137,6 +4165,8 @@ window.nmRevealSidebarDir = function(id) {
         listen('cli_search', function(e) {
             var data = JSON.parse(e.data);
             var query = data.query || '';
+            var sid = data.sid || '';
+            var precomputed = Array.isArray(data.results) ? data.results : null;
             if (data.open_url) {
                 setSidebarView('results', true);
                 try {
@@ -4145,7 +4175,11 @@ window.nmRevealSidebarDir = function(id) {
                         if (query) {
                             searchInput.value = query;
                             clearTimeout(debounceTimer);
-                            showSearchResults(query, false);
+                            if (precomputed !== null) {
+                                renderCachedSearchResults(query, precomputed, false, sid);
+                            } else {
+                                showSearchResults(query, false);
+                            }
                         }
                         if (openTarget.hash && window.location.hash !== openTarget.hash) {
                             window.location.hash = openTarget.hash;
@@ -4168,12 +4202,17 @@ window.nmRevealSidebarDir = function(id) {
             if (data.project !== undefined && data.project !== null
                     && curProject !== data.project) {
                 setSidebarView('results', true);
-                window.location.href = '/p/' + data.project + '/?q=' + encodeURIComponent(query) + '&nm_search=1&nm_auto=1';
+                var sidParam = sid ? '&nm_sid=' + encodeURIComponent(sid) : '';
+                window.location.href = '/p/' + data.project + '/?q=' + encodeURIComponent(query) + '&nm_search=1&nm_auto=1' + sidParam;
                 return;
             }
             searchInput.value = query;
             clearTimeout(debounceTimer);
-            showSearchResults(query, true);
+            if (precomputed !== null) {
+                renderCachedSearchResults(query, precomputed, true, sid);
+            } else {
+                showSearchResults(query, true);
+            }
             window.focus();
         });
         listen('build_complete', function(e) {

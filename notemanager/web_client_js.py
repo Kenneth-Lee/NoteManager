@@ -364,7 +364,8 @@ CLIENT_BOOTSTRAP_JS = r"""
         }
         if (!data.query) return;
         var project = (data.project !== undefined && data.project !== null) ? data.project : 0;
-        window.location.href = '/p/' + project + '/?q=' + encodeURIComponent(data.query) + '&nm_search=1&nm_auto=1';
+        var sidParam = data.sid ? '&nm_sid=' + encodeURIComponent(data.sid) : '';
+        window.location.href = '/p/' + project + '/?q=' + encodeURIComponent(data.query) + '&nm_search=1&nm_auto=1' + sidParam;
     }
 
     window.NM_ON_EVENT('init', handleInit);

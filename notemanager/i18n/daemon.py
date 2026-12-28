@@ -774,6 +774,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "zh": "没有可用的默认窗口，搜索结果仅在终端显示",
         "en": "No default window available; search results shown in terminal only",
     },
+    "daemon.search.web_no_window": {
+        "zh": "没有可用的 WebUI 窗口；请先打开浏览器页面或加上 --new 在新窗口中搜索",
+        "en": "No available WebUI window; open a browser page first or add --new to search in a new window",
+    },
     "daemon.default.current": {"zh": "当前默认工程: {default}", "en": "Current default project: {default}"},
     "daemon.default.unset": {"zh": "未设置默认工程", "en": "No default project set"},
     "daemon.default.proj_not_found": {"zh": "未找到工程: {project}", "en": "Project not found: {project}"},

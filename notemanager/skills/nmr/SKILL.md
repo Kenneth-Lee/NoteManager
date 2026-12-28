@@ -91,12 +91,15 @@ nmr view /tmp/nm-report/analysis.md
 ```
 nmr search 关键词
 nmr search grep:正文片段
+nmr search -c 关键词          # 仅终端输出，不跳转用户的浏览器窗口
+nmr search -w 关键词          # 仅在 WebUI 中展示/跳转，不在终端打印匹配行
 nmr search -p 2 关键词
 ```
 
-- 第一条是索引搜索（标题、章节、标签、文件名）；`grep:` 是全局正文块搜索（正则）；`-p` 指定
-  工程（编号或目录名，`nmr status` 里能看到）。结果在浏览器里打开，命令行同时打印；
-  把命中列表（文件 + 标题）整理给用户。
+- 第一条是索引搜索（标题、章节、标签、文件名）；`grep:` 是源文件逐行全文搜索（正则）；`-p` 指定
+  工程（编号或目录名，`nmr status` 里能看到）。默认由 `nmrd` 搜索一次后同时在浏览器和命令行展示
+  （也可传 `-c/--cli` 仅在终端查找而不打断浏览器，或 `-w/--web` 仅驱动浏览器）；
+  把命中列表（文件 + 标题/行号）整理给用户。
 - `nmr searche` 是给人用的交互式选择，**不要调用**。
 
 ## 3. 写完 md/rst 后自检（默默做，不要打扰用户）
@@ -209,7 +212,7 @@ nmr convert 路径/笔记.md --to rst --dir -o 输出目录/
 
 - **Environment check**: run `nmr status` once per session; if `nmrd` is not running, start it with `nmr start`. CLI/WebUI messages support both Chinese and English (pass `--lang en` before the subcommand or set `NMR_LANG=en` if English CLI output is needed).
 - **Show notes & analysis reports (`nmr view`)**: render `.md` / `.rst` / `.txt` (or read-only code files) in the user's browser. When delivering code/design analysis reports, write them as `.md` or `.rst` with GitHub-style `#L10` / `#L10-25` source anchors and open them via `nmr view <report.md>` rather than pasting long walls of text in chat.
-- **Search (`nmr search`)**: query headings/tags/filenames (`nmr search <query>`) or full-text blocks (`nmr search grep:<regex>`); never invoke interactive `nmr searche`.
+- **Search (`nmr search`)**: query headings/tags/filenames (`nmr search <query>`) or line-by-line source text (`nmr search grep:<regex>`); `nmrd` runs the search once and shows results in both WebUI and terminal by default (pass `-c`/`--cli` for terminal-only without touching browser windows, or `-w`/`--web` for WebUI-only); never invoke interactive `nmr searche`.
 - **Silent markup self-check (`nmr check`)**: after writing or editing Markdown/reST containing Mermaid diagrams or LaTeX math, always run `nmr check <file>` (or `--stdin --format mermaid|math|md|rst`) and fix any reported syntax issues silently before replying.
 - **Batch review locations (`nmr diag`)**: format multi-location findings as `LOC-<topic>-<YYYYMMDD-HHMMSS>.txt` in Vim quickfix format with exact line-text anchors (`path:line:col: level: message | exact source line`), then open document checklists in the WebUI with `nmr diag LOC-...txt`.
 - **Do not mutate user environment**: never run `nmr stop`, `nmr remove`, `nmr reload`, `nmr set-default-project`, `nmr set-default-window`, or `nmr desktop`, and never edit `~/.NoteManager/config.json` or `.nmrignore`.

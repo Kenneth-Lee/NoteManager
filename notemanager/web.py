@@ -748,6 +748,14 @@ class WebHandler(BaseHTTPRequestHandler):
             except ValueError:
                 limit = 200
             resp = self.daemon_ref.index_search(project, query, limit=limit, scope=scope)
+        elif path == "/api/search_cache":
+            parsed = urllib.parse.urlparse(self.path)
+            params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
+            sid = (params.get("sid") or [""])[0]
+            if hasattr(self.daemon_ref, "get_search_cache"):
+                resp = self.daemon_ref.get_search_cache(sid)
+            else:
+                resp = {"ok": False}
         elif path == "/api/index/relations":
             parsed = urllib.parse.urlparse(self.path)
             params = urllib.parse.parse_qs(parsed.query or "", keep_blank_values=True)
@@ -2742,7 +2750,8 @@ onSse('cli_search', function(e) {{
     }}
     if (!data.query) return;
     var project = (data.project !== undefined && data.project !== null) ? data.project : 0;
-    window.location.href = '/p/' + project + '/?q=' + encodeURIComponent(data.query) + '&nm_search=1&nm_auto=1';
+    var sidParam = data.sid ? '&nm_sid=' + encodeURIComponent(data.sid) : '';
+    window.location.href = '/p/' + project + '/?q=' + encodeURIComponent(data.query) + '&nm_search=1&nm_auto=1' + sidParam;
 }});
 onSse('cli_view', function(e) {{
     var data = JSON.parse(e.data);
