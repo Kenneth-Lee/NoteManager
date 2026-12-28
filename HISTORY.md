@@ -2,6 +2,8 @@
 
 ## 未发布
 
+## v0.13.1 （2026-12-28）
+
 - 修复 Windows 下 `nmr start -r` 停止旧进程耗时过长导致报 `daemon did not exit in time` 而未拉起新实例的问题：`nmrd` 退出时改为并发关闭 CLI/Web 服务与所有目录的 `watchdog` 监控器（消除 Windows `WindowsApiEmitter` 每目录约 1 秒队列超时的线性串行累加，并设置总超时上限），主动断开常驻 WebSocket 连接并取消后台空闲刷新定时器；补齐 64 位 Windows 进程句柄的 `ctypes` 原型声明与 `SYNCHRONIZE` 状态检测；CLI 重启等待上限放宽至 25 秒以兼容旧版多目录串行退出，并在宽限期满后增加强制终止残留旧进程的兜底回收。
 
 ## v0.13.0 （2026-12-28）
